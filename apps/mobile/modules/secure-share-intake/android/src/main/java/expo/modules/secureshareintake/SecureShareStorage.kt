@@ -3,6 +3,7 @@ package expo.modules.secureshareintake
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import org.json.JSONObject
@@ -62,6 +63,7 @@ internal object SecureShareStorage {
     if (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return null
     val declaredMime = intent.type?.trim()?.lowercase() ?: return null
     val uri = oneContentUri(intent) ?: return null
+    if (!isExternalProvider(context, uri)) return null
     val resolver = context.contentResolver
     val providerMime = try { resolver.getType(uri)?.trim()?.lowercase() } catch (_: Exception) { return null }
     if (providerMime != declaredMime) return null
@@ -167,6 +169,22 @@ internal object SecureShareStorage {
     @Suppress("DEPRECATION")
     intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(uris::add)
     return uris.singleOrNull()?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+  }
+
+  private fun isExternalProvider(context: Context, uri: Uri): Boolean {
+    // Android can qualify an authority with a user ID. Compare the decoded
+    // provider name against every alias declared by the installed app, without
+    // requiring package visibility for other apps' providers.
+    val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotBlank() } ?: return false
+    val providers = try {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS).providers
+    } catch (_: PackageManager.NameNotFoundException) {
+      return false
+    } ?: return false
+    return providers.none { provider ->
+      provider.authority.orEmpty().split(';').any { it.equals(authority, ignoreCase = true) }
+    }
   }
 
   private fun queryMetadata(resolver: ContentResolver, uri: Uri): Pair<String?, Long?> {

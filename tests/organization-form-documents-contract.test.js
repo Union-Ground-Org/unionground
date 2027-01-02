@@ -4,6 +4,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ORG_FORM_FRAME_PATH, ORG_FORM_FRAME_SANDBOX } from "../src/lib/organizationHtmlForms.js";
+import { fnBody } from "./helpers/migration.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const migration = read("supabase/migrations/20261030201500_organization_form_documents.sql");
@@ -57,14 +58,55 @@ describe("organization form documents migration", () => {
   });
 
   it("seeds nothing: no migration or seed inserts organization form documents outside the writer", () => {
-    const outsideWriter = migration.replace(/create function public\.accept_organization_form_document[\s\S]*?\$function\$;\n/, "");
+    const writer = "public.accept_organization_form_document";
+    const outsideWriter = migration.replace(fnBody(migration, writer), "");
     expect(outsideWriter).not.toMatch(/insert into private\.organization_form_documents/);
-    const seedRoots = ["supabase"];
-    for (const root of seedRoots) {
-      for (const file of readdirSync(new URL(`../${root}`, import.meta.url), { recursive: true })) {
-        if (!/\.sql$/.test(file) || file.endsWith("20261030201500_organization_form_documents.sql")) continue;
-        expect(read(`${root}/${file}`)).not.toContain("organization_form_documents");
+    for (const file of readdirSync(new URL("../supabase", import.meta.url), { recursive: true })) {
+      if (!/\.sql$/.test(file) || file.endsWith("20261030201500_organization_form_documents.sql")) continue;
+      const source = read(`supabase/${file}`);
+      // #12411's archive migration changes rows' state and never inserts one.
+      if (file.endsWith("20261206094500_archive_organization_form_documents.sql")) {
+        expect(source, file).not.toMatch(/insert into private\.organization_form_documents/i);
+        continue;
       }
+      const restatesWriter = file.startsWith("migrations/")
+        && /^create or replace function public\.accept_organization_form_document\(/im.test(source);
+      const remaining = restatesWriter ? source.replace(fnBody(source, writer), "") : source;
+      expect(remaining, file).not.toContain("organization_form_documents");
+    }
+  });
+});
+
+// REQ-UG-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411).
+describe("organization form documents archive migration", () => {
+  const archive = read("supabase/migrations/20261206094500_archive_organization_form_documents.sql");
+
+  it("archives instead of retiring, separate from version retirement, with no new client access", () => {
+    expect(archive).toContain("add column archived_at timestamptz");
+    expect(archive).toContain("check (archived_at is null or not active)");
+    expect(fnBody(archive, "public.retire_organization_form_document")).toContain("set active = false, retired_at = pg_catalog.now(), archived_at = pg_catalog.now()");
+    // A same-title import still retires the previous version without archiving it.
+    expect(archive).not.toMatch(/accept_organization_form_document/);
+    expect(archive).not.toMatch(/grant\s+(select|insert|update|delete)[^;]*organization_form_documents/i);
+    expect(archive).not.toMatch(/references auth\.users|insert into private\.organization_form_documents/i);
+  });
+
+  it("restores the same row without a new version, and only for administrators", () => {
+    const restore = fnBody(archive, "public.restore_organization_form_document");
+    expect(restore).toContain("private.has_organization_role(org, array['admin'])");
+    expect(restore).toContain("private.member_pin_require_full_session()");
+    expect(restore).toContain("using errcode = '23505'");
+    expect(restore).toContain("set active = true, retired_at = null, archived_at = null");
+    expect(restore).not.toMatch(/insert into|version \+ 1|notify|net\.|pg_notify/i);
+    const list = fnBody(archive, "public.list_archived_organization_form_documents");
+    expect(list).toContain("private.has_organization_role(org, array['admin'])");
+    expect(list).not.toContain("document_html");
+    for (const signature of ["list_archived_organization_form_documents(timestamptz, uuid, integer)", "restore_organization_form_document(uuid)"]) {
+      expect(archive).toContain(`revoke all on function public.${signature} from public, anon, authenticated, service_role;`);
+      expect(archive).toContain(`grant execute on function public.${signature} to authenticated;`);
+    }
+    for (const body of archive.split(/create (?:or replace )?function /).slice(1)) {
+      expect(body.slice(0, body.indexOf("$function$"))).toMatch(/security definer\s+set search_path = ''/);
     }
   });
 });

@@ -11,6 +11,9 @@
 // The session feed (live notes and reactions) has no member backend and
 // keeps its "nothing posted" card.
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { ArrivalCount, ChartArrival } from "../../components/ChartArrival.jsx";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { BARGAINING_WORKSPACE_HISTORY_LIMIT } from "../../lib/caseworkApi.js";
 import { Icon } from "../icons.jsx";
 import { formatDay, formatNumber, toDate } from "../format.js";
 import AltCrumbs from "./AltCrumbs.jsx";
@@ -44,8 +47,10 @@ function sessionAt(session) {
   return toDate(session.starts_at) ?? toDate(session.created_at);
 }
 
-export default function AltBargainingPage({ tables, bargaining = null, tabs, onOpenHome = null, children }) {
+export default function AltBargainingPage({ fern = false, tables, bargaining = null, tabs, onOpenHome = null, children }) {
   const { t, lang } = useLang();
+  const pageName = t("nav.pay");
+  const accentStart = pageName.lastIndexOf(" ") + 1;
   const figures = payKpis(tables);
   const count = (value) => (value == null ? "—" : formatNumber(value, lang));
   const sessions = bargaining?.state === "success" ? bargaining.sessions : [];
@@ -53,25 +58,40 @@ export default function AltBargainingPage({ tables, bargaining = null, tabs, onO
   const proposals = session?.proposals ?? [];
   const tableUnavailable = bargaining?.state === "error";
   const label = (group, token) => t(`casework.hub.${group}.${token}`);
+  const catalogFigures = tables?.state === "success" && figures.grades > 0 ? [
+    ["altRecordPages.bargKpiGrades", figures.grades, "altRecordPages.bargKpiGradesSub"],
+    ["altRecordPages.bargKpiSteps", figures.steps, "altRecordPages.bargKpiStepsSub"],
+  ] : [];
   return (
     <>
-      <section className="ug-page-hero ug-rec-hero">
+      <section className="ug-page-hero ug-rec-hero ug-pay-hero">
         <div className="ug-wrap">
-          <AltCrumbs title={t("pay.title")} onOpenHome={onOpenHome} />
+          <AltCrumbs title={pageName} onOpenHome={onOpenHome} />
           <span className="ug-eyebrow-pill ug-rec-pill">{session ? t("altRecordPages.bargPillSession", { status: label("session", session.status) }) : t("altRecordPages.bargPill")}</span>
-          <h1 className="ug-rec-h1-gap">{t("altRecordPages.bargH1Lead")}<span className="ug-accent">{t("altRecordPages.bargH1Accent")}</span></h1>
+          <h1 className="ug-rec-h1-gap">{pageName.slice(0, accentStart)}<span className="ug-accent">{pageName.slice(accentStart)}</span></h1>
           <p className="ug-lede">{t("altRecordPages.bargLede")}</p>
+          {fern && (catalogFigures.length > 0 || session) && (
+            <ChartArrival as="dl" name="fern-pay-catalog" className="fern-economics-figures" aria-label={t("altShell.kpisLabel")}>
+              {catalogFigures.map(([key, value, caption], index) => (
+                <div key={key}><dt>{t(key)}</dt><dd><ArrivalCount value={value} index={index} /><small className="fern-economics-caption">{t(caption)}</small></dd></div>
+              ))}
+              {catalogFigures.length > 0 && figures.latest && (
+                <div><dt>{t("altRecordPages.bargKpiLatest")}</dt><dd>{formatDay(`${figures.latest}T12:00:00`, lang, { year: true })}<small className="fern-economics-caption">{t("altRecordPages.bargKpiLatestSub")}</small></dd></div>
+              )}
+              {session && <div><dt>{t("altRecordPages.bargKpiTableSession", { title: session.title })}</dt><dd><ArrivalCount value={proposals.length} index={2} /></dd></div>}
+            </ChartArrival>
+          )}
         </div>
       </section>
-      <section className="ug-wrap ug-rec-kpis" aria-label={t("altShell.kpisLabel")}>
+      {!fern && <section className="ug-wrap ug-rec-kpis" aria-label={t("altShell.kpisLabel")}>
         <dl className="ug-kpis">
           <div className="ug-kpi"><dt><small>{t("altRecordPages.bargKpiGrades")}</small></dt><dd><b className="ug-tnum">{count(figures.grades)}</b><span>{t("altRecordPages.bargKpiGradesSub")}</span></dd></div>
           <div className="ug-kpi"><dt><small>{t("altRecordPages.bargKpiSteps")}</small></dt><dd><b className="ug-tnum">{count(figures.steps)}</b><span>{t("altRecordPages.bargKpiStepsSub")}</span></dd></div>
           <div className="ug-kpi"><dt><small>{t("altRecordPages.bargKpiLatest")}</small></dt><dd><b className="ug-tnum ug-rec-kpi-date">{figures.latest ? formatDay(`${figures.latest}T12:00:00`, lang, { year: true }) : "—"}</b><span>{t("altRecordPages.bargKpiLatestSub")}</span></dd></div>
           <div className="ug-kpi"><dt><small>{t("altRecordPages.bargKpiTable")}</small></dt><dd><b className="ug-tnum">{session ? formatNumber(proposals.length, lang) : "—"}</b><span>{session ? t("altRecordPages.bargKpiTableSession", { title: session.title }) : t("altRecordPages.bargKpiTableSub")}</span></dd></div>
         </dl>
-      </section>
-      <section className="ug-wrap ug-split ug-rec-split">
+      </section>}
+      <section className="ug-wrap ug-split ug-rec-split ug-pay-body">
         <div className="ug-rec-col">
           <div className="ug-panel">
             <h2>{t("pay.title")}</h2>
@@ -83,25 +103,35 @@ export default function AltBargainingPage({ tables, bargaining = null, tabs, onO
             <h2>{t("altRecordPages.bargProposalsH2")}</h2>
             {proposals.length ? (
               <ul className="ug-list ug-rec-barg-list">
-                {proposals.map((proposal) => (
-                  <li key={proposal.id} className="ug-li ug-li-tag">
-                    <span className={`ug-tag ${PROPOSAL_TAG[proposal.status] ?? "ug-t-meeting"}`}>{label("proposal", proposal.status)}</span>
-                    <span><b>{proposal.title}</b><span>{[label("side", proposal.side), proposal.response_due_at ? t("altRecordPages.bargResponseDue", { date: formatDay(proposal.response_due_at, lang, { year: true }) }) : ""].filter(Boolean).join(" · ")}</span></span>
-                  </li>
-                ))}
+                {proposals.map((proposal) => {
+                  const due = formatGroupMoment(proposal.response_due_at, lang, session.timeZone);
+                  return (
+                    <li key={proposal.id} className="ug-li ug-li-tag">
+                      <span className={`ug-tag ${PROPOSAL_TAG[proposal.status] ?? "ug-t-meeting"}`}>{label("proposal", proposal.status)}</span>
+                      <span><b>{proposal.title}</b><span>{[label("side", proposal.side), due ? t("altRecordPages.bargResponseDue", { date: due }) : ""].filter(Boolean).join(" · ")}</span></span>
+                    </li>
+                  );
+                })}
               </ul>
             ) : <div className="ug-empty ug-rec-empty"><b>{t("altRecordPages.bargProposalsNone")}</b><span>{t(tableUnavailable ? "altRecordPages.bargTableUnavailable" : session ? "altRecordPages.bargProposalsNoneSession" : "altRecordPages.bargProposalsNoneBody")}</span></div>}
           </div>
           <div className="ug-panel">
             <h2>{t("altRecordPages.bargHistoryH2")}</h2>
+            {sessions.length >= BARGAINING_WORKSPACE_HISTORY_LIMIT && (
+              <p className="ug-rec-sub" role="status">
+                {t(sessions.length > BARGAINING_WORKSPACE_HISTORY_LIMIT ? "altRecordPages.bargHistoryLimitWithOpen" : "altRecordPages.bargHistoryLimit", {
+                  limit: formatNumber(BARGAINING_WORKSPACE_HISTORY_LIMIT, lang),
+                })}
+              </p>
+            )}
             {sessions.length ? (
               <ul className="ug-list ug-rec-barg-list">
                 {sessions.map((row) => {
-                  const at = sessionAt(row);
+                  const at = formatGroupMoment(sessionAt(row), lang, row.timeZone);
                   return (
                     <li key={row.id} className="ug-li ug-li-tag">
                       <span className={`ug-tag ${SESSION_TAG[row.status] ?? "ug-t-meeting"}`}>{label("session", row.status)}</span>
-                      <span><b>{row.title}</b><span>{[at ? formatDay(at, lang, { year: true }) : "", t(row.proposals.length === 1 ? "altRecordPages.bargProposalsOne" : "altRecordPages.bargProposalsMany", { count: formatNumber(row.proposals.length, lang) })].filter(Boolean).join(" · ")}</span></span>
+                      <span><b>{row.title}</b><span>{[at, t(row.proposals.length === 1 ? "altRecordPages.bargProposalsOne" : "altRecordPages.bargProposalsMany", { count: formatNumber(row.proposals.length, lang) })].filter(Boolean).join(" · ")}</span></span>
                     </li>
                   );
                 })}

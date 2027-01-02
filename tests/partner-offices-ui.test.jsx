@@ -7,6 +7,7 @@ import { PartnerOffices } from "../src/features/connectionSuggestions/PartnerOff
 import { ConnectionSuggestions } from "../src/features/connectionSuggestions/ConnectionSuggestions.jsx";
 import { createConnectionPreview } from "../src/features/connectionSuggestions/preview.js";
 import { DEFAULT_CONNECTION_SETTINGS } from "../src/features/connectionSuggestions/contract.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 import { expectRefusedEveryWay } from "./helpers/blockedPress.js";
 
@@ -80,6 +81,16 @@ describe("offices not yet on Union Ground", () => {
     expect(screen.getByText("Up to 10 open offers and 5 waiting invitation requests.")).toBeInTheDocument();
     // Nothing on the panel speaks for the requester's affiliation.
     expect(document.body.textContent).not.toMatch(/your union|tu sindicato/i);
+  });
+
+  it("uses the organization's chapter term in partner-office copy", async () => {
+    const adapter = fakeAdapter();
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.chapter": "unit", "term.chapters": "units" }}><PartnerOffices adapter={adapter} chapterId={CHAPTER} selectedHat="admin" /></LanguageProvider>);
+
+    const intro = await screen.findByText(/Organizations in the public catalogue/);
+    expect(intro).toHaveTextContent("no unit here yet");
+    expect(intro).toHaveTextContent("Your unit can leave");
+    expect(intro).toHaveTextContent("your unit's workers");
   });
 
   it("scores offices with the suggestion dials where the catalogue has data", async () => {
@@ -170,7 +181,7 @@ describe("offices not yet on Union Ground", () => {
       [{ code: "22023", message: "open offer limit reached" }, "Your campaign has reached its limit. Withdraw an offer, or wait for an invitation request to be handled."],
       [{ code: "22023", message: "office unavailable or already on the platform" }, "This office is already on Union Ground. Use the suggestions to request a handshake."],
       [{ code: "22023", message: "partner is not onboarded for two-sided requests" }, "Your organization must finish setup before it can make offers."],
-      [{ code: "42501", message: "select the campaign before making an offer" }, "Select this campaign with an advisor, administrator or campaign lead role to continue."],
+      [{ code: "42501", message: "select the chapter before making an offer" }, "Select this campaign with an Advisor, Admin or campaign chair role to continue."],
       [{ code: "22023", message: "invalid offer" }, "Check the fields and try again."],
       [new Error("network"), "The request could not be saved. Try again."],
     ];
@@ -186,6 +197,26 @@ describe("offices not yet on Union Ground", () => {
     expect(calls.at(-1).slice(0, 3)).toEqual([CHAPTER, "office-1", { title: "Shared training", purpose: "Swap committee worker training", dataScope: "docs_only" }]);
     expect(new Set(calls.map((call) => call[3])).size).toBe(1);
     await waitFor(() => expect(adapter.listPartnerOffers).toHaveBeenCalledTimes(2));
+  });
+
+  it("asks Union Ground to invite a named contact and names the open offer", async () => {
+    const adapter = fakeAdapter({ rows: [office({ openOffer: { id: "offer-9", title: "Shared training", expiresAt: "2027-01-29T12:00:00Z" } })] });
+    renderPanel(adapter, { lang: "en" });
+    expect(await screen.findByText(/Standing offer open until/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Leave a standing offer" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Union Ground to invite them" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("The email also describes your standing offer: Shared training.")).toBeInTheDocument();
+    const submit = within(dialog).getByRole("button", { name: "Send request" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Contact name" }), { target: { value: "Dana Ruiz" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Contact email" }), { target: { value: "dana" } });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Contact email" }), { target: { value: " dana@example.invalid " } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Invitation language" }), { target: { value: "es" } });
+    fireEvent.click(submit);
+    expect(await screen.findByText("Invitation request sent to Union Ground.")).toBeInTheDocument();
+    expect(adapter.requestPartnerInvitation).toHaveBeenCalledWith(CHAPTER, "office-1", "offer-9",
+      { name: "Dana Ruiz", email: "dana@example.invalid", locale: "es" }, expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
 
@@ -242,13 +273,13 @@ describe("offices not yet on Union Ground", () => {
   it("is read-only for roles that cannot make offers", async () => {
     const adapter = fakeAdapter({ own: ledger({ offers: [{ id: "offer-1", officeName: "Riverside Transit Workers", title: "Shared training", status: "open", expiresAt: "2027-01-29T12:00:00Z" }] }) });
     renderPanel(adapter, { selectedHat: "steward" });
-    expect(await screen.findByText("Advisors, administrators and campaign leads can leave offers and ask for invitations for this campaign.")).toBeInTheDocument();
+    expect(await screen.findByText("Advisors, Admins and campaign chairs can leave offers and ask for invitations for this campaign.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Leave a standing offer" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Withdraw" })).not.toBeInTheDocument();
   });
 
   it("separates an absent backend, a refused role and a failed read, and writes nothing in preview", async () => {
-    for (const [error, text] of [[{ code: "PGRST202" }, "Offices not yet on Union Ground are not available here yet."], [{ code: "42501" }, "Select this campaign with an advisor, administrator or campaign lead role to continue."], [new Error("down"), "Offices could not be loaded."]]) {
+    for (const [error, text] of [[{ code: "PGRST202" }, "Offices not yet on Union Ground are not available here yet."], [{ code: "42501" }, "Select this campaign with an Advisor, Admin or campaign chair role to continue."], [new Error("down"), "Offices could not be loaded."]]) {
       const adapter = fakeAdapter();
       adapter.listPartnerOffices.mockRejectedValue(error);
       const view = renderPanel(adapter);

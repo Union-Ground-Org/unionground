@@ -10,7 +10,7 @@ import { storeDemoDevice } from './storeDemoDevice';
 
 beforeEach(() => { removed.length = 0; });
 
-// Gate stage 122 on #8680: Exit demo removes the demo session from the phone
+// #8680: Exit demo removes the demo session from the phone
 // itself, so a visitor who leaves with SAMPLE unreachable leaves nothing
 // behind, and the Production session is never part of it.
 describe('the demo session is removed on this phone only', () => {

@@ -113,7 +113,8 @@ describe("coordinator case write-restriction gate migration", () => {
       entry.sig === "private.coordinator_case_for_update(p_case_id uuid)"
     ));
     expect(gate.bodyContains).toEqual(expect.arrayContaining([
-      "staff_can_see_user(c.user_id, 'coordinator')",
+      // #15854: by the case's own chapter.
+      "private.coordinator_covers_case(c)",
       "private.member_case_visible_to_caller(p_case_id)",
       "private.member_case_visible_to_caller(c.id)",
       "for update of c",
@@ -138,12 +139,13 @@ describe("coordinator case write-restriction gate migration", () => {
     expect(insert.withCheckContains).toEqual(expect.arrayContaining([
       "private.can_write_member_case_object(bucket_id, name)",
     ]));
-    const del = contract.policies.find((entry) => (
+    // #12411 (20261206094920): a removed case file is archived with its bytes,
+    // so no member Storage delete policy remains; only the reconciler deletes.
+    expect(contract.policies.some((entry) => (
       entry.table === "storage.objects" && entry.name === "member_case_files_storage_delete"
-    ));
-    expect(del).toMatchObject({ cmd: "d", roles: "authenticated" });
-    expect(del.qualContains).toEqual(expect.arrayContaining([
-      "private.can_delete_member_case_object(bucket_id, name)",
+    ))).toBe(false);
+    expect(contract.policiesForbidden).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table: "storage.objects", namePattern: "^member_case_files_storage_delete$" }),
     ]));
   });
 });
@@ -336,7 +338,7 @@ live("a restricted case's writes follow the case row", () => {
       );
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

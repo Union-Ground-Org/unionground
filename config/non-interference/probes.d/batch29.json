@@ -80,6 +80,13 @@
         "p_case_id": "@b29__overdue"
       }
     },
+    "restore_vote_campaign_draft(p_kind text, p_campaign_id text)": {
+      "reason": "Batch 29 (#12411): restore the variant archived draft ballot; foreign and absent ids must be campaign not found for chapter staff. Units share the chapter campaign.",
+      "arguments": {
+        "p_kind": "ballot",
+        "p_campaign_id": "@b29__ballot_archived"
+      }
+    },
     "retire_chapter_kb_article(p_article_id uuid, p_chapter_id text)": {
       "reason": "Batch 29: retire a real authored draft in the caller chapter, returning the existing article id and incremented version. Chapter argument stays fixed so foreign and missing articles are equally unavailable. Units share chapter knowledge.",
       "arguments": {
@@ -104,13 +111,14 @@
       },
       "release": "features.security.sso"
     },
-    "save_welcome_campaign(p_campaign_id uuid, p_name text, p_state text, p_idempotency_key uuid)": {
+    "save_welcome_campaign(p_campaign_id uuid, p_name text, p_state text, p_idempotency_key uuid, p_expected jsonb)": {
       "reason": "Batch 29: pause an existing selected-organization campaign using a fresh fixed operation key for each world. Foreign organization and missing ids must be not found. Same-organization chapters/units intentionally share the campaign.",
       "arguments": {
         "p_campaign_id": "@b29__welcome",
         "p_name": "Fictional B29 updated welcome",
         "p_state": "paused",
-        "p_idempotency_key": "@b29__operation_key"
+        "p_idempotency_key": "@b29__operation_key",
+        "p_expected": null
       }
     },
     "second_ballot_nomination(p_nomination_id uuid)": {
@@ -145,7 +153,7 @@
       },
       "release": "features.tasks.coop_checkoff_lists"
     },
-    "update_chapter_space_content(p_id uuid, p_name text, p_description text, p_visibility text, p_archive boolean, p_name_es text, p_description_es text)": {
+    "update_chapter_space_content(p_id uuid, p_name text, p_description text, p_visibility text, p_archive boolean, p_name_es text, p_description_es text, p_expected jsonb)": {
       "reason": "Batch 29: edit the real own chapter channel with valid bilingual text. Other chapter/organization channels must be space unavailable exactly as missing ids are. Unit worlds share the chapter channel.",
       "arguments": {
         "p_id": "@b29__space",
@@ -154,7 +162,8 @@
         "p_visibility": "chapter",
         "p_archive": false,
         "p_name_es": "Canal ficticio",
-        "p_description_es": "Descripcion ficticia"
+        "p_description_es": "Descripcion ficticia",
+        "p_expected": null
       }
     },
     "update_organization_setting(p_key text, p_value jsonb)": {

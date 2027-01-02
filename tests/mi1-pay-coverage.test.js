@@ -10,7 +10,7 @@ import { createPayTools } from "../src/features/pay/index.js";
 import {
   centsToDollars,
   dollarsToCents,
-  formatUsdFromCents,
+  formatMoneyFromCents,
   multiplyCents,
   percentOfCents,
 } from "../src/features/pay/money.js";
@@ -67,8 +67,10 @@ describe("pay engine threshold coverage", () => {
     expect(dollarsToCents(12.345)).toBe(1235);
     expect(centsToDollars(125)).toBe(1.25);
     expect(centsToDollars(1.5)).toBeNull();
-    expect(formatUsdFromCents(-125)).toBe("-$1.25");
-    expect(formatUsdFromCents(1.5)).toBeNull();
+    expect(formatMoneyFromCents(-125)).toBe("-$1.25");
+    expect(formatMoneyFromCents(123456, "JPY")).toBe("¥1235");
+    expect(formatMoneyFromCents(123456, "EUR")).toBe("€1234.56");
+    expect(formatMoneyFromCents(1.5)).toBeNull();
     expect(multiplyCents(125, 1.5)).toBe(188);
     expect(multiplyCents(1.5, 2)).toBeNull();
     expect(multiplyCents(100, Number.NaN)).toBeNull();

@@ -38,6 +38,15 @@ describe('unknown workload metadata', () => {
     expect(widget).not.toHaveTextContent('full-time');
     expect(widget).not.toHaveTextContent('new this week');
   });
+
+  it('keeps unknown version-zero metadata absent from history', async () => {
+    const data = await loadEntry({}, 0);
+    const view = mount(<WorkloadView data={data} />);
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    expect(view.container.querySelector('.mwl-histlist')).not.toHaveTextContent('full-time');
+    expect(view.container.querySelector('.mwl-histlist')).not.toHaveTextContent('new this week');
+    expect(view.container.querySelector('.mwl-histcounts__item')).toHaveTextContent('Priority—');
+  });
   it.each([
     [{ weekly_assigned: 0, employment: 'full_time' }, '0 new this week · full-time'],
     [{ employment: 'part_time', pt_hours: 20 }, 'part-time 20h'],

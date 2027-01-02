@@ -10,22 +10,31 @@ const mobile = fileURLToPath(new URL('../../', import.meta.url));
 const surfaces: Record<string, readonly string[]> = {
   'app/(tabs)/home.tsx': ['AuthenticatedHome'],
   'app/(tabs)/_layout.tsx': ['TabLayout'],
-  'app/(tabs)/account.tsx': ['AccountScreen', 'AccountScreenContent', 'ThemeSection'],
+  'src/features/LeadershipPulseScreen.tsx': ['LeadershipPulseContent'],
+  'app/(tabs)/account.tsx': ['AccountScreen', 'AccountScreenContent'],
   // #8305: the rights screen's bookmark (saved place) subflow.
-  'src/features/RightsResumeReading.tsx': ['ContinueReadingCard', 'RightsReadingSections'],
+  'src/features/RightsResumeReading.tsx': ['ContinueReadingCard', 'RightsReadingSections', 'SayThisWords'],
   'src/components/LanguageSettingsCard.tsx': ['LanguageSettingsCard'],
   'src/features/DataSettingsCard.tsx': ['DataSettingsCard'],
   'src/features/HapticPreferencesCard.tsx': ['HapticPreferencesCard'],
+  'app/(tabs)/campaign.tsx': ['CampaignScreen', 'CampaignScreenContent', 'CountCell'],
+  'app/recognition.tsx': ['RecognitionScreen', 'RecognitionContent'],
   'src/features/HomeWidgetSharingCard.tsx': ['HomeWidgetSharingCard'],
   'src/features/NativeSignOut.tsx': ['NativeSignOut'],
   'src/features/home/WhatMattersNow.tsx': ['WhatMattersNowPending', 'WhatMattersNowSection'],
   'src/features/home/WelcomeBack.tsx': ['WelcomeBackView'],
-  'src/features/WorkScreen.tsx': ['WorkScreen', 'CaseBoard'],
+  'src/features/WorkScreen.tsx': ['WorkScreen'],
+  'src/features/MyWorkBoard.tsx': ['MyWorkBoard'],
   'src/components/ReminderPicker.tsx': ['ReminderPicker'],
   'src/components/FunctionDeck.tsx': ['FunctionDeck'],
+  'src/components/ui.tsx': ['PreviewBanner'],
+  'src/components/ChapterLeadershipCard.tsx': ['ChapterLeadershipCard'],
+  'src/components/ResidenceAgeFields.tsx': ['ResidenceAgeFields'],
+  'src/features/mi1/OperationsHealthScreen.tsx': ['OperationsHealthScreen'],
   'src/components/AskCompassButton.tsx': ['AskCompassButton'],
-  'src/features/FeatureScreen.tsx': ['RightsFeature'],
-  'src/features/LiveLivedInScreens.tsx': ['LiveRightsScreen'],
+  'src/features/FeatureScreen.tsx': ['RightsFeature', 'ChapterAdminScreen', 'LiveVotingFeature', 'LiveBallotCard', 'LiveHealthFeature', 'UnbuiltFeatureScreen'],
+  'src/features/LiveLivedInScreens.tsx': ['LiveRightsScreen', 'LiveWorkloadScreen', 'LiveSurveyCard', 'LiveSurveyQuestion'],
+  'src/features/LiveFeatureScreens.tsx': ['LiveCaseworkDeskScreen', 'LiveCaseQueueScreen'],
   // The shared staff desk (#8302): the Home desk card and Work's quick capture.
   'src/features/home/StaffDeskHomeCard.tsx': ['StaffDeskHomeCard'],
   'src/components/StaffQuickCapture.tsx': ['StaffQuickCapture', 'StaffQuickCaptureContent'],
@@ -55,16 +64,18 @@ const surfaces: Record<string, readonly string[]> = {
   'src/components/ChannelControls.tsx': ['ChannelSettingsPanel', 'MentionPickerPanel'],
   'app/conversation/[id].tsx': ['ConversationContent'],
   'app/channel/[id].tsx': ['ChannelContent'],
+  'app/share-intake.tsx': ['ShareIntakeScreen', 'OwnedShareIntakeScreen'],
 };
 const copyProps = new Set(['title', 'screenName', 'body', 'label', 'placeholder', 'accessibilityLabel', 'accessibilityHint']);
 const approvedLiterals = new Set(['Union Ground', 'English', 'Español', '✦ Learning Spark']);
 
 describe('native worker entry i18n coverage', () => {
+
   it('places language selection before profile editing and device settings', () => {
     const account = readFileSync(`${mobile}app/(tabs)/account.tsx`, 'utf8');
     const language = account.indexOf('<LanguageSettingsCard ');
     expect(language).toBeGreaterThan(0);
-    for (const later of ['<ThemeSection />', '<DataSettingsCard />', '{editingProfile && dashboard ?']) expect(language).toBeLessThan(account.indexOf(later));
+    for (const later of ['<ThemeSection />', '<DataSettingsCard />', '<Heading level={2}>{t("Profile")}</Heading>']) expect(language).toBeLessThan(account.indexOf(later));
   });
   it.each(Object.entries(surfaces))('%s has no untranslated JSX copy', (path, functions) => {
     const source = readFileSync(`${mobile}${path}`, 'utf8');

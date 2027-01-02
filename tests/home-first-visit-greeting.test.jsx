@@ -14,7 +14,7 @@ afterEach(cleanup);
 const brandNew = {
   ...fallbackData,
   cases: [], conversations: [], notifications: [], planItems: [], events: [],
-  rewards: { ...fallbackData.rewards, totalPoints: 0, weekStreak: 0, tierNumber: 1, tierName: "Member", nextTierName: null, pointsToGo: null, isMaxTier: false },
+  rewards: { ...fallbackData.rewards, totalPoints: 0, weekStreak: 0, tierNumber: 1, tierName: "Worker", nextTierName: null, pointsToGo: null, isMaxTier: false },
   rewardsCatalog: { ...fallbackData.rewardsCatalog, tiers: [], tiersUnavailable: false },
 };
 const returning = { ...brandNew, rewards: { ...brandNew.rewards, totalPoints: 120 } };
@@ -24,7 +24,7 @@ const heading = (lang, data) => {
 };
 
 describe("Home greeting", () => {
-  it("decides from the member's own activity, and treats an empty account as first-session", () => {
+  it("decides from the worker's own activity, and treats an empty account as first-session", () => {
     expect(hasPriorActivity(brandNew)).toBe(false);
     expect(hasPriorActivity(returning)).toBe(true);
     expect(hasPriorActivity({ ...brandNew, cases: [{ id: "c1" }] })).toBe(true);
@@ -54,5 +54,28 @@ describe("Home greeting", () => {
     const firstGreeting = heading("en", brandNew);
     expect(firstGreeting).toContain("Welcome");
     expect(firstGreeting).not.toMatch(/back/i);
+  });
+
+  it("gives the same greeting on a cold Home load whether or not Messages opened earlier, and greets an RSVP-only member as returning", () => {
+    const withConversations = heading("en", { ...brandNew, conversations: [{ id: "k1" }] });
+    cleanup();
+    expect(withConversations).toBe(heading("en", brandNew));
+    expect(withConversations).toBe(`Welcome, ${fallbackData.member.firstName}`);
+    cleanup();
+    const rsvpOnly = { ...brandNew, events: [{ ...(fallbackData.events?.[0] ?? {}), id: "e1", rsvpStatus: "going" }] };
+    expect(heading("en", rsvpOnly)).toBe(`Welcome back, ${fallbackData.member.firstName}`);
+    cleanup();
+    expect(heading("es", rsvpOnly)).toBe(`Qué bueno verte de nuevo, ${fallbackData.member.firstName}`);
+    cleanup();
+  });
+
+  it("greets a first-session member without 'back' and a returning member with it, in English and Spanish", () => {
+    expect(heading("en", brandNew)).toBe(`Welcome, ${fallbackData.member.firstName}`);
+    cleanup();
+    expect(heading("en", returning)).toBe(`Welcome back, ${fallbackData.member.firstName}`);
+    cleanup();
+    expect(heading("es", brandNew)).toBe(`Te damos la bienvenida, ${fallbackData.member.firstName}`);
+    cleanup();
+    expect(heading("es", returning)).toBe(`Qué bueno verte de nuevo, ${fallbackData.member.firstName}`);
   });
 });

@@ -44,7 +44,7 @@ const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=/g, '').
 const jwt = (sub: string) => [encode({ alg: 'HS256', typ: 'JWT' }), encode({ sub, exp: 9999999999, role: 'authenticated' }), 'sig0'].join('.');
 const officerToken = jwt(officer);
 const memberToken = jwt(member);
-// #9229 round 1 (r1s3): the same person's later tokens.
+// #9229: the same person's later tokens.
 const jwtFor = (sub: string, exp: number, nonce: string) => [encode({ alg: 'HS256', typ: 'JWT' }), encode({ sub, exp, role: 'authenticated', nonce }), 'sig0'].join('.');
 const refreshedToken = jwtFor(officer, 9999999999, 'refreshed');
 const officerAgainToken = jwtFor(officer, 9999999999, 'signed-in-again');
@@ -142,10 +142,10 @@ async function holdAccountChange() {
 const reference = { kind: 'task' as const, id: conversationID };
 const accessTarget = { caseID: conversationID, actorUserID: officer, subjectUserID: member, organizationID: conversationID };
 const writers: Array<[string, (writer: MobileSessionWriter, session: Session) => Promise<unknown>]> = [
-  ['worker send', (w) => sendMemberMessage(w, conversationID, 'A draft')],
-  ['committee member send', (w) => sendStewardReply(w, conversationID, 'A draft')],
-  ['start direct', (w) => startMemberConversation(w, 'A draft')],
-  ['start selected committee member', (w) => startMobileMemberStewardConversation(w, member, 'A draft')],
+  ['worker send', (w) => sendMemberMessage(w, conversationID, 'A draft', 'op-1')],
+  ['committee member send', (w) => sendStewardReply(w, conversationID, 'A draft', 'op-1')],
+  ['start direct', (w) => startMemberConversation(w, 'A draft', 'op-1')],
+  ['start selected committee member', (w) => startMobileMemberStewardConversation(w, member, 'A draft', 'op-1')],
   ['direct read receipt', (w) => markConversationRead(w, officer, conversationID)],
   ['direct reaction', (w) => reactToConversationMessage(w, officer, conversationID, conversationID, 'like')],
   ['task reply', (w) => sendTaskReply(async (name, args) => (await w.client()).rpc(name, args), conversationID, 'A draft')],
@@ -230,7 +230,7 @@ it('a receipt for an acknowledged business write never adopts B, and is not a re
   const { writer } = await prepare();
   const acceptedBusinessWrite = { acknowledged: true, value: 'case-saved' };
   const release = await holdAccountChange(); await release();
-  expect(await recordCaseAccess(writer, 'updated_case', accessTarget)).toBe(false);
+  expect(await recordCaseAccess(writer, 'updated_case', accessTarget)).toBe('session-unverified');
   expect(acceptedBusinessWrite.acknowledged).toBe(true);
   expect(rpcRequests).toEqual([]);
 });

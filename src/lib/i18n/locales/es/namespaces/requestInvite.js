@@ -19,6 +19,7 @@ export const requestInviteCatalogueSpanish = {
   "requestInvite.sentBody": "El equipo de Union Ground lee cada solicitud y responde por correo en un plazo de 3 días hábiles. No se envía ningún correo de confirmación, así que no llegará nada antes de esa respuesta. Si te invitan, el correo de invitación trae un código QR y enlaces al sitio web y a las apps para teléfono.",
   "requestInvite.sentTo": "La respuesta llegará a {email}. Si esa dirección no es correcta, vuelve a enviar la solicitud con la correcta.",
   "requestInvite.invalid": "Revisa tu nombre, tu correo y tu organización, y vuelve a intentarlo.",
+  "requestInvite.unconfirmed": "No pudimos confirmar que tu solicitud llegara al equipo. Si necesitas hacer seguimiento, escríbenos a",
   "requestInvite.unavailable": "Ahora no se pueden enviar solicitudes desde este sitio. Escríbenos:",
   "requestInvite.error": "No se pudo enviar tu solicitud. Revisa tu conexión y vuelve a intentarlo.",
   "requestInvite.haveInvitation": "¿Ya te invitaron? Abre primero el correo de invitación.",

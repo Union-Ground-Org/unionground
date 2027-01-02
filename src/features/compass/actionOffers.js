@@ -95,10 +95,12 @@ export async function loadCompassNudges(client) {
   return { staff: pick(data.staff, "staff"), member: pick(data.member, "member") };
 }
 
-export function presentNudges(rows, t) {
+// caseFigures: whether this person may be shown a case figure (dataTopics.js rolesHaveCaseFigures). Without it the count of overdue cases is
+// left out; a retaliation pattern is not a case and stays.
+export function presentNudges(rows, t, { caseFigures = true } = {}) {
   return (Array.isArray(rows) ? rows : []).flatMap((row) => {
     const meta = NUDGES[row?.id];
-    if (!meta) return [];
+    if (!meta || (!caseFigures && row.id === "overdue-cases")) return [];
     return [{ id: row.id, urgent: row.urgent === true, label: t(meta.labelKey, { count: row.count }), prompt: t(meta.promptKey) }];
   });
 }

@@ -94,6 +94,23 @@ function labels(group) {
 }
 
 describe("desktop Work view contract", () => {
+  it.each([
+    ["en", "Tasks", "Archived", "Back to active tasks"],
+    ["es", "Trabajo de la campaña", "Archivadas", "Volver a tareas activas"],
+  ])("keeps the Work destination name on narrow boards and in the archive (%s)", async (lang, title, archived, back) => {
+    setMedia({ wide: false });
+    renderTasks({
+      lang,
+      staffAccess: true,
+      onLoadArchivedTasks: vi.fn(async () => ({ tasks: [], nextCursor: null })),
+      onRestoreArchivedTask: vi.fn(),
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(title);
+    fireEvent.click(screen.getByRole("button", { name: archived }));
+    await screen.findByRole("button", { name: back });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(title);
+  });
+
   it("clamps all eight tab widths from the rendered toolbar content box", () => {
     expect(desktopWorkViewWidth(Number.NaN)).toBe(44);
     expect(desktopWorkViewWidth(440)).toBe(44);
@@ -148,7 +165,7 @@ describe("desktop Work view contract", () => {
     const desktopGroup = within(desktop.container).getByRole("tablist", { name: "Task views" });
     expect(labels(desktopGroup)).toEqual(EN_DESKTOP_VIEWS);
     expect(within(desktopGroup).getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
-    expect(within(desktop.container).getByRole("heading", { level: 1 })).toHaveTextContent("Work");
+    expect(within(desktop.container).getByRole("heading", { level: 1 })).toHaveTextContent("Tasks");
     expect(within(desktop.container).getByText("Board, lists, task schedules, deadlines, field notes, progress and reports"))
       .toBeInTheDocument();
     expect(within(desktop.container).getAllByRole("tab")).toHaveLength(8);
@@ -161,7 +178,7 @@ describe("desktop Work view contract", () => {
     const companionGroup = within(companion.container).getByRole("group", { name: "Task views" });
     expect(labels(companionGroup)).toEqual(EN_COMPANION_VIEWS);
     expect(within(companion.container).getByRole("heading", { level: 1 }))
-      .toHaveTextContent("Move the work together");
+      .toHaveAccessibleName("Tasks");
     expect(within(companion.container).queryByRole("button", { name: "Deadlines" })).not.toBeInTheDocument();
     expect(within(companion.container).queryByRole("button", { name: "Field notes" })).not.toBeInTheDocument();
   });
@@ -338,7 +355,7 @@ describe("smallest honest backed desktop-only views", () => {
     fireEvent.click(within(container).getByRole("tab", { name: "Deadlines" }));
     const deadlines = within(container).getByRole("region", { name: "Deadlines" });
     expect(within(deadlines).getByText("Prepare August campaign meeting")).toBeInTheDocument();
-    expect(within(deadlines).getByText("Aug 31")).toBeInTheDocument();
+    expect(within(deadlines).getByText("Aug 31, 2026")).toHaveAttribute("datetime", "2026-08-31");
 
     fireEvent.click(within(deadlines).getByRole("button", { name: "Open task: Prepare August campaign meeting" }));
     expect(screen.getByLabelText("Task title")).toHaveValue("Prepare August campaign meeting");
@@ -364,7 +381,7 @@ describe("smallest honest backed desktop-only views", () => {
     const noteBody = within(notes).getByText("Room confirmation is complete. Agenda review is next.");
     expect(noteBody).toBeInTheDocument();
     expect(noteBody.closest("button")).toBeNull();
-    expect(within(notes).getByText("Everyone authorized for a task can read its field notes. Corrections are added as new notes.")).toBeInTheDocument();
+    expect(within(notes).getByText("Anyone who can open a task can read its field notes. Add a new note if you need to correct one.")).toBeInTheDocument();
 
     fireEvent.click(within(notes).getAllByRole("button", { name: "Open task with field notes for Prepare August campaign meeting" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Comments" }));
@@ -398,7 +415,10 @@ describe("smallest honest backed desktop-only views", () => {
       "Progreso",
       "Informe",
     ]);
-    expect(within(container).getByRole("heading", { level: 1 })).toHaveTextContent("Trabajo");
+    expect(within(container).getByRole("heading", { level: 1 })).toHaveTextContent("Trabajo de la campaña");
+    fireEvent.click(within(group).getByRole("tab", { name: "Notas de campo" }));
+    expect(within(container).getByText("Quien pueda abrir una tarea puede leer sus notas de campo. Si necesitas corregir una nota, agrega otra."))
+      .toBeInTheDocument();
     expect(within(container).getByText("Tablero, listas, cronogramas de tareas, fechas límite, notas de campo, progreso e informes"))
       .toBeInTheDocument();
   });

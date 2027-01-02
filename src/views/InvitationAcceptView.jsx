@@ -1,13 +1,17 @@
+import { BusyButton } from "../components/BusyControls.jsx";
+import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ResidenceAgeFields } from "../components/ResidenceAgeFields.jsx";
 import { missingSentences } from "../components/LegalAcceptancePrompt.jsx";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { referralCodeFrom, referralOutcomeForCode } from "../lib/invitationReferral.js";
+import { siteHomeHref } from "../lib/siteHomeHref.js";
 import {
   LEGAL_CHANGELOG_PATH,
   LEGAL_INSTRUMENTS,
 } from "../lib/legalInstruments.js";
-import { loadPublishedWebVersions } from "../lib/legalReleaseBundle.js";
+import { loadPublishedWebVersions } from "../lib/legalReleaseLoader.js";
 import { isResidenceRegion, RESIDENCE_REGIONS } from "../lib/residenceRegions.js";
 
 const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -22,6 +26,17 @@ const ROLE_LABEL_KEYS = Object.freeze({
   admin: "demo.hatAdmin",
   vp: "demo.hatVp",
 });
+// The chapter offices keep their current names (standards-index.md
+// 2.3, Role names), as the shared role map in staffPlaneStyles.js gives them.
+// They are translation keys, kept out of ROLE_LABEL_KEYS because the telemetry
+// inventory pins every *KEY* declarator in this file as a storage-key
+// constructor (config/telemetry-disclosure-sources.d); nothing here is stored.
+const CHAPTER_OFFICE_LABELS = Object.freeze({
+  secretary: "access.role.secretary",
+  records: "access.role.records",
+  treasurer: "access.role.treasurer",
+});
+const ROLE_LABELS = Object.freeze({ ...ROLE_LABEL_KEYS, organizer: "demo.hatOrganizer", ...CHAPTER_OFFICE_LABELS });
 
 // The address sits inside a translated sentence and is rendered as one
 // wrapping, selectable unit (as on /request-invite), so a long one never
@@ -45,7 +60,7 @@ function invitationPreview(payload) {
     email,
     chapter: text(payload.chapter),
     inviter: text(payload.inviter),
-    role: Object.hasOwn(ROLE_LABEL_KEYS, payload.role) ? payload.role : "member",
+    role: Object.hasOwn(ROLE_LABELS, payload.role) ? payload.role : "member",
   };
 }
 
@@ -190,6 +205,9 @@ export function InvitationAcceptView({
   const [ageAttested, setAgeAttested] = useState(false);
   //: an optional referral code from the member who brought this person in.
   const [referralCode, setReferralCode] = useState("");
+  const [referralReviewed, setReferralReviewed] = useState(false);
+  const [referralOutcome, setReferralOutcome] = useState(undefined);
+  const invalidReferralFormat = referralReviewed && Boolean(referralCode.trim()) && !referralCodeFrom(referralCode.trim());
   const [missingAgreement, setMissingAgreement] = useState(false);
   const [retryAfterSeconds, setRetryAfterSeconds] = useState(0);
   const [legalPack, setLegalPack] = useState({ instruments: LEGAL_INSTRUMENTS, acceptance: null });
@@ -307,6 +325,7 @@ export function InvitationAcceptView({
       spent.current = true;
       forgetPendingInvitation();
       rememberAcceptedInvitation();
+      setReferralOutcome(referralOutcomeForCode(payload.referralOutcome, referralCode));
       // A former member's acceptance re-activated an existing account: no
       // password travels anywhere, the member signs in as before.
       setState(payload?.reactivated === true ? "reactivated" : "continuing");
@@ -392,6 +411,7 @@ export function InvitationAcceptView({
   const done = state === "continuing" || state === "reactivated";
   const used = state === "used";
   const clickwrap = state === "terms";
+  const homeHref = siteHomeHref(lang);
   return (
     <main className="auth-screen iac-screen">
       <section className="auth-card iac-card" aria-labelledby="invitation-title">
@@ -406,7 +426,7 @@ export function InvitationAcceptView({
           <div className="iac-state iac-terms">
             <h2 ref={termsRef} tabIndex="-1">{t("inviteAccept.terms.title")}</h2>
             {preview && <div className="iac-preview">
-              <p><strong>{t("inviteAccept.preview.invited", { organization: preview.organization, role: t(ROLE_LABEL_KEYS[preview.role]) })}</strong></p>
+              <p><strong>{t("inviteAccept.preview.invited", { organization: preview.organization, role: t(ROLE_LABELS[preview.role]) })}</strong></p>
               {preview.chapter && <p>{t("inviteAccept.preview.chapter", { chapter: preview.chapter })}</p>}
               {preview.inviter && <p>{t("inviteAccept.preview.inviter", { inviter: preview.inviter })}</p>}
               <p className="iac-sent-to">{addressSentence(t, "inviteAccept.preview.email", preview.email)}</p>
@@ -467,10 +487,16 @@ export function InvitationAcceptView({
                 spellCheck={false}
                 maxLength={16}
                 value={referralCode}
-                aria-describedby="invitation-referral-hint"
+                aria-describedby={invalidReferralFormat
+                  ? "invitation-referral-hint invitation-referral-format invitation-referral-error"
+                  : "invitation-referral-hint invitation-referral-format"}
+                aria-invalid={invalidReferralFormat || undefined}
+                onBlur={() => setReferralReviewed(true)}
                 onChange={(event) => setReferralCode(event.target.value)}
               />
               <small id="invitation-referral-hint">{t("inviteAccept.referralHint")}</small>
+              <small id="invitation-referral-format">{t("inviteAccept.referralFormat")}</small>
+              {invalidReferralFormat && <small id="invitation-referral-error" className="iac-consent-error" role="alert">{t("inviteAccept.referralInvalidFormat")}</small>}
             </div>
             {missingAgreement && !complete && (
               <p className="iac-consent-error" role="alert">{missingSentences(t, "inviteAccept.terms", agreed, residenceState, ageAttested)}</p>
@@ -478,7 +504,7 @@ export function InvitationAcceptView({
             <button type="button" className="iac-action" onClick={agree}>
               {t("inviteAccept.terms.action")}
             </button>
-            <a className="iac-back" href="/">{t("inviteAccept.back")}</a>
+            <a className="iac-back" href={homeHref}><ChevronLeft size={16} aria-hidden="true" />{t("inviteAccept.back")}</a>
           </div>
         )}
         {used && (
@@ -495,8 +521,9 @@ export function InvitationAcceptView({
             <span className="iac-glyph" aria-hidden="true">{done ? "✓" : "↻"}</span>
             <h2>{t(state === "reactivated" ? "inviteAccept.reactivated" : state === "continuing" ? "inviteAccept.continuing" : "inviteAccept.checking")}</h2>
             <p>{t(state === "reactivated" ? "inviteAccept.reactivatedBody" : state === "continuing" ? "inviteAccept.continuingBody" : "inviteAccept.checkingBody")}</p>
+            {done && referralOutcome && <p>{t(`inviteAccept.referralOutcome.${referralOutcome}`)}</p>}
             {state === "continuing" && <p><strong>{t("auth.passwordMinimum")}</strong></p>}
-            {done && preview && <p>{t("inviteAccept.preview.invited", { organization: preview.organization, role: t(ROLE_LABEL_KEYS[preview.role]) })}</p>}
+            {done && preview && <p>{t("inviteAccept.preview.invited", { organization: preview.organization, role: t(ROLE_LABELS[preview.role]) })}</p>}
             {done && preview && <p className="iac-sent-to">{addressSentence(t, "inviteAccept.signInWith", preview.email)}</p>}
             {done && <p>{t("inviteAccept.terms.recorded", { version: termsVersion })}</p>}
             {done && <a className="iac-action" href="/m">{t("inviteAccept.signIn")}</a>}
@@ -522,10 +549,10 @@ export function InvitationAcceptView({
               : state === "stale" ? "inviteAccept.staleBody"
                 : waiting ? "inviteAccept.waitingBody"
                   : state === "server-error" ? "inviteAccept.serverBody" : "inviteAccept.retryBody", { seconds: retryAfterSeconds, inviter: preview?.inviter ?? "" })}</p>
-            {waiting && <button type="button" className="iac-action" disabled>{t("inviteAccept.waitingAction")}</button>}
-            {state === "stale" && <button type="button" className="iac-action" disabled={refreshing} onClick={() => readNewTerms()}>
+            {waiting && /* blocked-control: the waitingBody above gives the number of seconds before another attempt. */ <button type="button" className="iac-action" disabled>{t("inviteAccept.waitingAction")}</button>}
+            {state === "stale" && <BusyButton type="button" className="iac-action" pending={refreshing} onClick={() => readNewTerms()}>
               {t(refreshing ? "inviteAccept.refreshing" : "inviteAccept.staleAction")}
-            </button>}
+            </BusyButton>}
             {state === "stale" && refreshFailed && <p>{t("inviteAccept.refreshFailed")}</p>}
             {retryable && <button type="button" className="iac-action" onClick={exchange}>{t("inviteAccept.retry")}</button>}
             {/* WEB-PUB-22: a link that cannot be used names the way on: sign
@@ -535,7 +562,7 @@ export function InvitationAcceptView({
               <p>{t("inviteAccept.alreadyAccepted")} <a className="iac-back" href="/m">{t("inviteAccept.signIn")}</a></p>
               <p>{t("inviteAccept.noInvitation")} <a className="iac-back" href="/request-invite">{t("requestInvite.link")}</a></p>
             </>}
-            <a className="iac-back" href="/">{t("inviteAccept.back")}</a>
+            <a className="iac-back" href={homeHref}><ChevronLeft size={16} aria-hidden="true" />{t("inviteAccept.back")}</a>
           </div>
         )}
         <p className="iac-legal">{t("inviteAccept.legalNotice")} <a href="/privacy" target="_blank" rel="noopener noreferrer">{t("hub.privacy")}</a> · <a href="/terms" target="_blank" rel="noopener noreferrer">{t("hub.terms")}</a></p>

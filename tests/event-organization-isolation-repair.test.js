@@ -14,6 +14,14 @@ function latestFunction(signature) {
   return stripComments(fnBody(migration.sql, name));
 }
 
+// Everybody a new event is for (#16791), on one line.
+function newEventAudience() {
+  const list = latestFunction("private.notice_send_list(");
+  const from = list.indexOf("p_send.source_kind = 'event'");
+  expect(from).toBeGreaterThan(-1);
+  return list.slice(from, list.indexOf("elsif", from)).replace(/\s+/g, " ");
+}
+
 function latestPolicy(name) {
   const migration = [...migrations].reverse().find(({ sql }) => (
     stripComments(sql).toLowerCase().includes(`create policy ${name.toLowerCase()}`)
@@ -49,25 +57,32 @@ describe("member events never widen across organizations", () => {
 
   it.each(["public.create_member_event(", "public.create_member_event_model("])("%s notifications never leave the owning organization", (signature) => {
     const create = latestFunction(signature);
-    const recipientQuery = create.slice(create.indexOf("select recipient.id"));
+    // #16791: the save hands the event over with itself as the actor; who is told stands in one place for both writers.
+    expect(create).toMatch(/perform private\.announce_new_event\((?:p_id|occurrence_id), caller\);/);
+    expect(create).toContain("caller_chapter, p_is_public, p_is_public_across_agencies");
+    expect(latestFunction("private.announce_new_event(")).toContain("private.start_notice('event', p_event_id, 'created', p_actor)");
+    // A fault in the notice never takes the event back.
+    const start = latestFunction("private.start_notice(");
+    expect(start).toContain("select p_kind, p_source_id, p_notice, ch.organization_id, p_actor");
+    expect(start).toContain("from public.chapters ch where ch.id = from_chapter");
+    expect(start).toContain("exception when others then");
+    const recipientQuery = newEventAudience();
     const tenantBound = recipientQuery.indexOf(
       "recipient_chapter.organization_id = publisher_chapter.organization_id",
     );
-    const acrossAgencies = recipientQuery.indexOf("p_is_public_across_agencies");
+    const acrossAgencies = recipientQuery.indexOf("ev.is_public_across_agencies");
     const region = recipientQuery.indexOf("recipient_chapter.region = publisher_chapter.region");
     expect(tenantBound).toBeGreaterThan(-1);
     expect(acrossAgencies).toBeGreaterThan(-1);
     expect(tenantBound).toBeLessThan(acrossAgencies);
     expect(region).toBeGreaterThan(acrossAgencies);
-    expect(create).toContain("recipient.chapter_id = caller_chapter");
-    expect(create).toContain("join public.organization_memberships recipient_membership");
-    expect(create).toContain("recipient_membership.user_id = recipient.id");
-    expect(create).toContain("recipient_membership.organization_id = publisher_chapter.organization_id");
-    expect(create).toContain("recipient_membership.status = 'active'");
-    expect(create).toContain("when others then");
-    expect(create).toContain("raise warning 'event.created notify failed");
-    expect(create.replace(/\s+/g, " ")).toContain(
-      "and recipient_chapter.organization_id = publisher_chapter.organization_id and (",
+    // #16077: any active membership counts, not only the chapter a person has open.
+    expect(recipientQuery).toContain("join public.chapters publisher_chapter on publisher_chapter.id = ev.chapter_id and publisher_chapter.organization_id = p_send.organization_id");
+    expect(recipientQuery).toContain("join public.chapters recipient_chapter on recipient_chapter.organization_id = publisher_chapter.organization_id join");
+    expect(recipientQuery).toContain("join public.member_chapter_memberships recipient on recipient.chapter_id = recipient_chapter.id and recipient.status = 'active'");
+    expect(recipientQuery).toContain("join public.organization_memberships recipient_membership on recipient_membership.user_id = recipient.user_id and recipient_membership.organization_id = publisher_chapter.organization_id and recipient_membership.status = 'active'");
+    expect(recipientQuery).toContain(
+      "where ev.id = p_send.source_id and recipient.user_id is distinct from p_send.actor and ( recipient_chapter.id = publisher_chapter.id or ev.is_public_across_agencies or (",
     );
   });
 
@@ -78,9 +93,21 @@ describe("member events never widen across organizations", () => {
     expect(update).toContain('private.member_can_manage_events()');
     const scope = latestFunction('private.member_can_access_event_scope_for_user(');
     expect(scope).toContain('event_chapter.organization_id = member_chapter.organization_id');
+    // #16097: the people going are told by private.notify_event_audience, which
+    // asks every active membership inside the event's own organization.
+    expect(update).toContain("private.start_notice('event', p_id, 'rescheduled', caller)");
+    const audience = latestFunction('private.notify_event_audience(');
+    expect(audience).toContain('home.organization_id = org');
+    expect(audience).toContain("held.status = 'active'");
+    expect(audience).toContain("membership.status = 'active'");
     const notify = latestFunction('private.notify_member_event(');
-    expect(notify).toContain('private.member_can_access_event_scope_for_user');
-    expect(update).toContain("private.notify_member_event(m.user_id, p_id, 'rescheduled')");
+    // #16047: a notice is judged by any active chapter of the reader, still
+    // inside the event's own organization.
+    expect(notify).toContain('private.event_open_to_member_in_any_chapter');
+    const anyChapter = latestFunction('private.event_open_to_member_in_any_chapter(');
+    expect(anyChapter).toContain('event_chapter.organization_id = home.organization_id');
+    expect(anyChapter).toContain("membership.status = 'active'");
+    expect(anyChapter).toContain("held.status = 'active'");
   });
 
   it("keeps the installed case-graph lock as the first statement of the re-emitted event writer", () => {
@@ -91,14 +118,14 @@ describe("member events never widen across organizations", () => {
   });
 
   it("keeps every event-created recipient inside the owning organization for each visibility class", () => {
-    const create = latestFunction("public.create_member_event(");
-    const recipientQuery = create.slice(create.indexOf("select recipient.id"));
+    const recipientQuery = newEventAudience();
     expect(recipientQuery).toContain("recipient_chapter.organization_id = publisher_chapter.organization_id");
     expect(recipientQuery).toContain("join public.organization_memberships recipient_membership");
     expect(recipientQuery).toContain("recipient_membership.status = 'active'");
-    expect(recipientQuery).toContain("recipient.chapter_id = caller_chapter");
-    expect(recipientQuery).toContain("p_is_public_across_agencies");
-    expect(recipientQuery).toContain("p_is_public and publisher_chapter.region is not null");
+    expect(recipientQuery).toContain("recipient.status = 'active'");
+    expect(recipientQuery).toContain("recipient_chapter.id = publisher_chapter.id");
+    expect(recipientQuery).toContain("ev.is_public_across_agencies");
+    expect(recipientQuery).toContain("ev.is_public and publisher_chapter.region is not null");
     expect(recipientQuery).toContain("recipient_chapter.region = publisher_chapter.region");
 
     const publisher = { id: "admin-a", chapterId: "a1", organizationId: "org-a", region: "west", membership: "active" };

@@ -6,7 +6,7 @@ import '../src/lib/i18n/allLanguages.js';
 import { createAdminEvent, updateAdminEvent, fetchMemberEventsForChapter, loadAuthorizedCalendarEvent, setAdminEventAgenda, setAdminEventRsvpOpen } from '../src/lib/memberApi.js';
 import { LEGACY_EVENT_COLUMNS } from '../src/lib/eventSchemaCompatibility.js';
 import { t } from '../src/lib/i18n.js';
-import { rpcErrorText } from '../src/lib/rpcErrorText.js';
+import { rpcRefusalKey } from '../src/lib/rpcErrorText.js';
 
 const fields = { id: 'meeting', title: 'Meeting', startsAt: '2026-10-13T00:30:00Z', location: 'Hall', summary: 'Agenda' };
 
@@ -80,7 +80,7 @@ describe('event deploy compatibility', () => {
     }
   });
   it.each(['en', 'es'])('explains a refused stale edit in %s catalogue copy', (lang) => {
-    const text = rpcErrorText((key) => t(lang, key), { code: 'PT409', details: 'event_changed', message: 'this event changed; reload it before saving' });
+    const text = t(lang, rpcRefusalKey({ code: 'PT409', details: 'event_changed', message: 'this event changed; reload it before saving' }));
     expect(text).toBe(t(lang, 'rpcError.event_changed'));
     expect(text).not.toBe('rpcError.event_changed');
     expect(text).not.toContain('reload it before saving');
@@ -147,7 +147,7 @@ describe('a bare 404 on an event write', () => {
     const error = await write({ rpc }).catch((caught) => caught);
     expect(rpc).toHaveBeenCalledTimes(1);
     for (const lang of ['en', 'es']) {
-      const text = rpcErrorText((key) => t(lang, key), error, 'toast.saveFailed');
+      const text = t(lang, rpcRefusalKey(error, 'toast.saveFailed'));
       expect(text).toBe(t(lang, 'error.serviceBusy'));
       expect(text).not.toContain('raw driver');
     }

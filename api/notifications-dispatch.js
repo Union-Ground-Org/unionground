@@ -10,12 +10,13 @@ import {
   supabaseRpc,
   validateMutationOrigin,
 } from "./_lib/http.js";
-import { organizationFooterAddress, renderEmail, renderText, settingsUrlFor } from "./_lib/emailTemplate.js";
+import { organizationFooterAddress, renderEmail, renderText } from "./_lib/emailTemplate.js";
+import { copyForLanguage } from "./_lib/languageCopy.js";
 import { eventEmailLeaseMatches, eventEmailTemplate } from "./_lib/eventEmail.js";
 import mobileReleaseFoundation from "../config/mobile-release-foundation.json" with { type: "json" };
 import { brandText } from "./_lib/brand.js";
 import { recordAccountMailFailure } from "./_lib/accountMailAlerts.js";
-import { ACCOUNT_NOTICE_ROW_WORST_CASE_MS, ACCOUNT_NOTICE_RPC_TIMEOUT_MS, deliverAccountNotices, purgeAccountNotices } from "./_lib/recoveryCodeNotice.js";
+import { ACCOUNT_NOTICE_ROW_WORST_CASE_MS, ACCOUNT_NOTICE_RPC_TIMEOUT_MS, deliverAccountNotices, purgeAccountNotices, queueSignInMethodLinkedNotices } from "./_lib/recoveryCodeNotice.js";
 
 // Outbound notification dispatcher (PR5). Production is called two ways, both
 // bearing CRON_SECRET: a pg_cron tick POSTs every 5 minutes via pg_net, and a
@@ -48,14 +49,19 @@ const PUSH_BATCH = 25;
 // that: work claimed and then abandoned mid-flight is what strands rows in
 // 'sending' and produces duplicate sends a watchdog cycle later.
 const INVOCATION_BUDGET_MS = 230_000;
-// The account-security email sweep (a used recovery code) has its own reserved
-// window: the retention purge, one claim and one worst-case row. It runs after
-// both channels and starts no later than the end of their shared
-// INVOCATION_BUDGET_MS, so email and push keep their whole budgets. Worst case
-// it ends at INVOCATION_BUDGET_MS + ACCOUNT_NOTICE_RESERVE_MS (270 s), inside
-// the function's 300 s maxDuration.
+// #9036, #9076: the account-security email sweep has its own
+// reserved window: the retention purge, #12460's link queue call, one claim
+// and one worst-case row (a slow queue call no longer eats the
+// claim's room). It runs after both channels and starts no later than the end
+// of their shared INVOCATION_BUDGET_MS, so email and push keep their whole
+// budgets and a long push batch cannot shrink the sweep below this reserve.
+// Worst case it ends at INVOCATION_BUDGET_MS + ACCOUNT_NOTICE_RESERVE_MS
+// (278 s), inside the function's 300 s maxDuration.
+// The link queue adds at most ACCOUNT_NOTICE_BATCH rows a tick, the same
+// number the sweep claims, so linked-method notices cannot outgrow delivery
+//.
 const ACCOUNT_NOTICE_BATCH = 10;
-const ACCOUNT_NOTICE_RESERVE_MS = ACCOUNT_NOTICE_RPC_TIMEOUT_MS * 2 + ACCOUNT_NOTICE_ROW_WORST_CASE_MS;
+const ACCOUNT_NOTICE_RESERVE_MS = ACCOUNT_NOTICE_RPC_TIMEOUT_MS * 3 + ACCOUNT_NOTICE_ROW_WORST_CASE_MS;
 const ACCOUNT_NOTICE_BUDGET_MS = ACCOUNT_NOTICE_RESERVE_MS;
 const CLAIM_TIMEOUT_MS = 10_000;
 const RECORD_TIMEOUT_MS = 20_000;
@@ -64,6 +70,7 @@ const EVENT_EMAIL_AUTHORIZATION_TIMEOUT_MS = 3_000;
 const PUSH_SEND_TIMEOUT_MS = 10_000;
 const PRUNE_TIMEOUT_MS = 8_000;
 const NATIVE_AUTHORIZATION_TIMEOUT_MS = 3_000;
+const SEND_CHECK_TIMEOUT_MS = 3_000;
 const PUSH_CONCURRENCY = 5;
 const EMAIL_CONCURRENCY = 8;
 const MAX_SUBSCRIPTIONS_PER_ROW = 10; // mirrors the claim RPC's cap
@@ -77,13 +84,67 @@ const MAX_PUSH_TARGETS_PER_ROW = MAX_SUBSCRIPTIONS_PER_ROW + MAX_NATIVE_INSTALLA
 function mobileApplicationId(env) {
   return String(env.MOBILE_APPLICATION_ID || "").trim() || mobileReleaseFoundation.applicationId;
 }
+
+const WEB_NOTIFICATIONS_PATH = "/m?notifications=1";
+
+// Navigation hints carry no row identifiers. Use the list when a kind has
+// no single member-safe destination. Sensitive pushes also fall back to the
+// list so even provider routing metadata does not reveal those topics.
+const NOTIFICATION_TARGETS = Object.freeze({
+  // An undifferentiated deadline can belong to a member's case or staff work.
+  // Activity uses the actual notice to offer the appropriate route.
+  deadlines: { web: WEB_NOTIFICATIONS_PATH, native: "notifications" },
+  // A case notice can reach staff as well as members. The email cannot tell
+  // which hat the reader has open or whether that hat can show member Cases.
+  cases: { web: WEB_NOTIFICATIONS_PATH },
+  // Form updates and co-sign invitations share this kind. Notifications is
+  // available without assuming the reader has the member Forms view open.
+  forms: { web: WEB_NOTIFICATIONS_PATH },
+  // Only source-authorized event emails use Events. Generic event pushes
+  // carry no chapter or event reference and open the notice list instead.
+  events: { web: "/m/events" },
+  // Tasks includes private replies, which open in Messages rather than Work.
+  // Activity can choose the route from the notice's copy key after sign-in.
+  tasks: { web: WEB_NOTIFICATIONS_PATH, native: "notifications" },
+  // The claim cannot tell a member's booking from a steward's schedule notice.
+  appointments: { web: WEB_NOTIFICATIONS_PATH },
+  // The signed-in notice can open the specific private conversation. The
+  // push carries no conversation identifier, so it opens the notice list.
+  messages: { web: WEB_NOTIFICATIONS_PATH, native: "notifications" },
+  workload: { web: "/m/workload" },
+});
+
+function isOutboundWorkflowReminder(kind, copyKey) {
+  return kind === "general" && (copyKey === "workflow.reminder.task" || copyKey === "workflow.reminder.event");
+}
+
+function isChapterMessageNotice(kind, source) {
+  return kind === "messages" && source == null;
+}
+
+function isBidResultsNotice(kind, metadata) {
+  return kind === "general" && metadata?.source == null
+    && (metadata?.copyKey === "bid.results.posted" || metadata?.copyKey === "bid.results.corrected");
+}
+
+// The keys private.general_notice_outbound_topic sends under Deadlines.
+const GENERAL_DEADLINE_KEYS = new Set([
+  "governance.leadership_claim.submitted", "bid.results.posted", "bid.results.corrected",
+  "contract.expiry.180", "contract.expiry.60",
+]);
+
+function isDeadlineAlert(kind, copyKey) {
+  return kind === "deadlines" || (kind === "general" && GENERAL_DEADLINE_KEYS.has(copyKey));
+}
+
+function webTargetFor(kind, copyKey) {
+  if (isOutboundWorkflowReminder(kind, copyKey)) {
+    return "/m/messages?filter=reminder";
+  }
+  return Object.hasOwn(NOTIFICATION_TARGETS, kind) ? NOTIFICATION_TARGETS[kind].web : WEB_NOTIFICATIONS_PATH;
+}
 const APNS_AUTH_REFRESH_SECONDS = 50 * 60;
 const APNS_EXPIRATION_SECONDS = 60 * 60;
-// The postal line in the email footer. No default on purpose — see
-// postalLine() in ./_lib/emailTemplate.js. Unset means the line is omitted,
-// never guessed.
-const ORG_POSTAL_ADDRESS = process.env.ORG_POSTAL_ADDRESS || "";
-
 // Time that must remain when work stops, so results can still be written. An
 // unrecorded send is a future duplicate, so recording is the one step that may
 // never be the thing that runs out of budget. Two record attempts plus slack.
@@ -100,34 +161,48 @@ const RECORD_RESERVE_MS = RECORD_TIMEOUT_MS * 2 + 5_000;
 const PUSH_ROW_WORST_CASE_MS =
   Math.ceil(MAX_PUSH_TARGETS_PER_ROW / PUSH_CONCURRENCY) * (PUSH_SEND_TIMEOUT_MS + PRUNE_TIMEOUT_MS)
   + Math.ceil(MAX_NATIVE_INSTALLATIONS_PER_ROW / PUSH_CONCURRENCY) * NATIVE_AUTHORIZATION_TIMEOUT_MS
+  + Math.ceil(MAX_SUBSCRIPTIONS_PER_ROW / PUSH_CONCURRENCY) * SEND_CHECK_TIMEOUT_MS
   + PUSH_SEND_TIMEOUT_MS; // one shared first-use FCM OAuth exchange
-const EMAIL_ROW_WORST_CASE_MS = EMAIL_SEND_TIMEOUT_MS + EVENT_EMAIL_AUTHORIZATION_TIMEOUT_MS;
-const CHANNEL_HANDOFF_SLACK_MS = 5_000;
+const EMAIL_ROW_WORST_CASE_MS = EMAIL_SEND_TIMEOUT_MS + EVENT_EMAIL_AUTHORIZATION_TIMEOUT_MS + SEND_CHECK_TIMEOUT_MS;
 
-// Email is claimed first and would otherwise be able to spend the entire
-// invocation, leaving push claiming nothing every tick — a 20k email day would
-// delay every queued push for hours. This channel deadline leaves one
-// worst-case in-flight email, explicit scheduler slack, one worst-case push
-// row, and PUSH'S later recording reserve. affordableRows also keeps EMAIL'S
-// own recording reserve inside this earlier window; those are two distinct
-// result writes, not the same reserve counted twice.
-const EMAIL_BUDGET_MS = INVOCATION_BUDGET_MS
-  - EMAIL_ROW_WORST_CASE_MS
-  - CHANNEL_HANDOFF_SLACK_MS
-  - PUSH_ROW_WORST_CASE_MS
-  - RECORD_RESERVE_MS;
+// Email and push run side by side, each against the whole INVOCATION_BUDGET_MS
+// (they reach different providers, and neither waits for the other). Each
+// keeps its own per-row start check, so both still finish, results written,
+// by the end of the budget. Running them one after the other used to give
+// email a window from which a worst-case push row and both recording reserves
+// had been subtracted: about one second in which a send could start.
+//
+// Resend admits 10 requests per second per team (`ratelimit-limit: 10` on
+// every response; the provider's documented team limit). Every Union Ground sender shares that team:
+// account notices, invitations, intake and engagement mail, Supabase Auth.
+// This dispatcher takes half of it, so a notice backlog cannot push the other
+// senders into 429s. Change the team figure only after re-reading the header.
+const RESEND_TEAM_REQUESTS_PER_SECOND = 10;
+const EMAIL_REQUESTS_PER_SECOND = RESEND_TEAM_REQUESTS_PER_SECOND / 2;
+// Push rows of one claim run this many at a time; each row still fans out to
+// at most PUSH_CONCURRENCY targets, so at most 20 provider requests are open.
+const PUSH_ROW_CONCURRENCY = 4;
 
 export const DISPATCH_BUDGETS = Object.freeze({
   invocationMs: INVOCATION_BUDGET_MS,
-  emailMs: EMAIL_BUDGET_MS,
+  claimTimeoutMs: CLAIM_TIMEOUT_MS,
   emailRowWorstCaseMs: EMAIL_ROW_WORST_CASE_MS,
+  emailSendTimeoutMs: EMAIL_SEND_TIMEOUT_MS,
+  sendCheckTimeoutMs: SEND_CHECK_TIMEOUT_MS,
   emailConcurrency: EMAIL_CONCURRENCY,
-  channelHandoffSlackMs: CHANNEL_HANDOFF_SLACK_MS,
+  emailRequestsPerSecond: EMAIL_REQUESTS_PER_SECOND,
+  resendTeamRequestsPerSecond: RESEND_TEAM_REQUESTS_PER_SECOND,
+  pushRowConcurrency: PUSH_ROW_CONCURRENCY,
   pushRowWorstCaseMs: PUSH_ROW_WORST_CASE_MS,
   recordReserveMs: RECORD_RESERVE_MS,
   accountNoticeMs: ACCOUNT_NOTICE_BUDGET_MS,
   accountNoticeReserveMs: ACCOUNT_NOTICE_RESERVE_MS,
 });
+
+const CHANNEL_EMAIL_BODY = {
+  en: "Open your Union Ground notifications to read the update.",
+  es: "Abre tus notificaciones de Union Ground para leer el aviso.",
+};
 
 export const TEMPLATES = {
   deadlines: {
@@ -135,43 +210,40 @@ export const TEMPLATES = {
     es: { subject: "Un plazo requiere tu atención", body: "Uno de tus plazos en Union Ground requiere atención. Abre la app para revisarlo." },
   },
   cases: {
-    en: { subject: "There's movement on one of your issues", body: "An issue you're part of has an update in Union Ground. Open the app to read it." },
-    es: { subject: "Hay novedades en uno de tus asuntos", body: "Un asunto en el que participas tiene una novedad en Union Ground. Abre la app para leerla." },
+    en: { subject: "There's movement on one of your issues", body: "An issue you're part of has an update. Open your Union Ground notifications to read it." },
+    es: { subject: "Hay novedades en uno de tus asuntos", body: "Un asunto en el que participas tiene una novedad. Abre tus notificaciones de Union Ground para leer el aviso." },
   },
   forms: {
-    en: { subject: "An update on one of your forms", body: "One of your Union Ground forms has an update. Open the app to read it." },
-    es: { subject: "Novedades en uno de tus formularios", body: "Uno de tus formularios en Union Ground tiene una novedad. Abre la app para leerla." },
+    en: { subject: "An update about a form", body: "Open your Union Ground notifications to read the update." },
+    es: { subject: "Novedades sobre un formulario", body: "Abre tus notificaciones de Union Ground para leer el aviso." },
   },
   votes: {
-    en: { subject: "A vote or poll needs your voice", body: "A vote or poll is waiting for you in Union Ground. Open the app to take part." },
-    es: { subject: "Una votación o encuesta espera tu voz", body: "Una votación o encuesta te espera en Union Ground. Abre la app para participar." },
+    en: { subject: "An update about a vote or poll", body: "There’s an update about a vote or poll in Union Ground. Open the app for details." },
+    es: { subject: "Novedades sobre una votación o encuesta", body: "Hay novedades sobre una votación o encuesta en Union Ground. Abre la app para ver los detalles." },
   },
   events: {
     en: { subject: "Campaign meeting update", body: "There's an update about a campaign meeting in Union Ground. Open the app for details." },
     es: { subject: "Novedades de una reunión de la campaña", body: "Hay novedades sobre una reunión de la campaña en Union Ground. Abre la app para ver los detalles." },
   },
   // Shoulder-test rule holds in mail too: no task notice ever names a task,
-  // campaign or workstream.
+  // chapter or workstream. A private task reply may leave the task list unchanged.
   tasks: {
-    en: { subject: "An update on your campaign work", body: "Something on your Union Ground task list changed. Open the app to see it." },
-    es: { subject: "Novedades en tu trabajo de la campaña", body: "Algo cambió en tu lista de tareas de Union Ground. Abre la app para verlo." },
+    en: { subject: "An update on your campaign work", body: "There’s an update about a task in Union Ground. Open the app to read it." },
+    es: { subject: "Novedades en tu trabajo de la campaña", body: "Hay novedades sobre una tarea en Union Ground. Abre la app para leer el aviso." },
   },
   // One-on-one notices never name the conversation's reason: a reason in a
   // subject line is exactly the disclosure the reason-category-only schema
   // exists to prevent.
   appointments: {
-    en: { subject: "An update about a one-on-one", body: "One of your Union Ground one-on-ones has an update. Open the app for the details." },
-    es: { subject: "Novedades sobre una reunión individual", body: "Una de tus reuniones individuales en Union Ground tiene novedades. Abre la app para ver los detalles." },
+    en: { subject: "An update about a one-on-one", body: "There’s an update about a one-on-one in Union Ground. Open your notifications to read it." },
+    es: { subject: "Novedades sobre una reunión individual", body: "Hay novedades sobre una reunión individual en Union Ground. Abre tus notificaciones para leer el aviso." },
   },
-  // No 'dues' template: Union Ground leaves dues out (owner decision,
-  // 2026-10-13), so a dues row fails closed as unsendable like any other
-  // kind without a template.
-  // Mentions, @here and keyword alerts from campaign channels. Never names the
-  // channel, the author or the post: a channel's name can itself disclose who
-  // is organizing.
+  // REQ-UG-CHANNEL-CONTROLS-RESTORED-20261001: chapter channel posts,
+  // mentions, alerts and staff reminders. Never names the channel, the author
+  // or the post: a channel's name can itself disclose a grievance.
   messages: {
-    en: { subject: "A campaign channel needs your attention", body: "Someone mentioned you, or a post matched your alerts, in a Union Ground campaign channel. Open the app to read it." },
-    es: { subject: "Un canal de la campaña requiere tu atención", body: "Alguien te mencionó, o una publicación coincidió con tus alertas, en un canal de la campaña de Union Ground. Abre la app para leerla." },
+    en: { subject: "An update from a campaign channel", body: CHANNEL_EMAIL_BODY.en },
+    es: { subject: "Novedades en un canal de la campaña", body: CHANNEL_EMAIL_BODY.es },
   },
   workload: {
     receipt: {
@@ -179,11 +251,113 @@ export const TEMPLATES = {
       es: { subject: "Registro del lugar de trabajo recibido", body: "Tu comprobante del registro del lugar de trabajo es #{code}. Guarda este código." },
     },
     reminder: {
-      en: { subject: "Workplace log reminder", body: "It is time to update your workplace log in Union Ground. Open the app when you are ready." },
-      es: { subject: "Recordatorio del registro del lugar de trabajo", body: "Es hora de actualizar tu registro del lugar de trabajo en Union Ground. Abre la aplicación cuando puedas." },
+      en: { subject: "Workplace log reminder", body: "You scheduled this reminder to update your workplace log. Open the workplace log to add an entry." },
+      es: { subject: "Recordatorio del registro del lugar de trabajo", body: "Programaste este recordatorio para actualizar tu registro del centro de trabajo. Ábrelo para añadir una entrada." },
     },
   },
 };
+
+// General has no catch-all template. Only these fixed keys are eligible and
+// the database applies their mapped preference before claiming delivery.
+const REMINDER_EMAIL = {
+  en: { subject: "A reminder you set is due", body: "Open Reminders in Union Ground to see the details." },
+  es: { subject: "Tienes un recordatorio pendiente", body: "Abre Recordatorios en Union Ground para ver los detalles." },
+};
+const BALLOT_EMAIL_BODY = {
+  en: "Open your Union Ground notifications to read the ballot update.",
+  es: "Abre tus notificaciones de Union Ground para leer el aviso sobre la votación.",
+};
+const CONTRACT_EMAIL_BODY = {
+  en: "Open your Union Ground notifications for the end date, then the Campaign profile to plan for bargaining.",
+  es: "Abre tus notificaciones de Union Ground para ver la fecha de vencimiento y luego el Perfil de la campaña para planificar la negociación.",
+};
+const ACCOUNT_DELETED_KEY = "chapter.member_account_deleted";
+const EMAIL_VARIANTS = {
+  general: {
+    "workflow.reminder.task": REMINDER_EMAIL,
+    "workflow.reminder.event": REMINDER_EMAIL,
+    "governance.leadership_claim.submitted": {
+      en: { subject: "A campaign leadership update", body: "Open your Union Ground notifications for details." },
+      es: { subject: "Novedades sobre el liderazgo de una campaña", body: "Abre tus notificaciones de Union Ground para ver los detalles." },
+    },
+    // #15744: a locked screen and a mailbox never show who it was.
+    [ACCOUNT_DELETED_KEY]: {
+      en: { subject: "Someone in your campaign deleted their account", body: "Open your Union Ground notifications for details." },
+      es: { subject: "Una persona de tu campaña eliminó su cuenta", body: "Abre tus notificaciones de Union Ground para ver los detalles." },
+    },
+    // #9507: contract-end reminders for organization administrators. The
+    // date stays in the in-app notice.
+    "contract.expiry.180": {
+      en: { subject: "Your contract ends within six months", body: CONTRACT_EMAIL_BODY.en },
+      es: { subject: "Tu contrato vence en menos de seis meses", body: CONTRACT_EMAIL_BODY.es },
+    },
+    "contract.expiry.60": {
+      en: { subject: "Your contract ends within two months", body: CONTRACT_EMAIL_BODY.en },
+      es: { subject: "Tu contrato vence en menos de dos meses", body: CONTRACT_EMAIL_BODY.es },
+    },
+  },
+  votes: {
+    "vote.opened": {
+      en: { subject: "A ballot opened", body: BALLOT_EMAIL_BODY.en },
+      es: { subject: "Se abrió una votación", body: BALLOT_EMAIL_BODY.es },
+    },
+    "vote.closing": {
+      en: { subject: "A ballot closing update", body: BALLOT_EMAIL_BODY.en },
+      es: { subject: "Novedades sobre el cierre de una votación", body: BALLOT_EMAIL_BODY.es },
+    },
+    "vote.results": {
+      en: { subject: "Ballot results are available", body: BALLOT_EMAIL_BODY.en },
+      es: { subject: "Ya están los resultados de una votación", body: BALLOT_EMAIL_BODY.es },
+    },
+    "poll.results": {
+      en: { subject: "A poll has closed", body: "Open your Union Ground notifications to read the update." },
+      es: { subject: "Se cerró una encuesta", body: "Abre tus notificaciones de Union Ground para leer el aviso." },
+    },
+  },
+  messages: {
+    "channel.post": {
+      en: { subject: "A campaign channel you follow has a new post", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Hay una publicación en un canal de la campaña que sigues", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.mention": {
+      en: { subject: "You were mentioned in a campaign channel", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Alguien te mencionó en un canal de la campaña", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.here": {
+      en: { subject: "There's a new notice in a campaign channel", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Hay un aviso nuevo en un canal de la campaña", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.keyword": {
+      en: { subject: "A campaign channel post matched one of your alerts", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Una publicación de un canal de la campaña coincidió con una de tus alertas", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.post_removed": {
+      en: { subject: "Something you wrote was removed", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Se eliminó algo que escribiste", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.post_reported": {
+      en: { subject: "A channel post was reported", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Se denunció una publicación de un canal", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.report_kept": {
+      en: { subject: "Your report was looked at", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Se revisó tu denuncia", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "channel.report_removed": {
+      en: { subject: "The post you reported was removed", body: CHANNEL_EMAIL_BODY.en },
+      es: { subject: "Se eliminó la publicación que denunciaste", body: CHANNEL_EMAIL_BODY.es },
+    },
+    "reminder.here": {
+      en: { subject: "A reminder for channel staff", body: "Open your Union Ground notifications to read the reminder." },
+      es: { subject: "Un recordatorio para el equipo del canal", body: "Abre tus notificaciones de Union Ground para leer el recordatorio." },
+    },
+  },
+};
+
+function emailVariant(kind, copyKey) {
+  const entries = Object.hasOwn(EMAIL_VARIANTS, kind) ? EMAIL_VARIANTS[kind] : null;
+  return entries && Object.hasOwn(entries, copyKey) ? entries[copyKey] : null;
+}
 
 function configuredAppUrl() {
   const raw = process.env.NOTIFY_APP_URL;
@@ -211,19 +385,30 @@ function configuredAppUrl() {
 // a member cannot switch off, so a fallback that sent it would be a hole
 // straight through the preference system.
 export function templateFor(kind, lang, metadata = null) {
+  const variant = metadata?.source == null ? emailVariant(kind, metadata?.copyKey) : null;
+  if (variant) return brandText(copyForLanguage(variant, lang));
   const entry = Object.prototype.hasOwnProperty.call(TEMPLATES, kind) ? TEMPLATES[kind] : null;
   if (!entry) return null;
   if (kind === "workload") {
     if (!metadata || !Object.prototype.hasOwnProperty.call(entry, metadata.event)) return null;
     if (metadata.event === "receipt" && !/^[0-9a-f]{8}$/.test(metadata.receiptCode ?? "")) return null;
     if (metadata.event === "reminder" && metadata.receiptCode != null) return null;
-    const eventTemplate = brandText(entry[metadata.event][lang === "es" ? "es" : "en"]);
+    const eventTemplate = brandText(copyForLanguage(entry[metadata.event], lang));
     return {
       subject: eventTemplate.subject.replace("{code}", metadata.receiptCode ?? ""),
       body: eventTemplate.body.replace("{code}", metadata.receiptCode ?? ""),
     };
   }
-  return brandText(entry[lang === "es" ? "es" : "en"]);
+  // BUG-UNIONGROUND-PRIVATE-TWO-PERSON-MESSAGES-SEND-NO-NOTIFICATION-20261118:
+  // a private two-person message notice shares kind 'messages' (and the
+  // member's messages switch) with the channel alerts, but it is not a channel
+  // mention. The claim marks it source 'peer', and it goes out, by email and
+  // by push, as the generic text: no message text, no name, no chapter. Any
+  // other source the claim does not define is not sendable.
+  if (kind === "messages" && metadata?.source != null) {
+    return metadata.source === "peer" ? brandText(copyForLanguage(GENERIC_PUSH, lang)) : null;
+  }
+  return brandText(copyForLanguage(entry, lang));
 }
 
 // Shoulder rule: a push banner is readable over a shoulder on a lock screen.
@@ -238,11 +423,29 @@ const GENERIC_PUSH = {
   en: { subject: "Something needs your attention", body: "Open Union Ground to see what's new." },
   es: { subject: "Algo requiere tu atención", body: "Abre Union Ground para ver las novedades." },
 };
+const CHAPTER_MESSAGE_PUSH_BODY = {
+  en: "Open Union Ground to read the notice.",
+  es: "Abre Union Ground para leer el aviso.",
+};
 // Same fail-closed gate as templateFor: an ineligible kind stays null/skipped.
 export function pushTemplateFor(kind, lang, metadata = null) {
-  const base = templateFor(kind, lang, metadata);
+  if (kind === "general") {
+    if (metadata?.copyKey === ACCOUNT_DELETED_KEY && metadata?.source == null) return brandText(copyForLanguage(EMAIL_VARIANTS.general[ACCOUNT_DELETED_KEY], lang));
+    // These fixed keys admit only generic push copy, never an email template.
+    return (metadata?.source == null && (metadata?.copyKey === "member_support.steward_changed" || metadata?.copyKey === "member_qa.official_reply" || metadata?.copyKey === "digital_action.published"))
+      || isBidResultsNotice(kind, metadata) || (metadata?.source == null && emailVariant(kind, metadata?.copyKey))
+      ? brandText(copyForLanguage(GENERIC_PUSH, lang)) : null;
+  }
+  const { event, receiptCode, source } = metadata ?? {};
+  const base = templateFor(kind, lang, { event, receiptCode, source });
   if (!base) return null;
-  if (PUSH_SENSITIVE_KINDS.has(kind)) return brandText(GENERIC_PUSH[lang === "es" ? "es" : "en"]);
+  if (PUSH_SENSITIVE_KINDS.has(kind)) return brandText(copyForLanguage(GENERIC_PUSH, lang));
+  if (isChapterMessageNotice(kind, source)) {
+    return {
+      subject: base.subject,
+      body: brandText(copyForLanguage(CHAPTER_MESSAGE_PUSH_BODY, lang)),
+    };
+  }
   return base;
 }
 
@@ -408,7 +611,7 @@ async function fetchFcmAccessToken(configuration) {
   return configuration.accessTokenPromise;
 }
 
-async function sendOneFcm(configuration, installation, template) {
+async function sendOneFcm(configuration, installation, template, screen, routingData) {
   try {
     const accessToken = await fetchFcmAccessToken(configuration);
     const response = await fetch(
@@ -423,7 +626,7 @@ async function sendOneFcm(configuration, installation, template) {
           message: {
             token: installation.token,
             notification: { title: template.subject, body: template.body },
-            data: { screen: "home" },
+            data: { screen, ...routingData },
             android: {
               priority: "normal",
               ttl: "3600s",
@@ -504,7 +707,7 @@ function closeApnsClients(configuration) {
   configuration.sessions.clear();
 }
 
-export async function sendOneApns(configuration, installation, template) {
+export async function sendOneApns(configuration, installation, template, screen = "notifications", routingData = {}) {
   const origin = installation.environment === "sandbox"
     ? "https://api.sandbox.push.apple.com"
     : "https://api.push.apple.com";
@@ -515,7 +718,8 @@ export async function sendOneApns(configuration, installation, template) {
       sound: null,
       "thread-id": "union-update",
     },
-    screen: "home",
+    screen,
+    ...routingData,
   });
 
   return new Promise((resolve) => {
@@ -580,16 +784,68 @@ function remainingMs(budget) {
 
 // How many rows may be claimed such that even the worst case finishes with
 // recording time to spare. Returning 0 means "do not claim at all" — claiming
-// work this invocation cannot finish is precisely what strands rows.
+// work this invocation cannot finish is precisely what strands rows. The claim
+// call's own worst case comes off first: rows that arrive after the start
+// cutoff would only be handed back, each delayed 15 minutes.
 function affordableRows(budget, perRowMs, cap, concurrency = 1) {
-  const usable = remainingMs(budget) - RECORD_RESERVE_MS;
+  const usable = remainingMs(budget) - CLAIM_TIMEOUT_MS - RECORD_RESERVE_MS;
   if (usable <= 0) return 0;
-  // Email rows run in parallel, so one worst-case time slice buys one whole
-  // concurrency wave. Push rows remain sequential at this level because each
-  // row already fans its targets out internally.
+  // Rows of one claim run in parallel (EMAIL_CONCURRENCY or
+  // PUSH_ROW_CONCURRENCY at a time), so one worst-case time slice buys one
+  // whole concurrency wave.
   const waves = Math.floor(usable / perRowMs);
   return Math.max(0, Math.min(cap, waves * Math.max(1, concurrency)));
 }
+
+// How many paced sends can still start while a worst-case email fits. Claiming
+// more would only hand the tail back as deferred, which costs each row 15
+// minutes. One email after the other is asked about (askBeforeSending), so each
+// takes its slot and then `askMs`, the time an answer takes in this run (#17088).
+// The last worker begins within the window; its email may start a little later,
+// by what the other workers' turns and the unused event check leave.
+function pacedEmailRows(budget, askMs) {
+  const startWindowMs = remainingMs(budget) - CLAIM_TIMEOUT_MS - RECORD_RESERVE_MS - EMAIL_ROW_WORST_CASE_MS;
+  if (startWindowMs < 0) return 0;
+  const slots = Math.floor((startWindowMs * EMAIL_REQUESTS_PER_SECOND) / 1_000) + EMAIL_REQUESTS_PER_SECOND;
+  const turnMs = 1_000 / EMAIL_REQUESTS_PER_SECOND + askMs;
+  const lateStartMs = Math.min(EVENT_EMAIL_AUTHORIZATION_TIMEOUT_MS, (EMAIL_CONCURRENCY - 1) * turnMs);
+  return Math.min(slots, Math.floor((startWindowMs + lateStartMs) / turnMs) + 1);
+}
+
+// Provider requests start evenly spaced, `perSecond` a second, with no burst.
+// A slot is taken before the wait with no await in between, so concurrent
+// workers never share one, and the clock is read once per call, never polled.
+// reserve(maxWaitMs) answers the wait before the slot, or null, taking no
+// slot, when the next slot is further away than maxWaitMs.
+function createRequestPacer(perSecond, clock = Date.now) {
+  const intervalMs = 1_000 / perSecond;
+  let nextSlot = Number.NEGATIVE_INFINITY;
+  let lastTurn = Promise.resolve();
+  return {
+    // How long one question before a send takes: the allowed time until a batch
+    // has been asked about, then that batch's average.
+    askMs: SEND_CHECK_TIMEOUT_MS,
+    // Runs one task after the other, in the order they came.
+    turn(task) {
+      const mine = lastTurn.then(task);
+      lastTurn = mine.catch(() => {}); // swallow-ok: whoever took this turn gets the error from the return below
+      return mine;
+    },
+    // A request starts now, later than its slot when something came before it.
+    started() {
+      nextSlot = Math.max(nextSlot, clock() + intervalMs);
+    },
+    reserve(maxWaitMs) {
+      const now = clock();
+      const slot = Math.max(now, nextSlot);
+      if (slot - now > maxWaitMs) return null;
+      nextSlot = slot + intervalMs;
+      return slot - now;
+    },
+  };
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function mapWithConcurrency(items, limit, worker) {
   const results = new Array(items.length);
@@ -741,6 +997,18 @@ export function idempotencyKey(deliveryId) {
   return `sg-notify-${createHash("sha256").update(String(deliveryId)).digest("hex").slice(0, 48)}`;
 }
 
+// A task notice could be a private reply or a change to a task list. The
+// email claim cannot distinguish them, and both are readable in Notifications.
+const TASK_EMAIL_BODY = {
+  en: "There’s an update about a task in Union Ground. Open Notifications to read it.",
+  es: "Hay novedades sobre una tarea en Union Ground. Abre tus notificaciones para leer el aviso.",
+};
+
+const GENERIC_EVENT_EMAIL = {
+  en: { subject: "Event update", body: "Open your Union Ground notifications to read the update." },
+  es: { subject: "Novedades sobre un evento", body: "Abre tus notificaciones de Union Ground para leer el aviso." },
+};
+
 // One request per delivery rather than one batch request.
 //
 // The batch endpoint returns a single 2xx for the whole set, which forces an
@@ -749,8 +1017,37 @@ export function idempotencyKey(deliveryId) {
 // already accepted. Per-message sends give each delivery its own definitive
 // outcome and let the per-delivery Idempotency-Key actually do its job. The
 // cost is N requests instead of one, which EMAIL_CONCURRENCY absorbs.
+const EMAIL_EYEBROWS = {
+  en: { reminder: "REMINDER", leadership: "CAMPAIGN LEADERSHIP", notification: "NOTIFICATION", poll: "POLL", voteOrPoll: "VOTE OR POLL" },
+  es: { reminder: "RECORDATORIO", leadership: "LIDERAZGO DE LA CAMPAÑA", notification: "NOTIFICACIÓN", poll: "ENCUESTA", voteOrPoll: "VOTACIÓN O ENCUESTA" },
+};
+
 async function sendOneEmail(resendKey, from, appUrl, row, template) {
-  const address = Object.hasOwn(row, "postalAddress") ? organizationFooterAddress(row.postalAddress) : ORG_POSTAL_ADDRESS;
+  const address = organizationFooterAddress(row.postalAddress);
+  const copyKey = row.source == null ? row.copyKey : null;
+  // Confirmed ballot mail keeps its Voting label. The link opens Notifications,
+  // where the signed-in notice can offer the ballot if it is visible to the reader.
+  const ballot = row.kind === "votes" && ["vote.opened", "vote.closing", "vote.results"].includes(copyKey);
+  // Event and message emails cannot select the reader's chapter. The
+  // authenticated notice can offer a destination from the signed-in view.
+  const actionPath = row.kind === "events" || row.kind === "messages" ? WEB_NOTIFICATIONS_PATH
+    : webTargetFor(row.kind, copyKey);
+  // A receipt confirms a saved entry, while a reminder starts a new one.
+  const workloadReceipt = row.kind === "workload" && row.event === "receipt";
+  const actionUrl = `${new URL(appUrl).origin}${workloadReceipt ? "/m/workload/history" : actionPath}`;
+  const body = row.kind === "tasks" ? brandText(copyForLanguage(TASK_EMAIL_BODY, row.lang)) : template.body;
+  const eyebrows = copyForLanguage(EMAIL_EYEBROWS, row.lang);
+  let chrome;
+  if (row.kind === "general") {
+    chrome = {
+      eyebrow: isOutboundWorkflowReminder(row.kind, row.copyKey)
+        ? eyebrows.reminder : eyebrows.leadership,
+    };
+  } else if (row.kind === "messages" && row.source === "peer") {
+    chrome = { eyebrow: eyebrows.notification };
+  } else if (row.kind === "votes" && !ballot) {
+    chrome = { eyebrow: copyKey === "poll.results" ? eyebrows.poll : eyebrows.voteOrPoll };
+  }
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -766,23 +1063,17 @@ async function sendOneEmail(resendKey, from, appUrl, row, template) {
         from,
         to: [row.email],
         subject: template.subject,
-        text: renderText({ body: template.body, appUrl, lang: row.lang, address }),
+        text: renderText({ body, appUrl, actionUrl, lang: row.lang, address }),
         html: renderEmail({
           kind: row.kind,
           lang: row.lang,
           subject: template.subject,
-          body: template.body,
+          body,
           appUrl,
+          actionUrl,
+          chrome,
           address,
         }),
-        headers: {
-          // One-click unsubscribe is a Gmail/Yahoo bulk requirement and the
-          // honest affordance either way. Pointed at the settings route until
-          // an unsubscribe endpoint exists — built by the same function the
-          // footer link uses, because appUrl already ends in /m and writing
-          // the path twice is how one of them ends up /m/m/settings.
-          "List-Unsubscribe": `<${settingsUrlFor(appUrl)}>`,
-        },
       }),
       signal: AbortSignal.timeout(EMAIL_SEND_TIMEOUT_MS),
     });
@@ -801,14 +1092,36 @@ async function sendOneEmail(resendKey, from, appUrl, row, template) {
   }
 }
 
-async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appUrl, summary, budget) {
-  const limit = affordableRows(budget, EMAIL_ROW_WORST_CASE_MS, EMAIL_BATCH, EMAIL_CONCURRENCY);
-  // Reaching the deliberately smaller email share is normal throttling. No row
-  // was claimed or deferred, so this must not turn an otherwise healthy tick
-  // red. Push uses the remaining shared invocation clock below.
-  if (limit < 1) return { handled: 0, exhausted: true, deadlineReached: false };
+// #16228: a claim can be minutes old. Ask once more, right before an email or a
+// browser push, whether it may still go: "send"; "wait" when the claim asks the
+// same question again (a deadline alert switched off or no longer for this
+// person, quiet hours, the outbound switch); "stop" when the person switched this
+// kind off, or this lease is over. A phone push asks authorize_native_push_dispatch.
+// The migration that adds the question also marks every row it claims. A row
+// without the mark comes from the database before it and goes out as before; a
+// marked row never goes out without an answer: "unknown" goes back to pending.
+async function askBeforeSending(supabaseUrl, serviceKey, row) {
+  if (row.sendCheck !== true) return "send";
+  try {
+    const answer = await supabaseRpc(supabaseUrl, serviceKey, serviceKey, "check_notification_send", {
+      p_delivery_id: row.deliveryId, p_attempt: row.attempt, p_lease_epoch: row.leaseEpoch,
+    }, { timeoutMs: SEND_CHECK_TIMEOUT_MS });
+    return ["send", "wait", "stop"].includes(answer) ? answer : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appUrl, pacer, summary, budget) {
+  const limit = Math.min(
+    affordableRows(budget, EMAIL_ROW_WORST_CASE_MS, EMAIL_BATCH, EMAIL_CONCURRENCY),
+    pacedEmailRows(budget, pacer.askMs),
+  );
+  // Reaching the end of the email window is normal throttling. No row was
+  // claimed or deferred, so this must not turn an otherwise healthy tick red.
+  if (limit < 1) return { exhausted: true, short: false, deadlineReached: false };
   const rows = await claimBatch(supabaseUrl, serviceKey, "email", limit);
-  if (!rows.length) return { handled: 0, exhausted: false, deadlineReached: false };
+  if (!rows.length) return { exhausted: false, short: true, deadlineReached: false };
   summary.claimed += rows.length;
 
   assertLeases("email", rows);
@@ -831,10 +1144,12 @@ async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appU
   let providerFailures = 0;
   let providerAttempts = 0;
   let deferredInBatch = 0;
+  let turns = 0;
+  let askedMs = 0;
   await mapWithConcurrency(sendable, EMAIL_CONCURRENCY, async ({ row, template }) => {
-    // A claim can start within the email share and still reach this worker
+    // A claim can start within the email window and still reach this worker
     // after siblings consumed it. Return untouched rows to pending instead of
-    // starting a send that would consume push's reserved row and record window.
+    // starting a send that could not finish and be recorded in time.
     if (remainingMs(budget) < EMAIL_ROW_WORST_CASE_MS + RECORD_RESERVE_MS) {
       deferredInBatch += 1;
       summary.deferred += 1;
@@ -857,7 +1172,8 @@ async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appU
         return null;
       }
       if (projection?.status === "generic" && eventEmailLeaseMatches(projection, row)) {
-        template = templateFor("events", projection.lang);
+        // The lease authorizes delivery without a source event to point to.
+        template = brandText(copyForLanguage(GENERIC_EVENT_EMAIL, projection.lang));
       } else {
         template = eventEmailTemplate(projection, row);
       }
@@ -867,6 +1183,45 @@ async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appU
         return null;
       }
       row = { ...row, lang: projection.lang };
+    }
+    // Resend is paced across the whole tick. A send whose slot would come too
+    // late to finish and be recorded goes back to pending untouched, like any
+    // other budget deferral; it never reached the provider.
+    // One email has its turn at a time: it waits for its slot, asks, and starts at
+    // the answer. Nothing waits after the question, and starts stay a slot apart.
+    const allowed = await pacer.turn(async () => {
+      const waitMs = pacer.reserve(remainingMs(budget) - SEND_CHECK_TIMEOUT_MS - EMAIL_SEND_TIMEOUT_MS - RECORD_RESERVE_MS);
+      if (waitMs === null) return "late";
+      if (waitMs > 0) await pause(waitMs);
+      const askedAt = Date.now();
+      const answer = await askBeforeSending(supabaseUrl, serviceKey, row);
+      turns += 1;
+      askedMs += Date.now() - askedAt;
+      pacer.started();
+      return answer;
+    });
+    if (allowed === "late") {
+      deferredInBatch += 1;
+      summary.deferred += 1;
+      results.push(resultFor(row, "deferred", null, "deferred: email channel budget"));
+      return null;
+    }
+    if (allowed === "stop") {
+      summary.skipped += 1;
+      results.push(resultFor(row, "skipped", null, "switched off since the claim"));
+      return null;
+    }
+    if (allowed === "wait") {
+      summary.deferred += 1;
+      results.push(resultFor(row, "deferred", null, "deferred: not for this person now"));
+      return null;
+    }
+    if (allowed !== "send") {
+      // Only this email stays for a later run; the others are asked about as before. The run says so.
+      summary.configurationDeferred += 1;
+      if (!summary.unavailableProviders.includes("send-check")) summary.unavailableProviders.push("send-check");
+      results.push(resultFor(row, "deferred", null, "send check unavailable"));
+      return null;
     }
     providerAttempts += 1;
     const outcome = await sendOneEmail(resendKey, from, appUrl, row, template);
@@ -882,6 +1237,8 @@ async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appU
     return null;
   });
 
+  if (turns) pacer.askMs = askedMs / turns;
+
   // Every send failing is a provider-level problem (revoked key, outage), not
   // per-message bad luck, and the handler must not report a healthy tick. Keep
   // the counters on the invocation summary rather than latching the result of
@@ -896,8 +1253,8 @@ async function dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appU
 
   applyRecorded(summary, await recordResults(supabaseUrl, serviceKey, results));
   return {
-    handled: rows.length,
-    exhausted: deferredInBatch > 0 || rows.length < limit,
+    exhausted: deferredInBatch > 0,
+    short: rows.length < limit,
     deadlineReached: false,
   };
 }
@@ -1005,23 +1362,25 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
   const batchCap = Number.isInteger(budget.batchSize)
     ? Math.max(1, Math.min(PUSH_BATCH, budget.batchSize))
     : PUSH_BATCH;
-  const limit = affordableRows(budget, PUSH_ROW_WORST_CASE_MS, batchCap);
+  const limit = affordableRows(budget, PUSH_ROW_WORST_CASE_MS, batchCap, PUSH_ROW_CONCURRENCY);
   // No row was claimed or deferred. Exhausting the deliberately bounded push
   // share after a successful full batch is healthy throttling, just as it is
   // for email. A claimed row that cannot finish still reports the deadline via
   // summary.deferred below.
-  if (limit < 1) return { handled: 0, exhausted: true, deadlineReached: false };
+  if (limit < 1) return { exhausted: true, short: false, deadlineReached: false };
   const rows = await claimBatch(supabaseUrl, serviceKey, "push", limit);
-  if (!rows.length) return { handled: 0, exhausted: false, deadlineReached: false };
+  if (!rows.length) return { exhausted: false, short: true, deadlineReached: false };
   summary.claimed += rows.length;
 
   assertLeases("push", rows);
 
   const results = [];
+  let budgetReached = false;
   let providerAttemptedRows = 0;
   let providerFailedRows = 0;
-  for (const row of rows) {
-    // The deadline is checked HERE, per row, not once before the batch. A batch
+  await mapWithConcurrency(rows, PUSH_ROW_CONCURRENCY, async (row) => {
+    // The deadline is checked HERE, as each row starts (up to
+    // PUSH_ROW_CONCURRENCY at a time), not once before the batch. A batch
     // that starts inside the budget can still run far past it — twenty-five rows
     // of ten endpoints is minutes of worst case — and being killed mid-batch is
     // the bad outcome: the rows are already 'sending', the sends already
@@ -1032,14 +1391,15 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
       // deferred result under a valid lease returns the row to pending without
       // burning an attempt, with the same 15-minute delay as the watchdog.
       summary.deferred += 1;
+      budgetReached = true;
       results.push(resultFor(row, "deferred", null, "deferred: invocation budget"));
-      continue;
+      return;
     }
     const template = pushTemplateFor(row.kind, row.lang, row);
     if (!template) {
       summary.skipped += 1;
       results.push(resultFor(row, "skipped", null, "kind is not outbound-eligible"));
-      continue;
+      return;
     }
     const claimedSubscriptions = Array.isArray(row.subscriptions) ? row.subscriptions : [];
     const subscriptions = claimedSubscriptions.filter(webPushTargetAllowed);
@@ -1056,7 +1416,7 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
         summary.unavailableProviders.push("native-schema");
       }
       results.push(resultFor(row, "deferred", null, "native claim schema unavailable"));
-      continue;
+      return;
     }
     const nativeInstallations = claimedNative.filter(nativeInstallationAllowed);
     const malformedNative = claimedNative.length - nativeInstallations.length;
@@ -1064,9 +1424,20 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
         && malformedSubscriptions === 0 && malformedNative === 0) {
       summary.skipped += 1;
       results.push(resultFor(row, "skipped", null, "no usable push subscriptions"));
-      continue;
+      return;
     }
-    const payload = JSON.stringify({ title: template.subject, body: template.body, url: "/m" });
+    // Chapter-channel and event pushes cannot tell which chapter the reader
+    // has open. The notice list can show the update across chapter selections.
+    const chapterMessage = isChapterMessageNotice(row.kind, row.source);
+    const useNoticeList = PUSH_SENSITIVE_KINDS.has(row.kind) || chapterMessage || row.kind === "events";
+    const url = useNoticeList ? WEB_NOTIFICATIONS_PATH : webTargetFor(row.kind, row.source == null ? row.copyKey : null);
+    const bidResults = isBidResultsNotice(row.kind, row);
+    const screen = useNoticeList ? "notifications" : NOTIFICATION_TARGETS[row.kind]?.native ?? "notifications";
+    // Only an opaque delivery ID reaches the native provider. Older apps
+    // ignore the new key and open Activity; the resolver handles old notices.
+    const routingData = bidResults ? { delivery_id: row.deliveryId }
+      : chapterMessage ? { channel_delivery_id: row.deliveryId } : {};
+    const payload = JSON.stringify({ title: template.subject, body: template.body, url });
 
     const targets = [
       ...subscriptions.map((subscription) => ({ kind: "web", subscription })),
@@ -1075,6 +1446,10 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
     const outcomes = await mapWithConcurrency(targets, PUSH_CONCURRENCY, async (target) => {
       if (target.kind === "web") {
         if (!providers.web) return { deferred: true, provider: "web", statusCode: 503 };
+        const allowed = await askBeforeSending(supabaseUrl, serviceKey, row);
+        if (allowed === "stop") return { dead: true, providerAttempted: false, providerFailure: false };
+        if (allowed === "wait") return { authorizationDeferred: true };
+        if (allowed !== "send") return { deferred: true, provider: "send-check", statusCode: 503 };
         const outcome = await sendOnePush(providers.web, target.subscription, payload);
         if (!outcome.ok && (outcome.statusCode === 404 || outcome.statusCode === 410)) {
           const pruned = await pruneSubscription(supabaseUrl, serviceKey, target.subscription.endpoint);
@@ -1116,11 +1491,18 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
       } catch {
         return { deferred: true, provider: installation.provider, statusCode: 503 };
       }
+      // Focus or topic settings may have changed since claim. Let the next
+      // claim recheck eligibility instead of treating a pause as a dead phone.
+      // #16228: a deadline alert switched off just now goes out once it is on again.
+      if (authorized === false && (isDeadlineAlert(row.kind, row.copyKey)
+        || (row.kind === "general" && (row.copyKey === "member_qa.official_reply" || row.copyKey === "digital_action.published")))) {
+        return { authorizationDeferred: true };
+      }
       if (authorized === false) return { dead: true, providerAttempted: false, providerFailure: false };
       if (authorized !== true) return { deferred: true, provider: installation.provider, statusCode: 503 };
       const outcome = installation.provider === "apns"
-        ? await sendOneApns(configuration, installation, template)
-        : await sendOneFcm(configuration, installation, template);
+        ? await sendOneApns(configuration, installation, template, screen, routingData)
+        : await sendOneFcm(configuration, installation, template, screen, routingData);
       if (!outcome.ok && outcome.terminal) {
         const pruned = await pruneNativeInstallation(supabaseUrl, serviceKey, installation);
         if (pruned) {
@@ -1186,6 +1568,9 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
         `provider unavailable: ${configurationDeferred[0].provider}`,
         deliveredTargetKeys,
       ));
+    } else if (outcomes.some((o) => o?.authorizationDeferred)) {
+      summary.deferred += 1;
+      results.push(resultFor(row, "deferred", null, "deferred: push authorization changed", deliveredTargetKeys));
     } else if (deliveredTargetKeys.length > 0) {
       summary.sent += 1;
       results.push(resultFor(row, "sent", null, null, deliveredTargetKeys));
@@ -1193,7 +1578,7 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
       summary.skipped += 1;
       results.push(resultFor(row, "skipped", null, "all push endpoints expired"));
     }
-  }
+  });
 
   // Aggregate across every claimed batch in this invocation. Latching a true
   // result from one full batch would leave the tick red even when a later batch
@@ -1205,9 +1590,9 @@ async function dispatchPushBatch(supabaseUrl, serviceKey, providers, summary, bu
 
   applyRecorded(summary, await recordResults(supabaseUrl, serviceKey, results));
   return {
-    handled: rows.length,
-    exhausted: summary.deferred > 0 || rows.length < limit,
-    deadlineReached: summary.deferred > 0,
+    exhausted: budgetReached,
+    short: rows.length < limit,
+    deadlineReached: budgetReached,
   };
 }
 
@@ -1224,18 +1609,51 @@ function emptySummary(extra = {}) {
 // Both channels drive their batch function identically: keep claiming while a
 // full batch keeps coming back, stop as soon as one comes back short, and note
 // deadlineReached when the budget — not an empty queue — is what stopped it.
+// #14781: a send to thousands, or a notice to somebody who has another
+// organization open, leaves its email and push in a list. One call makes at
+// most 200 of them, or one second's worth, and says how many lines it took. It
+// holds the queue every save waits in, so the two channels share one call at a
+// time and then leave that queue free for as long as the call held it.
+function waitingDeliveries(supabaseUrl, serviceKey, budget) {
+  let running = null;
+  let missing = false;
+  const waiting = { taken: 0 };
+  const once = async () => {
+    if (missing || remainingMs(budget) < CLAIM_TIMEOUT_MS * 2) return 0;
+    const calledAt = Date.now();
+    try {
+      const lines = await supabaseRpc(supabaseUrl, serviceKey, serviceKey,
+        "drain_waiting_notification_deliveries", {}, { timeoutMs: CLAIM_TIMEOUT_MS });
+      if (!Number.isInteger(lines) || lines < 0) throw new Error("invalid waiting delivery count");
+      waiting.taken += lines;
+      if (lines > 0) await pause(Date.now() - calledAt);
+      return lines;
+    } catch (error) {
+      // The website is live before the migration that adds the list.
+      if (error.status !== 404 || !["PGRST202", "42883"].includes(error.code)) throw error;
+      missing = true;
+      return 0;
+    }
+  };
+  waiting.next = () => { running ??= once().finally(() => { running = null; }); return running; };
+  return waiting;
+}
+
 async function runChannel(scope, summary, budget, runBatch) {
   try {
     const maxBatches = Number.isInteger(budget.maxBatches)
       ? Math.max(1, budget.maxBatches)
       : Number.POSITIVE_INFINITY;
     for (let batch = 0; batch < maxBatches; batch += 1) {
-      const { handled, exhausted, deadlineReached } = await runBatch(summary, budget);
+      const takenBefore = budget.waiting?.taken;
+      const { exhausted, short, deadlineReached } = await runBatch(summary, budget);
       if (deadlineReached) summary.deadlineReached = true;
-      if (!handled) {
-        break;
-      }
       if (exhausted) break;
+      // Fewer rows than asked is the end only when the list of waiting deliveries
+      // is empty too, and the other channel took nothing from it meanwhile: its
+      // call makes the rows of both. Most people of a large send may have email
+      // or push switched off, so a short claim says nothing about the list.
+      if (short && !(await budget.waiting?.next()) && budget.waiting?.taken === takenBefore) break;
       if (batch + 1 === maxBatches) summary.batchLimitReached = true;
     }
   } catch (error) {
@@ -1256,8 +1674,9 @@ async function dispatchEmail(supabaseUrl, serviceKey, budget) {
   const appUrl = configuredAppUrl();
   if (!resendKey || !from || !appUrl) return { configured: false };
 
+  const pacer = createRequestPacer(EMAIL_REQUESTS_PER_SECOND);
   return runChannel("email", emptySummary(), budget, (batchSummary, batchBudget) =>
-    dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appUrl, batchSummary, batchBudget));
+    dispatchEmailBatch(supabaseUrl, serviceKey, resendKey, from, appUrl, pacer, batchSummary, batchBudget));
 }
 
 async function dispatchPush(supabaseUrl, serviceKey, budget, nativeEnv = process.env) {
@@ -1362,6 +1781,27 @@ async function pendingByChannel(supabaseUrl, serviceKey) {
   }
 }
 
+// Each RPC commits at most 25 keys. A stale or deferred key counts as
+// progress even if no inbox lines were written. Stop when no key was
+// processed or another RPC timeout would eat into the delivery budget.
+const ACTION_DRAIN_BUDGET_MS = 30_000;
+async function drainActionNotices(url, key, startedAt) {
+  const deadline = startedAt + ACTION_DRAIN_BUDGET_MS;
+  try {
+    do {
+      const processed = await supabaseRpc(url, key, key, "drain_collective_action_notices", {}, { timeoutMs: CLAIM_TIMEOUT_MS });
+      if (!Number.isInteger(processed) || processed < 0) throw new Error("invalid action notice count");
+      if (processed === 0) break;
+    } while (Date.now() + CLAIM_TIMEOUT_MS <= deadline);
+    return null;
+  } catch (error) {
+    // Website deployment can precede the migration while the setting is held.
+    if (error.status === 404 && ["PGRST202", "42883"].includes(error.code)) return null;
+    logFailure("action-notices", "batch failed");
+    return "drain_collective_action_notices-failed";
+  }
+}
+
 // Retention runs first on every tick, with no time check, provider or not.
 // Without a mail provider nothing is claimed. With one, a claim that cannot be
 // made or a send the provider refuses raises the private account-mail alert.
@@ -1372,6 +1812,12 @@ async function sweepAccountNotices(supabaseUrl, serviceKey, startedAt, clock = D
   // Its own share from now, never past the reserved window's end.
   const deadline = Math.min(sweepStartedAt + ACCOUNT_NOTICE_BUDGET_MS, startedAt + INVOCATION_BUDGET_MS + ACCOUNT_NOTICE_RESERVE_MS);
   await purgeAccountNotices({ url: supabaseUrl, serviceKey });
+  // #12460: sign-in methods linked since the last tick join the queue first.
+  // A failed queue call raises the private account-mail alert:
+  // links older than two days are never queued, so a failure that repeats
+  // must be seen before they age out.
+  const queued = await queueSignInMethodLinkedNotices({ url: supabaseUrl, serviceKey, limit: ACCOUNT_NOTICE_BATCH });
+  if (queued === null) recordAccountMailFailure("sign_in_link_queue_failed");
   const resendKey = String(process.env.RESEND_API_KEY || "").trim();
   const from = String(process.env.NOTIFY_FROM_ADDRESS || "").trim();
   if (!resendKey || !from) return;
@@ -1395,16 +1841,17 @@ export default async function handler(request, response) {
   // The one Union Ground provider, validated by the provider contract. With
   // no provisioned project this answers not configured and touches nothing.
   const { ok: providerValid, supabaseUrl, serviceRoleKey: serviceKey } = unionGroundProvider();
+  const startedAt = Date.now();
+  // The outbound switch holds neither inbox creation nor retention.
+  const actionError = providerValid && supabaseUrl && serviceKey ? await drainActionNotices(supabaseUrl, serviceKey, startedAt) : null;
   if (process.env.NOTIFY_KILL_SWITCH === "1") {
     // The switch holds delivery, not retention: account-notice rows and their
     // addresses still go after seven days.
     if (providerValid && supabaseUrl && serviceKey) await purgeAccountNotices({ url: supabaseUrl, serviceKey });
-    json(response, 200, { disabled: true });
+    json(response, actionError ? 500 : 200, { disabled: true, error: actionError ?? undefined });
     return;
   }
   if (requireEnv([providerValid, supabaseUrl, serviceKey], () => json(response, 503, { error: "not configured" }))) return;
-
-  const startedAt = Date.now();
 
   // Runs whatever the channel configuration says. An unconfigured or
   // switched-off channel never claims, so a queue that only aged out during a
@@ -1418,13 +1865,28 @@ export default async function handler(request, response) {
     logFailure("expire", expiryError);
   }
 
-  // Email runs first and is capped so a large mail backlog still leaves one
-  // worst-case push row plus the result-recording reserve in every tick.
-  const email = await dispatchEmail(supabaseUrl, serviceKey, {
-    startedAt,
-    limitMs: EMAIL_BUDGET_MS,
-  });
-  const push = await dispatchPush(supabaseUrl, serviceKey, { startedAt, limitMs: INVOCATION_BUDGET_MS });
+  // #9507: the contract-end reminders owed to each organization's
+  // administrators are queued before delivery, so this run sends them. The
+  // database sends each one once per end date; a failure here is reported
+  // like a failed expiry and is retried by the next run.
+  let contractReminders = null;
+  let contractReminderError = null;
+  try {
+    contractReminders = await supabaseRpc(supabaseUrl, serviceKey, serviceKey, "queue_contract_expiry_reminders", {}, { timeoutMs: CLAIM_TIMEOUT_MS });
+  } catch (error) {
+    contractReminderError = String(error?.message || error);
+    logFailure("contract-reminders", contractReminderError);
+  }
+
+  // Email and push run side by side against the same budget, so a large mail
+  // backlog cannot hold back push, nor push hold back mail. Neither throws:
+  // each channel reports its own error in its summary.
+  const budget = { startedAt, limitMs: INVOCATION_BUDGET_MS };
+  budget.waiting = waitingDeliveries(supabaseUrl, serviceKey, budget);
+  const [email, push] = await Promise.all([
+    dispatchEmail(supabaseUrl, serviceKey, budget),
+    dispatchPush(supabaseUrl, serviceKey, budget),
+  ]);
 
   // Account-security email (a used recovery code) is queued in the commit that
   // caused it and normally sent by that route at once; this sends whatever is
@@ -1432,14 +1894,14 @@ export default async function handler(request, response) {
   // reserved window after the invocation budget, and never throws.
   await sweepAccountNotices(supabaseUrl, serviceKey, startedAt);
 
-  const body = { expired, email, push, elapsedMs: Date.now() - startedAt };
+  const body = { expired, contractReminders, email, push, elapsedMs: Date.now() - startedAt };
 
   // A cron that always reports success is a cron nobody watches. Anything that
   // stopped delivery from working has to come back non-2xx so it shows up in
   // Vercel logs and in net._http_response, which is what
   // get_notification_dispatch_health() reads.
-  if (expiryError || email.error || push.error) {
-    json(response, 500, { ...body, error: expiryError || email.error || push.error });
+  if (expiryError || contractReminderError || email.error || push.error || actionError) {
+    json(response, 500, { ...body, error: expiryError || contractReminderError || email.error || push.error || actionError });
     return;
   }
   if (email.deadlineReached || push.deadlineReached) {
@@ -1461,6 +1923,10 @@ export default async function handler(request, response) {
       push.invalidTargets > 0 ? "malformed target data" : null,
     ].filter(Boolean).join(", ");
     json(response, 502, { ...body, error: `push degraded: ${degraded}` });
+    return;
+  }
+  if (email.unavailableProviders?.length) {
+    json(response, 502, { ...body, error: `email degraded: ${email.unavailableProviders.join(", ")}` });
     return;
   }
   if (email.providerDown || push.providerDown) {

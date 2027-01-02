@@ -26,7 +26,7 @@ describe("case-note draft scope", () => {
     view.rerender(<CaseNoteComposer caseId="a" candidates={[person]} onSubmit={onSubmit} t={(...args) => t(...args)} />);
     expect(screen.getByRole("combobox")).toHaveValue("Private facts for @Ana Ruiz");
     fireEvent.submit(screen.getByRole("combobox").closest("form"));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("a", "Private facts for @Ana Ruiz", ["ana"]));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("a", "Private facts for @Ana Ruiz", ["ana"], expect.any(String)));
   });
 
   it.each(["success", "failure"])("keeps a new case's draft and focus after the old save's %s", async (outcome) => {
@@ -36,7 +36,7 @@ describe("case-note draft scope", () => {
     const view = render(<CaseNoteComposer caseId="a" onSubmit={onSubmit} t={t} />);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Private A facts" } });
     fireEvent.submit(screen.getByRole("combobox").closest("form"));
-    expect(onSubmit).toHaveBeenCalledWith("a", "Private A facts", []);
+    expect(onSubmit).toHaveBeenCalledWith("a", "Private A facts", [], expect.any(String));
     view.rerender(<CaseNoteComposer caseId="b" onSubmit={onSubmit} t={t} />);
     const next = screen.getByRole("combobox");
     expect(next).not.toBeDisabled();

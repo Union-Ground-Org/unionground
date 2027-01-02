@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download } from "lucide-react";
-import { csvEscape } from "../lib/caseExport.js";
-import { addEasternDays, easternDay } from "../lib/easternTime.js";
+import { Download, UserRound } from "lucide-react";
+import { csvEscape } from "../lib/csvEscape.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
+import { addDays, formatExportMoment, groupTimeZone, zoneDay } from "../lib/zoneTime.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { localeFor } from "../lib/i18n.js";
 import { ArrivalCount, ChartArrival, arriveAt } from "../components/ChartArrival.jsx";
@@ -9,30 +10,29 @@ import { ArrivalCount, ChartArrival, arriveAt } from "../components/ChartArrival
 // The staff report: all-time numbers without an all-time read. ONE
 // chapter_task_report(from, to) RPC call returns one JSON row of aggregates —
 // the phone never carries the task table to count it, and the report never
-// joins the app-load path. Deliberately a different KIND of number than the
-// Progress view, and the copy says so: Progress is "the last 60 days — what
-// is moving right now"; this is "{from} to {to} — what finished, and how long
-// it took".
+// joins the app-load path. Progress shows open tasks and recent completions
+// from the live board. Report shows what finished in a selected date range
+// and how long it took.
 
 const WINDOW_IDS = ["all", "year", "quarter", "custom"];
 
-// The presets count the Eastern year and quarter, the same day the server's
-// default end uses (private.eastern_day), whatever zone the device is in. A
-// device-local year would start "This year" on January 1 of a year Eastern
-// time has not reached, and the range would arrive inverted.
+// The presets count the year and quarter of the chapter's own group clock, the
+// day the server's default end uses (private.local_day), whatever zone
+// the device is in. A device-local year would start "This year" on January 1 of
+// a year the chapter has not reached, and the range would arrive inverted.
 // Exported for direct tests.
-export function windowBounds(windowKey, custom, now = new Date()) {
+export function windowBounds(windowKey, custom, now = new Date(), timeZone = groupTimeZone()) {
   if (windowKey === "year") {
-    return [`${easternDay(now).slice(0, 4)}-01-01`, null];
+    return [`${zoneDay(now, timeZone).slice(0, 4)}-01-01`, null];
   }
   if (windowKey === "quarter") {
-    const today = easternDay(now);
+    const today = zoneDay(now, timeZone);
     const year = Number(today.slice(0, 4));
     const quarterMonth = Math.floor((Number(today.slice(5, 7)) - 1) / 3) * 3;
     const previousMonth = quarterMonth === 0 ? 9 : quarterMonth - 3;
     const previousYear = quarterMonth === 0 ? year - 1 : year;
     const monthStart = (y, m) => `${y}-${String(m + 1).padStart(2, "0")}-01`;
-    return [monthStart(previousYear, previousMonth), addEasternDays(monthStart(year, quarterMonth), -1)];
+    return [monthStart(previousYear, previousMonth), addDays(monthStart(year, quarterMonth), -1)];
   }
   if (windowKey === "custom") return [custom.from || null, custom.to || null];
   return [null, null];
@@ -75,6 +75,14 @@ function formatDay(value, lang) {
     .format(new Date(`${value}T12:00:00`));
 }
 
+// "2026-11" reads "Nov 2026" / "nov 2026"; anything else shows as sent.
+function formatMonth(value, lang) {
+  const match = /^(\d{4})-(\d{2})$/u.exec(String(value ?? ""));
+  if (!match) return String(value ?? "");
+  return new Intl.DateTimeFormat(localeFor(lang), { year: "numeric", month: "short", timeZone: "UTC" })
+    .format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 15)));
+}
+
 function csvCell(value) {
   return csvEscape(value);
 }
@@ -92,13 +100,16 @@ function reportCsvRow(cells) {
 // window, generation time and chapter, and carries no task titles, no
 // descriptions, and nothing from the private task conversations. A steward
 // who needs the detail has the board. Exported for direct tests.
-export function buildReportCsv(report, chapterName) {
+// The generated time follows the export convention (formatExportMoment):
+// an instant prints on the chapter's group clock with its zone; the from and to
+// days stay ISO so the file sorts.
+export function buildReportCsv(report, chapterName, { lang = "en", timeZone } = {}) {
   const totals = report.totals || {};
   const rows = [
     ["chapter", chapterName],
     ["from", report.from || ""],
     ["to", report.to || ""],
-    ["generated", report.generatedAt || ""],
+    ["generated", report.generatedAt ? formatExportMoment(report.generatedAt, lang, timeZone) : ""],
     [],
     REPORT_CSV_COLUMNS,
     reportCsvRow({
@@ -136,7 +147,8 @@ export function buildReportCsv(report, chapterName) {
   return rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
-export function TasksReport({ t, lang, chapterName, onLoadReport }) {
+export function TasksReport({ t, lang, chapterName, chapterId = null, onLoadReport, history }) {
+  const timeZone = useGroupTimeZone({ chapterId });
   const [windowKey, setWindowKey] = useDeviceParityState("tasks.report.windowKey", "all");
   const [custom, setCustom] = useDeviceParityState("tasks.report.custom", { from: "", to: "" });
   // The payload settles with the window it was requested for, so the banner
@@ -167,7 +179,7 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
       setError(t("tasks.reportError"));
       return;
     }
-    const [from, to] = windowBounds(key, customBounds);
+    const [from, to] = windowBounds(key, customBounds, new Date(), timeZone);
     const token = ++requestRef.current;
     setLoading(true);
     setError("");
@@ -182,7 +194,7 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
     } finally {
       if (mountedRef.current && token === requestRef.current) setLoading(false);
     }
-  }, [onLoadReport, t]);
+  }, [onLoadReport, t, timeZone]);
 
   // Mount-once by ref guard: the parent hands a fresh callback identity on
   // every App re-render (a toast expiring is enough), and a dependency-driven
@@ -204,12 +216,12 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
 
   function download() {
     if (!report) return;
-    const csv = buildReportCsv(report.data, chapterName);
+    const csv = buildReportCsv(report.data, chapterName, { lang, timeZone });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "chapter-work-report.csv";
+    anchor.download = `${t("workExport.chapterReport").replace(/\s+/g, "-")}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -219,6 +231,8 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
   const data = report?.data || null;
   const totals = data?.totals || {};
   const finished = totals.done ?? 0;
+  const hasFinished = finished > 0;
+  const hasMedian = finished >= 5 && totals.median_days_to_done != null;
   const monthMax = Math.max(1, ...(data?.byMonth || []).map((row) => row.done));
   // The banner names the window the SETTLED payload belongs to — the chip
   // that launched a since-abandoned read may already be un-pressed.
@@ -233,6 +247,7 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
 
   return (
     <section className="tasks-report" aria-label={t("tasks.view.report")}>
+      {history}
       <div className="tasks-report__controls" role="group" aria-label={t("tasks.view.report")}>
         {WINDOW_IDS.map((key) => (
           <button className="task-owned"
@@ -269,6 +284,11 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
         <>
           {/* A report with an unnamed window is worthless six months later. */}
           <p className="tasks-report__window">{windowLabel}</p>
+          {/* Removed work is counted, not hidden: a total that looks too small
+              gets a visible explanation rather than reading as data loss.
+              It sits with the window label at the top of
+              the report, not as a footnote after the longest list. */}
+          <p className="tasks-report__note">{t("tasks.reportRemoved", { count: data.deletedCount ?? 0 })}</p>
 
           <div className="tasks-summary" aria-label={t("tasks.view.report")}>
             <article className="tasks-summary__metric"><strong className="task-owned">{finished}</strong><span className="task-owned">{t("tasks.reportFinished")}</span></article>
@@ -277,14 +297,13 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
             <article className="tasks-summary__metric">
               {/* A median of two numbers is not a statistic, and someone will
                   quote it in a meeting — suppressed under five finished. */}
-              {finished >= 5 && totals.median_days_to_done != null
-                ? <strong className="task-owned">{Math.round(Number(totals.median_days_to_done) * 10) / 10}</strong>
-                : <strong className="tasks-report__thin task-owned">{t("tasks.reportThin")}</strong>}
+              {hasMedian && <strong className="task-owned">{Math.round(Number(totals.median_days_to_done) * 10) / 10}</strong>}
               <span className="task-owned">{t("tasks.reportMedian")}</span>
+              {!hasMedian && <span className="tasks-report__thin task-owned">{t("tasks.reportThin")}</span>}
             </article>
           </div>
 
-          {finished === 0 ? (
+          {!hasFinished ? (
             <div className="tasks-empty">
               <p>{unboundedStart
                 ? t("tasks.reportEmptyThrough", { to: formatDay(data.to, lang) })
@@ -295,47 +314,58 @@ export function TasksReport({ t, lang, chapterName, onLoadReport }) {
               <header><h3>{t("tasks.reportByMonth")}</h3><span>{t("tasks.reportFinished")}</span></header>
               {(data.byMonth || []).map((row, index) => (
                 <div className="tasks-breakdown__row" key={row.month}>
-                  <span><strong>{row.month}</strong></span>
-                  <i role="progressbar" aria-label={row.month} aria-valuemin={0} aria-valuemax={monthMax} aria-valuenow={row.done}><span className="arrive-meter" style={arriveAt(index, { width: `${Math.round((row.done / monthMax) * 100)}%` })} /></i>
+                  <span><strong>{formatMonth(row.month, lang)}</strong></span>
+                  <i role="progressbar" aria-label={formatMonth(row.month, lang)} aria-valuemin={0} aria-valuemax={monthMax} aria-valuenow={row.done}><span className="arrive-meter" style={arriveAt(index, { width: `${Math.round((row.done / monthMax) * 100)}%` })} /></i>
                   <b><ArrivalCount value={row.done} index={index} /></b>
                 </div>
               ))}
             </ChartArrival>
           )}
 
-          <ChartArrival as="section" name="tasks:report:workstream" className="tasks-breakdown">
-            <header><h3>{t("tasks.byWorkstream")}</h3><span>{t("tasks.reportFinished")}</span></header>
-            {(data.byWorkstream || []).map((row, index) => (
-              <div className="tasks-breakdown__row" key={row.name}>
-                <span><strong>{row.name}</strong><small>{row.done}/{row.total} {t("tasks.complete")}</small></span>
-                <i role="progressbar" aria-label={row.name} aria-valuemin={0} aria-valuemax={row.total} aria-valuenow={row.done}><span className="arrive-meter" style={arriveAt(index, { width: `${row.total ? Math.round((row.done / row.total) * 100) : 0}%` })} /></i>
-                <b><ArrivalCount value={row.done} index={index} /></b>
-              </div>
-            ))}
-          </ChartArrival>
+          {hasFinished && (
+            <>
+              <ChartArrival as="section" name="tasks:report:workstream" className="tasks-breakdown">
+                <header><h3>{t("tasks.byWorkstream")}</h3><span>{t("tasks.reportFinished")}</span></header>
+                {(data.byWorkstream || []).map((row, index) => (
+                  <div className="tasks-breakdown__row" key={row.name}>
+                    <span><strong>{row.name}</strong><small>{row.done}/{row.total} {t("tasks.complete")}</small></span>
+                    <i role="progressbar" aria-label={row.name} aria-valuemin={0} aria-valuemax={row.total} aria-valuenow={row.done}><span className="arrive-meter" style={arriveAt(index, { width: `${row.total ? Math.round((row.done / row.total) * 100) : 0}%` })} /></i>
+                    <b><ArrivalCount value={row.done} index={index} /></b>
+                  </div>
+                ))}
+              </ChartArrival>
 
-          <section className="tasks-breakdown">
-            {/* Grouped on assignee_name server-side: someone who has since
-                left the chapter still did the work; "—" is unassigned. */}
-            <header><h3>{t("tasks.reportByPerson")}</h3><span>{t("tasks.reportFinished")}</span></header>
-            {(data.byPerson || []).map((row) => (
-              <div className="tasks-breakdown__row tasks-breakdown__row--person" key={row.name}>
-                <span className="tasks-person"><i>{row.name.slice(0, 2).toUpperCase()}</i><span><strong>{row.name}</strong><small>{row.done}/{row.total} {t("tasks.complete")}</small></span></span>
-                <b>{row.done}</b>
-              </div>
-            ))}
-          </section>
+              <section className="tasks-breakdown">
+                {/* Grouped on assignee_name server-side: someone who has since
+                    left the chapter still did the work; "—" is unassigned. */}
+                <header><h3>{t("tasks.reportByPerson")}</h3><span>{t("tasks.reportFinished")}</span></header>
+                {/* Most finished first, each with its share as a bar. */}
+                {[...(data.byPerson || [])].sort((a, b) => b.done - a.done || b.total - a.total).map((row) => {
+                  // The unassigned group reads
+                  // "Unassigned" with a neutral mark, not a "—" person.
+                  const unassigned = !row.name || row.name === "—";
+                  const name = unassigned ? t("tasks.unassigned") : row.name;
+                  return (
+                  <div className="tasks-breakdown__row" key={row.name || "unassigned"}>
+                    <span className="tasks-person"><i>{unassigned ? <UserRound size={14} aria-hidden="true" /> : row.name.slice(0, 2).toUpperCase()}</i><span><strong>{name}</strong><small>{row.done}/{row.total} {t("tasks.complete")}</small></span></span>
+                    <i role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={row.total} aria-valuenow={row.done}><span style={{ width: `${row.total ? Math.round((row.done / row.total) * 100) : 0}%` }} /></i>
+                    <b>{row.done}</b>
+                  </div>
+                  );
+                })}
+              </section>
+            </>
+          )}
 
-          {/* Removed work is counted, not hidden: a total that looks too small
-              gets a visible explanation rather than reading as data loss. */}
-          <p className="tasks-report__note">{t("tasks.reportRemoved", { count: data.deletedCount ?? 0 })}</p>
 
-          <div className="tasks-report__export">
-            <button type="button" className="dialog-primary" onClick={download}>
-              <Download size={16} /> {t("tasks.reportExport")}
-            </button>
-            <p className="tasks-report__note">{t("tasks.reportExportNote")}</p>
-          </div>
+          {hasFinished && (
+            <div className="tasks-report__export">
+              <button type="button" className="dialog-primary" onClick={download}>
+                <Download size={16} /> {t("tasks.reportExport")}
+              </button>
+              <p className="tasks-report__note">{t("tasks.reportExportNote")}</p>
+            </div>
+          )}
         </>
       )}
     </section>

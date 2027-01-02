@@ -112,7 +112,7 @@ describe("shared modal focus boundary", () => {
 describe("notification unread marking", () => {
   const notifications = [
     { id: "n1", title: "Deadline in three days", body: "Step 2 response is due.", created_at: "2026-07-20T12:00:00Z", read_at: null },
-    { id: "n2", title: "Case updated", body: "Your steward added a note.", created_at: "2026-07-19T12:00:00Z", read_at: "2026-07-19T13:00:00Z" },
+    { id: "n2", title: "Issue updated", body: "Your steward added a note.", created_at: "2026-07-19T12:00:00Z", read_at: "2026-07-19T13:00:00Z" },
   ];
 
   function renderList(lang) {
@@ -126,13 +126,13 @@ describe("notification unread marking", () => {
   it("names the unread state in text, in both locales", () => {
     renderList("en");
     expect(within(screen.getByText("Deadline in three days").closest("article")).getByText("Unread")).toBeVisible();
-    expect(within(screen.getByText("Case updated").closest("article")).queryByText("Unread")).not.toBeInTheDocument();
+    expect(within(screen.getByText("Issue updated").closest("article")).queryByText("Unread")).not.toBeInTheDocument();
   });
 
   it("also marks it without colour for a sighted reader", () => {
     renderList("es");
     const unread = within(screen.getByText("Deadline in three days").closest("article"));
     expect(unread.getByText("Sin leer")).toBeVisible();
-    expect(within(screen.getByText("Case updated").closest("article")).queryByText("Sin leer")).not.toBeInTheDocument();
+    expect(within(screen.getByText("Issue updated").closest("article")).queryByText("Sin leer")).not.toBeInTheDocument();
   });
 });

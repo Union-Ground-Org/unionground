@@ -12,19 +12,19 @@ const switcher = read('./HatSwitcher.tsx');
 const carousel = read('./HomeCarousel.tsx');
 const tabs = read('../../app/(tabs)/_layout.tsx');
 
-// Owner's November 20 screenshot review: K9, defects 2, 15, 16, 17, 18.
+// Screenshot findings K9: defects 2, 15, 16, 17, 18.
 describe('native screenshot edge regressions', () => {
   it('D02: keeps Home chrome out of the status bar, including the root sibling #7547 missed', () => {
     // HatSwitcher is a root sibling: scene content cannot mask a sibling
     // translated over the clock (S13), so it fades itself out.
     expect(switcher).toContain('const pillTop = floatingControlTop(insets.top, spacing.xs);');
     expect(switcher).toContain("inputRange: [0, FLOATING_CONTROL_LIFT], outputRange: [1, 0], extrapolate: 'clamp'");
-    expect(switcher).toContain('scrollsWithHome ? Animated.multiply(pillDim, homePillVisibility) : pillDim');
+    expect(switcher).toContain('scrollsWithHome ? Animated.multiply(pillDim, homePillVisibility) : 1');
     expect(switcher).toContain('opacity: pillOpacity');
     expect(chrome.FLOATING_CONTROL_LIFT).toBe(8);
     expect(switcher).toContain("pointerEvents={drawerOpen || pillOffScreen ? 'none' : 'box-none'}");
     expect(screen).not.toContain('marginTop:');
-    expect(carousel).toContain('top: handleRowTop, opacity: handleOpacity, transform: [{ translateY: handleTravel }]');
+    expect(carousel).toContain('top: handleRowTop, opacity: Animated.multiply(handlePullFade, handleOpacity), transform: [{ translateY: handleTravel }]');
   });
 
   it('D15: gives tab titles one owner for the top inset, instead of UIKit plus Screen padding', () => {
@@ -33,8 +33,7 @@ describe('native screenshot edge regressions', () => {
     // Home keeps its original automatic-inset contract; the other roots opt
     // out of UIKit's override while retaining explicit full-edge padding.
     expect(triggers[0]).toContain("disableAutomaticContentInsets={Platform.OS === 'android'}");
-    for (const trigger of triggers.slice(1)) expect(trigger).toContain("disableAutomaticContentInsets={Platform.OS === 'ios'}");
-    expect(tabs).toContain("disableAutomaticContentInsets={Platform.OS === 'ios'}");
+    for (const trigger of triggers.slice(1)) expect(trigger).toMatch(/ disableAutomaticContentInsets>$/);
     expect(screen).toContain('nativeHeaderHeight === undefined ? startLine :');
   });
 
@@ -43,8 +42,11 @@ describe('native screenshot edge regressions', () => {
       expect(chrome.homeHandleClipInset(bottom, 'ios', false)).toBe(bottom + chrome.IOS_NATIVE_TAB_BAR_HEIGHT + chrome.CHROME_CLEARANCE);
       expect(chrome.homeHandleClipInset(bottom, 'ios', true)).toBe(0);
     }
-    expect(chrome.homeHandleClipInset(24, 'android', false)).toBe(0);
-    //: a pill crossing the clip is hidden, never cut. A 48pt row at
+    expect(chrome.homeHandleClipInset(24, 'android', false)).toBe(116);
+    expect(chrome.homeHandleClipInset(24, 'android', false, 72)).toBe(108);
+    expect(chrome.homeHandleClipInset(24, 'android', true)).toBe(0);
+    expect(chrome.homeHandleClipInset(0, 'web', false)).toBe(0);
+    // #9607: a pill crossing the clip is hidden, never cut. A 48pt row at
     // 720pt in a 749pt clip is whole from a 19pt scroll; a taller pill at a
     // large text size reaches further; an unmeasured row or clip draws as before.
     expect(chrome.homeHandleReach(48, 0)).toBe(48);
@@ -65,7 +67,7 @@ describe('native screenshot edge regressions', () => {
     expect(chrome.homeHandleDrawn(0, null)).toBe(true);
     expect(screen).toContain('style={{ marginBottom: bottomClearance }}');
     expect(screen).not.toContain('nativeTabViewportInsets');
-    expect(carousel).toContain('marginBottom: minimizedReserve');
+    expect(carousel).not.toContain('marginBottom: minimizedReserve');
     expect(carousel).toContain('testID="home-drawer-handle-clip"');
     expect(tabs).toContain('minimizeBehavior={screenReader');
     expect(tabs).toContain("? 'never' : 'onScrollDown'}");
@@ -76,9 +78,9 @@ describe('native screenshot edge regressions', () => {
       for (const fontScale of [1, 1.353, 2, 3.571]) {
         for (const labels of [
           ['Open issues', 'Due this week', 'In arbitration'],
-          ['Open issues', 'Activity', 'Unread messages', 'This week', 'Recruited this year'],
-          ['Casos abiertos', 'Esta semana', 'En arbitraje'],
-          ['Casos abiertos', 'Actividad', 'Mensajes sin leer', 'Esta semana', 'Personas reclutadas este año'],
+          ['Open issues', 'Activity', 'Unread threads', 'This week', 'Recruited this year'],
+          ['Asuntos abiertos', 'Esta semana', 'En arbitraje'],
+          ['Asuntos abiertos', 'Actividad', 'Hilos sin leer', 'Esta semana', 'Personas reclutadas este año'],
         ]) {
           const columns = summaryColumns({ labels, fontScale, rowWidth: width - 48, columnPadding: 16 });
           expect(columns === 1 || labels.length % columns !== 1, `${width}/${fontScale}/${labels.length}: ${columns}`).toBe(true);

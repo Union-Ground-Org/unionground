@@ -32,7 +32,7 @@ describe("Campaigns page authoring controls for a unit-limited steward", () => {
 
   it("says it in Spanish too", async () => {
     view({ canManageUnion: false, canManageChapter: false }, "es");
-    expect(await screen.findByTestId("campaigns-leadership-only")).toHaveTextContent("Las votaciones y los sondeos de todo la campaña los organiza la dirección de la campaña.");
+    expect(await screen.findByTestId("campaigns-leadership-only")).toHaveTextContent("Las votaciones y las encuestas rápidas de toda la campaña las organiza la dirección de la campaña.");
     expect(screen.queryByRole("button", { name: "Nueva campaña" })).not.toBeInTheDocument();
   });
 

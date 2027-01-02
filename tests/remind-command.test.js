@@ -9,9 +9,9 @@ import {
 } from "../src/features/messaging/remindCommand.js";
 
 // REQ-UG-REMIND-HERE-20261001: the composer grammar restored from
-// de7df4b57c^:app/dashboard/messages/remind-command.ts. Local wall-clock times
-// resolve on the device; these cases pin a local clock.
-const NOW = new Date(2026, 9, 2, 10, 15, 0, 0);
+// de7df4b57c^:app/dashboard/messages/remind-command.ts. Typed times
+// are read on the group clock the website passes (#9446).
+const NOW = new Date("2026-10-02T10:15:00-04:00");
 
 describe("remind command detection", () => {
   it("claims every draft that starts with the command word, and nothing else", () => {
@@ -38,18 +38,37 @@ describe("remind here grammar", () => {
     expect(parseRemindCommand("/remind here in 3d vote", NOW).remindAt).toEqual(new Date(NOW.getTime() + 3 * 86_400_000));
   });
 
-  it("defaults tomorrow and on-date forms to 9:00 local time and reads explicit times", () => {
-    expect(parseRemindCommand("/remind here tomorrow agenda", NOW).remindAt).toEqual(new Date(2026, 9, 3, 9, 0));
-    expect(parseRemindCommand("/remind here tomorrow 2:30pm agenda", NOW).remindAt).toEqual(new Date(2026, 9, 3, 14, 30));
-    expect(parseRemindCommand("/remind here tomorrow 12am agenda", NOW).remindAt).toEqual(new Date(2026, 9, 3, 0, 0));
-    const onDate = parseRemindCommand("/remind here on 2026-11-01 14:30 contract vote", NOW);
+  it("defaults tomorrow and on-date forms to 9:00 on the group clock and reads explicit times", () => {
+    expect(parseRemindCommand("/remind here tomorrow agenda", NOW, "America/New_York").remindAt).toEqual(new Date("2026-10-03T09:00:00-04:00"));
+    expect(parseRemindCommand("/remind here tomorrow 2:30pm agenda", NOW, "America/New_York").remindAt).toEqual(new Date("2026-10-03T14:30:00-04:00"));
+    expect(parseRemindCommand("/remind here tomorrow 12am agenda", NOW, "America/New_York").remindAt).toEqual(new Date("2026-10-03T00:00:00-04:00"));
+    const onDate = parseRemindCommand("/remind here on 2026-11-01 14:30 contract vote", NOW, "America/New_York");
     expect(onDate).toMatchObject({ kind: "reminder", target: "here", note: "contract vote" });
-    expect(onDate.remindAt).toEqual(new Date(2026, 10, 1, 14, 30));
+    expect(onDate.remindAt).toEqual(new Date("2026-11-01T14:30:00-05:00"));
+  });
+
+  it("reads a typed time on the group clock it is given, and refuses it while that is unknown", () => {
+    // 10:15 AM on Oct 2 in New York is Oct 2, 11:15 PM in Tokyo: tomorrow is Oct 3 there.
+    expect(parseRemindCommand("/remind here tomorrow agenda", NOW, "Asia/Tokyo").remindAt).toEqual(new Date("2026-10-03T09:00:00+09:00"));
+    expect(parseRemindCommand("/remind here on 2026-11-02 8am vote", NOW, "Pacific/Honolulu").remindAt).toEqual(new Date("2026-11-02T08:00:00-10:00"));
+    expect(parseRemindCommand("/remind here tomorrow agenda", NOW, null)).toMatchObject({ kind: "error", code: "no_zone" });
+    expect(parseRemindCommand("/remind here on 2026-11-02 vote", NOW, null)).toMatchObject({ code: "no_zone" });
+    // A length of time needs no clock.
+    expect(parseRemindCommand("/remind here in 20m vote", NOW, null)).toMatchObject({ kind: "reminder" });
+  });
+
+  it("moves an hour the clock skips forward, takes the later of an hour that comes twice, and reads the device with no zone given", () => {
+    const winter = new Date("2027-03-01T12:00:00Z");
+    expect(parseRemindCommand("/remind here on 2027-03-14 2:30am vote", winter, "America/New_York").remindAt).toEqual(new Date("2027-03-14T03:30:00-04:00"));
+    expect(parseRemindCommand("/remind here on 2027-11-07 1:30am vote", winter, "America/New_York").remindAt).toEqual(new Date("2027-11-07T01:30:00-05:00"));
+    // The phones pass none yet.
+    const device = parseRemindCommand("/remind here tomorrow 9am vote", NOW).remindAt;
+    expect([device.getDate() - NOW.getDate(), device.getHours(), device.getMinutes()]).toEqual([1, 9, 0]);
   });
 
   it("treats a bare number as note text, not a time", () => {
-    expect(parseRemindCommand("/remind here tomorrow 9 people to call", NOW)).toMatchObject({
-      remindAt: new Date(2026, 9, 3, 9, 0), note: "9 people to call",
+    expect(parseRemindCommand("/remind here tomorrow 9 people to call", NOW, "America/New_York")).toMatchObject({
+      remindAt: new Date("2026-10-03T09:00:00-04:00"), note: "9 people to call",
     });
   });
 

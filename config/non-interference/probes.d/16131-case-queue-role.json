@@ -1,0 +1,12 @@
+{
+  "functions": {
+    "get_case_queue_next_actions(p_selected_hat text, p_limit integer)": {
+      "reason": "#16131: the list of what to do next no longer answers the Admin role, which the general probe selects. Ask as the Grievance coordinator, who still gets it.",
+      "arguments": { "p_selected_hat": "coordinator", "p_limit": 25 }
+    },
+    "get_steward_attention_queue(p_selected_hat text)": {
+      "reason": "#16131: this list asks the same role rule and no longer answers the Admin role. Ask as the Grievance coordinator, who still gets it.",
+      "arguments": { "p_selected_hat": "coordinator" }
+    }
+  }
+}

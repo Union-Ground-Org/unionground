@@ -1,20 +1,35 @@
 import { AgendaItemsBuilder } from "./AgendaItemsBuilder.jsx";
 import { Button } from "./Button.jsx";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BusyButton } from "./BusyControls.jsx";
 import { CalendarDays } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { PLANE_CARD_CLASS } from "../lib/staffPlaneStyles.js";
-import { rpcErrorText } from "../lib/rpcErrorText.js";
+import { rpcRefusalKey } from "../lib/rpcErrorText.js";
+import { isUnconfirmedWrite } from "../lib/outbox.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
-import { eventEndedSince, eventIsPast, eventModelLabels, compareEventSchedule, eventScheduleInPast, eventTimeZoneLabel } from "../lib/eventModel.js";
+import { eventEndedSince, eventHasPassed, eventIsPast, eventTimingStatus, eventModelLabels, compareEventSchedule, eventScheduleInPast, eventTimeZoneLabel } from "../lib/eventModel.js";
+import { formatZoneInstant, groupTimeZone, wallClockMillis, zoneWallClockInstant } from "../lib/zoneTime.js";
+import { MEETING_WEEK_INTERVAL, meetingRepeatDates, meetingRepeatProblem } from "../lib/meetingRepeat.js";
+import { useGroupEntryZone, useGroupTimeZone } from "../lib/groupTimeZones.js";
+import { useZoneCalendarDay } from "../lib/useZoneCalendarDay.js";
+import { typedTimeText } from "../lib/i18n/typedTime.js";
+import { zonedDateTimeInputValue } from "../lib/localDateTime.js";
+import { eventCheckinOpen } from "./EventCheckinDesk.jsx";
 import { EventTextCount } from "./EventTextCount.jsx";
-import { EVENT_FORM_LIMITS, eventIdFromTitle } from "../lib/eventFormLimits.js";
+import { EVENT_DRAFT_ACTIVE_LIMIT, EVENT_FORM_LIMITS, eventIdFromTitle } from "../lib/eventFormLimits.js";
 import { keepOneParagraph, oneParagraph } from "../lib/eventSummary.js";
 import { QuorumEditor, QuorumLine, useEventQuorum } from "./EventQuorum.jsx";
 import { Pager } from "./Pager.jsx";
 import { usePagedList } from "../lib/usePagedQueue.js";
+import { useKeptAgain, useKeptForm, useKeptGone } from "../lib/keptDrafts.jsx";
+import { KeptGoneWords } from "./KeptGoneWords.jsx";
+import { useModalIsolation } from "../lib/useModalIsolation.js";
+import { returnFocusAfterModal } from "../lib/useTransitionPresence.js";
 import { WorkspaceCardTitle, useWorkspaceTitle } from "./WorkspacePages.jsx";
+import { ArrivalCount, ChartArrival } from "./ChartArrival.jsx";
+import { ArchivedEventsSection } from "./ArchivedEventsSection.jsx";
 
 // UB-EVT-06: event authoring used to live inside the admin plane and gate on
 // the admin role alone. gave all five staff hats the
@@ -27,12 +42,24 @@ import { WorkspaceCardTitle, useWorkspaceTitle } from "./WorkspacePages.jsx";
 // Removal is two verbs, not one. Cancel is the normal case: the row, its RSVPs
 // and its check-ins survive, members still see the event marked cancelled, and
 // everyone who said they were going is told. Delete is for mistakes only and
-// the server refuses it the moment the event has a single check-in.
+// the server refuses it the moment the event has a single check-in. A deleted
+// event is kept in Archived events, where staff can restore it quietly.
 
 export const EMPTY_EVENT = {
-  id: "", title: "", startsAt: "", endsAt: "", eventKind: "meeting", eventDate: "", occurrences: 1, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, location: "", summary: "", checkInCode: "",
+  id: "", title: "", startsAt: "", endsAt: "", eventKind: "meeting", eventDate: "", occurrences: 1, location: "", summary: "", checkInCode: "",
   isPublic: false, isPublicAcrossAgencies: false, rsvpOpen: true,
 };
+
+function eventRefusalKey(error) {
+  if (eventIdTaken(error)) return "admin.eventIdTaken";
+  const raw = typeof error?.message === "string" ? error.message : "";
+  const message = raw.replace(/^[^:\r\n]+:\s*/u, "");
+  if (message === "invalid cancellation reason") return "admin.eventCancelReasonInvalid";
+  if (message === "too many event drafts") return "admin.eventDraftLimitReached";
+  if (message === "unconfirmed event draft change") return "admin.eventDraftChangeUnconfirmed";
+  if (error?.code === "42501" && message === "staff chapter required") return "admin.eventNeedsChapter";
+  return rpcRefusalKey(error, isUnconfirmedWrite(error) ? "offline.unconfirmed" : "toast.saveFailed");
+}
 
 // A door code members can read aloud and type: no 0/O or 1/I. The form fills
 // one in for every new meeting, so a code no longer has to be invented
@@ -46,28 +73,87 @@ export function generateCheckInCode(random = (bytes) => globalThis.crypto.getRan
 
 // The keys a staff-only draft keeps, all of them the event form's own. Times
 // are stored as instants and turned back into local input values on reopen.
-// No time zone: the inputs are always in this browser's zone, so a draft
-// reopened elsewhere is labelled and saved in the zone it is shown in.
-const DRAFT_KEYS = ["id", "title", "eventKind", "startsAt", "endsAt", "eventDate", "occurrences",
+// Instants from older drafts can be opened on the chapter clock as well.
+const DRAFT_KEYS = ["id", "title", "eventKind", "startsAt", "endsAt", "eventDate", "occurrences", "repeatFrequency", "repeatInterval", "repeatThrough",
   "location", "summary", "checkInCode", "isPublic", "isPublicAcrossAgencies", "rsvpOpen"];
-export function draftFieldsFromForm(form) {
+const REPEAT_LIMITS = { ...EVENT_FORM_LIMITS, repeatInterval: MEETING_WEEK_INTERVAL };
+function chapterInputDate(value, zone) {
+  const wall = Date.parse(`${value}Z`);
+  const at = zoneWallClockInstant(wall, zone);
+  // A typed start in a skipped hour would become a different series anchor.
+  return Number.isFinite(wall) && wallClockMillis(at.getTime(), zone) === wall ? at : null;
+}
+// An event's times are typed on its chapter's clock, new or edited.
+function formMeetingDate(value, zone) {
+  return value ? chapterInputDate(value, zone) : null;
+}
+// A minute in a datetime-local input does not identify an instant during a
+// fold. Compare against the stored endpoint on the clock it was typed on,
+// then project untouched instants onto the current clock. A dirty minute
+// stays visible but cannot be applied to a different clock without re-entry.
+function meetingEndpoint(form, key, zone) {
+  const text = form[key] ?? "";
+  const stored = form[`${key}Stored`];
+  const entered = form[`${key}Zone`];
+  // A receipt can arrive after another entry. On a different clock compare
+  // actual minutes, not wall labels: keep stored seconds but distinguish folds.
+  let unchanged = Boolean(stored && text && entered !== null && text === form[`${key}Original`]);
+  if (stored && text && entered && entered !== form[`${key}OriginalZone`]) {
+    const typed = formMeetingDate(text, entered);
+    unchanged = Boolean(typed && Math.floor(typed.getTime() / 60_000) === Math.floor(Date.parse(stored) / 60_000));
+  }
+  const review = Boolean(text && !unchanged && entered !== undefined && entered !== zone);
+  return {
+    text: unchanged ? zonedDateTimeInputValue(stored, zone) : text,
+    instant: unchanged ? stored : review ? null : formMeetingDate(text, zone)?.toISOString() ?? null,
+    changed: !unchanged && Boolean(text || stored),
+    review,
+  };
+}
+
+function draftMeetingInstant(value, chapterZone) {
+  if (typeof value !== "string") return null;
+  if (/T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(value)) return chapterInputDate(value, chapterZone);
+  return /(?:Z|[+-]\d{2}:?\d{2})$/iu.test(value) && Number.isFinite(Date.parse(value)) ? new Date(value) : null;
+}
+export function draftFieldsFromForm(form, chapterZone = groupTimeZone()) {
   const fields = {};
+  const timed = (form.eventKind ?? "meeting") === "meeting";
   for (const key of DRAFT_KEYS) {
+    if (key === "repeatInterval" && form.repeatFrequency !== "weekly") continue;
+    if (key === "occurrences" && form.repeatThrough != null) continue;
     const value = form[key];
     if (value === undefined || value === null || value === "") continue;
-    fields[key] = (key === "startsAt" || key === "endsAt") ? new Date(value).toISOString() : value;
+    if (key === "startsAt" || key === "endsAt") {
+      // Hidden times belong only to the open editor, never to a civil date.
+      if (!timed) continue;
+      const { instant } = meetingEndpoint(form, key, chapterZone);
+      if (instant) fields[key] = instant;
+    } else fields[key] = value;
   }
   return fields;
 }
-export function formFromDraft(draft) {
+export function formFromDraft(draft, chapterZone = groupTimeZone()) {
   const fields = draft?.fields && typeof draft.fields === "object" ? draft.fields : {};
+  const timed = (fields.eventKind ?? "meeting") === "meeting";
   const form = { ...EMPTY_EVENT, draftId: draft.id };
   for (const key of DRAFT_KEYS) {
     const value = fields[key];
     if (value === undefined || value === null) continue;
     if (["isPublic", "isPublicAcrossAgencies", "rsvpOpen"].includes(key)) form[key] = value === true;
-    else if (key === "startsAt" || key === "endsAt") form[key] = toLocalInput(value);
-    else form[key] = String(value);
+    else if (key === "startsAt" || key === "endsAt") {
+      if (!timed) continue;
+      const stored = /(?:Z|[+-]\d{2}:?\d{2})$/iu.test(value) && Number.isFinite(Date.parse(value));
+      // Older drafts can contain a bare wall time with no record of the
+      // entry clock. Preserve the text for review, not as a device instant.
+      form[key] = stored ? zonedDateTimeInputValue(value, chapterZone) : String(value);
+      if (stored) {
+        form[`${key}Stored`] = value;
+        form[`${key}Original`] = form[key];
+        form[`${key}OriginalZone`] = chapterZone;
+      }
+      form[`${key}Zone`] = stored ? chapterZone : null;
+    } else form[key] = String(value);
   }
   if (form.isPublicAcrossAgencies) form.isPublic = true;
   //: a restored draft brings its own web name, so the title no longer
@@ -91,7 +177,126 @@ function eventIdTaken(error) {
   return error?.code === "22023" && /(^|: )event id already exists$/.test(String(error?.message ?? ""));
 }
 
-export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapterName, t, rsvpSwitch = false, onSaveDraft = null, submitLabelKey = "admin.save" }) {
+function useEventActionFailure(onLateFailure) {
+  const mounted = useRef(false);
+  const [failure, setFailure] = useState(null);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function reportFailure(text, visible = true) {
+    if (mounted.current && visible) setFailure(text);
+    else onLateFailure(text);
+  }
+
+  return { failure, clearFailure: () => setFailure(null), reportFailure };
+}
+
+function EventCancelForm({ t, busy, seriesOccurrence, reason, setReason, onConfirm, onDismiss, onLateFailure }) {
+  const { failure, clearFailure, reportFailure } = useEventActionFailure(onLateFailure);
+  const scopeId = useId();
+
+  function confirm(event) {
+    clearFailure();
+    void onConfirm(reportFailure, event.currentTarget.closest(".xus-erow"));
+  }
+
+  return (
+    <div className="xus-cardbody">
+      {seriesOccurrence && <p id={scopeId} className="xus-note">{t("admin.eventCancelSeriesDate")}</p>}
+      <label className="xus-field">
+        {t("admin.eventCancelReason")}
+        <input className="xus-input" value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
+      </label>
+      <div className="xus-btnrow">
+        <BusyButton type="button" className="xus-btn xus-btn--go xus-btn--destructive" pending={busy} onClick={confirm} aria-describedby={seriesOccurrence ? scopeId : undefined}>
+          {t("admin.eventCancelSubmit")}
+        </BusyButton>
+        <button type="button" className="xus-btn" onClick={onDismiss}>{t("admin.eventCancelDismiss")}</button>
+      </div>
+      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+    </div>
+  );
+}
+
+function EventDeleteForm({ t, busy, onConfirm, onDismiss, onLateFailure }) {
+  const { failure, clearFailure, reportFailure } = useEventActionFailure(onLateFailure);
+  return (
+    <div className="xus-cardbody">
+      <p className="xus-eline">{t("admin.eventDeleteConfirm")}</p>
+      <div className="xus-btnrow">
+        <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy} onClick={() => {
+          clearFailure();
+          void onConfirm(reportFailure);
+        }}>
+          {t("admin.eventDeleteSubmit")}
+        </BusyButton>
+        <button type="button" className="xus-btn" onClick={onDismiss}>{t("admin.eventDeleteDismiss")}</button>
+      </div>
+      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+    </div>
+  );
+}
+
+function EventRestoreAction({ t, busy, onRestore, onLateFailure }) {
+  const { failure, clearFailure, reportFailure } = useEventActionFailure(onLateFailure);
+
+  async function restore(event) {
+    const menu = event.currentTarget.closest("details");
+    clearFailure();
+    const ok = await onRestore((text) => reportFailure(text, menu.open), () => menu.isConnected);
+    if (ok) menu.open = false;
+  }
+
+  return (
+    <>
+      <BusyButton type="button" className="xus-btn" pending={busy} onClick={restore}>
+        {t("admin.restoreEvent")}
+      </BusyButton>
+      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+    </>
+  );
+}
+
+function EventDraftActions({ t, busy, title, onReview, onArchive, onLateFailure, chapterZoneReady }) {
+  const { failure, clearFailure, reportFailure } = useEventActionFailure(onLateFailure);
+  return (
+    <>
+      <div className="xus-btnrow">
+        <BusyButton type="button" className="xus-btn" pending={busy} disabled={!chapterZoneReady} disabledReason={t("events.loadingChapterClock")} onClick={onReview}>
+          {t("admin.publishDraft")}
+        </BusyButton>
+        <BusyButton type="button" className="xus-btn" pending={busy} onClick={(event) => {
+          if (!window.confirm(t("admin.eventDraftArchiveConfirm", { title }))) return;
+          clearFailure();
+          void onArchive(reportFailure, event.currentTarget);
+        }}>
+          {t("admin.archiveEventDraft")}
+        </BusyButton>
+      </div>
+      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+    </>
+  );
+}
+
+function EventActionMenu({ t, children, restoreAction, deleteAction }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="xus-action-menu" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <Button as="summary" variant="secondary" size="small" className="xus-btn">{t("admin.manageEvent")}</Button>
+      <div className="xus-btnrow">
+        {children}
+        {open && restoreAction}
+        {deleteAction}
+      </div>
+    </details>
+  );
+}
+
+export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapterName, t, rsvpSwitch = false, onSaveDraft = null, submitLabelKey = "admin.save", chapterZone = groupTimeZone(), chapterZoneReady = true }) {
+  const { lang } = useLang();
   const formRef = useRef(null);
   useLayoutEffect(() => {
     const node = formRef.current;
@@ -110,6 +315,17 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
   const errorId = useId();
   const [submitErrors, setSubmitErrors] = useState({});
   const alertRef = useRef(null);
+  const [writeError, setWriteError] = useState(null);
+  const writeAlertRef = useRef(null);
+  const visibleWriteError = writeError?.key === "admin.eventDraftNeedsTitle" && form.title?.trim()
+    ? null
+    : writeError;
+  function reportWriteError(key, contextKey) {
+    setWriteError({ key, contextKey });
+  }
+  useEffect(() => {
+    if (visibleWriteError) writeAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [visibleWriteError]);
   // The alert is the only copy that names the missing fields, and on a phone
   // it can sit far above the field that blocked the save. After a rejected
   // submit commits, bring the alert into view, then focus the first invalid
@@ -129,32 +345,61 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
     rejected.control.focus({ preventScroll: true });
     return () => viewport?.removeEventListener("resize", restoreAlert);
   }, [rejected]);
+  const timed = (form.eventKind ?? "meeting") === "meeting";
+  const creatingMeeting = timed && mode === "create";
+  const frequency = form.repeatFrequency ?? "monthly";
+  const weekly = creatingMeeting && frequency === "weekly";
+  const nthWeekday = frequency === "monthly_nth_weekday";
+  const until = form.repeatThrough != null;
+  const inputZone = chapterZone;
+  const from = meetingEndpoint(form, "startsAt", inputZone);
+  const to = meetingEndpoint(form, "endsAt", inputZone);
+  const start = timed && from.instant ? new Date(from.instant) : null;
+  const end = timed && to.instant ? new Date(to.instant) : null;
+  const reviewTime = timed && (from.review || to.review);
+  const clockBlocked = timed && (!chapterZoneReady || reviewTime);
+  const clockReason = !chapterZoneReady ? t("events.loadingChapterClock") : typedTimeText(lang, "review");
+  const repeatProblem = creatingMeeting ? meetingRepeatProblem(form, start, inputZone) : null;
+  const throughError = repeatProblem?.startsWith("repeatThrough") ? `events.${repeatProblem}` : null;
+  const endBeforeStart = end && start && end <= start;
   const fieldLabels = {
     id: "admin.fieldId", title: "admin.fieldTitle", startsAt: "admin.fieldStarts",
-    endsAt: "events.ends", eventDate: "events.date", occurrences: "events.repeat",
+    endsAt: "events.ends", eventDate: "events.date", occurrences: frequency === "monthly" ? "events.repeat" : "events.repeatCount",
+    repeatFrequency: "events.repeatFrequency", repeatInterval: "events.repeatWeeks", repeatThrough: "events.repeatThroughDate",
     location: "admin.fieldLocation", summary: "admin.fieldSummary", checkInCode: "admin.fieldCode",
   };
   // An error raised by a rejected save stays while the draft still holds that
   // value, or while a newer value still fails the field's checks ("ab" edited
   // to "a"); it clears once the value passes. The draft is device-parity
   // state, so the paired device can fill a field without this form's onChange
-  // running; checking the value clears that field's error either way (gate
-  // round 1 on; BUG-UG-EVENT-FIELD-ERROR-CLEARS-ON-ANY-EDIT-20261008).
-  const timed = (form.eventKind ?? "meeting") === "meeting";
+  // running; checking the value clears that field's error either way.
   const errors = {};
   for (const [name, error] of Object.entries(submitErrors)) {
-    if (name === "endsAt" && (!timed || !form.endsAt || new Date(form.endsAt) > new Date(form.startsAt))) continue;
+    if ((name === "repeatInterval" && !weekly) || (name === "repeatFrequency" && !timed)) continue;
+    if (error.message === "events.repeatClockInvalid" && (!timed || (name === "startsAt" ? start : end))) continue;
+    if (name === "repeatThrough") {
+      if (creatingMeeting && until && throughError) errors[name] = { message: throughError, value: form[name] };
+      continue;
+    }
+    if (name === "occurrences" && until) continue;
+    if (error.message === "events.endInvalid" && (!timed || !endBeforeStart)) continue;
     if ((name === "startsAt" && !timed) || (name === "eventDate" && timed) || (name === "checkInCode" && !timed)) continue;
     if (form[name] === error.value) errors[name] = error;
     else {
       const message = name === "endsAt"
-        ? (form.endsAt && new Date(form.endsAt) <= new Date(form.startsAt) ? "events.endInvalid" : null)
+        ? (endBeforeStart ? "events.endInvalid" : null)
         : draftFieldError(name, form[name], mode);
       if (message) errors[name] = { message, value: form[name] };
     }
   }
   const set = (key) => (event) => {
-    setForm((prev) => ({ ...prev, [key]: event.target.value }));
+    const value = event.target.value;
+    const time = key === "startsAt" || key === "endsAt";
+    if (time && (writeError?.key === "events.endInvalid" || writeError?.key === "events.repeatClockInvalid")) setWriteError(null);
+    setForm((prev) => ({
+      ...prev, [key]: value,
+      ...(time && { [`${key}Zone`]: !value ? undefined : chapterZoneReady ? inputZone : null }),
+    }));
   };
   //: a new event's web name follows its title until the person touches
   // the Web name field. Any change there (clearing it, or typing a name that
@@ -179,11 +424,13 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
   const fieldProps = (name) => ({
     name,
     "aria-invalid": errors[name] ? true : undefined,
-    "aria-describedby": [errors[name] && errorId, EVENT_FORM_LIMITS[name] && ruleId(name)].filter(Boolean).join(" ") || undefined,
+    "aria-describedby": [errors[name] && errorId, REPEAT_LIMITS[name] && ruleId(name)].filter(Boolean).join(" ") || undefined,
   });
   function submit(event) {
     event.preventDefault();
+    if (clockBlocked) return;
     if (busy) return;
+    setWriteError(null);
     const invalid = {};
     let firstInvalid;
     for (const control of event.currentTarget.elements) {
@@ -196,19 +443,22 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
       const { patternMismatch, valid } = control.validity;
       const pattern = EVENT_FIELD_PATTERNS[control.name];
       const badPattern = pattern ? Boolean(value) && !pattern.test(patternValue(control.name, value)) : patternMismatch;
-      if (control.required && !value) invalid[control.name] = { message: "admin.eventFormRequired", value: form[control.name] };
-      else if (badPattern || (!valid && !patternMismatch) || (value && control.minLength > 0 && value.length < control.minLength)) {
+      if (control.name === "repeatThrough" && throughError) invalid[control.name] = { message: throughError, value: form[control.name] };
+      else if (control.required && !value) invalid[control.name] = { message: "admin.eventFormRequired", value: form[control.name] };
+      else if (control.name === repeatProblem || badPattern || (!valid && !patternMismatch) || (value && control.minLength > 0 && value.length < control.minLength)) {
         invalid[control.name] = { message: "admin.eventFormInvalid", value: form[control.name] };
+      } else if (timed && value && ((control.name === "startsAt" && !start) || (control.name === "endsAt" && !end))) {
+        invalid[control.name] = { message: "events.repeatClockInvalid", value: form[control.name] };
       }
       if (invalid[control.name]) firstInvalid ??= control;
     }
-    if (timed && form.endsAt && new Date(form.endsAt) <= new Date(form.startsAt)) {
+    if (timed && endBeforeStart) {
       invalid.endsAt = { message: 'events.endInvalid', value: form.endsAt };
       firstInvalid ??= event.currentTarget.elements.namedItem('endsAt');
     }
     setSubmitErrors(invalid);
     if (firstInvalid) { setRejected({ control: firstInvalid }); return; }
-    onSubmit(event);
+    onSubmit(event, reportWriteError);
   }
   // Sharing across every agency widens the audience to the whole
   // organization, so turning it on takes an explicit confirmation; until the
@@ -218,7 +468,7 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
   const shareAllRef = useRef(null);
   const agencyBeforeShareAllRef = useRef(false);
   // Focus opens on Keep it off, so a repeated Space on the box can never
-  // confirm by accident (gate round 2 on PR 4085).
+  // confirm by accident.
   const keepShareAllOffRef = useRef(null);
   useEffect(() => {
     if (confirmingShareAll) keepShareAllOffRef.current?.focus();
@@ -236,7 +486,7 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
   const setVisibility = (key) => (event) => {
     const checked = event.target.checked;
     // Re-checking it on an event already saved as shared only restores that
-    // audience, so it needs no confirmation (gate round 1 on PR 4085).
+    // audience, so it needs no confirmation.
     if (key === "isPublicAcrossAgencies" && checked && !form.isPublicAcrossAgenciesOriginal) {
       agencyBeforeShareAllRef.current = Boolean(form.isPublic);
       setConfirmingShareAll(true);
@@ -253,13 +503,13 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
   // the input's own required attribute still tells assistive technology.
   const fieldClass = (required) => (required ? "xus-field xus-field--required" : "xus-field");
   const name = (key) => <span className="xus-field__name">{t(key)}</span>;
-  const scheduleEdited = mode === "create" || form.startsAt !== form.startsAtOriginal || form.eventDate !== form.eventDateOriginal
+  const scheduleEdited = mode === "create" || from.changed || form.eventDate !== form.eventDateOriginal
     || (form.eventKind ?? "meeting") !== (form.eventKindOriginal ?? "meeting");
-  const pastWarning = scheduleEdited && eventScheduleInPast(form);
-  // datetime-local inputs are read in this browser's zone, so that is the
-  // zone named here, whatever a reopened draft carried.
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zoneShort = eventTimeZoneLabel(form.startsAt || Date.now(), "en", zone);
+  const pastWarning = scheduleEdited && eventScheduleInPast(timed ? { ...form, startsAt: start?.toISOString() } : form, Date.now(), inputZone);
+  const zoneShort = [...new Set([start || end || Date.now(), ...(end ? [end] : [])]
+    .map(at => eventTimeZoneLabel(at, "en", inputZone)))].join(" → ");
+  const repeatDates = creatingMeeting && chapterZoneReady ? meetingRepeatDates(start, form, inputZone, lang, true) : null;
+  const repeatDatesId = `${errorId}-repeat-dates`;
   return (
     <form ref={formRef} onSubmit={submit} noValidate className="xus-form event-authoring-form">
       <p className="xus-note">{t("admin.eventRequiredNote")}</p>
@@ -267,9 +517,9 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
         <div id={errorId} ref={alertRef} className="xus-note xus-note--error" role="alert">
           <p>{t("admin.eventFormReview")}</p>
           <ul>{Object.entries(errors).map(([name, error]) => (
-            <li key={name}>{error.message === "admin.eventFormInvalid" && EVENT_FORM_LIMITS[name]
-              ? `${t(fieldLabels[name])} — ${t(EVENT_FORM_LIMITS[name].rule, EVENT_FORM_LIMITS[name])}`
-              : t(error.message, { field: t(fieldLabels[name]) })}</li>
+            <li key={name}>{error.message === "admin.eventFormInvalid" && REPEAT_LIMITS[name]
+              ? `${t(fieldLabels[name])} — ${t(REPEAT_LIMITS[name].rule, REPEAT_LIMITS[name])}`
+              : t(error.message, { field: t(fieldLabels[name]), max: EVENT_FORM_LIMITS.occurrences.max })}</li>
           ))}</ul>
         </div>
       )}
@@ -282,19 +532,42 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
         <label className={fieldClass(true)}>{name("admin.fieldId")}<input {...fieldProps("id")} className="xus-input" value={form.id} onChange={setWebName} required pattern={EVENT_FORM_LIMITS.id.pattern} /></label>
         <small id={ruleId("id")} className="xus-note">{t("admin.eventIdFromTitle")} {t(EVENT_FORM_LIMITS.id.rule, EVENT_FORM_LIMITS.id)}</small>
       </>}
-      <label className="xus-field">{t("events.kind")}<select className="xus-input" value={form.eventKind ?? "meeting"} onChange={(event) => setForm((prev) => ({ ...prev, eventKind: event.target.value, occurrences: 1 }))}>
+      <label className="xus-field">{t("events.kind")}<select className="xus-input" value={form.eventKind ?? "meeting"} onChange={(event) => setForm((prev) => ({ ...prev, eventKind: event.target.value, occurrences: 1, repeatFrequency: "monthly", repeatInterval: 1, repeatThrough: null }))}>
         {["meeting", "deadline", "date_only"].map((kind) => <option key={kind} value={kind}>{t(`events.${kind}`)}</option>)}
       </select></label>
       {timed ? <>
-        <label className={fieldClass(true)}>{name("admin.fieldStarts")}<input {...fieldProps("startsAt")} className="xus-input" type="datetime-local" value={form.startsAt} onChange={set("startsAt")} required /></label>
-        <label className="xus-field">{t("events.ends")}<input {...fieldProps("endsAt")} className="xus-input" type="datetime-local" value={form.endsAt ?? ""} onChange={set("endsAt")} /></label>
+        <label className={fieldClass(true)}>{name("admin.fieldStarts")}<input {...fieldProps("startsAt")} className="xus-input" type="datetime-local" value={from.text} onChange={set("startsAt")} required /></label>
+        <label className="xus-field">{t("events.ends")}<input {...fieldProps("endsAt")} className="xus-input" type="datetime-local" value={to.text} onChange={set("endsAt")} /></label>
         {mode === "create" && <>
-          <label className={fieldClass(true)}>{name("events.repeat")}<input {...fieldProps("occurrences")} className="xus-input" type="number" min={EVENT_FORM_LIMITS.occurrences.min} max={EVENT_FORM_LIMITS.occurrences.max} step="1" required value={form.occurrences ?? 1} onChange={set("occurrences")} aria-describedby={[ruleId("occurrences"), errors.occurrences && errorId].filter(Boolean).join(" ")} /></label>
-          <small id={ruleId("occurrences")} className="xus-note">
-            {t(EVENT_FORM_LIMITS.occurrences.rule, EVENT_FORM_LIMITS.occurrences)} {t("events.repeatHelp")}
-          </small>
+          <label className="xus-field">{t("events.repeatFrequency")}<select {...fieldProps("repeatFrequency")} className="xus-input" value={frequency} onChange={(event) => setForm((prev) => ({ ...prev, repeatFrequency: event.target.value, repeatInterval: 1 }))}>
+            <option value="monthly">{t("events.repeatMonthly")}</option>
+            <option value="weekly">{t("events.repeatWeekly")}</option>
+            <option value="monthly_nth_weekday">{t("events.repeatNthWeekday")}</option>
+          </select></label>
+          {weekly && <>
+            <label className={fieldClass(true)}>{name("events.repeatWeeks")}<input {...fieldProps("repeatInterval")} className="xus-input" type="number" min={MEETING_WEEK_INTERVAL.min} max={MEETING_WEEK_INTERVAL.max} step="1" required value={form.repeatInterval ?? 1} onChange={set("repeatInterval")} /></label>
+            <small id={ruleId("repeatInterval")} className="xus-note">{t(MEETING_WEEK_INTERVAL.rule, MEETING_WEEK_INTERVAL)}</small>
+          </>}
+          {nthWeekday && <p className="xus-note">{t("events.repeatNthHelp")}</p>}
+          <label className="xus-field">{t("events.repeatLimit")}<select className="xus-input" value={until ? "through" : "count"} onChange={(event) => setForm((prev) => ({ ...prev, repeatThrough: event.target.value === "through" ? "" : null }))}>
+            <option value="count">{t("events.repeatLimitCount")}</option>
+            <option value="through">{t("events.repeatLimitThrough")}</option>
+          </select></label>
+          {until ? <>
+            <label className={fieldClass(true)}>{name("events.repeatThroughDate")}<input {...fieldProps("repeatThrough")} className="xus-input" type="date" required value={form.repeatThrough} onChange={set("repeatThrough")} aria-describedby={[ruleId("repeatThrough"), repeatDates && repeatDatesId, errors.repeatThrough && errorId].filter(Boolean).join(" ")} /></label>
+            <small id={ruleId("repeatThrough")} className="xus-note">{t("events.repeatThroughHelp", EVENT_FORM_LIMITS.occurrences)}</small>
+          </> : <>
+            <label className={fieldClass(true)}>{name(fieldLabels.occurrences)}<input {...fieldProps("occurrences")} className="xus-input" type="number" min={EVENT_FORM_LIMITS.occurrences.min} max={EVENT_FORM_LIMITS.occurrences.max} step="1" required value={form.occurrences ?? 1} onChange={set("occurrences")} aria-describedby={[ruleId("occurrences"), repeatDates && repeatDatesId, errors.occurrences && errorId].filter(Boolean).join(" ")} /></label>
+            <small id={ruleId("occurrences")} className="xus-note">
+              {t(EVENT_FORM_LIMITS.occurrences.rule, EVENT_FORM_LIMITS.occurrences)} {t(frequency === "monthly" ? "events.repeatHelp" : "events.repeatWeeklyHelp")}
+            </small>
+          </>}
+          {repeatDates && <p id={repeatDatesId} className="xus-note">{t("events.repeatDates", { zone: inputZone, dates: repeatDates })}</p>}
         </>}
-        <p className="xus-note">{t("admin.eventTimeZone", { zone: zoneShort ? `${zone} (${zoneShort})` : zone })}</p>
+        {chapterZoneReady && reviewTime && <p role="alert" className="xus-note xus-note--error">
+          {[from.review && t("admin.fieldStarts"), to.review && t("events.ends")].filter(Boolean).join(", ")} — {typedTimeText(lang, "review")}
+        </p>}
+        <p className="xus-note">{chapterZoneReady ? t("admin.eventTimeZone", { zone: zoneShort ? `${inputZone} (${zoneShort})` : inputZone }) : typedTimeText(lang, "unavailable")}</p>
       </> : <label className={fieldClass(true)}>{name("events.date")}<input {...fieldProps("eventDate")} className="xus-input" type="date" value={form.eventDate ?? ""} onChange={set("eventDate")} required /></label>}
       {pastWarning && <p className="xus-note xus-note--warn" role="status">{t("admin.eventPastWarning")}</p>}
       {mode === "edit" && <p className="xus-note">{t("events.oneDate")}</p>}
@@ -343,10 +616,23 @@ export function EventForm({ mode, form, setForm, onSubmit, onCancel, busy, chapt
         )}
       </fieldset>
       <div className="xus-btnrow">
-        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy}>{t(submitLabelKey)}</BusyButton>
-        {onSaveDraft && <BusyButton type="button" className="xus-btn" pending={busy} onClick={onSaveDraft}>{t("admin.saveDraft")}</BusyButton>}
+        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy} disabled={clockBlocked} disabledReason={clockReason}>{t(submitLabelKey)}</BusyButton>
+        {onSaveDraft && <BusyButton type="button" className="xus-btn" pending={busy} disabled={clockBlocked} disabledReason={clockReason} onClick={() => {
+          setWriteError(null);
+          if (timed && ((from.text && !start) || (to.text && !end) || endBeforeStart)) {
+            reportWriteError(endBeforeStart ? "events.endInvalid" : "events.repeatClockInvalid");
+            return;
+          }
+          void onSaveDraft(reportWriteError);
+        }}>{t("admin.saveDraft")}</BusyButton>}
         <button type="button" className="xus-btn" onClick={onCancel}>{t("admin.cancel")}</button>
       </div>
+      {visibleWriteError && (
+        <p ref={writeAlertRef} className="xus-note xus-note--error" role="alert">
+          {visibleWriteError.contextKey && `${t(visibleWriteError.contextKey)} `}
+          {t(visibleWriteError.key)}
+        </p>
+      )}
     </form>
   );
 }
@@ -366,12 +652,73 @@ function patternValue(name, text) {
 export function draftFieldError(name, value, mode) {
   const text = String(value ?? "").trim();
   if (!text) return (["startsAt", "eventDate"].includes(name) || (mode === "create" && !["checkInCode", "endsAt"].includes(name))) ? "admin.eventFormRequired" : null;
-  if (name === "occurrences" && (!Number.isInteger(Number(text)) || Number(text) < EVENT_FORM_LIMITS.occurrences.min || Number(text) > EVENT_FORM_LIMITS.occurrences.max)) return "admin.eventFormInvalid";
+  if ((name === "occurrences" || name === "repeatInterval" || name === "repeatFrequency")
+    && meetingRepeatProblem(name === "repeatInterval" ? { repeatFrequency: "weekly", repeatInterval: text } : { [name]: text })) return "admin.eventFormInvalid";
   if (EVENT_FIELD_PATTERNS[name] && !EVENT_FIELD_PATTERNS[name].test(patternValue(name, text))) return "admin.eventFormInvalid";
   if (name === "title" && text.length < EVENT_FORM_LIMITS.title.min) return "admin.eventFormInvalid";
   return null;
 }
 
+function AgendaForm({ t, busy, agendaDraft, setAgendaDraft, receiptKey, onSubmit, onSaved, onDismiss, onLateNotice }) {
+  const agendaFieldRef = useRef(null);
+  const mounted = useRef(false);
+  const [failure, setFailure] = useState(null);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  return (
+    <form className="xus-cardbody" onSubmit={(event) => {
+      event.preventDefault();
+      if (receiptKey) return;
+      setFailure(null);
+      void onSubmit(
+        (text) => {
+          if (mounted.current) setFailure(text);
+          else onLateNotice(text);
+        },
+        (key) => {
+          if (mounted.current) onSaved(key);
+          else onLateNotice(t(key));
+        },
+      );
+    }}>
+      {!receiptKey && (
+        <>
+          <label className="xus-field">
+            {t("admin.eventAgenda")}
+            <textarea
+              className="xus-input"
+              rows={6}
+              maxLength={4000}
+              ref={agendaFieldRef}
+              value={agendaDraft}
+              onChange={(e) => setAgendaDraft(e.target.value)}
+            />
+          </label>
+          <AgendaItemsBuilder t={t} pending={busy} agenda={agendaDraft} onAppend={setAgendaDraft} agendaFieldRef={agendaFieldRef} />
+          <p className="xus-eline">{t("admin.eventAgendaHelp")}</p>
+        </>
+      )}
+      <div className="xus-btnrow">
+        <BusyButton type={receiptKey ? "button" : "submit"} className="xus-btn xus-btn--go" pending={busy} onClick={receiptKey ? onDismiss : undefined}>
+          {t(receiptKey ? "admin.eventAgendaDismiss" : "admin.eventAgendaSubmit")}
+        </BusyButton>
+        {!receiptKey && <button type="button" className="xus-btn" onClick={onDismiss}>{t("admin.eventAgendaDismiss")}</button>}
+      </div>
+      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+      <p className="xus-note xus-note--success" role="status">{receiptKey && t(receiptKey)}</p>
+    </form>
+  );
+}
+
+const GONE_EVENT = "events.gone:";
+const goneEventWords = (left) => left(GONE_EVENT).map(({ name, value, label }) => ({ name, label, text: value }));
+// The texts and times an edit of an event changed, one to a line.
+const changedEventText = (form, before) => ["title", "startsAt", "endsAt", "eventDate", "location", "summary"]
+  .filter((name) => form[name] && form[name] !== before[name]).map((name) => String(form[name]).replace(/^(\d{4}-\d\d-\d\d)T/u, "$1 ")).join("\n");
 const EVENT_PAGE_SIZE = 10;
 const RECENT_PAST_MS = 7 * 24 * 3600 * 1000;
 
@@ -384,18 +731,31 @@ export function EventAuthoringCard({
   subKey = "admin.eventsSub",
   emptyKey = null,
   chapterName = "",
+  chapterId = null,
   showHeading = true,
+  // A page that names its events in its own header (the
+  // Events desk) passes that header's action slot, and "New event" goes there
+  // instead of sitting alone in a band at the top of the card.
+  headerActionSlot = null,
   loading = false,
+  // The list could not be read: the page around this card says so.
+  unread = false,
   renderConnectedActions = null,
+  fernDesk = false,
+  // The events desk passes this for the Steward, Advisor and Admin
+  // roles; an event inside its check-in window then shows "Check in".
+  onOpenCheckin = null,
 }) {
   const { t, lang } = useLang();
-  const [busy, setBusy] = useState(false);
+  const chapterZone = useGroupTimeZone({ chapterId });
+  const chapterZoneReady = Boolean(useGroupEntryZone({ chapterId }));
+  const [running, setBusy] = useState(false);
   const active = useRef(false);
   const inFlight = useRef(false);
   // REQ-UG-MEETING-QUORUM-COUNTS-20261030: each meeting's quorum and
   // checked-in count, and (where the desk can write it) the quorum control.
   const quorum = useEventQuorum(api?.loadEventQuorum, events);
-  const saveQuorum = async (eventId, value) => {
+  const saveQuorum = async (eventId, value, reportSaved) => {
     const result = await api.setEventQuorum(eventId, value);
     if (!active.current) return;
     // The quorum bumps the event's version, and the list re-reads it. An open
@@ -409,7 +769,8 @@ export function EventAuthoringCard({
       setForm((current) => (current?.id === eventId ? { ...current, version: next(current.version) } : current));
       if (agendaId === eventId) setAgendaVersion((held) => next(held));
     }
-    onNotice(t(value === null ? "eventQuorum.cleared" : "eventQuorum.saved"));
+    const notice = value === null ? "eventQuorum.cleared" : "eventQuorum.saved";
+    if (!reportSaved(notice)) onNotice(t(notice));
     reload();
     await quorum.refresh();
   };
@@ -429,14 +790,125 @@ export function EventAuthoringCard({
   const [agendaDraft, setAgendaDraft] = useDeviceParityState("admin.eventAgendaDraft", "");
   // The version the agenda editor opened, sent back so a stale save is refused.
   // It travels with the agenda id and draft, so the paired phone saves the
-  // form with the same version the desktop opened (gate finding r4g1 on).
+  // form with the same version the desktop opened.
   const [agendaVersion, setAgendaVersion] = useDeviceParityState("admin.eventAgendaVersion", null);
-  const agendaFieldRef = useRef(null);
-  // Staff-only drafts (finding 55) and the door display (finding 40). Both
-  // stay on this device: a door display is for the screen at the door.
-  const draftsOffered = Boolean(api.listEventDrafts && api.saveEventDraft && api.deleteEventDraft);
+  // A menu press keeps what is typed here and brings it back; closing the form,
+  // or opening another over it, asks first (src/lib/keptDrafts.jsx).
+  const formBase = useRef("");
+  const agendaBase = useRef("");
+  // The title of the event the open form is about, kept for when it is gone.
+  const about = useRef("");
+  // Receipts change the version and comparison fields, never the typed draft.
+  // Equal wall text entered on two different clocks is not the same save.
+  const formText = (value) => JSON.stringify(value, [...DRAFT_KEYS, "startsAtZone", "endsAtZone"]);
+  // An edit whose title was emptied is still that event, not a new one.
+  const keptTitle = (kept) => kept.form.title?.trim() || (kept.editingId ? kept.about?.trim() : "");
+  function openForm(next) {
+    formBase.current = formText(next);
+    setForm(next);
+  }
+  const { forget: forgetText, leave: closeAfterAsking, save: saveText, saving } = useKeptForm("events.form", {
+    read: () => (((creating || editingId) && formText(form) !== formBase.current)
+      || (agendaId && agendaDraft !== agendaBase.current) || (cancellingId && cancelReason.trim())
+      ? { creating, editingId, form, formBase: formBase.current, about: about.current, agendaId, agendaDraft, agendaBase: agendaBase.current, agendaVersion, cancellingId, cancelReason }
+      : null),
+    restore: (kept) => {
+      formBase.current = kept.formBase;
+      about.current = kept.about;
+      agendaBase.current = kept.agendaBase;
+      setCreating(kept.creating);
+      setEditingId(kept.editingId);
+      setForm(kept.form);
+      setAgendaId(kept.agendaId);
+      setAgendaDraft(kept.agendaDraft);
+      setAgendaVersion(kept.agendaVersion);
+      setCancellingId(kept.cancellingId);
+      setCancelReason(kept.cancelReason);
+    },
+    label: (kept) => (kept.agendaId ? t("leave.eventAgenda") : kept.cancellingId ? t("leave.eventCancelReason")
+      : keptTitle(kept) ? t("leave.quoted", { text: keptTitle(kept) }) : t("leave.newEvent")),
+    reset: () => closeAll(),
+  });
+  useKeptAgain("events.form", () => reload());
+  // An event that was deleted while a form about it held text: the text moves
+  // out of the form and is shown, to copy or discard.
+  const { left, aside, discard } = useKeptGone();
+  const [goneWords, setGoneWords] = useState(/** @type {ReturnType<typeof goneEventWords>} */ ([]));
+  useLayoutEffect(() => setGoneWords(goneEventWords(left)), [left]); // also another person's, chapter's or hat's: none
+  const createdEditingIdRef = useRef(null);
+  const createdVersionSyncRef = useRef(null);
+  const openId = creating ? null : editingId ?? agendaId ?? cancellingId;
+  const openEvent = openId ? events?.find((item) => item.id === openId) : null;
+  useLayoutEffect(() => {
+    if (openEvent) {
+      about.current = openEvent.title;
+      if (createdEditingIdRef.current === openEvent.id) createdEditingIdRef.current = null;
+    } else if (createdEditingIdRef.current && editingId !== createdEditingIdRef.current) {
+      createdEditingIdRef.current = null;
+    }
+  });
+  useEffect(() => {
+    if (!openId || openEvent || openId === createdEditingIdRef.current || loading || !Array.isArray(events) || running || saving) return;
+    const words = agendaId ? agendaDraft !== agendaBase.current && agendaDraft
+      : cancellingId ? cancelReason
+        : formText(form) !== formBase.current && changedEventText(form, JSON.parse(formBase.current || "{}"));
+    if (words && words.trim()) {
+      aside(`${GONE_EVENT}${openId}:${left(GONE_EVENT).length}`, words.trim(), t(agendaId ? "leave.agendaFor" : cancellingId ? "leave.cancelReasonFor" : "leave.changesTo", { text: about.current }));
+      setGoneWords(goneEventWords(left));
+    }
+    closeAll();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once an event has left the list; what is typed is read then.
+  }, [openId, openEvent, loading, events, running, saving]);
+  // Also while a save from before a menu press is still running.
+  const busy = running || saving;
+  const typedText = (value) => JSON.stringify([formText(value.form), value.agendaDraft, value.cancelReason]);
+  const latestTextRef = useRef("");
+  latestTextRef.current = typedText({ form, agendaDraft, cancelReason });
+  const latestForm = useRef(form);
+  latestForm.current = form;
+  useEffect(() => {
+    const targetId = createdVersionSyncRef.current;
+    if (!targetId) return;
+    if (editingId !== targetId) {
+      createdVersionSyncRef.current = null;
+      return;
+    }
+    const row = (events || []).find((item) => item.id === targetId);
+    if (!row || !Number.isInteger(row.version)) return;
+    createdVersionSyncRef.current = null;
+    setForm((current) => (current?.id === targetId ? { ...current, version: row.version } : current));
+  }, [editingId, events, setForm]);
+  // Closes what is open, then opens the next: asks first if text would go.
+  const switchTo = (open = () => {}) => closeAfterAsking(() => { closeAll(); open(); });
+  const [agendaReceipt, setAgendaReceipt] = useState(null);
+  const [eventReceipt, setEventReceipt] = useState(null);
+  const cancellationTarget = useRef(null);
+  useLayoutEffect(() => {
+    if (!eventReceipt || !cancellationTarget.current) return;
+    const row = cancellationTarget.current;
+    cancellationTarget.current = null;
+    // Closing the form can release a row held outside the current page or fold.
+    if (!row.isConnected) {
+      setEventReceipt(null);
+      onNotice(t(eventReceipt.key));
+    }
+  }, [eventReceipt, onNotice, t]);
+  // Staff drafts are chapter records; the door display stays on this device.
+  const draftsOffered = Boolean(api.listEventDrafts && api.saveEventDraft && api.archiveEventDraft);
+  const draftArchiveOffered = draftsOffered && Boolean(api.listArchivedEventDrafts && api.restoreEventDraft);
   const rsvpSwitch = Boolean(api.setEventRsvpOpen);
   const [drafts, setDrafts] = useState([]);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [draftArchive, setDraftArchive] = useState({ rows: [], nextCursor: null });
+  const [archiveError, setArchiveError] = useState(null);
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const archiveRequest = useRef(0);
+  const archiveToggle = useRef(null);
+  const archiveId = useId();
+  // A deleted event is kept; an open Archived events list re-reads
+  // after each delete.
+  const archiveOffered = Boolean(api.listArchivedEvents && api.restoreArchivedEvent);
+  const [archiveRefresh, setArchiveRefresh] = useState(0);
   const [doorEventId, setDoorEventId] = useState(null);
   const doorTriggerRef = useRef(null);
   const loadDrafts = useCallback(async () => {
@@ -449,29 +921,60 @@ export function EventAuthoringCard({
     }
   }, [api, draftsOffered]);
   useEffect(() => { loadDrafts(); }, [loadDrafts]);
+  const loadDraftArchive = useCallback(async (cursor = null) => {
+    const request = ++archiveRequest.current;
+    setArchiveLoading(true);
+    setArchiveError(null);
+    try {
+      const page = await api.listArchivedEventDrafts(cursor);
+      if (!Array.isArray(page?.rows) || page.rows.some((row) => !row?.id || typeof row.title !== "string")) {
+        throw new Error("invalid archived event drafts");
+      }
+      if (active.current && request === archiveRequest.current) {
+        setDraftArchive((previous) => ({
+          rows: cursor ? [...previous.rows, ...page.rows] : page.rows,
+          nextCursor: page.nextCursor ?? null,
+        }));
+      }
+    } catch (error) {
+      if (active.current && request === archiveRequest.current) setArchiveError({ key: rpcRefusalKey(error, "admin.eventDraftArchiveLoadFailed"), cursor });
+    } finally {
+      if (active.current && request === archiveRequest.current) setArchiveLoading(false);
+    }
+  }, [api]);
+  useEffect(() => {
+    if (archiveOpen && draftArchiveOffered) void loadDraftArchive();
+    return () => { archiveRequest.current += 1; };
+  }, [draftArchiveOffered, archiveOpen, loadDraftArchive]);
   const closeDoorDisplay = useCallback(() => {
     setDoorEventId(null);
-    doorTriggerRef.current?.focus?.();
   }, []);
 
   // Every write funnels through here so one in-flight guard covers all six
   // verbs, and so a refused write reaches the operator translated rather than
   // as the raw English the database raised (UB-EVT-05's mapping, reused).
-  async function run(work, notice) {
-    if (!active.current || inFlight.current) return false;
+  async function run(work, notice, { savesText = false, switchWaits = false, reportFailureKey, reportFailureText = onNotice, reportSuccessKey = (key) => onNotice(t(key)) } = {}) {
+    if (!active.current || inFlight.current || saving) return false;
     inFlight.current = true;
     setBusy(true);
+    const sent = typedText({ form, agendaDraft, cancelReason });
     try {
-      const result = await work();
+      const result = await (savesText ? saveText(work, { switchWaits }) : work());
+      // Saved after the person left for another page: nothing is left to bring back.
+      if (savesText) forgetText((kept) => typedText(kept) === sent);
       if (!active.current) return false;
-      onNotice(t(typeof notice === "function" ? notice(result) : notice));
+      reportSuccessKey(typeof notice === "function" ? notice(result) : notice);
       reload();
       return result ?? true;
     } catch (err) {
       //: create_member_event and create_member_event_model refuse a
       // taken web name with 22023 "event id already exists" (MemberApiError
       // prefixes its label); say it in the reader's language instead.
-      if (active.current) onNotice(eventIdTaken(err) ? t("admin.eventIdTaken") : rpcErrorText(t, err, "toast.saveFailed"));
+      if (active.current) {
+        const refusal = eventRefusalKey(err);
+        if (reportFailureKey) reportFailureKey(refusal);
+        else reportFailureText(t(refusal));
+      }
       return false;
     } finally {
       inFlight.current = false;
@@ -481,6 +984,8 @@ export function EventAuthoringCard({
 
   function closeAll() {
     if (!active.current) return;
+    createdEditingIdRef.current = null;
+    createdVersionSyncRef.current = null;
     setCreating(false);
     setEditingId(null);
     setCancellingId(null);
@@ -488,64 +993,161 @@ export function EventAuthoringCard({
     setAgendaId(null);
     setAgendaDraft("");
     setAgendaVersion(null);
+    setAgendaReceipt(null);
+    setEventReceipt(null);
     setCancelReason("");
     setForm(EMPTY_EVENT);
   }
 
-  async function submitCreate(event) {
+  async function submitCreate(event, reportFailure) {
     event.preventDefault();
     const timed = (form.eventKind ?? 'meeting') === 'meeting';
     // RSVP collection off travels with the create (one server transaction).
-    // The draft clean-up follows it; a failed clean-up is reported without
+    // The draft archive follows it; a failed archive is reported without
     // losing the event.
-    let followUpError = null;
+    let draftRemovalUnconfirmed = false;
+    const sentForm = { ...form };
+    const sentStartsAt = timed ? meetingEndpoint(form, "startsAt", chapterZone).instant : null;
+    const sentEndsAt = timed ? meetingEndpoint(form, "endsAt", chapterZone).instant : null;
+    const sentRsvpOpen = !(timed && rsvpSwitch && form.rsvpOpen === false);
+    const sent = typedText({ form, agendaDraft, cancelReason });
     const ok = await run(
       async () => {
         const result = await api.createEvent({ ...form,
           summary: oneParagraph(form.summary),
-          startsAt: timed ? new Date(form.startsAt).toISOString() : null,
-          endsAt: timed && form.endsAt ? new Date(form.endsAt).toISOString() : null,
+          startsAt: sentStartsAt,
+          endsAt: sentEndsAt,
+          timezone: chapterZone,
           eventDate: timed ? null : form.eventDate,
           checkInCode: timed ? form.checkInCode : '',
-          rsvpOpen: !(timed && rsvpSwitch && form.rsvpOpen === false),
+          rsvpOpen: sentRsvpOpen,
         });
         try {
-          if (form.draftId && draftsOffered) await api.deleteEventDraft(form.draftId);
-        } catch (error) {
-          followUpError = error;
+          if (form.draftId && draftsOffered) {
+            const receipt = await api.archiveEventDraft(form.draftId);
+            if (receipt?.id !== form.draftId || receipt.archived !== true) draftRemovalUnconfirmed = true;
+          }
+        } catch {
+          draftRemovalUnconfirmed = true;
         }
         return result;
       },
       "admin.eventCreated",
+      { savesText: true, switchWaits: true, reportFailureKey: reportFailure },
     );
-    if (followUpError && active.current) onNotice(rpcErrorText(t, followUpError, "toast.saveFailed"));
+    if (draftRemovalUnconfirmed && active.current) onNotice(t("admin.eventDraftRemovalUnconfirmed"));
     if (ok) {
-      closeAll();
-      if (form.draftId) loadDrafts();
+      if (latestTextRef.current === sent) {
+        closeAll();
+      } else {
+        // Newer words were typed while Create event ran: switch the open form
+        // into an edit of the created event so saving again updates it instead
+        // of publishing a second event. Both forms use the chapter clock.
+        const createdId = (typeof ok?.id === "string" && ok.id.trim()) || sentForm.id.trim();
+        if (createdId) {
+          const current = latestForm.current;
+          const startsAtOriginal = sentForm.startsAt;
+          const endsAtOriginal = sentForm.endsAt ?? "";
+          const base = {
+            ...sentForm,
+            editAtTop: true,
+            id: createdId,
+            draftId: undefined,
+            startsAt: startsAtOriginal,
+            startsAtOriginal,
+            startsAtStored: sentStartsAt,
+            endsAt: endsAtOriginal,
+            endsAtOriginal,
+            endsAtStored: sentEndsAt,
+            eventKindOriginal: sentForm.eventKind ?? "meeting",
+            eventDateOriginal: sentForm.eventDate ?? "",
+            checkInCodeOriginal: sentForm.checkInCode || "",
+            isPublicOriginal: Boolean(sentForm.isPublic),
+            isPublicAcrossAgenciesOriginal: Boolean(sentForm.isPublicAcrossAgencies),
+            rsvpOpenOriginal: sentRsvpOpen,
+            version: Number.isInteger(ok?.version) ? ok.version : 1,
+          };
+          formBase.current = formText(base);
+          about.current = sentForm.title.trim();
+          createdEditingIdRef.current = createdId;
+          if (!Number.isInteger(ok?.version)) createdVersionSyncRef.current = createdId;
+          setCreating(false);
+          setEditingId(createdId);
+          setForm({
+            ...current,
+            editAtTop: true,
+            id: createdId,
+            draftId: undefined,
+            startsAtOriginal: base.startsAtOriginal,
+            startsAtOriginalZone: base.startsAtZone,
+            startsAtStored: base.startsAtStored,
+            endsAtOriginal: base.endsAtOriginal,
+            endsAtOriginalZone: base.endsAtZone,
+            endsAtStored: base.endsAtStored,
+            eventKindOriginal: base.eventKindOriginal,
+            eventDateOriginal: base.eventDateOriginal,
+            checkInCodeOriginal: base.checkInCodeOriginal,
+            isPublicOriginal: base.isPublicOriginal,
+            isPublicAcrossAgenciesOriginal: base.isPublicAcrossAgenciesOriginal,
+            rsvpOpenOriginal: base.rsvpOpenOriginal,
+            version: base.version,
+          });
+        }
+      }
+      if (form.draftId) {
+        loadDrafts();
+        if (archiveOpen) void loadDraftArchive();
+      }
     }
   }
 
-  async function submitDraft() {
+  async function submitDraft(reportFailure) {
     if (!form.title?.trim()) {
-      onNotice(t("admin.eventDraftNeedsTitle"));
+      reportFailure("admin.eventDraftNeedsTitle");
       return;
     }
-    const ok = await run(() => api.saveEventDraft(form.draftId || null, draftFieldsFromForm(form)), "admin.eventDraftSaved");
+    const sent = typedText({ form, agendaDraft, cancelReason });
+    const ok = await run(
+      () => api.saveEventDraft(form.draftId || null, draftFieldsFromForm(form, chapterZone)),
+      "admin.eventDraftSaved",
+      { savesText: true, switchWaits: true, reportFailureKey: reportFailure },
+    );
     if (ok) {
-      closeAll();
+      if (latestTextRef.current === sent) closeAll();
+      else if (ok?.id && !form.draftId) setForm((current) => ({ ...current, draftId: ok.id }));
       loadDrafts();
     }
   }
 
-  async function deleteDraft(draftId) {
-    const ok = await run(() => api.deleteEventDraft(draftId), "admin.eventDraftDeleted");
+  async function archiveDraft(draftId, reportFailureText, trigger) {
+    const ok = await run(async () => {
+      const receipt = await api.archiveEventDraft(draftId);
+      if (receipt?.id !== draftId || receipt.archived !== true) throw new Error("unconfirmed event draft change");
+      return receipt;
+    }, "admin.eventDraftArchived", { reportFailureText });
     if (ok) {
+      if (document.activeElement === trigger) archiveToggle.current?.focus();
       if (form.draftId === draftId) closeAll();
       loadDrafts();
+      if (archiveOpen) void loadDraftArchive();
     }
   }
 
-  async function submitEdit(event) {
+  async function restoreDraft(draftId, trigger) {
+    const ok = await run(async () => {
+      const receipt = await api.restoreEventDraft(draftId);
+      if (receipt?.id !== draftId || receipt.restored !== true) throw new Error("unconfirmed event draft change");
+      return receipt;
+    }, "admin.eventDraftRestored");
+    if (ok) {
+      if (document.activeElement === trigger) archiveToggle.current?.focus();
+      setDraftArchive((previous) => ({ ...previous, rows: previous.rows.filter((row) => row.id !== draftId) }));
+      loadDrafts();
+      if (archiveOpen) void loadDraftArchive();
+    }
+  }
+
+  async function submitEdit(event, reportFailure) {
     event.preventDefault();
     // startsAt is prefilled so the operator can SEE the current time, but it is
     // only sent when they actually changed it. Sending it back unchanged would
@@ -553,20 +1155,22 @@ export function EventAuthoringCard({
     // stored time carrying seconds would round-trip to a different value, the
     // server would score that as a real reschedule, and every member who said
     // they were going would be notified of a change nobody made.
-    const startsAtEdited = Boolean(form.startsAt) && form.startsAt !== form.startsAtOriginal;
     const timed = (form.eventKind ?? 'meeting') === 'meeting';
-    const scheduleEdited = startsAtEdited || form.endsAt !== form.endsAtOriginal
-      || form.eventKind !== form.eventKindOriginal || form.eventDate !== form.eventDateOriginal;
+    const from = meetingEndpoint(form, "startsAt", chapterZone);
+    const to = meetingEndpoint(form, "endsAt", chapterZone);
+    const startsAt = timed && from.changed ? from.instant : null;
+    const scheduleEdited = form.eventKind !== form.eventKindOriginal
+      || (timed ? from.changed || to.changed : form.eventDate !== form.eventDateOriginal);
     const fields = {
       eventModelRequired: form.eventKindOriginal !== 'meeting' || Boolean(form.endsAtOriginal),
       schedule: scheduleEdited ? {
         kind: form.eventKind,
-        startsAt: timed ? (startsAtEdited ? new Date(form.startsAt).toISOString() : form.startsAtStored) : null,
+        startsAt: timed ? from.instant : null,
         eventDate: timed ? null : form.eventDate,
-        endsAt: timed && form.endsAt ? (form.endsAt === form.endsAtOriginal ? form.endsAtStored : new Date(form.endsAt).toISOString()) : null,
+        endsAt: timed ? to.instant : null,
       } : null,
       title: form.title.trim() || null,
-      startsAt: startsAtEdited ? new Date(form.startsAt).toISOString() : null,
+      startsAt,
       location: form.location.trim() || null,
       summary: oneParagraph(form.summary).trim() || null,
       checkInCode: timed ? form.checkInCode.trim() || null : "",
@@ -584,66 +1188,132 @@ export function EventAuthoringCard({
     // RSVP collection has its own switch; the update goes first, so a retry
     // after a failed switch finds the fields already saved.
     const rsvpChanged = timed && rsvpSwitch && (form.rsvpOpen !== false) !== (form.rsvpOpenOriginal !== false);
+    const sent = typedText({ form, agendaDraft, cancelReason });
+    let savingRsvp = false;
     const ok = await run(
       async () => {
         const result = await api.updateEvent(editingId, fields);
-        // The saved fields have a new version; a retry after the RSVP switch
-        // fails must send it, not the one the form opened with.
-        if (Number.isInteger(result?.version) && active.current) setForm((current) => ({ ...current, version: result.version }));
+        // The first write is committed even if the RSVP switch fails. A retry
+        // compares against that write, not the row we opened. In particular,
+        // undoing a wider audience must send false alongside the newer words.
+        if (active.current) {
+          formBase.current = formText({ ...form, rsvpOpen: form.rsvpOpenOriginal });
+          setForm((current) => ({
+            ...current,
+            version: Number.isInteger(result?.version) ? result.version : current.version,
+            isPublicOriginal: form.isPublic,
+            isPublicAcrossAgenciesOriginal: form.isPublicAcrossAgencies,
+            checkInCodeOriginal: fields.checkInCode ?? "",
+            ...(fields.schedule && {
+              eventKindOriginal: fields.schedule.kind,
+              eventDateOriginal: fields.schedule.eventDate ?? "",
+              startsAtOriginal: timed ? form.startsAt : "",
+              startsAtOriginalZone: form.startsAtZone,
+              startsAtStored: fields.schedule.startsAt,
+              endsAtOriginal: timed ? form.endsAt : "",
+              endsAtOriginalZone: form.endsAtZone,
+              endsAtStored: fields.schedule.endsAt,
+            }),
+          }));
+        }
         if (!rsvpChanged) return result;
         // The switch is its own request, so it sends the version this update
         // left: an undo landing between the two refuses the switch instead of
-        // letting it put back what the undo took away (gate finding r4s1).
-        await api.setEventRsvpOpen(editingId, form.rsvpOpen !== false, result?.version);
+        // letting it put back what the undo took away.
+        savingRsvp = true;
+        const switched = await api.setEventRsvpOpen(editingId, form.rsvpOpen !== false, result?.version);
+        if (active.current) setForm((current) => ({
+          ...current,
+          version: Number.isInteger(switched?.version) ? switched.version : current.version,
+          rsvpOpenOriginal: form.rsvpOpen !== false,
+        }));
         return { ...result, updated: true };
       },
       (r) => (r?.updated === false ? "admin.eventNoChange" : "admin.eventUpdated"),
+      {
+        savesText: true,
+        reportFailureKey: (key) => {
+          if (!savingRsvp) {
+            reportFailure(key);
+            return;
+          }
+          reportFailure(
+            key === "toast.saveFailed" ? "admin.eventRsvpRetry" : key,
+            "admin.eventRsvpUnconfirmed",
+          );
+        },
+      },
     );
-    if (ok) closeAll();
+    if (ok && latestTextRef.current === sent) closeAll();
+    else if (ok) formBase.current = formText(form);
   }
 
-  async function submitCancel(eventId) {
-    const ok = await run(
+  function submitCancel(eventId, reportFailureText, row) {
+    return run(
       () => api.cancelEvent(eventId, cancelReason),
       // The RPC is idempotent, so a second cancel reports honestly rather than
       // claiming it just told everyone again.
       (r) => (r?.changed === false ? "admin.eventNoop" : "admin.eventCancelled"),
+      {
+        savesText: true,
+        reportFailureText,
+        reportSuccessKey: (key) => {
+          closeAll();
+          cancellationTarget.current = row;
+          setEventReceipt({ eventId, key });
+        },
+      },
     );
-    if (ok) closeAll();
   }
 
-  async function submitRestore(eventId) {
-    const ok = await run(
-      () => api.restoreEvent(eventId),
+  function submitRestore(eventId, reportFailureText, canShowReceipt) {
+    return run(
+      () => {
+        setEventReceipt(null);
+        return api.restoreEvent(eventId);
+      },
       (r) => (r?.changed === false ? "admin.eventNoop" : "admin.eventRestored"),
+      {
+        reportFailureText,
+        reportSuccessKey: (key) => {
+          closeAll();
+          if (canShowReceipt()) setEventReceipt({ eventId, key });
+          else onNotice(t(key));
+        },
+      },
     );
-    if (ok) closeAll();
   }
 
-  async function submitDelete(eventId) {
-    const ok = await run(() => api.deleteEvent(eventId), "admin.eventDeleted");
-    if (ok) closeAll();
+  async function submitDelete(eventId, reportFailureText) {
+    const ok = await run(() => api.deleteEvent(eventId), "admin.eventDeleted", { reportFailureText });
+    if (ok) {
+      closeAll();
+      setArchiveRefresh((count) => count + 1);
+    }
   }
 
-  async function submitAgenda(event) {
-    event.preventDefault();
+  async function submitAgenda(reportFailureText, reportSuccessKey) {
     // Without the version the form opened, the database could not tell a
     // stale save from a fresh one, so the save is not sent at all.
     if (!Number.isInteger(agendaVersion)) {
-      onNotice(t("admin.eventAgendaReopen"));
+      reportFailureText(t("admin.eventAgendaReopen"));
       return;
     }
-    const ok = await run(
+    await run(
       () => api.setEventAgenda(agendaId, agendaDraft, agendaVersion),
       (r) => (r?.agenda ? "admin.eventAgendaSaved" : "admin.eventAgendaCleared"),
+      { savesText: true, reportFailureText, reportSuccessKey },
     );
-    if (ok) closeAll();
   }
 
-  const rows = (events || []).map((event) => event.startsAt || event.eventDate ? { ...event, ...eventModelLabels(event, lang) } : event);
-  // REQ-UG-EVENTS-CARD-HIERARCHY-20261102: upcoming events first, then
+  const nowMs = useZoneCalendarDay([chapterZone]).getTime();
+  const rows = (events || []).map((event) => {
+    if (!event.startsAt && !event.eventDate) return event;
+    const row = { ...event, timeZone: chapterZone };
+    return { ...row, ...eventModelLabels(row, lang, eventHasPassed(row, nowMs), chapterZone) };
+  });
+  // Upcoming events first, then
   // the past ones under their own heading and badge; history stays listed.
-  const nowMs = Date.now();
   const upcomingRows = rows.filter((item) => !eventIsPast(item, nowMs)).sort(compareEventSchedule);
   const pastRows = rows.filter((item) => eventIsPast(item, nowMs)).sort((a, b) => compareEventSchedule(a, b, -1));
   const pastIds = new Set(pastRows.map((item) => item.id));
@@ -658,6 +1328,11 @@ export function EventAuthoringCard({
   // reader can move between events.
   const upcomingPage = usePagedList(upcomingRows, EVENT_PAGE_SIZE);
   const pastPage = usePagedList(pastRows, EVENT_PAGE_SIZE);
+  const summary = fernDesk && !loading ? [
+    ["admin.eventsUpcomingTitle", upcomingPage.total],
+    ["admin.eventsPastTitle", pastPage.total],
+    ["admin.eventDraftsTitle", drafts.length],
+  ].filter(([, count]) => count > 0) : [];
   const [pastChoice, setPastChoice] = useState(null);
   const pastOpen = pastChoice ?? pastRows.some((item) => eventEndedSince(item, nowMs - RECENT_PAST_MS));
   const pastListId = useId();
@@ -668,7 +1343,9 @@ export function EventAuthoringCard({
   const cardLevel = !showHeading ? 1 : pageTitle && pageTitle === t(titleKey) ? 2 : 3;
   const GroupTitle = `h${cardLevel + 1}`;
   const EventTitle = `h${cardLevel + (pastRows.length > 0 ? 2 : 1)}`;
-  const formRowId = editingId ?? agendaId ?? cancellingId ?? deletingId;
+  const editorRowId = editingId ?? agendaId ?? cancellingId ?? deletingId;
+  const shownAgendaReceipt = !creating && editorRowId == null ? agendaReceipt : null;
+  const formRowId = editorRowId ?? shownAgendaReceipt?.eventId;
   // A past row kept on screen for its open form counts as shown, so the toggle
   // never says the past events are hidden while one is in view.
   const pastShown = pastOpen || (formRowId != null && pastRows.some((item) => item.id === formRowId));
@@ -679,24 +1356,32 @@ export function EventAuthoringCard({
     return held ? [...listed, held] : listed;
   };
 
-  return (
+  const newEventButton = !creating && (
+    <button type="button" className="xus-btn xus-btn--go" onClick={() => switchTo(() => { setCreating(true); openForm({ ...EMPTY_EVENT, checkInCode: generateCheckInCode() }); })}>
+      {t("admin.newEvent")}
+    </button>
+  );
+  const newEventInHeader = !showHeading && Boolean(headerActionSlot);
+  const card = (
     <article id="admin-events" className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
-      <header className={`xus-cardhead${showHeading ? "" : " xus-cardhead--actions"}`}>
-        {showHeading && <span className="xus-glyph" aria-hidden="true"><CalendarDays size={18} /></span>}
-        {showHeading && <div className="xus-cardhead__copy">
-          <WorkspaceCardTitle outline as="h3" className="xus-cardttl">{t(titleKey)}</WorkspaceCardTitle>
-          <p className="xus-cardsub">{t(subKey)}</p>
-        </div>}
-        {!creating && (
-          <button type="button" className="xus-btn xus-btn--go" onClick={() => { closeAll(); setCreating(true); setForm({ ...EMPTY_EVENT, checkInCode: generateCheckInCode() }); }}>
-            {t("admin.newEvent")}
-          </button>
-        )}
-      </header>
-      {creating && (
+      {newEventInHeader ? (newEventButton && createPortal(newEventButton, headerActionSlot)) : (
+        <header className={`xus-cardhead${showHeading ? "" : " xus-cardhead--actions"}`}>
+          {showHeading && <span className="xus-glyph" aria-hidden="true"><CalendarDays size={18} /></span>}
+          {showHeading && <div className="xus-cardhead__copy">
+            <WorkspaceCardTitle outline as="h3" className="xus-cardttl">{t(titleKey)}</WorkspaceCardTitle>
+            <p className="xus-cardsub">{t(subKey)}</p>
+          </div>}
+          {newEventButton}
+        </header>
+      )}
+      <KeptGoneWords className="xus-cardbody" items={goneWords} message="leave.goneEvent" onDiscard={(name) => { discard(name); setGoneWords(goneEventWords(left)); }} />
+      {/* Keep the same fields mounted while Create becomes Edit, including
+          when the list read brings the new row back. */}
+      {(creating || (editingId && (form.editAtTop || !rows.some((item) => item.id === editingId)))) && (
         <div className="xus-cardbody">
-          <EventForm mode="create" form={form} setForm={setForm} onSubmit={submitCreate} onCancel={closeAll} busy={busy} chapterName={chapterName} t={t}
-            rsvpSwitch={rsvpSwitch} onSaveDraft={draftsOffered ? submitDraft : null} submitLabelKey={form.draftId ? "admin.publishEvent" : "admin.save"} />
+          {creating && draftsOffered && <p className="xus-note">{t("admin.eventDraftLimit", { count: EVENT_DRAFT_ACTIVE_LIMIT })}</p>}
+          <EventForm mode={creating ? "create" : "edit"} form={form} setForm={setForm} onSubmit={creating ? submitCreate : submitEdit} onCancel={() => switchTo()} busy={busy} chapterName={chapterName} t={t} chapterZone={chapterZone} chapterZoneReady={chapterZoneReady}
+            rsvpSwitch={rsvpSwitch} onSaveDraft={creating && draftsOffered ? submitDraft : null} submitLabelKey={creating && form.draftId ? "admin.publishEvent" : "admin.save"} />
         </div>
       )}
       {draftsOffered && drafts.length > 0 && (
@@ -709,32 +1394,72 @@ export function EventAuthoringCard({
               const kind = fields.eventKind || "meeting";
               // A draft's dates are whatever was saved; only a readable one is
               // formatted, so a bad value never stops the list rendering.
-              const readable = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
-              const scheduled = kind === "meeting" ? readable(fields.startsAt)
-                : typeof fields.eventDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fields.eventDate) && readable(`${fields.eventDate}T12:00:00`);
-              const when = scheduled
-                ? eventModelLabels({ eventKind: kind, startsAt: kind === "meeting" ? fields.startsAt : null, eventDate: kind === "meeting" ? null : fields.eventDate, endsAt: kind === "meeting" && readable(fields.endsAt) ? fields.endsAt : null }, lang).startsLabel
+              const startsAt = kind === "meeting" ? draftMeetingInstant(fields.startsAt, chapterZone) : null;
+              const endsAt = startsAt ? draftMeetingInstant(fields.endsAt, chapterZone) : null;
+              const eventDate = kind !== "meeting" && typeof fields.eventDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fields.eventDate)
+                && Number.isFinite(Date.parse(`${fields.eventDate}T12:00:00`)) ? fields.eventDate : null;
+              const when = startsAt || eventDate
+                ? eventModelLabels({ eventKind: kind, startsAt, endsAt, eventDate }, lang, false, chapterZone).startsLabel
                 : t("admin.eventDraftUnscheduled");
               return (
                 <li key={draft.id} className="xus-erow" data-automation-source-id={draft.id}>
                   <strong className="xus-etitle">{fields.title}</strong>
                   <span className="xus-badge">{t("admin.eventDraftBadge")}</span>
                   <p className="xus-eline">{when}</p>
-                  <div className="xus-btnrow">
-                    <BusyButton type="button" className="xus-btn" pending={busy} onClick={() => { closeAll(); setCreating(true); setForm(formFromDraft(draft)); }}>
-                      {t("admin.publishDraft")}
-                    </BusyButton>
-                    <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy} onClick={() => deleteDraft(draft.id)}>
-                      {t("admin.deleteDraft")}
-                    </BusyButton>
-                  </div>
+                  <EventDraftActions
+                    t={t}
+                    busy={busy}
+                    title={fields.title}
+                    chapterZoneReady={chapterZoneReady}
+                    onReview={() => switchTo(() => { setCreating(true); openForm(formFromDraft(draft, chapterZone)); })}
+                    onArchive={(reportFailure, trigger) => archiveDraft(draft.id, reportFailure, trigger)}
+                    onLateFailure={onNotice}
+                  />
                 </li>
               );
             })}
           </ul>
         </div>
       )}
-      {loading && (
+      {draftArchiveOffered && (
+        <div className="xus-cardbody">
+          <Button ref={archiveToggle} type="button" variant="secondary" size="small" aria-expanded={archiveOpen} aria-controls={archiveOpen ? archiveId : undefined} onClick={() => {
+            if (!archiveOpen) setDraftArchive({ rows: [], nextCursor: null });
+            setArchiveOpen(!archiveOpen);
+          }}>
+            {t(archiveOpen ? "admin.eventDraftArchiveClose" : "admin.eventDraftArchive")}
+          </Button>
+          {archiveOpen && <div id={archiveId}>
+            <p className="xus-note">{t("admin.eventDraftArchiveHelp")} {t("admin.eventDraftLimit", { count: EVENT_DRAFT_ACTIVE_LIMIT })}</p>
+            {archiveLoading && <p className="xus-note" role="status">{t("admin.eventDraftArchiveLoading")}</p>}
+            {archiveError && <>
+              <p className="xus-note xus-note--error" role="alert">{t(archiveError.key)}</p>
+              <BusyButton type="button" className="xus-btn" pending={archiveLoading} onClick={() => void loadDraftArchive(archiveError.cursor)}>
+                {t("admin.eventDraftArchiveRetry")}
+              </BusyButton>
+            </>}
+            {!archiveLoading && !archiveError && !draftArchive.rows.length && !draftArchive.nextCursor
+              && <p className="xus-note">{t("admin.eventDraftArchiveEmpty")}</p>}
+            {!!draftArchive.rows.length && <ul className="xus-event-drafts__list">
+              {draftArchive.rows.map((draft) => <li key={draft.id} className="xus-erow">
+                <strong className="xus-etitle">{draft.title}</strong>
+                {chapterZoneReady && draft.archivedAt && <p className="xus-eline">
+                  <time dateTime={draft.archivedAt}>{formatZoneInstant(draft.archivedAt, lang, chapterZone)}</time>
+                </p>}
+                <BusyButton type="button" className="xus-btn" pending={busy} disabled={drafts.length >= EVENT_DRAFT_ACTIVE_LIMIT}
+                  disabledReason={t("admin.eventDraftLimitReached")} onClick={(event) => void restoreDraft(draft.id, event.currentTarget)}>
+                  {t("admin.restoreEventDraft")}
+                </BusyButton>
+              </li>)}
+            </ul>}
+            {!archiveError && draftArchive.nextCursor && <BusyButton type="button" className="xus-btn" pending={archiveLoading}
+              onClick={() => void loadDraftArchive(draftArchive.nextCursor)}>
+              {t("admin.eventDraftArchiveMore")}
+            </BusyButton>}
+          </div>}
+        </div>
+      )}
+      {loading && !unread && (
         <div className="xus-cardbody"><p className="xus-eline" role="status">{t("eventsDesk.loading")}</p></div>
       )}
       {emptyKey && !loading && rows.length === 0 && !creating && (
@@ -752,6 +1477,9 @@ export function EventAuthoringCard({
       {shownRows(group, paged).map((item) => {
         const cancelled = Boolean(item.cancelledAt);
         const past = pastIds.has(item.id);
+        const timing = !cancelled && !past ? eventTimingStatus(item, nowMs) : null;
+        const receiptKey = shownAgendaReceipt?.eventId === item.id ? shownAgendaReceipt.key : null;
+        const eventReceiptKey = eventReceipt?.eventId === item.id ? eventReceipt.key : null;
         return (
           <div key={item.id} data-automation-source-id={item.id} className={`xus-erow${cancelled ? " xus-erow--cancelled" : ""}`}>
             <div className="xus-etop xus-etop--event">
@@ -762,9 +1490,21 @@ export function EventAuthoringCard({
                   {cancelled && <span className="xus-badge xus-badge--off">{t("admin.eventCancelledBadge")}</span>}
                 </div>
                 <p className="xus-eline">
-                  {item.startsLabel} · {item.location}
+                  {item.startsLabel}{timing ? ` · ${t(`admin.eventTiming.${timing}`)}` : null} · {item.location}
                 </p>
                 <p className="xus-event-scope-label">{eventScopeLabel(item, t)}</p>
+                <p className="xus-eline">
+                  {item.rsvpOpen === false ? t("admin.eventRsvpClosed") : t(past ? "admin.rsvpsPast" : "admin.rsvps", { count: item.rsvpCount ?? 0 })} · {t("admin.checkins", { count: item.checkinCount ?? 0 })}
+                </p>
+                <QuorumLine className="xus-eline" status={quorum.byId.get(item.id)} />
+                {onOpenCheckin && eventCheckinOpen(item, nowMs) && (
+                  <button type="button" className="xus-btn xus-btn--go xus-event-checkin-open" onClick={() => onOpenCheckin(item.id)} aria-label={t("eventCheckin.openLabel", { title: item.title })}>
+                    {t("eventCheckin.open")}
+                  </button>
+                )}
+                {item.checkinLockouts24h > 0 && (
+                  <p className="xus-eline" role="status">{t("admin.checkinLockouts", { count: item.checkinLockouts24h })}</p>
+                )}
                 {cancelled && item.cancelledReason && (
                   <p className="xus-eline">{t("mevents.cancelledReason", { reason: item.cancelledReason })}</p>
                 )}
@@ -780,9 +1520,22 @@ export function EventAuthoringCard({
                   </p>
                 )}
               </div>
-              <details className="xus-action-menu">
-                <Button as="summary" variant="secondary" size="small" className="xus-btn">{t("admin.manageEvent")}</Button>
-                <div className="xus-btnrow">
+              <EventActionMenu
+                t={t}
+                restoreAction={cancelled && (
+                  <EventRestoreAction
+                    t={t}
+                    busy={busy}
+                    onRestore={(reportFailureText, canShowReceipt) => submitRestore(item.id, reportFailureText, canShowReceipt)}
+                    onLateFailure={onNotice}
+                  />
+                )}
+                deleteAction={(
+                  <button type="button" className="xus-btn xus-btn--danger" onClick={(event) => { closeActionMenu(event); const next = deletingId === item.id ? null : item.id; switchTo(() => setDeletingId(next)); }}>
+                    {t("admin.deleteEvent")}
+                  </button>
+                )}
+              >
                 {!cancelled && (
                   <button
                     type="button"
@@ -790,38 +1543,48 @@ export function EventAuthoringCard({
                     onClick={(event) => {
                       closeActionMenu(event);
                       const next = editingId === item.id ? null : item.id;
-                      closeAll();
-                      setEditingId(next);
-                      if (next) {
-                        // Prefilled from the row rather than blanked: the edit
-                        // form used to open with an empty start time, showing
-                        // the operator nothing where the event's actual time
-                        // belongs. startsAtOriginal is kept alongside it so
-                        // submitEdit can tell a real reschedule from an
-                        // untouched field.
-                        const startsAt = toLocalInput(item.startsAt);
-                        setForm({
-                          id: item.id,
-                          title: item.title,
-                          startsAt,
-                          startsAtOriginal: startsAt,
-                          startsAtStored: item.startsAt,
-                          endsAt: toLocalInput(item.endsAt), endsAtOriginal: toLocalInput(item.endsAt), endsAtStored: item.endsAt,
-                          eventKind: item.eventKind ?? "meeting", eventKindOriginal: item.eventKind ?? "meeting",
-                          eventDate: item.eventDate ?? "", eventDateOriginal: item.eventDate ?? "",
-                          location: item.location,
-                          summary: item.summary,
-                          checkInCode: item.checkInCode || "",
-                          checkInCodeOriginal: item.checkInCode || "",
-                          isPublic: Boolean(item.isPublic),
-                          isPublicOriginal: Boolean(item.isPublic),
-                          isPublicAcrossAgencies: Boolean(item.isPublicAcrossAgencies),
-                          isPublicAcrossAgenciesOriginal: Boolean(item.isPublicAcrossAgencies),
-                          rsvpOpen: item.rsvpOpen !== false,
-                          rsvpOpenOriginal: item.rsvpOpen !== false,
-                          version: Number.isInteger(item.version) ? item.version : null,
-                        });
+                      if (next && !chapterZoneReady && (item.eventKind ?? "meeting") === "meeting") {
+                        onNotice(typedTimeText(lang, "unavailable"));
+                        return;
                       }
+                      switchTo(() => {
+                        setEditingId(next);
+                        if (next) {
+                          // Prefilled from the row rather than blanked: the edit
+                          // form used to open with an empty start time, showing
+                          // the operator nothing where the event's actual time
+                          // belongs. startsAtOriginal is kept alongside it so
+                          // submitEdit can tell a real reschedule from an
+                          // untouched field.
+                          const shown = (value) => value ? zonedDateTimeInputValue(value, chapterZone) : "";
+                          const startsAt = shown(item.startsAt);
+                          openForm({
+                            id: item.id,
+                            title: item.title,
+                            startsAt,
+                            startsAtOriginal: startsAt,
+                            startsAtStored: item.startsAt,
+                            startsAtOriginalZone: startsAt ? chapterZone : undefined,
+                            endsAtOriginalZone: item.endsAt ? chapterZone : undefined,
+                            startsAtZone: startsAt ? chapterZone : undefined,
+                            endsAtZone: item.endsAt ? chapterZone : undefined,
+                            endsAt: shown(item.endsAt), endsAtOriginal: shown(item.endsAt), endsAtStored: item.endsAt,
+                            eventKind: item.eventKind ?? "meeting", eventKindOriginal: item.eventKind ?? "meeting",
+                            eventDate: item.eventDate ?? "", eventDateOriginal: item.eventDate ?? "",
+                            location: item.location,
+                            summary: item.summary,
+                            checkInCode: item.checkInCode || "",
+                            checkInCodeOriginal: item.checkInCode || "",
+                            isPublic: Boolean(item.isPublic),
+                            isPublicOriginal: Boolean(item.isPublic),
+                            isPublicAcrossAgencies: Boolean(item.isPublicAcrossAgencies),
+                            isPublicAcrossAgenciesOriginal: Boolean(item.isPublicAcrossAgencies),
+                            rsvpOpen: item.rsvpOpen !== false,
+                            rsvpOpenOriginal: item.rsvpOpen !== false,
+                            version: Number.isInteger(item.version) ? item.version : null,
+                          });
+                        }
+                      });
                     }}
                   >
                     {t("admin.editEvent")}
@@ -834,119 +1597,100 @@ export function EventAuthoringCard({
                     onClick={(event) => {
                       closeActionMenu(event);
                       const next = agendaId === item.id ? null : item.id;
-                      closeAll();
-                      setAgendaId(next);
-                      if (next) setAgendaDraft(item.agenda || "");
-                      setAgendaVersion(next && Number.isInteger(item.version) ? item.version : null);
+                      switchTo(() => {
+                        setAgendaId(next);
+                        agendaBase.current = item.agenda || "";
+                        if (next) setAgendaDraft(item.agenda || "");
+                        setAgendaVersion(next && Number.isInteger(item.version) ? item.version : null);
+                      });
                     }}
                   >
                     {t(item.agenda ? "admin.editEventAgenda" : "admin.addEventAgenda")}
                   </button>
                 )}
-                {cancelled
-                  ? (
-                    <BusyButton type="button" className="xus-btn" pending={busy} onClick={(event) => { closeActionMenu(event); submitRestore(item.id); }}>
-                      {t("admin.restoreEvent")}
-                    </BusyButton>
-                  )
-                  : (
-                    <button type="button" className="xus-btn" onClick={(event) => { closeActionMenu(event); const next = cancellingId === item.id ? null : item.id; closeAll(); setCancellingId(next); }}>
-                      {t("admin.cancelEvent")}
-                    </button>
-                  )}
-                <button type="button" className="xus-btn xus-btn--danger" onClick={(event) => { closeActionMenu(event); const next = deletingId === item.id ? null : item.id; closeAll(); setDeletingId(next); }}>
-                  {t("admin.deleteEvent")}
-                </button>
-                </div>
-              </details>
+                {!cancelled && (
+                  <button type="button" className="xus-btn" onClick={(event) => { closeActionMenu(event); const next = cancellingId === item.id ? null : item.id; switchTo(() => setCancellingId(next)); }}>
+                    {t("admin.cancelEvent")}
+                  </button>
+                )}
+              </EventActionMenu>
             </div>
-            {/* Attendance, the door and follow-up each under their own name;
-                "Manage event" above changes the event itself. */}
-            <div className="xus-event-sections">
-              <section className="xus-event-section" aria-label={t("admin.eventAttendanceTitle")}>
-                <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventAttendanceTitle")}</p>
-                <p className="xus-eline">
-                  {item.rsvpOpen === false ? t("admin.eventRsvpClosed") : t("admin.rsvps", { count: item.rsvpCount ?? 0 })} · {t("admin.checkins", { count: item.checkinCount ?? 0 })}
-                </p>
-                <QuorumLine className="xus-eline" status={quorum.byId.get(item.id)} />
+            <p className={eventReceiptKey ? "xus-note xus-note--success" : "sr-only"} aria-live="polite" aria-atomic="true">
+              {eventReceiptKey && t(eventReceiptKey)}
+            </p>
+            <details className="xus-event-tools">
+              <Button as="summary" variant="secondary" size="small" className="xus-btn" aria-label={t("admin.eventToolsFor", { title: item.title })}>
+                {t("admin.eventTools")}
+              </Button>
+              <div className="xus-event-sections">
                 {typeof api?.setEventQuorum === "function" && !cancelled && (item.eventKind ?? "meeting") === "meeting" && (
-                  <QuorumEditor event={item} quorum={quorum.byId.get(item.id)?.quorum ?? null} onSave={saveQuorum} pending={busy} />
+                  <section className="xus-event-section" aria-label={`${t("admin.eventAttendanceTitle")}: ${item.title}`}>
+                    <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventAttendanceTitle")}</p>
+                    <QuorumEditor event={item} quorum={quorum.byId.get(item.id)?.quorum ?? null} onSave={saveQuorum} pending={busy} />
+                  </section>
                 )}
-                {item.checkinLockouts24h > 0 && (
-                  <p className="xus-eline" role="status">{t("admin.checkinLockouts", { count: item.checkinLockouts24h })}</p>
-                )}
-              </section>
-              <section className="xus-event-section" aria-label={t("admin.eventDoorTitle")}>
-                <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventDoorTitle")}</p>
-                {item.checkInCode
-                  ? (
-                    <p className="xus-eline xus-event-door">
-                      <span>{t("admin.eventDoorCode")}</span>{" "}
-                      <code className="xus-code">{item.checkInCode}</code>
-                      {!cancelled && (
-                        <button type="button" className="xus-btn" onClick={(event) => { doorTriggerRef.current = event.currentTarget; setDoorEventId(item.id); }}>
-                          {t("admin.showDoorDisplay")}
-                        </button>
-                      )}
-                    </p>
-                  )
-                  : <p className="xus-eline">{t("admin.eventNoCheckIn")}</p>}
-              </section>
-              {renderConnectedActions && <section className="xus-event-section" aria-label={t("admin.eventFollowUpTitle")}>
-                <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventFollowUpTitle")}</p>
-                {renderConnectedActions(item)}
-              </section>}
-            </div>
-            {editingId === item.id && (
-              <EventForm mode="edit" form={form} setForm={setForm} onSubmit={submitEdit} onCancel={closeAll} busy={busy} chapterName={item.chapterName || chapterName} t={t} rsvpSwitch={rsvpSwitch} />
+                <section className="xus-event-section" aria-label={`${t("admin.eventDoorTitle")}: ${item.title}`}>
+                  <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventDoorTitle")}</p>
+                  {item.checkInCode
+                    ? (
+                      <p className="xus-eline xus-event-door">
+                        <span>{t("admin.eventDoorCode")}</span>{" "}
+                        <code className="xus-code">{item.checkInCode}</code>
+                        {!cancelled && (
+                          <button type="button" className="xus-btn" onClick={(event) => { doorTriggerRef.current = event.currentTarget; setDoorEventId(item.id); }}>
+                            {t("admin.showDoorDisplay")}
+                          </button>
+                        )}
+                      </p>
+                    )
+                    : <p className="xus-eline">{t("admin.eventNoCheckIn")}</p>}
+                </section>
+                {renderConnectedActions && <section className="xus-event-section" aria-label={`${t("admin.eventFollowUpTitle")}: ${item.title}`}>
+                  <p className="xus-event-section__title" aria-hidden="true">{t("admin.eventFollowUpTitle")}</p>
+                  {renderConnectedActions(item)}
+                </section>}
+              </div>
+            </details>
+            {editingId === item.id && !form.editAtTop && (
+              <EventForm mode="edit" chapterZone={chapterZone} chapterZoneReady={chapterZoneReady} form={form} setForm={setForm} onSubmit={submitEdit} onCancel={() => switchTo()} busy={busy} chapterName={item.chapterName || chapterName} t={t} rsvpSwitch={rsvpSwitch} />
             )}
-            {agendaId === item.id && (
-              <form className="xus-cardbody" onSubmit={submitAgenda}>
-                <label className="xus-field">
-                  {t("admin.eventAgenda")}
-                  <textarea
-                    className="xus-input"
-                    rows={6}
-                    maxLength={4000}
-                    ref={agendaFieldRef}
-                    value={agendaDraft}
-                    onChange={(e) => setAgendaDraft(e.target.value)}
-                  />
-                </label>
-                <AgendaItemsBuilder key={agendaId} t={t} pending={busy} agenda={agendaDraft} onAppend={setAgendaDraft} agendaFieldRef={agendaFieldRef} />
-                <p className="xus-eline">{t("admin.eventAgendaHelp")}</p>
-                <div className="xus-btnrow">
-                  <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy}>
-                    {t("admin.eventAgendaSubmit")}
-                  </BusyButton>
-                  <button type="button" className="xus-btn" onClick={closeAll}>{t("admin.eventAgendaDismiss")}</button>
-                </div>
-              </form>
+            {(agendaId === item.id || receiptKey) && (
+              <AgendaForm
+                t={t}
+                busy={busy}
+                agendaDraft={agendaDraft}
+                setAgendaDraft={setAgendaDraft}
+                receiptKey={receiptKey}
+                onSubmit={submitAgenda}
+                onSaved={(key) => {
+                  // Clear the paired draft while keeping this row's receipt in view.
+                  closeAll();
+                  setAgendaReceipt({ eventId: item.id, key });
+                }}
+                onDismiss={receiptKey ? () => setAgendaReceipt(null) : () => switchTo()}
+                onLateNotice={onNotice}
+              />
             )}
             {cancellingId === item.id && (
-              <div className="xus-cardbody">
-                <label className="xus-field">
-                  {t("admin.eventCancelReason")}
-                  <input className="xus-input" value={cancelReason} maxLength={300} onChange={(e) => setCancelReason(e.target.value)} />
-                </label>
-                <div className="xus-btnrow">
-                  <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy} onClick={() => submitCancel(item.id)}>
-                    {t("admin.eventCancelSubmit")}
-                  </BusyButton>
-                  <button type="button" className="xus-btn" onClick={closeAll}>{t("admin.eventCancelDismiss")}</button>
-                </div>
-              </div>
+              <EventCancelForm
+                t={t}
+                busy={busy}
+                seriesOccurrence={Boolean(item.seriesId)}
+                reason={cancelReason}
+                setReason={setCancelReason}
+                onConfirm={(reportFailureText, row) => submitCancel(item.id, reportFailureText, row)}
+                onDismiss={() => switchTo()}
+                onLateFailure={onNotice}
+              />
             )}
             {deletingId === item.id && (
-              <div className="xus-cardbody">
-                <p className="xus-eline">{t("admin.eventDeleteConfirm")}</p>
-                <div className="xus-btnrow">
-                  <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy} onClick={() => submitDelete(item.id)}>
-                    {t("admin.eventDeleteSubmit")}
-                  </BusyButton>
-                  <button type="button" className="xus-btn" onClick={closeAll}>{t("admin.eventDeleteDismiss")}</button>
-                </div>
-              </div>
+              <EventDeleteForm
+                t={t}
+                busy={busy}
+                onConfirm={(reportFailureText) => submitDelete(item.id, reportFailureText)}
+                onDismiss={closeAll}
+                onLateFailure={onNotice}
+              />
             )}
           </div>
         );
@@ -957,30 +1701,60 @@ export function EventAuthoringCard({
       )}
       </div>
       </div>)}
+      {archiveOffered && (
+        <ArchivedEventsSection api={api} reload={reload} onNotice={onNotice} refreshKey={archiveRefresh} chapterZone={chapterZone} headingLevel={cardLevel + 1} />
+      )}
       {(() => {
         const doorEvent = doorEventId ? rows.find((item) => item.id === doorEventId && item.checkInCode) : null;
-        return doorEvent ? <DoorDisplay event={doorEvent} onClose={closeDoorDisplay} t={t} /> : null;
+        return doorEvent ? <DoorDisplay event={doorEvent} opener={doorTriggerRef.current} onClose={closeDoorDisplay} t={t} /> : null;
       })()}
     </article>
+  );
+
+  return (
+    <>
+      {summary.length > 0 && (
+        <ChartArrival as="dl" name="fern-events-desk:summary" className="fern-events-desk__stats">
+          {summary.map(([label, count], index) => (
+            <div className="fern-events-desk__stat" key={label}>
+              <dt>{t(label)}</dt>
+              <dd><ArrivalCount value={count} index={index} /></dd>
+            </div>
+          ))}
+        </ChartArrival>
+      )}
+      {card}
+    </>
   );
 }
 
 // The screen at the door: the event's name, when, and its check-in code in
 // large type, with nothing about any member (finding 40). One control, so
 // focus stays on it; Escape closes it like the button.
-function DoorDisplay({ event, onClose, t }) {
+function DoorDisplay({ event, opener, onClose, t }) {
+  const displayRef = useRef(null);
   const closeRef = useRef(null);
-  useEffect(() => {
+  useModalIsolation(displayRef);
+
+  useLayoutEffect(() => {
     closeRef.current?.focus();
     const onKey = (keyEvent) => {
-      if (keyEvent.key === "Escape") onClose();
+      if (keyEvent.defaultPrevented || displayRef.current?.closest("[inert]")) return;
+      if (keyEvent.key === "Escape") {
+        keyEvent.preventDefault();
+        onClose();
+      }
       if (keyEvent.key === "Tab") { keyEvent.preventDefault(); closeRef.current?.focus(); }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      // Restore only after the commit releases the opener from isolation.
+      queueMicrotask(() => { returnFocusAfterModal(opener, { preventScroll: true }); });
+    };
+  }, [onClose, opener]);
   return (
-    <div className="xus-door-display" role="dialog" aria-modal="true" aria-label={t("admin.doorDisplayLabel", { title: event.title })}>
+    <div ref={displayRef} className="xus-door-display" role="dialog" aria-modal="true" aria-label={t("admin.doorDisplayLabel", { title: event.title })}>
       <p className="xus-door-display__title">{event.title}</p>
       {event.startsLabel && <p className="xus-door-display__when">{event.startsLabel}</p>}
       <p className="xus-door-display__code">{event.checkInCode}</p>
@@ -988,17 +1762,4 @@ function DoorDisplay({ event, onClose, t }) {
       <button ref={closeRef} type="button" className="xus-btn" onClick={onClose}>{t("admin.doorDisplayClose")}</button>
     </div>
   );
-}
-
-// <input type="datetime-local"> wants a bare local "YYYY-MM-DDTHH:mm" with no
-// zone suffix. Building it from the parts rather than slicing toISOString()
-// matters: toISOString is UTC, so slicing it would show an operator east or
-// west of UTC the wrong wall-clock time and quietly reschedule the event when
-// they saved.
-function toLocalInput(value) {
-  if (!value) return "";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

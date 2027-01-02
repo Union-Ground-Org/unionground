@@ -21,9 +21,9 @@ export const broadcastLanguageKey = (locale) => LANGUAGE_KEYS[locale] || LANGUAG
 // "add it first" closes the dialog with the draft untouched. `pairedTitle`
 // names the broadcast already published in the other language: this one then
 // completes the pair, so there is no step to choose and onPublish(false, true)
-// asks for no further version (gate r1s1). "This is a different announcement"
-// sets the pair aside and asks the bilingual step as usual (gate r2).
-export function BroadcastPublishConfirm({ title, locale, pairedTitle = null, busy = false, onPublish, onClose }) {
+// asks for no further version. "This is a different announcement"
+// sets the pair aside and asks the bilingual step as usual.
+export function BroadcastPublishConfirm({ title, locale, guideTitle = null, pairedTitle = null, audience = null, busy = false, onPublish, onClose }) {
   const { t } = useLang();
   const [step, setStep] = useState(null);
   const name = useId();
@@ -41,9 +41,11 @@ export function BroadcastPublishConfirm({ title, locale, pairedTitle = null, bus
       <div className="confirm-action" data-testid="broadcast-publish-confirm">
         <h3 className="confirm-action__label">{t("broadcastConfirm.whatHappens")}</h3>
         <ul className="confirm-action__effects">
+          {audience && <li>{audience}</li>}
           <li>{t("broadcastConfirm.audience")}</li>
           <li>{t("broadcastConfirm.language", { language, other })}</li>
           <li>{t("broadcastConfirm.undo")}</li>
+          {guideTitle && <li>{t("decisionGuide.confirmLine", { title: guideTitle })}</li>}
         </ul>
         {completesPair && <>
           <p className="confirm-action__hint">{t("broadcastConfirm.completesPair", { other, paired: pairedTitle })}</p>
@@ -57,6 +59,7 @@ export function BroadcastPublishConfirm({ title, locale, pairedTitle = null, bus
         {!completesPair && !step && <p className="confirm-action__hint" id={`${name}-hint`}>{t("broadcastConfirm.chooseStep", { other })}</p>}
         <div className="confirm-action__actions">
           <BusyButton type="button" className="dialog-secondary" onClick={onClose} pending={busy}>{t("broadcastConfirm.cancel")}</BusyButton>
+          {/* blocked-control: chooseStep above describes the missing language choice via aria-describedby. */}
           <BusyButton type="button" className="dialog-primary" onClick={confirm} pending={busy} disabled={!completesPair && !step} aria-describedby={!completesPair && !step ? `${name}-hint` : undefined}>
             {step === "first" ? t("broadcastConfirm.backToDraft") : busy ? t("steward.publishing") : t("broadcastConfirm.publish", { language })}
           </BusyButton>

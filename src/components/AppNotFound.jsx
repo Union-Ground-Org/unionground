@@ -8,7 +8,6 @@ export function AppNotFound({ homeLabel, onHome }) {
   const { t } = useLang();
   return (
     <section className="view-error" aria-labelledby="app-not-found-title" data-app-not-found="">
-      <span className="eyebrow">404</span>
       <h1 id="app-not-found-title">{t("notFound.title")}</h1>
       <p>{t("notFound.appBody")}</p>
       <button className="dialog-primary" type="button" onClick={onHome}>{t("notFound.appHome", { page: homeLabel })}</button>

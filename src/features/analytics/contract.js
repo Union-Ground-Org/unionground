@@ -28,6 +28,7 @@ export function analyticsAnonymityFloor(value) {
 export const ANALYTICS_STAFF_HATS = Object.freeze([
   "steward",
   "coordinator",
+  "regional_rep",
   "advisor",
   "admin",
   "vp",
@@ -65,8 +66,12 @@ export const ANALYTICS_DESK_TABS = Object.freeze([
 export const ANALYTICS_SECTIONS = Object.freeze({
   stats: ANALYTICS_STATS_TABS,
   activity: Object.freeze(["usage", "engagement", "attendance"]),
-  patterns: Object.freeze(["insights", "heatmaps", "health"]),
-  charts: Object.freeze(["explorer", "studio", "chapter_charts"]),
+  // Each section opens on its first view. Patterns opens on the health tree
+  // and Charts on the charts studio, the views that draw something before the
+  // privacy floor is met; the locked and table views stay one
+  // choice away in Show.
+  patterns: Object.freeze(["health", "insights", "heatmaps"]),
+  charts: Object.freeze(["studio", "explorer", "chapter_charts"]),
 });
 
 export const ANALYTICS_SECTION_IDS = Object.freeze(Object.keys(ANALYTICS_SECTIONS));
@@ -120,7 +125,10 @@ export const ANALYTICS_REQUESTED_RPCS = Object.freeze({
   snapshot: "get_organization_analytics_snapshot",
   workspace: "get_organization_analytics_workspace",
   saveLayout: "save_organization_analytics_layout",
+  // Delete archives the layout; the archive is listed and restored.
   deleteLayout: "delete_organization_analytics_layout",
+  listArchivedLayouts: "list_archived_organization_analytics_layouts",
+  restoreLayout: "restore_organization_analytics_layout",
   export: "request_organization_analytics_export",
 });
 

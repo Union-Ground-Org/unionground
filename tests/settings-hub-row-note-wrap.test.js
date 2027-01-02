@@ -24,6 +24,14 @@ describe("Settings hub row note", () => {
   it("keeps the label as the growing column", () => {
     const label = styleRule(".morehub-row__label");
     expect(label.getPropertyValue("flex-grow")).toBe("1");
+    // Never narrower than its longest word: at 0 it broke "Votacion/es".
+    expect(label.getPropertyValue("min-width")).toBe("min-content");
+    expect(label.getPropertyValue("overflow-wrap")).toBe("break-word");
+  });
+
+  it("lets the name of an organization's own link break, however long it is", () => {
+    const label = styleRule('.morehub-row[target="_blank"] > .morehub-row__label');
     expect(label.getPropertyValue("min-width")).toBe("0px");
+    expect(label.getPropertyValue("overflow-wrap")).toBe("anywhere");
   });
 });

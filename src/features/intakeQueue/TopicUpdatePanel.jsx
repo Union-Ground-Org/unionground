@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import "../../lib/i18n/features/topicUpdateStrings.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { useKeptAgain, useKeptDraft } from "../../lib/keptDrafts.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { DATE_TIME_WITH_ZONE_OPTIONS, formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
 import {
@@ -47,6 +48,8 @@ function SendItem({ send, t, lang }) {
   </li>;
 }
 
+const NO_UPDATE = Object.freeze({ topic: TOPIC_SEND_TOPICS[0], subject: "", body: "" });
+
 export function TopicUpdatePanel({ requestSend }) {
   const { t, lang } = useLang();
   const headingId = useId();
@@ -62,13 +65,19 @@ export function TopicUpdatePanel({ requestSend }) {
   // changed is dropped instead of showing another draft's email and count.
   const editsRef = useRef(0);
   const [overview, setOverview] = useState(null);
-  const [draft, setDraft] = useState({ topic: TOPIC_SEND_TOPICS[0], subject: "", body: "" });
+  // A menu press keeps the email being written (keptDrafts.jsx). What comes
+  // back has to be tested again before it can be sent.
+  const [draft, setDraft, sent, kept] = useKeptDraft("intake.update", NO_UPDATE, {
+    label: ({ subject }) => (subject.trim() ? t("leave.quoted", { text: subject.trim() }) : t("steward.leave.emailUpdate")),
+    isEmpty: (value) => !value.subject.trim() && !value.body.trim(),
+  });
   const [preview, setPreview] = useState(null);
   const [frameLang, setFrameLang] = useState("en");
   // The delivered test: its id and the exact text it carried.
   const [tested, setTested] = useState(null);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [running, setBusy] = useState("");
+  const busy = running || (kept.saving ? "send" : "");
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const { targetRef: noticeRef, handOff } = useSuccessFocus();
@@ -89,6 +98,7 @@ export function TopicUpdatePanel({ requestSend }) {
   }, [failureText]);
 
   useEffect(() => { load(); }, [load]);
+  useKeptAgain("intake.update", load);
 
   const topics = Array.isArray(overview?.topics) ? overview.topics.filter((row) => known(TOPIC_SEND_TOPICS, row?.topic)) : [];
   const current = topics.find((row) => row.topic === draft.topic) || null;
@@ -144,7 +154,8 @@ export function TopicUpdatePanel({ requestSend }) {
     const started = focusedElement();
     return act("send", async () => {
       const update = cleanUpdate(draft);
-      const result = await sendRef.current("send", { ...update, key: newKey(), testSendId: tested.id });
+      const result = await kept.save(() => sendRef.current("send", { ...update, key: newKey(), testSendId: tested.id }));
+      sent(draft, draft); // the words stay on screen, as before, and count as sent
       setConfirming(false);
       setNotice(t(`${P}.queued`, { count: count(result?.send?.queued) }));
       setTested(null);
@@ -156,11 +167,13 @@ export function TopicUpdatePanel({ requestSend }) {
 
   const html = preview?.email?.[frameLang]?.html;
   const sends = Array.isArray(overview?.sends) ? overview.sends : [];
-  const hint = !ready ? null
+  const draftReason = t("admin.topicDraftRequired");
+  const testReason = !ready ? draftReason : mail.ready !== true ? t("admin.topicMailNeeded") : null;
+  const hint = !ready ? draftReason
     : current?.sentToday === true ? t(`${P}.sentToday`)
       : overview && !overview.failed && recipients === 0 ? t(`${P}.noRecipients`)
         : tested && !testedNow ? t(`${P}.testStale`)
-          : !testedNow ? t(`${P}.testNeeded`) : null;
+          : testReason || (!testedNow ? t(`${P}.testNeeded`) : null);
 
   return <section className="xus-verifier-list" aria-labelledby={headingId}>
     <h3 className="xus-etitle" id={headingId}>{t("topicUpdate.heading")}</h3>
@@ -187,18 +200,17 @@ export function TopicUpdatePanel({ requestSend }) {
     <p className="xus-note" id={hintId}>{t(`${P}.bodyHint`)}</p>
 
     <div className="xus-btnrow">
-      <BusyButton className="xus-btn" type="button" pending={busy === "preview"} disabled={!ready || Boolean(busy)} onClick={showPreview}>{t(`${P}.preview`)}</BusyButton>
-      <BusyButton className="xus-btn" type="button" pending={busy === "test"} disabled={!ready || mail.ready !== true || Boolean(busy)} onClick={sendTest}>{t(`${P}.test`)}</BusyButton>
-      <button className="xus-btn xus-btn--go" type="button" disabled={!canSend || Boolean(busy)} onClick={() => setConfirming(true)}>{t(`${P}.send`, { count: recipients })}</button>
+      <BusyButton className="xus-btn" type="button" pending={Boolean(busy)} disabled={!ready} disabledReason={draftReason} onClick={showPreview}>{t(`${P}.preview`)}</BusyButton>
+      <BusyButton className="xus-btn" type="button" pending={Boolean(busy)} disabled={Boolean(testReason)} disabledReason={testReason} onClick={sendTest}>{t(`${P}.test`)}</BusyButton>
+      <BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy)} disabled={!canSend} disabledReason={hint} onClick={() => setConfirming(true)}>{t(`${P}.send`, { count: recipients })}</BusyButton>
     </div>
-    {hint && <p className="xus-note">{hint}</p>}
 
     {confirming && canSend && <div className="xus-verifier-item" role="group" aria-label={t(`${P}.confirmHeading`, { count: recipients })}>
       <p className="xus-etitle">{t(`${P}.confirmHeading`, { count: recipients })}</p>
       <p className="xus-note">{t(`${P}.confirmBody`)}</p>
       <div className="xus-btnrow">
-        <BusyButton className="xus-btn xus-btn--go" type="button" pending={busy === "send"} disabled={Boolean(busy)} onClick={sendList}>{t(`${P}.confirm`)}</BusyButton>
-        <button className="xus-btn" type="button" disabled={Boolean(busy)} onClick={() => setConfirming(false)}>{t(`${P}.cancel`)}</button>
+        <BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy)} onClick={sendList}>{t(`${P}.confirm`)}</BusyButton>
+        <BusyButton className="xus-btn" type="button" pending={Boolean(busy)} onClick={() => setConfirming(false)}>{t(`${P}.cancel`)}</BusyButton>
       </div>
     </div>}
 
@@ -217,7 +229,7 @@ export function TopicUpdatePanel({ requestSend }) {
     </div>}
 
     <h4 className="xus-etitle">{t(`${P}.sendsHeading`)}</h4>
-    <div className="xus-btnrow"><BusyButton className="xus-btn" type="button" pending={busy === "refresh"} disabled={Boolean(busy)} onClick={(event) => act("refresh", load, event)}>{t(`${P}.refresh`)}</BusyButton></div>
+    <div className="xus-btnrow"><BusyButton className="xus-btn" type="button" pending={Boolean(busy)} onClick={(event) => act("refresh", load, event)}>{t(`${P}.refresh`)}</BusyButton></div>
     {overview && !overview.failed && sends.length === 0 && <p className="xus-note">{t(`${P}.sendsEmpty`)}</p>}
     {sends.length > 0 && <ul className="xus-verifier-items">{sends.map((send) => <SendItem key={send.id} send={send} t={t} lang={lang} />)}</ul>}
   </section>;

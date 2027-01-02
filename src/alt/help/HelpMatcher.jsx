@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../../components/Dialog.jsx";
 import { RadioGroup } from "../../components/RadioGroup.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { BusyButton } from "../../components/BusyControls.jsx";
 import { Icon } from "../icons.jsx";
 import "../../lib/i18n/features/altHelpPagesStrings.js";
 
@@ -74,7 +75,7 @@ export function HelpMatcher({ programs, onPick, onClose, onSay = null }) {
           ))}
         </RadioGroup>
         <div className="ug-btn-row ug-alt-help-row">
-          <button className="ug-btn ug-btn-dark" type="button" disabled={!answers[question.key]} onClick={() => go(step + 1)}>{t(step + 1 < total ? "altHelpPages.matchNext" : "altHelpPages.matchSee")}</button>
+          <BusyButton className="ug-btn ug-btn-dark" type="button" disabled={!answers[question.key]} disabledReason={t("voting.pickAnswerFirst")} onClick={() => go(step + 1)}>{t(step + 1 < total ? "altHelpPages.matchNext" : "altHelpPages.matchSee")}</BusyButton>
           {step ? <button className="ug-btn ug-btn-ghost" type="button" onClick={() => go(step - 1)}>{t("altHelpPages.matchBack")}</button> : null}
         </div>
       </>

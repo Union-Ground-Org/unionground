@@ -1,3 +1,5 @@
+import { isShippedLanguage, languageFromTag } from "./languages.js";
+
 // The saved choice wins over the device's, for every pre-auth standalone route.
 //
 // Union Ground persists the language toggle under unionground-lang. The
@@ -11,11 +13,11 @@ export function preferredLanguage(win = typeof window === "undefined" ? null : w
   try {
     for (const key of ["unionground-lang", "sg-lang"]) {
       const stored = win?.localStorage?.getItem(key);
-      if (stored === "es" || stored === "en") return stored;
+      if (isShippedLanguage(stored)) return stored;
     }
   } catch {
     // Private mode / blocked storage: fall through to the device language.
   }
   const device = win?.navigator?.language || (typeof navigator !== "undefined" ? navigator.language : "");
-  return String(device || "").startsWith("es") ? "es" : "en";
+  return languageFromTag(device);
 }

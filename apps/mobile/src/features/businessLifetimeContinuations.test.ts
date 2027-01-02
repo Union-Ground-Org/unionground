@@ -1,4 +1,5 @@
 import { businessHandlerContext } from '../testing/businessHandlerContext';
+import { retainedDraftStub, retainedDraftHandlerNames } from '../testing/retainedDraftStub';
 // @vitest-environment jsdom
 // Family 1 (finance/settings) of part B, record 9254: extracted without changing assertions from businessLifetimeContinuations.test.ts
 // at e3e2edf61c6383a861124363beb7cdd770b5d3ad. Only Part B families retained; all selected cases keep their original assertions. Part A cases already shipped independently.
@@ -43,7 +44,7 @@ function callback(path: string, component: string, name: string, context: Record
   if (!scope) throw new Error(component);
   visit(scope);
   if (!expression) throw new Error(name);
-  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({
+  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({ setCoachingFound: () => undefined, setFound: () => undefined, setOutcome: () => undefined,
     BUSINESS_SAVED_STALE, checkBusinessContinuation, settleBusinessWrite, ...context,
   }, component)) as (...args: unknown[]) => Promise<unknown>;
 }
@@ -51,13 +52,17 @@ function callback(path: string, component: string, name: string, context: Record
 type Case = [path: string, component: string, name: string, args: unknown[], context?: Record<string, unknown>];
 const success = async () => ({ ok: true, value: { id: 'saved' } });
 const cases: Case[] = [
-['./mi1/PayToolsScreen.tsx', 'CatalogPublisherCard', 'publish', ['grade', success]],
+
+['./mi1/PayToolsScreen.tsx', 'CatalogPublisherCard', 'publish', ['grade', retainedDraftStub({ grade: 'A' }), success], {
+  withReadDeadline: retainedDraftHandlerNames.withReadDeadline,
+}],
 ['./NativeUnitSettings.tsx', 'WorkloadEntry', 'save', [], {
     fields: [], definition: { statuses: ['open'] }, status: 'open', form: { version: 1 }, canonicalWorkloadValues: () => ({}),
     workloadValueProblems: () => ({ form: null, fields: [] }), write: async () => {}, blank: () => ({}), onBusy: vi.fn(), queueAccessibilityAnnouncement: vi.fn(),
     // #9240 pull request D: the entry waits on the shared draft hook.
-    draft: { shown: true, pending: false, stale: false, value: { unit: null, values: {}, status: 'open' }, begin: () => ({ value: { unit: null, values: {}, status: 'open' }, key: 'attempt', settle: () => true }) },
+    draft: { shown: true, pending: false, stale: false, value: { unit: null, values: {}, status: 'open' }, set: vi.fn(), begin: () => ({ value: { unit: null, values: {}, status: 'open' }, key: 'attempt', settle: () => true }) },
     withReadDeadline: <T,>(request: Promise<T>) => request, workloadOutcomeUnknown: () => false, WORKLOAD_RELOAD: 'Reload',
+    newestOwnWorkloadTime: async () => null, WORKLOAD_NOT_SENT: 'Not sent',
   }]
 ];
 

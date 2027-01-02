@@ -32,6 +32,7 @@ import { QA_MIN_BODY_LENGTH, QA_MIN_TITLE_LENGTH } from "../features/qa/contract
 // The demo's own minimums (#9460 W3b-14: named on screen, never typed twice).
 const DEMO_WEEKLY_MIN_LENGTH = 10;
 const DEMO_WEEKLY_MIN_OPTIONS = 2;
+const DEMO_WEEKLY_MAX_OPTIONS = 5;
 const DEMO_REPLY_MIN_LENGTH = 4;
 import { useVoiceLiveNotice } from "../lib/voiceLiveNotice.js";
 
@@ -212,6 +213,8 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
   }, [state]);
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [qaSearch, setQaSearch] = useState("");
+  const qaArchiveHeading = useRef(null);
+  const [qaArchiveConfirmation, setQaArchiveConfirmation] = useState(null);
   const qaSearchRef = useRef(null);
   const [qaDraft, setQaDraft] = useState("");
   const [qaBody, setQaBody] = useState("");
@@ -250,7 +253,7 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
       );
   const filteredQa = useMemo(
     () =>
-      state.qa.filter((item) =>
+      state.qa.filter((item) => !item.archived &&
         `${voiceText(item.title, lang)} ${voiceText(item.body, lang)}`
           .toLowerCase()
           .includes(qaSearch.toLowerCase()),
@@ -459,13 +462,15 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
     );
     setQaEditing(null);
   };
-  const deleteQa = (id) =>
+  const setQaArchived = (id, archived) =>
     commit(
       (current) => ({
         ...current,
-        qa: current.qa.filter((question) => question.id !== id),
+        qa: current.qa.map((question) => question.id === id && voiceAuthoredByViewer(question.author)
+          ? { ...question, archived }
+          : question),
       }),
-      t("voiceDemo.yourQuestionWasRemovedFromThe"),
+      t(archived ? "qaArchive.archived" : "qaArchive.restored"),
     );
   const submitReply = (event, questionId) => {
     event.preventDefault();
@@ -623,6 +628,7 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
             ))}
           </div>
           <footer>
+            {/* blocked-control: the "Section 1 of N" line above shows this is the first section */}
             <button
               type="button"
               className="voice-demo-secondary"
@@ -646,17 +652,18 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
             <p>
               {t("voiceDemo.requiredQuestionsAreMarkedWithAn")}
             </p>
-            <button
+            <BusyButton
               type="button"
               className="voice-demo-primary"
               disabled={!canContinue}
+              disabledReason={t("voiceDemo.answerRequiredFirst")}
               onClick={continueSurvey}
             >
               {quarterly.currentSection < DEMO_SURVEY_SECTIONS.length - 1
                 ? t(quarterly.completed ? "voiceDemo.continueSurvey" : "voiceDemo.saveAndContinue")
                 : t(quarterly.completed ? "voiceDemo.closeSurvey" : "voiceDemo.submitCheckIn")}
               <ChevronRight size={17} />
-            </button>
+            </BusyButton>
           </footer>
         </section>
       )}
@@ -767,15 +774,16 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
                 />
               </label>
             ))}
-            <button
+            <BusyButton
               type="button"
               className="voice-demo-secondary"
-              disabled={weeklyOptions.length >= 5}
+              disabled={weeklyOptions.length >= DEMO_WEEKLY_MAX_OPTIONS}
+              disabledReason={t("voiceDemo.optionLimit", { max: DEMO_WEEKLY_MAX_OPTIONS })}
               onClick={() => setWeeklyOptions((current) => [...current, ""])}
             >
               <Plus size={16} />
               {t("voiceDemo.addOption")}
-            </button>
+            </BusyButton>
             <BusyButton
               type="submit"
               className="voice-demo-primary"
@@ -812,6 +820,7 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
                     · {question.score}
                   </button>
                   {!question.promoted && question.state !== "priority" && (
+                    // blocked-control: the panel's credit count above reads 0 promotion credits
                     <button
                       type="button"
                       className="voice-demo-primary"
@@ -891,6 +900,32 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
             placeholder={t("voiceDemo.tryOvertimeOrBreaks")}
           />
         </label>
+        <details>
+          <summary ref={qaArchiveHeading}>{t("qaArchive.title")}</summary>
+          {state.qa.some((question) => question.archived && voiceAuthoredByViewer(question.author)) ? (
+            <ul className="voice-demo-qa-list">
+              {state.qa.filter((question) => question.archived && voiceAuthoredByViewer(question.author)).map((question) => {
+                const title = voiceText(question.title, lang);
+                return (
+                  <li key={question.id}>
+                    <span>{title}</span>
+                    <button
+                      type="button"
+                      className="voice-demo-secondary"
+                      aria-label={t("qaArchive.restoreNamed", { title })}
+                      onClick={() => {
+                        setQaArchived(question.id, false);
+                        qaArchiveHeading.current?.focus();
+                      }}
+                    >
+                      {t("qaArchive.restore")}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p>{t("qaArchive.empty")}</p>}
+        </details>
         <div className="voice-demo-qa-list">
           {filteredQa.map((question) => (
             <article key={question.id}>
@@ -964,10 +999,26 @@ export function DemoVoiceMember({ lang = "en", showWeeklyFacade = true }) {
                         <button
                           type="button"
                           className="voice-demo-text-button"
-                          onClick={() => deleteQa(question.id)}
+                          onClick={() => {
+                            if (qaArchiveConfirmation === question.id) {
+                              setQaArchived(question.id, true);
+                              setQaArchiveConfirmation(null);
+                              qaSearchRef.current?.focus();
+                            } else {
+                              setQaArchiveConfirmation(question.id);
+                            }
+                          }}
                         >
-                          {t("voiceDemo.delete")}
+                          {t(qaArchiveConfirmation === question.id ? "qaArchive.confirm" : "qaArchive.archive")}
                         </button>
+                        {qaArchiveConfirmation === question.id && (
+                          <>
+                            <button type="button" className="voice-demo-text-button" onClick={() => setQaArchiveConfirmation(null)}>
+                              {t("voiceDemo.cancel")}
+                            </button>
+                            <span role="status">{t("qaArchive.explanation")}</span>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>

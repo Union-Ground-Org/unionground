@@ -9,11 +9,13 @@ import { cleanup, configure } from "@testing-library/react";
 // on Main pushes that passed locally). Widen only under CI so local runs keep
 // the fast feedback and real regressions still fail within seconds.
 if (process.env.CI) configure({ asyncUtilTimeout: 5_000 });
+waitForReactAfterQueries();
 import { afterAll, afterEach, expect } from "vitest";
 import { appendFileSync } from "node:fs";
 import { relative } from "node:path";
 import { DUPLICATE_KEY_OFFENDERS } from "./duplicateKeyOffenders.js";
 import { DUPLICATE_KEY_WARNING, settleDuplicateKeyWarnings } from "./duplicateKeyGate.js";
+import { waitForReactAfterQueries } from "./reactIdle.js";
 // The web app fetches the Spanish catalogue on demand (loadLanguage); unit
 // tests render both languages synchronously, so register every language up
 // front on the same module instance the tests import.
@@ -22,6 +24,31 @@ import { fallbackData } from "../fixtures/retired-pre-bot/src/data/fallback.js";
 import { primeDemoData } from "../../src/data/demoData.js";
 import { clearDeviceParityState } from "../../src/lib/deviceParity.js";
 import { clearActingHat } from "../../src/lib/actingHat.js";
+
+// Component fixtures use the narrow shell, above the 720px compact Tasks
+// toolbar breakpoint. Tests of that toolbar set their own narrower width.
+// jsdom's native matchMedia always uses 1024px for top-level windows, so use
+// the same fixture width for innerWidth and width queries. The fixture also
+// uses a touch pointer; suites can still supply their own media query mock.
+const fixtureWidth = 740;
+const browserMatchMedia = window.matchMedia.bind(window);
+window.innerWidth = fixtureWidth;
+window.matchMedia = (query) => {
+  const media = browserMatchMedia(query);
+  const clauses = query.split(/\s+and\s+/i);
+  const fixtureMatch = (clause) => {
+    const width = /^\(\s*(min|max)-width\s*:\s*(\d+)px\s*\)$/i.exec(clause);
+    if (width) return width[1].toLowerCase() === "min"
+      ? window.innerWidth >= Number(width[2]) : window.innerWidth <= Number(width[2]);
+    if (/^\((?:any-)?pointer:\s*(?:coarse|fine|none)\)$/i.test(clause)) return /coarse/i.test(clause);
+    if (/^\((?:any-)?hover:\s*(?:hover|none)\)$/i.test(clause)) return /none/i.test(clause);
+    return browserMatchMedia(clause).matches;
+  };
+  if (clauses.some((clause) => /^\(\s*(?:(?:min|max)-width|(?:any-)?(?:pointer|hover))\s*:/i.test(clause))) {
+    Object.defineProperty(media, "matches", { get: () => clauses.every(fixtureMatch) });
+  }
+  return media;
+};
 
 // jsdom deliberately leaves CanvasRenderingContext2D unimplemented. Signature
 // tests exercise the accessible input contract and normalized stroke data;

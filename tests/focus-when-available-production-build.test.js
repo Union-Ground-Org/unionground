@@ -2,7 +2,14 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { build } from "vite";
+import { build, loadConfigFromFile } from "vite";
+
+// The website's browser floor, read from vite.config.mjs (build.target) so
+// this test never keeps its own copy (tooling ledger 1522).
+async function appBuildTarget() {
+  const { config } = await loadConfigFromFile({ command: "build", mode: "development" }, "vite.config.mjs", process.cwd(), "silent");
+  return [...config.build.target];
+}
 
 const APP_SOURCE = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
 
@@ -42,7 +49,7 @@ if (!focused) throw new Error("focus target was not restored");
       }],
       build: {
         write: false,
-        target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"],
+        target: await appBuildTarget(),
         rolldownOptions: {
           input: "virtual:focus-deadline-entry",
           output: { format: "iife" },

@@ -38,18 +38,21 @@ export function analyticsCaseFigures(overview: Overview | null | undefined): Ana
   const noGroups = o.caseGroups === 0;
   const missing = noGroups ? NO_CASE_GROUPS
     : o.publishedChapterTotalsIncomplete ? CASES_INCOMPLETE
-      : o.casesSuppressed ? CASES_HIDDEN_SMALL_CHAPTER : null;
+      : o.casesSuppressed ? CASES_HIDDEN_SMALL_CHAPTER
+        // #15801: one chapter's hidden figure hides the organization's total.
+        : o.openCases === null || o.resolvedCases === null ? CASES_INCOMPLETE : null;
   const value = <T,>(figure: T | null | undefined): T | null => (noGroups || figure === undefined ? null : figure);
   const rate = value(o.resolutionRate ?? scoped?.resolutionRate);
   const openCases = value(o.openCases ?? scoped?.openCases);
   // As the website's StatTile: a shown number carries its scope, and the
-  // reason shows only when there is no number.
+  // reason shows only when a number is missing.
+  const resolvedCases = value(o.resolvedCases ?? scoped?.resolvedCases);
   const shown = openCases != null;
   return {
     openCases,
-    resolvedCases: value(o.resolvedCases ?? scoped?.resolvedCases),
+    resolvedCases,
     resolutionRate: rate == null ? null : `${rate}%`,
     scope: shown && scoped ? { count: scoped.chapters, total: scoped.of } : null,
-    missing: shown ? null : missing,
+    missing: shown && resolvedCases != null ? null : missing,
   };
 }

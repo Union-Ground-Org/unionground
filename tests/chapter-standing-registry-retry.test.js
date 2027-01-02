@@ -23,7 +23,7 @@ function harness(readStanding, readOther = () => ({ data: null, error: null })) 
       query = new Proxy({}, { get(_target, key) {
         if (key === "then") return (resolve, reject) => Promise.resolve({
           data: table === "member_profiles"
-            ? { id: "member-a", first_name: "Member", full_name: "Member A", chapter_id: "chapter-a" } : [],
+            ? { id: "member-a", first_name: "Worker", full_name: "Member A", chapter_id: "chapter-a" } : [],
           error: null,
         }).then(resolve, reject);
         return () => query;
@@ -40,7 +40,7 @@ function harness(readStanding, readOther = () => ({ data: null, error: null })) 
   return { loader, count: (name = "get_chapter_standing") => calls.filter((call) => call === name).length };
 }
 
-describe("chapter-standing retries through the member resource registry", () => {
+describe("chapter-standing retries through the worker resource registry", () => {
   it.each(["today", "numbers"])("recovers a transient backend failure on %s", async (route) => {
     const read = vi.fn().mockResolvedValueOnce(unavailable).mockResolvedValue(recovered);
     const h = harness(read);

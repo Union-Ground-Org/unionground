@@ -12,7 +12,7 @@ export type AppFixture = {
   session: { access_token: string; user: { id: string } } | null;
   organizationID: string | null;
   dashboard: { member: { id: string; chapterID: string | null; language: 'en' | 'es' }; cases: never[]; conversations: never[] } | null;
-  chapterMemberships: { chapterID: string; organizationID: string | null; selected: boolean }[];
+  chapterMemberships: { chapterID: string; organizationID: string | null; selected: boolean; chapterRoles?: string[]; organizationRoles?: string[] }[];
   authorizedRoles: string[];
   chapterRoles: string[];
   organizationRoles: string[];
@@ -33,6 +33,7 @@ let staff: StaffKind = 'chapter';
 let person = PERSON;
 // A chapter officer who is also an organization administrator.
 let organizationAdmin = false;
+let extraChapters: string[] = [];
 // One session object per person until the next sign-in, as the provider
 // keeps it through a refresh and a session check (#9240 pull request B: the
 // learning manager keys its controllers on the session object).
@@ -53,7 +54,18 @@ function signedIn(): AppFixture {
     session: sessionOf(person),
     organizationID: 'org-a',
     dashboard: { member: { id: person, chapterID: chapter ? 'chapter-a' : null, language: 'en' }, cases: [], conversations: [] },
-    chapterMemberships: chapter ? [{ chapterID: 'chapter-a', organizationID: 'org-a', selected: true }] : [],
+    chapterMemberships: chapter
+      ? [
+        { chapterID: 'chapter-a', organizationID: 'org-a', selected: true, chapterRoles: organizationAdmin ? [] : ['admin'], organizationRoles: organizationAdmin ? ['admin'] : [] },
+        ...extraChapters.map((chapterID) => ({
+          chapterID,
+          organizationID: 'org-a',
+          selected: false,
+          chapterRoles: organizationAdmin ? [] : ['admin'],
+          organizationRoles: organizationAdmin ? ['admin'] : [],
+        })),
+      ]
+      : [],
     authorizedRoles: ['admin'],
     chapterRoles: chapter ? ['admin'] : [],
     organizationRoles: chapter && !organizationAdmin ? [] : ['admin'],
@@ -79,8 +91,8 @@ export const harnessApp = (): AppFixture => app;
 export const appProviderStandIn = { useApp: () => { syncResumeDraftContext(app); return app; } };
 
 // Before each test: no person, then the chosen staff signed in.
-export function signIn(kind: StaffKind = staff, options: { organizationAdmin?: boolean } = {}): void {
-  staff = kind; person = PERSON; organizationAdmin = options.organizationAdmin === true;
+export function signIn(kind: StaffKind = staff, options: { organizationAdmin?: boolean; extraChapters?: string[] } = {}): void {
+  staff = kind; person = PERSON; organizationAdmin = options.organizationAdmin === true; extraChapters = [...(options.extraChapters ?? [])];
   sessions.clear();
   syncResumeDraftContext({ mode: 'signedOut', session: null, organizationID: null });
   app = signedIn();

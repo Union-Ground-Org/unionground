@@ -1,0 +1,241 @@
+.sg-app[data-fern-layout] .screen:is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) {
+  --staff-home-gutter: clamp(12px, 2.5vw, 28px);
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) > .phead {
+  position: relative;
+  inset-block-start: auto;
+  align-items: center;
+  margin: var(--staff-home-gutter) var(--staff-home-gutter) 0;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+.sg-app[data-fern-layout] [data-fern-staff-home="coordinator"] > .phead {
+  position: sticky;
+  inset-block-start: var(--gq-toolbar-top, 0px);
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) :is(.phead__eyebrow, .phead__sub) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead__actions :is(.phead__btn, .icon-button, .avatar, .gq-hbtn, .gq-action) {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+
+/* With the short "Filter cases" hint the box is 14rem, so
+   the Work pill stays on its row beside it instead of wrapping under it. */
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead__actions .gq-search {
+  min-height: 48px;
+  width: min(100%, 14rem);
+}
+
+@media (min-width: 1100px) {
+  .sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead--toolbar .phead__copy { flex-basis: 36%; }
+  .sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead--toolbar .phead__actions { flex: 0 1 auto; }
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead__actions :is(.phead__btn, .icon-button, .avatar, .gq-hbtn, .gq-action):focus-visible,
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) .phead__actions .gq-search:focus-within {
+  outline: 3px solid var(--sg-light-brand-tint-2);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool]) > :is(.gq-body, .ach-body, .xus-body, .vp-body) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding-inline: var(--staff-home-gutter);
+}
+
+/* The tile's theme variant is shared by every staff Home. */
+.sg-app[data-fern-layout] .pkpi-grid.pkpi-grid--fern-home,
+.sg-app[data-fern-layout] .ach-kpi-grid.pkpi-grid--fern-home {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+}
+/* The scope line spans the row, so
+   auto-fit kept an empty fifth track and the four tiles stopped about 210px
+   short of the column; six tiles left an orphan under five. On a wide desk
+   the row has exactly as many tracks as it has tiles (three per row for six). */
+@media (min-width: 900px) {
+  .sg-app[data-fern-layout] :is(.pkpi-grid, .ach-kpi-grid).pkpi-grid--fern-home { grid-template-columns: repeat(var(--fern-kpi-cols, 4), minmax(0, 1fr)); }
+  .sg-app[data-fern-layout] :is(.pkpi-grid, .ach-kpi-grid).pkpi-grid--fern-home:has(> :nth-child(3):last-child) { --fern-kpi-cols: 2; }
+  .sg-app[data-fern-layout] :is(.pkpi-grid, .ach-kpi-grid).pkpi-grid--fern-home:has(> :nth-child(4):last-child) { --fern-kpi-cols: 3; }
+  .sg-app[data-fern-layout] :is(.pkpi-grid, .ach-kpi-grid).pkpi-grid--fern-home:has(> :nth-child(6):last-child) { --fern-kpi-cols: 5; }
+  .sg-app[data-fern-layout] :is(.pkpi-grid, .ach-kpi-grid).pkpi-grid--fern-home:has(> :nth-child(7):last-child) { --fern-kpi-cols: 3; }
+}
+
+.sg-app[data-fern-layout] .pkpi.pkpi--fern-home,
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi.pkpi--fern-home {
+  min-width: 0;
+  min-height: 100px;
+  padding: 16px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home :is(.pkpi__label, .pkpi__suffix) {
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home .pkpi__value {
+  color: var(--sg-light-brand-deep);
+  font: 800 clamp(27px, 3vw, 36px)/1.12 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive,
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home.pkpi--interactive {
+  border-color: var(--sg-light-line-strong);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive:hover,
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home.pkpi--interactive:hover {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home[data-fern-stat-hero],
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home[data-fern-stat-hero] {
+  background: var(--sg-light-brand-deep);
+  border-color: var(--sg-light-brand-deep);
+}
+
+/* The one dark
+   tile is the page's hero figure, so its number is the largest in the row
+   (from --sg-type-size-title on phones to --sg-type-size-hero on wide screens),
+   reading as the headline rather than a selection. */
+.sg-app[data-fern-layout] .pkpi--fern-home[data-fern-stat-hero] .pkpi__value { font-size: clamp(var(--sg-type-size-title), 5vw, var(--sg-type-size-hero)); }
+/* A figure is one word: "1,506" never breaks across lines. Beside the rail a
+   tablet's tile is narrow, so the hero figure takes the title size there. */
+.sg-app[data-fern-layout] .pkpi--fern-home .pkpi__value { overflow-wrap: normal; }
+@media (max-width: 1023px) {
+  .sg-app[data-fern-layout] .pkpi--fern-home[data-fern-stat-hero] .pkpi__value { font-size: var(--sg-type-size-title); }
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home[data-fern-stat-hero] :is(.pkpi__label, .pkpi__value, .pkpi__suffix, .pkpi__sub) {
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive[data-fern-stat-hero]:hover,
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home.pkpi--interactive[data-fern-stat-hero]:hover {
+  background: var(--sg-light-brand-2);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive[aria-expanded="true"],
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home.pkpi--interactive[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 2px var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive[data-fern-stat-hero][aria-expanded="true"],
+.ugalt.sg-app[data-fern-layout] .ug-legacy .pkpi--fern-home.pkpi--interactive[data-fern-stat-hero][aria-expanded="true"] {
+  box-shadow: inset 0 0 0 2px var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] .pkpi--fern-home.pkpi--interactive:focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+/* Side by side, a section whose name wraps
+   (for example "Governance & operations") stood taller than its neighbours and
+   the row stopped short of the column. One section per row, across the column,
+   keeps every name on one line at one height, as on the Casework desk. */
+.sg-app[data-fern-layout] [data-fern-staff-home] .workspace-directory {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .workspace-directory > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .workspace-directory > details {
+  margin: 0;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .workspace-directory > details > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] :is(.gq-docket, .cs-panel, .issue-panel) {
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .gq-docket__eyebrow {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .gq-docket {
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] :is(.gq-docket__case, .outline-pill, .xus-btn):focus-visible,
+.sg-app[data-fern-layout] [data-fern-staff-home] .workspace-directory :is(summary, a):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .pkpi--fern-home { animation: fern-staff-home-rise 240ms ease-out backwards; }
+  .sg-app[data-fern-layout] .pkpi--fern-home:nth-of-type(2n) { animation-delay: 40ms; }
+}
+
+@keyframes fern-staff-home-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .fern-staff-home__meter {
+  display: block;
+  height: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-fill-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-staff-home] .fern-staff-home__meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sg-light-brand-deep);
+}
+
+/* Past 100%
+   of quorum the meter marks where quorum fell. */
+.fern-staff-home__meter:has(> .quorum-mark) { position: relative; }
+.fern-staff-home__meter > .quorum-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--sg-light-card); }

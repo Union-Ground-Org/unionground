@@ -1,37 +1,44 @@
 import { EvidenceUpload } from "../components/EvidenceUpload.jsx";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ShareConversationItemAction } from "../features/conversationItems/ConversationItems.jsx";
+import { taskPriorityIcon, taskPriorityLabel } from "../components/taskPriority.js";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createOperationKeys } from "../lib/operationKey.js";
+import { createTaskMessageOffers, decideTaskMessage, EMPTY_TASK_COMPOSER, lastTaskComposerConfirmation, newMessageDraftId, readTaskComposerDrafts, subscribeMessageDraft, taskComposerKey, taskMessageOfferPreviews, writeTaskComposerDrafts } from "../lib/messageDrafts.js";
 import { BusyButton, BusyTextarea } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { SignInOfferContext } from "../lib/signInOfferContext.js";
 import {
   Check,
   Bell,
   ChevronDown,
-  ChevronsDown,
-  ChevronsUp,
   ChevronsUpDown,
   Clock3,
   CopyPlus,
   Diamond,
   Hash,
   Link2,
-  Minus,
   MoreHorizontal,
   Paperclip,
   Pencil,
   Plus,
   Send,
-  Trash2,
+  Archive,
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useDeviceParityState } from "../lib/deviceParity.js";
-import { dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { useKeptForm, useLeaveForms } from "../lib/keptDrafts.jsx";
+import { deviceParityValue, useDeviceParityState } from "../lib/deviceParity.js";
+import { releaseSharedCreate, sharedCreateHeld, subscribeSharedCreates, takeSharedCreate } from "../features/tasks/sharedCreateLock.js";
+import { formatCalendarDay, formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
 import { MemberApiError } from "../lib/memberApi.js";
 import { rpcRefusalKey } from "../lib/rpcErrorText.js";
+import { taskStatusFailureText } from "../lib/i18n/taskStatusWrite.js";
 import { withObjectUrl } from "../lib/privateFileAccess.js";
 import { useModalIsolation } from "../lib/useModalIsolation.js";
 import { useTransitionPresence } from "../lib/useTransitionPresence.js";
 import { TaskTemplatePanel, TaskTypeConversionPanel } from "./TaskTemplateDialog.jsx";
+import { TaskArchivePanel } from "./TaskArchivePanel.jsx";
 import { TaskCheckoffPanel } from "./TaskCheckoffPanel.jsx";
 import {
   STATUS_IDS,
@@ -44,14 +51,22 @@ import {
   workstreamColorIndex,
   wouldCreateDependencyCycle,
 } from "../lib/kanban.js";
-import { limitTaskTitle } from "../lib/taskTitle.js";
+import { limitTaskTitle, TASK_TITLE_MAX, taskTitleLength } from "../lib/taskTitle.js";
+import { searchFinds } from "../lib/nameSearch.js";
+import SpokenMessage from "../components/SpokenMessage.jsx";
+import { TASK_MESSAGE_MAX, taskMessageBlock, taskMessageLength } from "../lib/shared-core/taskMessageLimit.js";
 
 // Priority has no canonical order in the schema (it is a three-value enum), so
 // the picker pins one here: the quick-pick digits 1/2/3 are positional, and a
 // reshuffle would silently remap every muscle-memory keystroke.
 const PRIORITY_IDS = ["high", "medium", "low"];
-const PRIORITY_LABELS = { high: "tasks.priorityHigh", medium: "tasks.priorityMedium", low: "tasks.priorityLow" };
-const PRIORITY_ICONS = { high: ChevronsUp, medium: Minus, low: ChevronsDown };
+const FILE_ARCHIVE_LOCKED = Symbol("file archive locked");
+const ARCHIVE_PERMISSION_FAILURES = new Set([
+  "rpcError.notPermitted",
+  "rpcError.authenticationRequired",
+  "rpcError.sharedDemoPracticeOnly",
+  "rpcError.sharedDemoAccountFrozen",
+]);
 
 function initialsFor(person) {
   if (!person) return "—";
@@ -142,9 +157,60 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// A stored value with no label reads in words instead of printing its
+// translation key.
+function labelOrFallback(t, key, fallbackKey) {
+  const label = t(key);
+  return label === key ? t(fallbackKey) : label;
+}
+
+// Tooling ledger 1763: history times arrive as text in two shapes, the
+// server's (0 to 6 fraction digits, trailing zeros dropped, an offset) and
+// this browser's (toISOString: 3 digits and Z), so text order is not time
+// order: a whole-second time outranked a later one in the same second. The
+// history sorts by instant, newest first; digits past the millisecond break a
+// millisecond tie; an equal instant falls back to the id, newest-first like
+// the comment merge in App.jsx; a time that cannot be read goes last.
+const ACTIVITY_STAMP = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:(Z)|([+-]\d{2})(?::?(\d{2}))?)$/;
+
+function activityInstant(value) {
+  const match = typeof value === "string" ? ACTIVITY_STAMP.exec(value) : null;
+  if (!match) return null;
+  const digits = (match[3] || "").padEnd(9, "0");
+  const zone = match[4] ? "Z" : `${match[5]}:${match[6] || "00"}`;
+  const ms = Date.parse(`${match[1]}T${match[2]}.${digits.slice(0, 3)}${zone}`);
+  return Number.isFinite(ms) ? { ms, rest: Number(digits.slice(3)) } : null;
+}
+
+function compareActivityNewestFirst(a, b) {
+  const left = activityInstant(a.createdAt);
+  const right = activityInstant(b.createdAt);
+  if (left && right && (left.ms !== right.ms || left.rest !== right.rest)) {
+    return left.ms !== right.ms ? right.ms - left.ms : right.rest - left.rest;
+  }
+  if (!left !== !right) return left ? -1 : 1;
+  const leftId = String(a.id ?? "");
+  const rightId = String(b.id ?? "");
+  return leftId === rightId ? 0 : (leftId < rightId ? 1 : -1);
+}
+
+// Ledger 1039: an edit token for the shared subtask title. Each
+// edit takes a token never used before on this page, so a title edited and
+// typed back to the words a create carried, or typed afresh in a dialog
+// opened after the earlier ones closed, is never emptied by that create's
+// answer. A count would restart when the last dialog closes.
+let subtaskEditCount = 0;
+function newSubtaskEditToken() {
+  subtaskEditCount += 1;
+  return `${Date.now().toString(36)}.${subtaskEditCount}`;
+}
+
 export function TaskModal({
   task,
+  conversationItemsApi = null,
+  fern = false,
   automationLink = null,
+  renderPlanTools = null,
   connectedActions = null,
   renderConnectedMessageActions = null,
   onOpenSourceRecord = null,
@@ -173,6 +239,8 @@ export function TaskModal({
   onAddComment = null,
   onSendMessage = null,
   onAddAttachment = null,
+  onLoadArchivedParts = null,
+  onRestoreArchivedPart = null,
   onRemoveAttachment = null,
   onAddFile = null,
   onRemoveFile = null,
@@ -204,6 +272,7 @@ export function TaskModal({
   onWatch = null,
   onUnwatch = null,
   onAnnounce = null,
+  onReportArchiveFailure = null,
   parentError = "",
   liveMessage = "",
   deleteBusy = false,
@@ -220,9 +289,33 @@ export function TaskModal({
   // check-off list; null (preview, signed out) renders no check-off surface.
   checkoffClient = null,
 }) {
+  const viewerZone = useViewerTimeZone(chapterId);
   const uid = useId();
+  const [partsArchiveOpen, setPartsArchiveOpen] = useState(false);
+  const [partsArchiveRevision, setPartsArchiveRevision] = useState(0);
+  const [partArchiveFailure, setPartArchiveFailure] = useState(null);
+
+  async function archivePart(run, id) {
+    setPartArchiveFailure(null);
+    const result = await run();
+    if (result === FILE_ARCHIVE_LOCKED) return "tasks.archiveFileBusy";
+    // Live writes acknowledge the selected ID. The demo returns { deleted: true }.
+    const confirmed = result?.id != null ? result.id === id : result?.deleted === true;
+    if (!confirmed) return "tasks.partArchiveUnconfirmed";
+    setPartsArchiveRevision((revision) => revision + 1);
+    return null;
+  }
   const backdropRef = useRef(null);
+  const signInOffer = useContext(SignInOfferContext);
   const dialogRef = useRef(null);
+  function reportPartArchiveFailure(key) {
+    // Collapsing a section hides its confirmation, but the editor can still
+    // announce the result without sending it behind the modal.
+    const backdrop = backdropRef.current;
+    if (backdrop?.isConnected && !backdrop.closest('[data-state="closing"], [inert]')) {
+      setPartArchiveFailure(key);
+    } else onReportArchiveFailure?.(key);
+  }
   const popoverRef = useRef(null);
   const triggerRef = useRef(null);
   const pickerNameRef = useRef(null);
@@ -248,9 +341,14 @@ export function TaskModal({
   const [commentsExpanded, setCommentsExpanded] = useDeviceParityState(`${parityKey}.commentsExpanded`, false);
   const [messagesExpanded, setMessagesExpanded] = useDeviceParityState(`${parityKey}.messagesExpanded`, false);
   const [title, setTitle] = useDeviceParityState(`${parityKey}.title`, task.title);
+  const [titleShortened, setTitleShortened] = useState(false);
+  const titleLimitId = `${uid}-title-limit`;
+  const titleShortenedId = `${uid}-title-shortened`;
+  const titleLength = taskTitleLength(title);
   // #9912 (W6-8 of #9463): a cleared title is put back, and the field says why.
   const [titleNeeded, setTitleNeeded] = useState(false);
   const titleNeededId = useId();
+  const titleGuideIds = [titleNeeded && titleNeededId, titleLimitId, titleShortened && titleShortenedId].filter(Boolean).join(" ");
   const [dates, setDates] = useDeviceParityState(`${parityKey}.dates`, { startDate: task.startDate, dueDate: task.dueDate });
   const [dateError, setDateError] = useState("");
   // The specialized type a person picked on a General task: those types start
@@ -264,9 +362,82 @@ export function TaskModal({
   const [editingDescription, setEditingDescription] = useDeviceParityState(`${parityKey}.editingDescription`, false);
   const [descriptionDraft, setDescriptionDraft] = useDeviceParityState(`${parityKey}.descriptionDraft`, task.description || "");
   const [body, setBody] = useDeviceParityState(`${parityKey}.body`, "");
-  const [messageBody, setMessageBody] = useDeviceParityState(`${parityKey}.messageBody`, "");
-  const [messageBusy, setMessageBusy] = useState(false);
+  // The private message composer (its text and its
+  // composition: draft, associated send and the send on show) is shared by
+  // every dialog showing the task. decideTaskMessage (messageDrafts.js)
+  // decides what typing, a Send and each answer do to it; this dialog only
+  // reads the shared values, steps, and writes the result back. The task's
+  // compositions and their keys live in the page's message draft store,
+  // which a new session clears.
+  const messageBodyKey = `${parityKey}.messageBody`;
+  const messageComposerKey = `${parityKey}.messageComposer`;
+  const [messageBody, setMessageBody] = useDeviceParityState(messageBodyKey, "");
+  const [messageComposer, setMessageComposer] = useDeviceParityState(messageComposerKey, EMPTY_TASK_COMPOSER);
+  const composerStoreKey = taskComposerKey(memberId, task.id);
+  const composerRef = useRef(null);
+  composerRef.current = { storeKey: composerStoreKey, composer: messageComposer };
+  const stepMessage = (event) => {
+    const live = (key, fallback) => { const value = deviceParityValue(key); return value === undefined ? fallback : value; };
+    const before = { text: live(messageBodyKey, ""), composer: live(messageComposerKey, EMPTY_TASK_COMPOSER), drafts: readTaskComposerDrafts(composerStoreKey) };
+    const { state, effects } = decideTaskMessage(before, event);
+    writeTaskComposerDrafts(composerStoreKey, state.drafts, effects.confirmed);
+    if (state.text !== before.text) setMessageBody(state.text);
+    if (state.composer !== before.composer) setMessageComposer(state.composer);
+    return effects;
+  };
+  useEffect(() => () => {
+    // The parity hooks above clean up first: once the last dialog showing the
+    // composer has closed, its text is gone and its composition has ended.
+    const { storeKey, composer } = composerRef.current;
+    if (deviceParityValue(messageComposerKey) !== undefined || !composer?.draftId) return;
+    const { state } = decideTaskMessage({ text: "", composer, drafts: readTaskComposerDrafts(storeKey) }, { type: "close" });
+    writeTaskComposerDrafts(storeKey, state.drafts);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount only; the ref carries the last composer.
+  }, []);
+  const messageDraft = useKeptForm(`task:${task.id}:message`, {
+    read: () => (messageBody.trim() ? { text: messageBody, assoc: messageComposer?.assoc ?? null } : null),
+    restore: (kept) => { stepMessage({ type: "restore", ...kept, newDraftId: newMessageDraftId() }); setMessagesExpanded(true); },
+    label: () => t("leave.taskMessage", { text: task.title }),
+    reset: () => stepMessage({ type: "type", text: "", newDraftId: newMessageDraftId() }),
+  });
+  const [messageRunning, setMessageBusy] = useState(false);
+  const messageBusy = messageRunning || messageDraft.saving;
   const [messageError, setMessageError] = useState("");
+  // The operation key this dialog's error is about: a receipt for that key,
+  // from any dialog, drops the error.
+  const messageErrorKeyRef = useRef(null);
+  // This dialog's failed sends that the composer no longer shows,
+  // held with their keys for "Send again" or "Discard". A receipt for a key,
+  // from any dialog, drops its offer; closing the dialog discards them.
+  // The list lives in a synchronous store (createTaskMessageOffers): the
+  // receipt listener and unmount cleanup read it, so an offer added in the
+  // same React batch is never missed; this state only renders it.
+  const messageOfferStoreRef = useRef(null);
+  if (!messageOfferStoreRef.current) messageOfferStoreRef.current = createTaskMessageOffers();
+  const [messageOffers, setMessageOffers] = useState([]);
+  const holdMessageOffer = (offer) => setMessageOffers(messageOfferStoreRef.current.hold(offer));
+  const messageOfferPreviews = useMemo(() => taskMessageOfferPreviews(messageOffers.map((offer) => offer.body)), [messageOffers]);
+  const dropMessageOffer = (key) => setMessageOffers(messageOfferStoreRef.current.drop(key));
+  const messageMountedRef = useRef(true);
+  useEffect(() => {
+    messageMountedRef.current = true;
+    return () => {
+      messageMountedRef.current = false;
+      const { storeKey } = composerRef.current;
+      for (const offer of messageOfferStoreRef.current.takeAll()) {
+        const { state } = decideTaskMessage({ text: "", composer: EMPTY_TASK_COMPOSER, drafts: readTaskComposerDrafts(storeKey) }, { type: "discard", ...offer });
+        writeTaskComposerDrafts(storeKey, state.drafts);
+      }
+    };
+  }, []);
+  useEffect(() => subscribeMessageDraft(composerStoreKey, () => {
+    const confirmedKey = lastTaskComposerConfirmation(composerStoreKey);
+    if (messageErrorKeyRef.current && confirmedKey === messageErrorKeyRef.current) {
+      messageErrorKeyRef.current = null;
+      setMessageError("");
+    }
+    if (messageOfferStoreRef.current.list().some((offer) => offer.key === confirmedKey)) dropMessageOffer(confirmedKey);
+  }), [composerStoreKey]);
   const [mentionIds, setMentionIds] = useDeviceParityState(`${parityKey}.mentionIds`, []);
   const mentionRecipients = useMemo(() => {
     const people = assignees.filter((person) => person.id !== memberId);
@@ -281,6 +452,38 @@ export function TaskModal({
   }, [assignees, memberId]);
   const [recordLabel, setRecordLabel] = useDeviceParityState(`${parityKey}.recordLabel`, "");
   const [recordUrl, setRecordUrl] = useDeviceParityState(`${parityKey}.recordUrl`, "");
+  // Ledger 1041 (part 2): a substantive edit of either field takes a new edit
+  // token (the subtask title's), so a pair edited and typed back
+  // to the words a send carried is not emptied by that send's answer. A space
+  // added or removed at either end keeps the token: still the send's text.
+  const recordRevisionKey = `${parityKey}.recordRevision`;
+  const [, setRecordRevision] = useDeviceParityState(recordRevisionKey, "");
+  const editRecordField = (setField, current, value) => {
+    setField(value);
+    if (value.trim() !== String(current ?? "").trim()) setRecordRevision(newSubtaskEditToken());
+  };
+  // A comment and a record address that were not added stay over a menu press
+  // (keptDrafts.jsx); closing the task asks first, once for all of them.
+  const commentDraft = useKeptForm(`task:${task.id}:comment`, {
+    read: () => (body.trim() ? { body, mentionIds } : null),
+    restore: (kept) => { setBody(kept.body); setMentionIds(kept.mentionIds); setCommentsExpanded(true); },
+    label: () => t("leave.taskComment", { text: task.title }),
+    reset: () => { setBody(""); setMentionIds([]); },
+  });
+  const recordDraft = useKeptForm(`task:${task.id}:record`, {
+    read: () => (recordLabel.trim() || recordUrl.trim() ? { recordLabel, recordUrl } : null),
+    restore: (kept) => { setRecordLabel(kept.recordLabel); setRecordUrl(kept.recordUrl); setDocumentsExpanded(true); },
+    label: () => t("leave.taskRecord", { text: task.title }),
+    reset: () => { setRecordLabel(""); setRecordUrl(""); },
+  });
+  const leaveForms = useLeaveForms();
+  const leaveTask = () => leaveForms(`task:${task.id}:`, onClose);
+  // Ledgers 1039 and 1041 (part 1): one create at a time per form, task and
+  // member across every dialog (src/features/tasks/sharedCreateLock.js).
+  const subtaskCreateKey = `subtask:${memberId || ""}:${task.id}`;
+  const recordCreateKey = `record:${memberId || ""}:${task.id}`;
+  const subtaskCreateHeld = useSyncExternalStore(subscribeSharedCreates, () => sharedCreateHeld(subtaskCreateKey), () => false);
+  const recordCreateHeld = useSyncExternalStore(subscribeSharedCreates, () => sharedCreateHeld(recordCreateKey), () => false);
   const [recordBusy, setRecordBusy] = useState(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [fileError, setFileError] = useState("");
@@ -337,8 +540,10 @@ export function TaskModal({
   // busy/picker/onClose change and would close over stale drafts; the ref
   // always holds the current render's flush.
   const flushDraftsRef = useRef(() => {});
+  const leaveTaskRef = useRef(() => {});
   useEffect(() => {
     flushDraftsRef.current = flushDrafts;
+    leaveTaskRef.current = leaveTask;
   });
 
   // The ✕ button blurs the field it is clicked from BEFORE the click lands,
@@ -377,14 +582,25 @@ export function TaskModal({
     ? task.createdBy
     : memberId === task.createdBy ? task.assigneeId : null;
   const canMessage = Boolean(onSendMessage && messageRecipientId && messageRecipientId !== memberId);
+  // The private message and the comment keep every character typed or
+  // pasted (no maxLength cuts a paste off), count what the server counts and
+  // name why Send or Add cannot act (taskMessageLimit.js).
+  const messageLength = taskMessageLength(messageBody);
+  const messageBlock = taskMessageBlock(messageBody);
+  const commentLength = taskMessageLength(body);
+  const commentBlock = taskMessageBlock(body);
+  const composeOver = (length) => ({ max: TASK_MESSAGE_MAX, over: length - TASK_MESSAGE_MAX });
+  const messageBlockReason = messageBlock === "empty" ? t("tasks.messageNeedsText")
+    : messageBlock === "tooLong" ? t("tasks.messageTooLong", composeOver(messageLength)) : null;
+  const commentBlockReason = commentBlock === "empty" ? t("tasks.commentNeedsText")
+    : commentBlock === "tooLong" ? t("tasks.commentTooLong", composeOver(commentLength)) : null;
   const checklist = useMemo(() => parseChecklist(task.description || ""), [task.description]);
   const descriptionLines = useMemo(() => (task.description || "").split("\n"), [task.description]);
   const checklistByLine = useMemo(
     () => new Map(checklist.items.map((item) => [item.index, item])),
     [checklist],
   );
-  const visibleAssignees = assignees.filter((person) =>
-    person.fullName.toLowerCase().includes(assigneeFilter.trim().toLowerCase()));
+  const visibleAssignees = assignees.filter((person) => searchFinds(assigneeFilter, person.fullName));
 
   // Phase 2 surfaces. depLists reads the parent's RESOLVABLE edges, so a row
   // never renders keyless against a card the window no longer holds.
@@ -393,6 +609,15 @@ export function TaskModal({
   const [depBusy, setDepBusy] = useState(false);
   const depLists = useMemo(() => taskDependencyLists(dependencies, task.id), [dependencies, task.id]);
   const [subtaskTitle, setSubtaskTitle] = useDeviceParityState(`${parityKey}.subtaskTitle`, "");
+  // Ledger 1039: every edit of the shared title takes a new edit token.
+  const subtaskRevisionKey = `${parityKey}.subtaskTitleRevision`;
+  const [, setSubtaskTitleRevision] = useDeviceParityState(subtaskRevisionKey, "");
+  const subtaskDraft = useKeptForm(`task:${task.id}:subtask`, {
+    read: () => (subtaskTitle.trim() ? subtaskTitle : null),
+    restore: (kept) => { setSubtaskTitle(kept); setSubtasksExpanded(true); },
+    label: () => t("leave.subtask", { text: subtaskTitle.trim() }),
+    reset: () => setSubtaskTitle(""),
+  });
   const [subtaskError, setSubtaskError] = useState("");
   const [subtaskBusy, setSubtaskBusy] = useState(false);
   const [watchBusy, setWatchBusy] = useState(false);
@@ -457,8 +682,10 @@ export function TaskModal({
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.defaultPrevented) return;
-      // Keys typed into a command palette opened above the task are its own.
-      if (event.target instanceof Element && event.target.closest(".command-palette")) return;
+      if (dialogRef.current?.querySelector('[aria-modal="true"]')) return;
+      // Keys typed into a command palette or the sign-in opened above the task
+      // are their own.
+      if (event.target instanceof Element && event.target.closest(".command-palette, .step-up-layer")) return;
       if (presenceState === "closing" || deleteBusy) {
         if (["Escape", "Tab", "Enter", " "].includes(event.key)) event.preventDefault();
         return;
@@ -470,8 +697,8 @@ export function TaskModal({
           return;
         }
         const saved = flushDraftsRef.current();
-        if (saved && typeof saved.then === "function") saved.then((ok) => { if (ok) onClose(); });
-        else if (saved !== false) onClose();
+        if (saved && typeof saved.then === "function") saved.then((ok) => { if (ok) leaveTaskRef.current(); });
+        else if (saved !== false) leaveTaskRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -491,7 +718,7 @@ export function TaskModal({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busy, closePicker, deleteBusy, onClose, picker, presenceState]);
+  }, [busy, closePicker, deleteBusy, picker, presenceState]);
 
   // Focus has to enter the dialog on mount or the trap above has nothing to
   // wrap and the first Tab escapes to the board. The first control is the
@@ -582,7 +809,8 @@ export function TaskModal({
     // returning the original result so title/description keep their drafts
     // and the close path still refuses to close after a failed save.
     if (result && typeof result.then === "function") {
-      Promise.resolve(result).catch((cause) => reportWriteError(t(rpcRefusalKey(cause, "tasks.errorUpdate"))));
+      Promise.resolve(result).catch((cause) => reportWriteError(
+        taskStatusFailureText(lang, patch, cause) ?? t(rpcRefusalKey(cause, "tasks.errorUpdate"))));
       // Checklist toggles also write description without using the text-draft
       // queue. Close must wait for those outcomes as well as queued drafts.
       if (Object.hasOwn(patch, "title") || Object.hasOwn(patch, "description")) {
@@ -701,14 +929,9 @@ export function TaskModal({
     }
   }
 
-  async function removeDependency(edge) {
-    if (!onRemoveDependency) return;
+  function removeDependency(edge) {
     setDepError("");
-    try {
-      await onRemoveDependency(edge.id);
-    } catch (cause) {
-      setDepError(t(rpcRefusalKey(cause, "tasks.errorSave")));
-    }
+    return onRemoveDependency?.(edge.id);
   }
   function submitSubtask(event) {
     return runBusyWrite(busyWriteRef, "subtask", () => submitSubtaskNow(event), event);
@@ -716,15 +939,33 @@ export function TaskModal({
 
   async function submitSubtaskNow(event) {
     event.preventDefault();
-    if (!onCreateSubtask || !subtaskTitle.trim() || subtaskBusy) return;
+    // The live shared title and lock decide, not the last render: a press right after another dialog's answer reads the title that
+    // answer left, and only one create per task runs at a time.
+    const title = deviceParityValue(`${parityKey}.subtaskTitle`) ?? subtaskTitle;
+    if (!onCreateSubtask || !title.trim() || subtaskBusy) return;
+    const operation = takeSharedCreate(subtaskCreateKey);
+    if (!operation) return;
+    // Tooling ledger 1035 (as for comments): the subtask title is
+    // shared by every dialog showing this task and by the next session on the
+    // page (device-parity state keyed by task id). An answer acts only on its
+    // own send: no receipt (a send from a session that has ended) changes
+    // nothing shared, and a created subtask empties the title only while it
+    // still shows the text this send carried.
+    // The title's edit token, too, so an edit made and undone
+    // meanwhile is told apart from an untouched title.
+    const sent = title;
+    const sentRevision = deviceParityValue(subtaskRevisionKey) ?? "";
     setSubtaskError("");
     setSubtaskBusy(true);
     try {
-      await onCreateSubtask(task.id, subtaskTitle.trim());
-      setSubtaskTitle("");
+      const receipt = await subtaskDraft.save(() => onCreateSubtask(task.id, title.trim()));
+      if (!receipt) return;
+      subtaskDraft.forget((kept) => kept === sent);
+      if (deviceParityValue(`${parityKey}.subtaskTitle`) === sent && (deviceParityValue(subtaskRevisionKey) ?? "") === sentRevision) setSubtaskTitle("");
     } catch (cause) {
       setSubtaskError(t(rpcRefusalKey(cause, "tasks.errorSave")));
     } finally {
+      releaseSharedCreate(subtaskCreateKey, operation);
       setSubtaskBusy(false);
     }
   }
@@ -741,14 +982,9 @@ export function TaskModal({
     }
   }
 
-  async function removeSubtask(edge) {
-    if (!onRemoveSubtask) return;
+  function removeSubtask(edge) {
     setSubtaskError("");
-    try {
-      await onRemoveSubtask(edge.id);
-    } catch (cause) {
-      setSubtaskError(t(rpcRefusalKey(cause, "tasks.errorSave")));
-    }
+    return onRemoveSubtask?.(edge.id);
   }
 
   function toggleWatch() {
@@ -889,6 +1125,8 @@ export function TaskModal({
   }
 
   function removeDeviceFile(file) {
+    // The lock can be held before React renders the file controls as busy.
+    if (busyWriteRef.current.has("file")) return FILE_ARCHIVE_LOCKED;
     return runBusyWrite(busyWriteRef, "file", () => removeDeviceFileNow(file));
   }
 
@@ -898,9 +1136,7 @@ export function TaskModal({
     setFilePhase("");
     setFileBusy(true);
     try {
-      await onRemoveFile(file);
-    } catch (error) {
-      reportFileError(error);
+      return await onRemoveFile(file);
     } finally {
       setFileBusy(false);
     }
@@ -1082,8 +1318,8 @@ export function TaskModal({
   function closeModal() {
     if (presenceState === "closing" || deleteBusy) return;
     const saved = flushDrafts();
-    if (saved && typeof saved.then === "function") saved.then((ok) => { if (ok) onClose(); });
-    else if (saved) onClose();
+    if (saved && typeof saved.then === "function") saved.then((ok) => { if (ok) leaveTask(); });
+    else if (saved) leaveTask();
   }
 
   function toggleChecklist(lineIndex) {
@@ -1106,13 +1342,24 @@ export function TaskModal({
   async function submitCommentNow(event) {
     event.preventDefault();
     const trimmed = body.trim();
-    if (!trimmed || !onAddComment) return;
+    if (taskMessageBlock(trimmed) || !onAddComment || commentDraft.saving) return;
+    // The comment box is shared by every dialog showing this task
+    // (device-parity state keyed by task id). An answer acts only on its own
+    // send: no receipt (a send from a session that has ended) changes nothing
+    // shared, and a saved comment empties the box only while it still shows
+    // the text this send carried, so text edited or sent meanwhile elsewhere
+    // stays.
+    const sent = body;
     setBusy(true);
     setError("");
     try {
-      await onAddComment(task.id, trimmed, mentionIds);
-      setBody("");
-      setMentionIds([]);
+      const receipt = await commentDraft.save(() => onAddComment(task.id, trimmed, mentionIds));
+      if (!receipt) return;
+      commentDraft.forget((kept) => kept.body === sent);
+      if (deviceParityValue(`${parityKey}.body`) === sent) {
+        setBody("");
+        setMentionIds([]);
+      }
     } catch (cause) {
       setError(t(rpcRefusalKey(cause, "tasks.errorComment")));
     } finally {
@@ -1126,15 +1373,62 @@ export function TaskModal({
 
   async function submitPrivateMessageNow(event) {
     event.preventDefault();
-    const trimmed = messageBody.trim();
-    if (!trimmed || !canMessage || messageBusy) return;
-    setMessageBusy(true);
-    setMessageError("");
+    if (taskMessageBlock(messageBody) || !canMessage || messageBusy) return;
+    let sent;
     try {
-      await onSendMessage(task.id, trimmed);
-      setMessageBody("");
+      sent = stepMessage({ type: "send", newKey: createOperationKeys().mint(), newDraftId: newMessageDraftId() }).send;
     } catch (cause) {
       setMessageError(t(rpcRefusalKey(cause, "tasks.errorMessage")));
+      return;
+    }
+    if (sent) await deliverMessage(sent, false);
+  }
+
+  // "Send again" on a held offer resends it under its own key.
+  // A rendered button can be pressed after a receipt removed its
+  // offer from the store but before React commits that; the store decides.
+  const offerHeld = (key) => messageOfferStoreRef.current.list().some((held) => held.key === key);
+
+  function retryMessageOffer(offer) {
+    return runBusyWrite(busyWriteRef, "message", async () => {
+      if (!canMessage || messageBusy || !offerHeld(offer.key)) return;
+      dropMessageOffer(offer.key);
+      const sent = stepMessage({ type: "retry", ...offer }).send;
+      if (sent) await deliverMessage(sent, true);
+    });
+  }
+
+  function discardMessageOffer(offer) {
+    if (!offerHeld(offer.key)) return;
+    dropMessageOffer(offer.key);
+    stepMessage({ type: "discard", ...offer });
+    if (messageErrorKeyRef.current === offer.key) {
+      messageErrorKeyRef.current = null;
+      setMessageError("");
+    }
+  }
+
+  async function deliverMessage(sent, retried) {
+    setMessageError("");
+    messageErrorKeyRef.current = null;
+    setMessageBusy(true);
+    const answer = { key: sent.key, draftId: sent.draftId, body: sent.body };
+    try {
+      const receipt = await messageDraft.save(() => onSendMessage(task.id, sent.body, sent.key));
+      // No receipt means the session that started this send has ended
+      // (its guard returns nothing, even when the new sign-in and the answer
+      // land in the same turn): change nothing the next session shares.
+      if (!receipt) return;
+      messageDraft.forget((kept) => kept.text.trim() === sent.body && kept.assoc?.key === sent.key);
+      stepMessage({ type: "receipt", ...answer });
+    } catch (cause) {
+      const alreadyHeld = messageOfferStoreRef.current.list().some((held) => held.key === sent.key);
+      const effects = stepMessage({ type: "failure", ...answer, retried, canHold: messageMountedRef.current, alreadyHeld });
+      if (effects.offer) holdMessageOffer(effects.offer);
+      if (effects.showError) {
+        messageErrorKeyRef.current = sent.key;
+        setMessageError(t(rpcRefusalKey(cause, "tasks.errorMessage")));
+      }
     } finally {
       setMessageBusy(false);
     }
@@ -1152,34 +1446,49 @@ export function TaskModal({
 
   async function submitAuthorizedRecordNow(event) {
     event.preventDefault();
-    const label = recordLabel.trim();
-    const url = recordUrl.trim();
+    // The live shared fields decide, not the last render.
+    const label = String(deviceParityValue(`${parityKey}.recordLabel`) ?? recordLabel).trim();
+    const url = String(deviceParityValue(`${parityKey}.recordUrl`) ?? recordUrl).trim();
     if (!onAddAttachment || !label || !url) return;
     if (!/^\/m(?:\/|$)/.test(url) || /\s/.test(url)) {
       setRecordError(t("tasks.recordUrlError"));
       return;
     }
+    // Tooling ledger 1037 (as): the record's label and
+    // address are shared by every dialog showing this task and by the next
+    // session on the page (device-parity state keyed by task id). An answer
+    // acts only on its own send: no receipt (a send from a session that has
+    // ended) changes nothing shared, and a saved record empties the pair only
+    // while both fields still carry what this send sent, compared with the
+    // same trimming the send applies: a space added or removed at either end
+    // is still this send's text, so the pair empties as on Main and the same
+    // record cannot be added again; a substantive edit
+    // of either field stays.
+    const sharedText = (field) => String(deviceParityValue(`${parityKey}.${field}`) ?? "").trim();
+    const sentRevision = deviceParityValue(recordRevisionKey) ?? "";
+    const operation = takeSharedCreate(recordCreateKey);
+    if (!operation) return;
     setRecordBusy(true);
     setRecordError("");
     try {
-      await onAddAttachment(task.id, label, url);
-      setRecordLabel("");
-      setRecordUrl("");
+      const receipt = await recordDraft.save(() => onAddAttachment(task.id, label, url));
+      if (!receipt) return;
+      recordDraft.forget((kept) => kept.recordLabel.trim() === label && kept.recordUrl.trim() === url);
+      if (sharedText("recordLabel") === label && sharedText("recordUrl") === url && (deviceParityValue(recordRevisionKey) ?? "") === sentRevision) {
+        setRecordLabel("");
+        setRecordUrl("");
+      }
     } catch (cause) {
       setRecordError(t(rpcRefusalKey(cause, "tasks.errorSave")));
     } finally {
+      releaseSharedCreate(recordCreateKey, operation);
       setRecordBusy(false);
     }
   }
 
-  async function removeAuthorizedRecord(attachmentId) {
-    if (!onRemoveAttachment) return;
+  function removeAuthorizedRecord(attachmentId) {
     setRecordError("");
-    try {
-      await onRemoveAttachment(attachmentId);
-    } catch (cause) {
-      setRecordError(t(rpcRefusalKey(cause, "tasks.errorSave")));
-    }
+    return onRemoveAttachment?.(attachmentId);
   }
 
   function attachSelectedDocument() {
@@ -1206,20 +1515,17 @@ export function TaskModal({
     }
   }
 
-  const PriorityIcon = PRIORITY_ICONS[task.priority] || Minus;
-  const statusLabel = t(`tasks.status.${task.status}`);
-  const priorityLabel = t(PRIORITY_LABELS[task.priority] || "tasks.priorityMedium");
-  const stampFormat = dateTimeFormat(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const dueFormat = new Intl.DateTimeFormat(localeFor(lang), { month: "short", day: "numeric" });
+  const PriorityIcon = taskPriorityIcon(task.priority, fern);
+  const statusLabel = labelOrFallback(t, `tasks.status.${task.status}`, "tasks.statusUnavailable");
+  const priorityLabel = t(taskPriorityLabel(task.priority));
+  const formatStamp = (value) => formatGroupMoment(value, lang, viewerZone) || t("operations.audit.timeUnavailable");
   // updated_by is server-stamped on every write but absent from rows older
   // than its column read; the row renders its date always and its actor only
   // when there is one to name.
   const updatedByName = task.updatedBy
     ? (assignees.find((person) => person.id === task.updatedBy)?.fullName || t("tasks.chapterMember"))
     : null;
-  const activityRows = [...activity]
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .slice(0, 24);
+  const activityRows = [...activity].sort(compareActivityNewestFirst).slice(0, 24);
   const depTotal = depLists.dependsOn.length + depLists.blocking.length;
   const interactionLocked = presenceState === "closing" || deleteBusy;
 
@@ -1252,7 +1558,7 @@ export function TaskModal({
           event.stopPropagation();
         }}
       >
-        <p className="visually-hidden" role="status" aria-live="polite">{liveMessage}</p>
+        <SpokenMessage className="visually-hidden">{liveMessage}</SpokenMessage>
         <div className="kan-modal__contents" inert={deleteBusy ? true : undefined}>
         <div className="kan-modal__bar">
           <div className="kan-pick" onKeyDown={handlePickKeyDown}>
@@ -1307,23 +1613,23 @@ export function TaskModal({
                   const actor = assignees.find((person) => person.id === entry.actorId)?.fullName || t("tasks.chapterMember");
                   return (
                     <div className="kan-histrow" key={entry.id}>
-                      <span>{t(`kanban.activity.${entry.action}`)}</span>
+                      <span>{labelOrFallback(t, `kanban.activity.${entry.action}`, "kanban.activityUnavailable")}</span>
                       <strong className="task-owned">{actor}</strong>
-                      <time className="task-owned" dateTime={entry.createdAt}>{stampFormat.format(new Date(entry.createdAt))}</time>
+                      <time className="task-owned" dateTime={entry.createdAt}>{formatStamp(entry.createdAt)}</time>
                     </div>
                   );
                 }) : task.createdAt && (
                   <div className="kan-histrow">
                     <span>{t("kanban.historyCreated")}</span>
                     <strong className="task-owned">{creatorName || t("tasks.chapterMember")}</strong>
-                    <time className="task-owned" dateTime={task.createdAt}>{stampFormat.format(new Date(task.createdAt))}</time>
+                    <time className="task-owned" dateTime={task.createdAt}>{formatStamp(task.createdAt)}</time>
                   </div>
                 )}
                 {activityRows.length === 0 && task.updatedAt && (
                   <div className="kan-histrow">
                     <span>{t("kanban.historyUpdated")}</span>
                     {updatedByName && <strong className="task-owned">{updatedByName}</strong>}
-                    <time className="task-owned" dateTime={task.updatedAt}>{stampFormat.format(new Date(task.updatedAt))}</time>
+                    <time className="task-owned" dateTime={task.updatedAt}>{formatStamp(task.updatedAt)}</time>
                   </div>
                 )}
             </RetainedPopover>
@@ -1335,7 +1641,7 @@ export function TaskModal({
               aria-haspopup="menu"
               aria-expanded={picker === "actions"}
               aria-controls={`${uid}-actions-popover`}
-              aria-label={t("kanban.actions")}
+              aria-label={t(fern ? "kanban.moreTaskActions" : "kanban.actions")}
               onClick={(event) => openPicker("actions", event)}
             >
               <MoreHorizontal size={18} />
@@ -1358,7 +1664,7 @@ export function TaskModal({
           </div>
           {onDelete && (
             <BusyButton type="button" className="kan-modal__round kan-modal__round--danger" onClick={() => onDelete(task)} pending={busy || deleteBusy} aria-label={t("tasks.delete")}>
-              <Trash2 size={17} />
+              <Archive size={17} aria-hidden="true" />
             </BusyButton>
           )}
           <BusyButton type="button" className="kan-modal__round" onClick={closeModal} pending={busy} aria-label={t("tasks.close")}>
@@ -1366,13 +1672,17 @@ export function TaskModal({
           </BusyButton>
         </div>
 
+        {signInOffer}
+        {renderPlanTools?.(() => presenceState !== "closing" && !deleteBusy && flushDrafts())}
         {automationLink}
         {connectedActions}
+        <ShareConversationItemAction api={conversationItemsApi} item={{ kind: "task", id: task.id, title: task.title }} />
         {(onWriteError ? parentError : writeError || parentError) && <p className="tasks-error" role="alert">{onWriteError ? parentError : writeError || parentError}</p>}
+        {partArchiveFailure && <p className="tasks-error" role="alert">{t(partArchiveFailure)}</p>}
         {copyNotice?.taskId === task.id && (copyNotice.ok
           // The parent's live region already announces a success; the
           // modal's own line speaks only when there is no parent to do it.
-          ? <p className="kan-copy-notice" role={onAnnounce ? undefined : "status"}>
+          ? <p className="kan-copy-notice" aria-live={onAnnounce ? undefined : "polite"} aria-atomic={onAnnounce ? undefined : "true"}>
             {t(copyNotice.kind === "key" ? "kanban.copiedKey" : "kanban.copiedLink")}
           </p>
           : <div className="kan-copy-notice kan-copy-notice--failed">
@@ -1416,21 +1726,36 @@ export function TaskModal({
                 return <article key={message.id} className={mine ? "task-message task-message--mine" : "task-message"}>
                   <strong>{mine ? t("tasks.you") : sender?.fullName || t("tasks.chapterMember")}</strong>
                   <p>{message.body}</p>
-                  <time dateTime={message.createdAt}>{stampFormat.format(new Date(message.createdAt))}</time>
-                  {renderConnectedMessageActions?.(message)}
+                  {message.practice && <small>{t("inbox.demoMessageLabel")}</small>}
+                  <time dateTime={message.createdAt}>{formatStamp(message.createdAt)}</time>
+                  {!message.practice && renderConnectedMessageActions?.(message)}
                 </article>;
               })}
             </div>
             {canMessage && <form className="task-message-composer" onSubmit={submitPrivateMessage}>
               <label>
                 <span className="visually-hidden">{t("tasks.messagePlaceholder")}</span>
-                <BusyTextarea value={messageBody} onChange={(event) => { setMessageBody(event.target.value); setMessageError(""); }} placeholder={t("tasks.messagePlaceholder")} maxLength={2000} pending={messageBusy} required />
+                <BusyTextarea value={messageBody} onChange={(event) => { stepMessage({ type: "type", text: event.target.value, newDraftId: newMessageDraftId() }); setMessageError(""); messageErrorKeyRef.current = null; }} placeholder={t("tasks.messagePlaceholder")} aria-describedby={`${uid}-message-count`} aria-invalid={messageBlock === "tooLong" || undefined} pending={messageBusy} required />
               </label>
               <div>
-                <small>{messageBody.length}/2000</small>
-                <BusyButton type="submit" pending={messageBusy} disabled={!messageBody.trim()}><Send size={16} aria-hidden="true" /> {messageBusy ? t("tasks.sendingMessage") : t("tasks.sendMessage")}</BusyButton>
+                <small id={`${uid}-message-count`}>{t("tasks.composeCount", { count: messageLength, max: TASK_MESSAGE_MAX })}</small>
+                <SpokenMessage as="span" className="visually-hidden">{messageBlock === "tooLong" ? messageBlockReason : ""}</SpokenMessage>
+                <BusyButton type="submit" pending={messageBusy} disabled={Boolean(messageBlock)} disabledReason={messageBlockReason}><Send size={16} aria-hidden="true" /> {messageBusy ? t("tasks.sendingMessage") : t("tasks.sendMessage")}</BusyButton>
               </div>
               {messageError && <p className="tasks-error" role="alert">{messageError}</p>}
+              {messageOffers.map((offer, index) => {
+                // A bounded preview, distinct from the dialog's other offers;
+                // Send again still sends the full body. Each button's name
+                // carries it, so several offers are told apart by ear.
+                const preview = messageOfferPreviews[index];
+                return <div key={offer.key} className="task-message-offer">
+                  <p>{t("tasks.messageNotSentHeld", { text: preview })}</p>
+                  <div>
+                    <BusyButton type="button" pending={messageBusy} aria-label={t("tasks.messageSendAgainNamed", { text: preview })} onClick={() => retryMessageOffer(offer)}>{t("tasks.messageSendAgain")}</BusyButton>
+                    <button type="button" className="task-message-offer__discard" aria-label={t("tasks.messageDiscardNamed", { text: preview })} onClick={() => discardMessageOffer(offer)}>{t("tasks.messageDiscard")}</button>
+                  </div>
+                </div>;
+              })}
             </form>}
           </DisclosurePanel>
         </article>}
@@ -1452,11 +1777,12 @@ export function TaskModal({
                 pending={watchBusy}
                 onClick={toggleWatch}
               >
+                {fern && <Bell className="fern-work-watch-icon" size={17} aria-hidden="true" />}
                 <span className="kan-watch__track" aria-hidden="true">
                   <span className="kan-watch__fill" />
                   <span className="kan-watch__thumb">
                     <X className="kan-watch__cue kan-watch__cue--off" size={13} />
-                    <Bell className="kan-watch__cue kan-watch__cue--on" size={13} />
+                    {fern ? <Check className="kan-watch__cue kan-watch__cue--on" size={13} /> : <Bell className="kan-watch__cue kan-watch__cue--on" size={13} />}
                   </span>
                 </span>
               </BusyButton>
@@ -1506,6 +1832,7 @@ export function TaskModal({
               value={title}
               onChange={(event) => {
                 const next = limitTaskTitle(event.target.value, title);
+                setTitleShortened(next !== event.target.value);
                 rememberDraft("title", next);
                 setTitle(next);
                 setTitleNeeded(false);
@@ -1518,9 +1845,15 @@ export function TaskModal({
                 event.preventDefault();
                 event.currentTarget.blur();
               }}
-              aria-describedby={titleNeeded ? titleNeededId : undefined}
+              aria-describedby={titleGuideIds}
             />
           </label>
+          <p className="mfa-caution">
+            <span id={titleLimitId}>{titleLength >= TASK_TITLE_MAX - 20
+              ? t("kanban.composerTitleCount", { count: titleLength, max: TASK_TITLE_MAX })
+              : t("kanban.composerTitleLimit", { max: TASK_TITLE_MAX })}</span>
+            {" "}<span id={titleShortenedId} aria-live="polite">{titleShortened ? t("kanban.composerTitleShortened") : ""}</span>
+          </p>
           {titleNeeded && <p id={titleNeededId} className="tasks-error" role="alert">{t("tasks.titleRequired")}</p>}
           {creatorName && <p className="kan-modal__creator">{t("tasks.openedBy", { name: creatorName })}</p>}
 
@@ -1578,14 +1911,14 @@ export function TaskModal({
                   onCancel={() => setTemplateTypeChoice(null)}
                 />
               ) : templateTypeNoteShown && (
-                <span className="kan-type-note" role="status">
+                <SpokenMessage as="span" className="kan-type-note">
                   <small id={`${uid}-type-note`}>{t("taskTemplates.typeNeedsTemplate", { type: t(`tasks.type.${templateTypeChoice}`) })}</small>
                   {onUseTemplate && (
                     <button type="button" className="kan-pill task-template-open" onClick={() => onUseTemplate()}>
                       {t("taskTemplates.startFromTemplate")}
                     </button>
                   )}
-                </span>
+                </SpokenMessage>
               )}
             </div>
             <div className="kan-field kan-pick" onKeyDown={handlePickKeyDown}>
@@ -1606,7 +1939,7 @@ export function TaskModal({
                   <p className="kan-popover__title" id={`${uid}-pri-list`}>{t("kanban.priorityPicker")}</p>
                   <div className="kan-popover__list" role="listbox" aria-labelledby={`${uid}-pri-list`}>
                     {PRIORITY_IDS.map((priority, index) => {
-                      const Icon = PRIORITY_ICONS[priority];
+                      const Icon = taskPriorityIcon(priority, fern);
                       return (
                         <button
                           key={priority}
@@ -1616,7 +1949,7 @@ export function TaskModal({
                           onClick={() => choosePriority(priority)}
                         >
                           <Icon className={`kan-pri kan-pri--${priority}`} size={16} aria-hidden="true" />
-                          <span>{t(PRIORITY_LABELS[priority])}</span>
+                          <span>{t(taskPriorityLabel(priority))}</span>
                           <em className="kan-kbd" aria-hidden="true">{index + 1}</em>
                         </button>
                       );
@@ -1636,9 +1969,11 @@ export function TaskModal({
                 aria-labelledby={`${uid}-assignee ${uid}-assignee-value`}
                 onClick={(event) => openPicker("assignee", event)}
               >
+                {/* The initials are drawn (data-glyph),
+                    so the pill's visible words stay inside its name (WCAG 2.5.3). */}
                 <span className="kan-assignee-stack" aria-hidden="true">
                   {(selectedAssignees.length ? selectedAssignees : [null]).slice(0, 3).map((person, index) => (
-                    <i className="kan-av" key={person?.id || "none"} style={{ zIndex: 3 - index }}>{initialsFor(person)}</i>
+                    <i className="kan-av" key={person?.id || "none"} style={{ zIndex: 3 - index }} data-glyph={initialsFor(person)} />
                   ))}
                 </span>
                 <span id={`${uid}-assignee-value`}>
@@ -1740,7 +2075,7 @@ export function TaskModal({
                   t={t}
                   onUpdate={onUpdateTemplateDetails}
                 />
-              ) : <p className="task-template-panel task-template-panel--unavailable" role="status">{t("taskTemplates.detailsUnavailable")}</p>
+              ) : <SpokenMessage className="task-template-panel task-template-panel--unavailable">{t("taskTemplates.detailsUnavailable")}</SpokenMessage>
             )}
           </details>
         </article>
@@ -1924,9 +2259,10 @@ export function TaskModal({
                       other={taskById.get(edge.dependsOnId)}
                       chapterId={chapterId}
                       t={t}
-                      dueFormat={dueFormat}
+                      lang={lang}
                       onOpen={onOpenTask}
-                      onRemove={onRemoveDependency ? removeDependency : null}
+                      onRemove={onRemoveDependency ? (edge) => archivePart(() => removeDependency(edge), edge.id) : null}
+                      onReportArchiveFailure={reportPartArchiveFailure}
                     />
                   ))}
                 </div>
@@ -1941,9 +2277,10 @@ export function TaskModal({
                       other={taskById.get(edge.taskId)}
                       chapterId={chapterId}
                       t={t}
-                      dueFormat={dueFormat}
+                      lang={lang}
                       onOpen={onOpenTask}
-                      onRemove={onRemoveDependency ? removeDependency : null}
+                      onRemove={onRemoveDependency ? (edge) => archivePart(() => removeDependency(edge), edge.id) : null}
+                      onReportArchiveFailure={reportPartArchiveFailure}
                     />
                   ))}
                 </div>
@@ -1977,11 +2314,14 @@ export function TaskModal({
                 <span className="visually-hidden">{t("kanban.addSubtask")}</span>
                 <input className="task-owned"
                   value={subtaskTitle}
-                  onChange={(event) => setSubtaskTitle(limitTaskTitle(event.target.value, subtaskTitle))}
+                  onChange={(event) => {
+                    setSubtaskTitle(limitTaskTitle(event.target.value, subtaskTitle));
+                    setSubtaskTitleRevision(newSubtaskEditToken());
+                  }}
                   placeholder={t("kanban.addSubtask")}
                 />
               </label>
-              <BusyButton className="task-owned" type="submit" pending={subtaskBusy} disabled={!subtaskTitle.trim()}>
+              <BusyButton className="task-owned" type="submit" pending={subtaskBusy} aria-busy={subtaskCreateHeld || undefined} disabled={!subtaskTitle.trim()} disabledReason={t("tasks.subtaskNeedsTitle")}>
                 <Plus size={15} aria-hidden="true" /> {t("tasks.add")}
               </BusyButton>
             </form>
@@ -2014,9 +2354,8 @@ export function TaskModal({
                       <span>{child.title}</span>
                     </button>
                     {onRemoveSubtask && (
-                      <button type="button" className="kan-subtasks__remove" aria-label={t("kanban.removeSubtask")} onClick={() => removeSubtask(edge)}>
-                        <X size={15} aria-hidden="true" />
-                      </button>
+                      <ArchiveTaskPartButton t={t} label={child.title} onReportArchiveFailure={reportPartArchiveFailure}
+                        onArchive={() => archivePart(() => removeSubtask(edge), edge.id)} />
                     )}
                   </li>
                 );
@@ -2052,7 +2391,7 @@ export function TaskModal({
                   {documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}
                 </select>
               </label>
-              <BusyButton className="task-owned" type="button" pending={recordBusy} disabled={!documentId} onClick={attachSelectedDocument}>
+              <BusyButton className="task-owned" type="button" pending={recordBusy} disabled={!documentId} disabledReason={t("kanban.chooseDocumentFirst")} onClick={attachSelectedDocument}>
                 <Paperclip size={15} aria-hidden="true" /> {t("kanban.attachDocument")}
               </BusyButton>
             </div>
@@ -2063,9 +2402,8 @@ export function TaskModal({
                 <li className="task-owned" key={attachment.id}>
                   <a className="task-owned" href={attachment.recordUrl} onClick={attachment.sourceKind && onOpenSourceRecord ? (event) => { event.preventDefault(); onOpenSourceRecord(attachment); } : undefined}><Link2 size={14} aria-hidden="true" />{attachment.label}</a>
                   {onRemoveAttachment && (
-                    <button className="task-owned" type="button" onClick={() => removeAuthorizedRecord(attachment.id)} aria-label={t("kanban.removeAuthorizedRecord", { label: attachment.label })}>
-                      <X size={14} aria-hidden="true" />
-                    </button>
+                    <ArchiveTaskPartButton t={t} label={attachment.label} onReportArchiveFailure={reportPartArchiveFailure}
+                      onArchive={() => archivePart(() => removeAuthorizedRecord(attachment.id), attachment.id)} />
                   )}
                 </li>
               ))}
@@ -2075,11 +2413,27 @@ export function TaskModal({
             <details className="kan-records__add">
               <summary>{t("kanban.addAuthorizedRecord")}</summary>
               <form className="task-owned" onSubmit={submitAuthorizedRecord}>
-                <label className="task-owned"><span>{t("kanban.recordLabel")}</span><input className="task-owned" value={recordLabel} maxLength={120} onChange={(event) => setRecordLabel(event.target.value)} required /></label>
-                <label className="task-owned"><span>{t("kanban.recordPath")}</span><input className="task-owned" value={recordUrl} maxLength={500} placeholder="/m/..." onChange={(event) => setRecordUrl(event.target.value)} required /></label>
-                <BusyButton className="task-owned" type="submit" pending={recordBusy} disabled={!recordLabel.trim() || !recordUrl.trim()}>{t("tasks.add")}</BusyButton>
+                <label className="task-owned"><span>{t("kanban.recordLabel")}</span><input className="task-owned" value={recordLabel} maxLength={120} onChange={(event) => editRecordField(setRecordLabel, recordLabel, event.target.value)} required /></label>
+                <label className="task-owned">
+                  <span>{t("kanban.recordPath")}</span>
+                  <input className="task-owned" value={recordUrl} maxLength={500} aria-describedby={`${uid}-record-path-help`} onChange={(event) => editRecordField(setRecordUrl, recordUrl, event.target.value)} required />
+                </label>
+                <p className="kan-records__hint" id={`${uid}-record-path-help`}>{t("kanban.recordPathHelp")}</p>
+                <BusyButton className="task-owned" type="submit" pending={recordBusy} aria-busy={recordCreateHeld || undefined} disabled={!recordLabel.trim() || !recordUrl.trim()} disabledReason={t("kanban.recordNeedsFields")}>{t("tasks.add")}</BusyButton>
               </form>
             </details>
+          )}
+          {onLoadArchivedParts && onRestoreArchivedPart && (
+            <>
+              <button type="button" className="kan-pill" aria-expanded={partsArchiveOpen} onClick={() => setPartsArchiveOpen((open) => !open)}>
+                {t("tasks.archivedParts")}
+              </button>
+              {partsArchiveOpen && (
+                <TaskArchivePanel key={`${task.id}:${partsArchiveRevision}`} t={t} parts
+                  onLoad={(cursor) => onLoadArchivedParts(task.id, cursor)}
+                  onRestore={(_, part) => onRestoreArchivedPart(task.id, part)} />
+              )}
+            </>
           )}
           {recordError && <p className="tasks-error" role="alert">{recordError}</p>}
           <div className="kan-files">
@@ -2099,9 +2453,10 @@ export function TaskModal({
                       </BusyButton>
                     )}
                     {onRemoveFile && (
-                      <BusyButton className="task-owned" type="button" pending={fileBusy} onClick={() => removeDeviceFile(file)} aria-label={t("kanban.removeDeviceFile", { name: file.filename })}>
-                        <X size={14} aria-hidden="true" />
-                      </BusyButton>
+                      <ArchiveTaskPartButton t={t} label={file.filename}
+                        onReportArchiveFailure={reportPartArchiveFailure}
+                        disabledReason={fileBusy ? t("tasks.archiveFileBusy") : undefined}
+                        onArchive={() => archivePart(() => removeDeviceFile(file), file.id)} />
                     )}
                   </li>
                 ))}
@@ -2155,7 +2510,7 @@ export function TaskModal({
                 <article key={comment.id} className={mine ? "task-message task-message--mine" : "task-message"}>
                   <strong>{mine ? t("tasks.you") : author?.fullName || t("tasks.chapterMember")}</strong>
                   <p>{comment.body}</p>
-                  <time dateTime={comment.createdAt}>{stampFormat.format(new Date(comment.createdAt))}</time>
+                  <time dateTime={comment.createdAt}>{formatStamp(comment.createdAt)}</time>
                 </article>
               );
             })}
@@ -2164,7 +2519,7 @@ export function TaskModal({
             <form className="task-message-composer" onSubmit={submitComment}>
               <label>
                 <span className="visually-hidden">{t("tasks.commentPlaceholder")}</span>
-                <BusyTextarea value={body} onChange={(event) => { setBody(event.target.value); setError(""); }} placeholder={t("tasks.commentPlaceholder")} maxLength={2000} pending={busy} required />
+                <BusyTextarea value={body} onChange={(event) => { setBody(event.target.value); setError(""); }} placeholder={t("tasks.commentPlaceholder")} aria-describedby={`${uid}-comment-count`} aria-invalid={commentBlock === "tooLong" || undefined} pending={busy || commentDraft.saving} required />
               </label>
               <div className="kan-comment-mentions" aria-label={t("kanban.notifyMentions")}>
                 <span>{t("kanban.notifyMentions")}</span>
@@ -2173,8 +2528,9 @@ export function TaskModal({
                 ))}
               </div>
               <div>
-                <small>{body.length}/2000</small>
-                <BusyButton type="submit" pending={busy} disabled={!body.trim()}><Send size={16} /> {busy ? t("tasks.sendingComment") : t("tasks.addComment")}</BusyButton>
+                <small id={`${uid}-comment-count`}>{t("tasks.composeCount", { count: commentLength, max: TASK_MESSAGE_MAX })}</small>
+                <SpokenMessage as="span" className="visually-hidden">{commentBlock === "tooLong" ? commentBlockReason : ""}</SpokenMessage>
+                <BusyButton type="submit" pending={busy || commentDraft.saving} disabled={Boolean(commentBlock)} disabledReason={commentBlockReason}><Send size={16} /> {busy ? t("tasks.sendingComment") : t("tasks.addComment")}</BusyButton>
               </div>
               {error && <p className="tasks-error" role="alert">{error}</p>}
             </form>
@@ -2189,36 +2545,121 @@ export function TaskModal({
 
 // One dependency row, status-tinted like the board card it stands for. The
 // whole row body is the open-that-task button (t0ggles' mini-cards navigate);
-// the remove ✕ sits beside it, never inside it. `other` is the edge's far
+// the archive action sits beside it. `other` is the edge's far
 // endpoint — already guaranteed loaded by the parent's resolvable-edge filter,
 // but a null still renders nothing rather than a keyless husk.
-function DepRow({ edge, other, chapterId, t, dueFormat, onOpen, onRemove }) {
+function DepRow({ edge, other, chapterId, t, lang, onOpen, onRemove, onReportArchiveFailure }) {
   if (!other) return null;
   const key = taskKey(other, chapterId);
-  const due = other.dueDate ? dueFormat.format(new Date(`${other.dueDate}T12:00:00`)) : null;
+  const due = formatCalendarDay(other.dueDate, lang);
+  const body = <>
+    <span className="kan-card__key">{key || ""}</span>
+    <span className="kan-deprow__title">{other.title}</span>
+    <span className="visually-hidden">{labelOrFallback(t, `tasks.status.${other.status}`, "tasks.statusUnavailable")}</span>
+    {due && <span className="kan-deprow__due">{due}</span>}
+  </>;
   return (
     <div className={`kan-deprow kan-deprow--${other.status}`}>
-      <button
-        type="button"
-        className="kan-deprow__open"
-        disabled={!onOpen || undefined}
-        onClick={onOpen ? () => onOpen(other) : undefined}
-      >
-        <span className="kan-card__key">{key || ""}</span>
-        <span className="kan-deprow__title">{other.title}</span>
-        <span className="visually-hidden">{t(`tasks.status.${other.status}`)}</span>
-        {due && <span className="kan-deprow__due">{due}</span>}
-      </button>
-      {onRemove && (
-        <button
-          type="button"
-          className="kan-deprow__x"
-          aria-label={t("kanban.removeDependency", { key: key || other.title })}
-          onClick={() => onRemove(edge)}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      )}
+      {onOpen
+        ? <button type="button" className="kan-deprow__open" onClick={() => onOpen(other)}>{body}</button>
+        : <div className="kan-deprow__open">{body}</div>}
+      {onRemove && <ArchiveTaskPartButton t={t} label={key || other.title} onArchive={() => onRemove(edge)}
+        onReportArchiveFailure={onReportArchiveFailure} />}
     </div>
+  );
+}
+
+
+function ArchiveTaskPartButton({ t, label, disabledReason, onArchive, onReportArchiveFailure }) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failureKey, setFailureKey] = useState(null);
+  const writing = useRef(false);
+  const confirmId = useId();
+  const reasonId = useId();
+  const disabled = Boolean(disabledReason) && !pending;
+  const triggerRef = useRef(null);
+  const keepRef = useRef(null);
+  const permissionFailure = ARCHIVE_PERMISSION_FAILURES.has(failureKey);
+  const cancel = () => {
+    if (writing.current) return;
+    setFailureKey(null);
+    setConfirming(false);
+    triggerRef.current?.focus();
+  };
+  async function confirm(event) {
+    if (writing.current || disabled) return;
+    const confirmButton = event.currentTarget;
+    const group = confirmButton.closest('[role="group"]');
+    function reportFailure(failure) {
+      // Closing surfaces stay mounted through their exit animation, but the
+      // person has left the confirmation and needs the shell notice instead.
+      if (!group?.isConnected || group.closest('[data-state="closing"], [hidden], [inert], [aria-hidden="true"]')) {
+        onReportArchiveFailure?.(failure);
+        return;
+      }
+      if (ARCHIVE_PERMISSION_FAILURES.has(failure) && document.activeElement === confirmButton) {
+        keepRef.current?.focus({ preventScroll: true });
+      }
+      setFailureKey(failure);
+    }
+    // A successful archive can remove the focused row. Keep focus in the
+    // same section unless the reader moved elsewhere while the write ran.
+    const returnFocus = triggerRef.current?.closest("article")?.querySelector("button.kan-disclosure");
+    writing.current = true;
+    setFailureKey(null);
+    setPending(true);
+    try {
+      const failure = await onArchive();
+      if (failure) {
+        reportFailure(failure);
+        return;
+      }
+      const active = document.activeElement;
+      if (group?.contains(active) || (!group?.isConnected && active === document.body)) {
+        returnFocus?.focus({ preventScroll: true });
+      }
+      setConfirming(false);
+    } catch (error) {
+      reportFailure(rpcRefusalKey(error, "tasks.partArchiveUnconfirmed"));
+    } finally {
+      writing.current = false;
+      setPending(false);
+    }
+  }
+  return (
+    <span>
+      {/* blocked-control: The shared status below explains the file action blocking both archive buttons. */}
+      <button ref={triggerRef} type="button" className="kan-pill task-owned" disabled={disabled}
+        aria-describedby={disabled ? reasonId : undefined}
+        aria-expanded={confirming} aria-label={t("tasks.archivePartNamed", { title: label })}
+        onClick={() => setConfirming(true)}>{t("tasks.removeIt")}</button>
+      {confirming && (
+        <span role="group" aria-labelledby={confirmId} onKeyDown={(event) => {
+          if (event.key === "Escape" && writing.current) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}>
+          <span id={confirmId}>{t("tasks.confirmArchivePart", { title: label })}</span>
+          <BusyButton ref={keepRef} type="button" className="kan-pill task-owned" autoFocus pending={pending} onClick={cancel}>{t("tasks.deleteKeep")}</BusyButton>
+          {!permissionFailure && (
+            // blocked-control: The shared status below explains the file action blocking this confirmation.
+            <BusyButton type="button" className="kan-pill task-owned" pending={pending} disabled={disabled}
+              aria-describedby={disabled ? reasonId : undefined} onClick={confirm}>
+              {t(failureKey ? "tasks.archiveRetry" : "tasks.removeIt")}
+            </BusyButton>
+          )}
+          {pending && <span role="status" className="busy-reason">{t("tasks.deleting", { title: label })}</span>}
+          {failureKey && !(disabled && failureKey === "tasks.archiveFileBusy") && (
+            <span role="alert" className="tasks-error">
+              {t(failureKey)}
+              {!permissionFailure && failureKey !== "tasks.archiveFileBusy" && ` ${t("tasks.partArchiveTryAgain")}`}
+            </span>
+          )}
+        </span>
+      )}
+      {disabled && <span id={reasonId} role="status" className="busy-reason">{disabledReason}</span>}
+    </span>
   );
 }

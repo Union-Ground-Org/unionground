@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { BusyButton } from "./BusyControls.jsx";
 import { isPermissionRefusal, isSourceGone } from "../features/connectedWorkflows/landing.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { isUnconfirmedWrite } from "../lib/outbox.js";
 import "./SourceTaskAction.css";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // One control per source. The source identity is the React key, so a parent
 // that reuses this instance for another record (a thread that swaps its
@@ -68,7 +70,8 @@ function SourceTaskControl({
       setOutcome(result.created ? "created" : "existing");
     } catch (error) {
       if (!liveRef.current) return;
-      setFailure(isPermissionRefusal(error) ? "denied" : "create");
+      if (isUnconfirmedWrite(error)) setFailure("unconfirmed");
+      else setFailure(isPermissionRefusal(error) ? "denied" : "create");
     } finally {
       busyRef.current = false;
       if (liveRef.current) setPhase(null);
@@ -118,7 +121,7 @@ function SourceTaskControl({
   }
 
   const rowClass = variant === "message" ? "source-task source-task--message" : "dialog-secondary-row";
-  const status = task && <span role="status">{t(outcome === "created" ? "sourceTask.created" : "sourceTask.existing")}</span>;
+  const status = task && <SpokenMessage as="span">{t(outcome === "created" ? "sourceTask.created" : "sourceTask.existing")}</SpokenMessage>;
 
   // Permission is gone: no control is left to offer, and retrying cannot help.
   if (failure === "denied") {
@@ -143,6 +146,7 @@ function SourceTaskControl({
     <div className={rowClass}>
       {status}
       {failure === "create" && <span role="alert">{t("sourceTask.error")}</span>}
+      {failure === "unconfirmed" && <span role="alert">{t("offline.unconfirmed")}</span>}
       {failure === "unavailable" && <span role="alert">{t("sourceTask.unavailable")}</span>}
       <BusyButton type="button" className={className} aria-describedby={describedBy} pending={phase === "creating"} onClick={create}>
         {t(phase === "creating" ? "sourceTask.creating" : "sourceTask.create")}

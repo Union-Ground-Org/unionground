@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { usePrefersReducedMotion } from "../../lib/usePrefersReducedMotion.js";
 
 // UX-UG-ONE-ORBIT-ENGINE-FOR-HOME-AND-SIGN-IN-20261113: the one orbit
 // engine behind the sign-in story side (SignInOrbit, #8669) and the home
@@ -7,8 +8,7 @@ import { useEffect, useRef, useState } from "react";
 // (sign-in/orbit-original.html) rebuilt as bundled code, because the
 // Content-Security-Policy refuses the package's inline script.
 //
-// The rings carry Union Ground's own capability icons, never a union's logo
-// (owner answers of November 13, 2026, choice 5). Paths are copied from the
+// The rings carry Union Ground's own capability icons, never a union's logo. Paths are copied from the
 // package's kit/brand/theme/icons.json; each ring shows its icons twice, half a
 // turn apart. The globe stops while it is off screen, while the tab is hidden,
 // while paused and under reduced motion (followed live), keeps its points and
@@ -104,12 +104,6 @@ function paintSphere(context, points, angle, scratch) {
   context.restore();
 }
 
-function reducedMotionQuery() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
-    : null;
-}
-
 // The pause choice can be held by the caller: the sign-in
 // page keeps one choice for design 1's orbit and the story of designs 2 and 4,
 // so a visitor's Pause survives a late release answer that swaps the design.
@@ -117,21 +111,13 @@ function reducedMotionQuery() {
 export default function UnionOrbit({ prefix, ringSizes = ORBIT_RINGS.map((ring) => ring.size), label, pauseLabel, playLabel, paused: heldPaused, onPausedChange }) {
   const globeRef = useRef(null);
   const canvasRef = useRef(null);
-  const [reduced, setReduced] = useState(() => Boolean(reducedMotionQuery()?.matches));
+  const reduced = usePrefersReducedMotion();
   const [ownPlaying, setOwnPlaying] = useState(true);
   const held = typeof onPausedChange === "function";
   const playing = held ? !heldPaused : ownPlaying;
   const [onScreen, setOnScreen] = useState(true);
   const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
   const running = playing && !reduced && onScreen && pageVisible;
-
-  useEffect(() => {
-    const query = reducedMotionQuery();
-    if (!query) return undefined;
-    const onChange = () => setReduced(query.matches);
-    query.addEventListener?.("change", onChange);
-    return () => query.removeEventListener?.("change", onChange);
-  }, []);
 
   useEffect(() => {
     const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
@@ -179,20 +165,31 @@ export default function UnionOrbit({ prefix, ringSizes = ORBIT_RINGS.map((ring) 
         {ORBIT_RINGS.map((ring, index) => (
           <div key={ring.size} className={`${prefix}__ring`} data-ring={index} data-direction={ring.clockwise ? "clockwise" : "counterclockwise"}
             style={{ [`--${prefix}-n`]: ringSizes[index], [`--${prefix}-seconds`]: `${ring.seconds}s` }}>
-            {ring.icons.flatMap(([name, angle]) => [[name, angle], [name, angle + 180]]).map(([name, angle]) => (
-              <div key={`${name}-${angle}`} className={`${prefix}__arm`} style={{ [`--${prefix}-start`]: `${angle}deg`, [`--${prefix}-counter`]: `${-angle}deg` }}>
+            {ring.icons.flatMap(([name, angle]) => [[name, angle], [name, angle + 180]]).map(([name, angle]) => {
+              const phase = ((ring.clockwise ? angle : -angle) + 360) % 360;
+              const fadeDelay = -(ring.seconds * phase) / 360;
+              return <div key={`${name}-${angle}`} className={`${prefix}__arm`} style={{
+                [`--${prefix}-start`]: `${angle}deg`,
+                [`--${prefix}-counter`]: `${-angle}deg`,
+                [`--${prefix}-fade-delay`]: `${fadeDelay}s`,
+              }}>
                 <div className={`${prefix}__tile`} data-icon={name}>
                   <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">{ICONS[name]}</svg>
                 </div>
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         ))}
       </div>
       {/* WCAG 2.2.2: motion that lasts longer than five seconds can be paused.
           Under reduced motion nothing moves, so there is nothing to pause. */}
+      {/* A real button, its pause or play sign beside its
+          words, not plain text under the drawing. */}
       <button className={`${prefix}__motion`} type="button" hidden={reduced}
         onClick={() => (held ? onPausedChange(playing) : setOwnPlaying((current) => !current))}>
+        <svg className={`${prefix}__motion-icon`} viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+          <path d={playing ? "M9 6.2v11.6M15 6.2v11.6" : "M8.5 5.8v12.4l9.6-6.2z"} />
+        </svg>
         {playing ? pauseLabel : playLabel}
       </button>
     </div>

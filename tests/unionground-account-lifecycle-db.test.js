@@ -1,5 +1,5 @@
 // @vitest-environment node
-// D1 (owner decision, 2026-10-15): deleting an account that authored Union
+// D1: deleting an account that authored Union
 // Ground campaign evidence succeeds, keeps the campaign's history without the
 // person's identity, and removes the worker's own lifecycle records. Every
 // case runs in one rolled-back transaction against the owned disposable stack.

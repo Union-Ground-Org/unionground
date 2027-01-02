@@ -10,9 +10,12 @@
 // when it commits, a claim leases waiting rows, a completion marks one sent
 // or releases it. Nothing here calls a real provider.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The mail module reads the deployment's app address when it loads.
+vi.hoisted(() => { process.env.NOTIFY_APP_URL = "https://unionground.example.org/m"; });
 import recovery from "../api/mfa-recovery.js";
 import dispatch from "../api/notifications-dispatch.js";
-import { accountNoticeIdempotencyKey, deliverAccountNotices, purgeAccountNotices, recoveryCodeUsedEmail } from "../api/_lib/recoveryCodeNotice.js";
+import { accountNoticeIdempotencyKey, deliverAccountNotices, purgeAccountNotices, queueSignInMethodLinkedNotices, recoveryCodeUsedEmail, signInMethodLinkedEmail } from "../api/_lib/recoveryCodeNotice.js";
 import { PORTAL_HOST, PORTAL_ORIGIN } from "./helpers/fictional-provider.js";
 import { SUPABASE_ORIGIN, SUPABASE_REF } from "./helpers/fictional-provider.js";
 
@@ -60,7 +63,9 @@ function backend({ finalized = true, language = "es", resend = { id: "fake-1" },
       return reply(answer, status);
     }
     // The dispatcher's own channels are empty in these fixtures.
+    if (url.includes("/rpc/drain_collective_action_notices") || url.includes("/rpc/drain_waiting_notification_deliveries")) return reply(0);
     if (url.includes("/rpc/expire_notification_deliveries")) return reply({ expired: 0, exhausted: 0, ineligible: 0 });
+    if (url.includes("/rpc/queue_contract_expiry_reminders")) return reply({ profiles: 0, queued: 0 });
     if (url.includes("/rpc/claim_notification_deliveries")) return reply([]);
     if (url.includes("/rpc/get_notification_dispatch_health")) return reply({ queue: { pending_email: 0, pending_push: 0 } });
     if (url.includes("/rpc/claim_mfa_recovery_code")) return reply(claimed);
@@ -132,6 +137,58 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
+// #12460:
+describe("the sign-in method linked email", () => {
+  it.each([
+    ["en", "A new sign-in method was added to your Union Ground account", "If it was not, open your security settings", "ACCOUNT SECURITY", "Open security settings"],
+    ["es", "Se añadió una nueva forma de iniciar sesión a tu cuenta de Union Ground", "Si no fuiste tú, abre tus ajustes de seguridad", "SEGURIDAD DE LA CUENTA", "Abrir ajustes de seguridad"],
+  ])("says a sign-in method was added and what to do, in %s, opening Security settings", (lang, subject, advice, chip, action) => {
+    const { subject: shown, text, html } = signInMethodLinkedEmail(lang);
+    expect(shown).toBe(subject);
+    expect(text).toContain(advice);
+    expect(html).toContain(`>${chip}<`);
+    expect(html).toContain('href="https://unionground.example.org/m/settings/security"');
+    expect(text).toContain(`${action}: https://unionground.example.org/m/settings/security`);
+    expect(`${text}${html}`).not.toMatch(/@example\.invalid|apple\.com|provider_id|privaterelay/iu);
+  });
+
+  it("queues recorded links through the service-only call, and never throws when it fails", async () => {
+    const calls = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => { calls.push([url, JSON.parse(init.body)]); return reply(2); }));
+    expect(await queueSignInMethodLinkedNotices(config)).toBe(2);
+    expect(calls).toEqual([["https://psgfictionalproject.supabase.co/rest/v1/rpc/queue_sign_in_method_linked_notices", { p_limit: 50 }]]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => reply({ message: "down" }, 503)));
+    expect(await queueSignInMethodLinkedNotices(config)).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    expect(await queueSignInMethodLinkedNotices(config)).toBeNull();
+  });
+
+  it("falls back to English for any other saved language", () => {
+    expect(signInMethodLinkedEmail("fr").subject).toBe(signInMethodLinkedEmail("en").subject);
+  });
+
+  it("delivers a queued sign_in_method_linked row once, in its stored language, under the row's key", async () => {
+    const row = { id: "40000000-0000-4000-8000-000000000001", notice: "sign_in_method_linked", attempt: 1, email: "member@example.invalid", lang: "es" };
+    const sends = [];
+    const completes = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
+      if (url.includes("/rpc/claim_account_notice_mail")) return reply([row]);
+      if (url.includes("/rpc/prepare_account_notice_mail")) return reply(JSON.parse(init.body).p_request);
+      if (url.includes("/rpc/complete_account_notice_mail")) { completes.push(JSON.parse(init.body)); return reply(true); }
+      if (url === "https://api.resend.com/emails") { sends.push({ key: init.headers["Idempotency-Key"], body: JSON.parse(init.body) }); return reply({ id: "x" }); }
+      throw new Error(`unexpected ${url}`);
+    }));
+    const outcome = await deliverAccountNotices(config);
+    expect(outcome).toMatchObject({ claimed: 1, sent: 1, failed: 0 });
+    expect(sends).toHaveLength(1);
+    expect(sends[0].key).toBe(accountNoticeIdempotencyKey(row.id));
+    expect(sends[0].body).toMatchObject({ to: ["member@example.invalid"], subject: "Se añadió una nueva forma de iniciar sesión a tu cuenta de Union Ground" });
+    expect(completes).toEqual([expect.objectContaining({ p_id: row.id, p_sent: true })]);
+  });
+});
+
 describe("the recovery code notice email", () => {
   it("says a code was used and how to get help, in English and Spanish, with no code or account detail", () => {
     const en = recoveryCodeUsedEmail("en");
@@ -141,6 +198,41 @@ describe("the recovery code notice email", () => {
     expect(es.subject).toBe("Se usó un código de recuperación en tu cuenta de Union Ground");
     expect(es.text).toContain("Si no fuiste tú");
     expect(recoveryCodeUsedEmail("fr").subject).toBe(en.subject);
+  });
+
+  // BUG-UG-NOTICES-PUSH-AND-EMAIL-MISLEAD-20261129 (N3): the chip
+  // above the headline names an account-security notice, never a case update.
+  it.each([
+    ["en", "ACCOUNT SECURITY", "CASE UPDATE"],
+    ["es", "SEGURIDAD DE LA CUENTA", "NOVEDAD DEL CASO"],
+  ])("heads the %s email as account security, not a case update", (lang, chip, wrong) => {
+    const { html } = recoveryCodeUsedEmail(lang);
+    expect(html).toContain(`>${chip}<`);
+    expect(html).not.toContain(wrong);
+  });
+
+  it.each([
+    ["en", "Open security settings"],
+    ["es", "Abrir ajustes de seguridad"],
+  ])("opens Security settings from the %s recovery-code email", (lang, action) => {
+    const { html, text } = recoveryCodeUsedEmail(lang);
+    const destination = "https://unionground.example.org/m/settings/security";
+    expect(html).toContain(`href="${destination}"`);
+    expect(html).toContain(`>${action}</a>`);
+    expect(text).toContain(`${action}: ${destination}`);
+  });
+
+  it.each([
+    ["en", "This security alert doesn’t depend on your notification preferences.", "You get this because you have Union Ground notifications on."],
+    ["es", "Este aviso de seguridad no depende de tus preferencias de notificaciones.", "Recibes esto porque tienes activadas las notificaciones de Union Ground."],
+  ])("does not advertise notification preferences in the %s recovery-code email", (lang, reason, wrongReason) => {
+    const { html, text } = recoveryCodeUsedEmail(lang);
+    expect(html).toContain(reason);
+    expect(text).toContain(reason);
+    expect(html).not.toContain(wrongReason);
+    expect(text).not.toContain(wrongReason);
+    expect(html).not.toContain('href="https://unionground.example.org/m/settings"');
+    expect(text).not.toMatch(/https:\/\/unionground\.net\/m\/settings(?!\/)/);
   });
 
   it("emails the account's own address once, in its saved language, after a code is used, and marks the row sent", async () => {
@@ -298,7 +390,7 @@ describe("the recovery code notice email", () => {
     expect(queue[0]).toMatchObject({ attempts: 2, sentAt: "now" });
   });
 
-  // #9076 round 1, r1s4/r2s2: every try of a row is the identical request,
+  // #9076: every try of a row is the identical request,
   // so a reused key can never draw a 409 for a changed message.
   it("sends the identical request on every try of a row, from what was stored when it was queued", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -312,7 +404,7 @@ describe("the recovery code notice email", () => {
     expect(sent[0].subject).toBe("Se usó un código de recuperación en tu cuenta de Union Ground");
   });
 
-  // #9076 final, r3s2/r4s1: the whole request is stored before the first send,
+  // #9076: the whole request is stored before the first send,
   // so a redeploy that changes the sender or the postal footer between tries
   // still resends the identical request under the row's key.
   it("resends the stored request byte for byte after a redeploy changed the sender and the postal footer", async () => {
@@ -333,7 +425,7 @@ describe("the recovery code notice email", () => {
     expect(queue[0]).toMatchObject({ attempts: 2, sentAt: "now" });
   });
 
-  // #9076 round 1, r1s1/r2s1: a slow or failing provider cannot hold the
+  // #9076: a slow or failing provider cannot hold the
   // sweep past its deadline; rows that do not fit wait for their lease.
   it("starts no row once a worst-case row no longer fits before the deadline, and leaves the rest leased", async () => {
     let now = 1_000_000;
@@ -354,7 +446,7 @@ describe("the recovery code notice email", () => {
     expect(await deliverAccountNotices({ ...config, deadline: now + 20_000, clock: () => now })).toEqual({ claimed: 0, sent: 0, failed: 0, deferred: 0, unavailable: false });
   });
 
-  // #9076 round 1, r1s3/r2s4: retention runs without a mail provider.
+  // #9076: retention runs without a mail provider.
   it("purges through the sweep's zero-limit claim, with no provider needed", async () => {
     const calls = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => { calls.push({ url, body: JSON.parse(init.body) }); return reply([]); }));

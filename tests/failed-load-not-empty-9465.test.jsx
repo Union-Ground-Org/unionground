@@ -1,8 +1,9 @@
-// #9465: a failed read says so with Try again; empty answers and refusals keep Main's view.
+// #9465: a failed read says so with Try again; empty answers keep their own view.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
+import { getBookableStewards } from "../src/lib/memberApi.js";
 import { AppointmentsView } from "../src/views/AppointmentsView.jsx";
 import { MySeniorityCard } from "../src/features/seniority/MySeniorityCard.jsx";
 import { seniorityCatalogue } from "../src/lib/i18n/seniority.js";
@@ -25,8 +26,8 @@ describe("W4-3 appointment booking", () => {
   it("a failed read says so, with Try again", async () => {
     const stewards = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([{ id: "st-1", name: "Sam Okafor" }]);
     book(stewards);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Committee members could not be loaded. Check your connection and try again.");
-    expect(screen.queryByText("No committee members are taking one-on-ones right now.")).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Committee members could not be loaded. Try again.");
+    expect(screen.queryByText("No Committee members are taking one-on-ones right now.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Sam Okafor" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -39,10 +40,23 @@ describe("W4-3 appointment booking", () => {
     expect(t("es", "appt.stewardsFailed")).not.toBe(t("en", "appt.stewardsFailed"));
   });
 
-  it.each(["22023", "42501"])("keeps Main's empty sentence for a %s refusal", async (code) => {
-    book(vi.fn().mockRejectedValue(refusal(code)));
-    expect(await screen.findByText("No committee members are taking one-on-ones right now.")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  describe.each(["en", "es"])("bookable steward read in %s", (lang) => {
+    const en = "Committee members could not be loaded. Try again.";
+    const es = "No se pudo cargar la lista de miembros del comité. Inténtalo de nuevo.";
+    it.each([
+      [403, { code: "42501", message: "authentication required" }, "Verify your sign-in to see which committee members you can book.", "Verifica tu inicio de sesión para ver con qué miembros del comité puedes reservar una reunión individual."],
+      [400, { code: "22023", message: "member chapter required" }, "You need a campaign to see which committee members you can book.", "Necesitas una campaña para ver con qué miembros del comité puedes reservar una reunión individual."],
+      [400, { code: "22023", message: "other invalid input" }, en, es],
+      [429, { message: "Too Many Requests" }, en, es],
+      [503, { code: "PGRST000", message: "Database unavailable" }, en, es],
+      [0, { code: "", message: "TypeError: Failed to fetch" }, en, es],
+    ])("reports HTTP %s without claiming nobody is taking one-on-ones", async (status, error, english, spanish) => {
+      const rpc = vi.fn().mockResolvedValue({ data: null, error, status });
+      book(() => getBookableStewards({ rpc }), lang);
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("get_bookable_stewards");
+      expect(await screen.findByRole("alert")).toHaveTextContent(lang === "es" ? spanish : english);
+      expect(screen.queryByText(t(lang, "appt.stewardsEmpty"))).not.toBeInTheDocument();
+    });
   });
 
   it("never shows loading and the old alert together after Try again", async () => {

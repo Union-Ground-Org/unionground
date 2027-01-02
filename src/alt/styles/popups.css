@@ -1,5 +1,4 @@
-/* Popups and transitions of the alternate shell (an owner decision:
-   "all popups and transitions should work just like in this file", the
+/* Popups and transitions of the alternate shell ("all popups and transitions should work just like in this file", the
    owner's save of the prototype's Work page). Hand-written, only under
    .ugalt; the prototype's own values are in design.css (.ug-scrim,
    .ug-search-box, .ug-toast, .ug-menu, .ug-tip), and the classic dialogs'
@@ -48,8 +47,14 @@
 @keyframes ug-pop-drop { from { transform: translateY(-8px); } }
 
 /* ── 2. toast ──────────────────────────────────────────────────────────── */
+.ugalt .ug-alt-toast-anchor { display: contents; }
+.ugalt :is(.app-dialog, .ug-modal) > .ug-alt-toast-host .ug-toasts {
+  position: static;
+  width: auto;
+  transform: none;
+}
 .ugalt .ug-toast button {
-  min-height: 32px;
+  min-height: 44px;
   border: 0;
   background: none;
   font: inherit;
@@ -58,7 +63,10 @@
   cursor: pointer;
 }
 .ugalt .ug-toast button:hover { background: rgba(255, 255, 255, .08); }
-.ugalt .ug-toast button:focus-visible { outline: 2px solid var(--ug-gold); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .ugalt .ug-toast button { min-height: 48px; }
+}
+.ugalt .ug-toast button:focus-visible { outline: 3px solid var(--ug-gold); outline-offset: 2px; }
 
 /* ── 3. timeline day list ──────────────────────────────────────────────── */
 .ugalt .ug-tl-pop { animation: ug-pop-menu .18s var(--ug-ease-std) backwards; }

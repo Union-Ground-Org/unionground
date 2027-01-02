@@ -42,7 +42,7 @@ databaseIt("every public table the change adds grants authenticated and service_
   });
 });
 
-// Sol's four shapes from #5802's final, where parsing SQL credited grants
+// The four shapes from #5802, where parsing SQL credited grants
 // that never take effect. The catalog sees what actually happened.
 const shapes = [
   ["a grant rolled back to a savepoint", "tm_grant_probe_a", `
@@ -64,7 +64,7 @@ const shapes = [
     select public.tm_grant_probe_make();`],
 ];
 
-for (const [label, table, sql] of shapes) databaseIt(`finds ${label} (#5802 final Sol)`, async () => {
+for (const [label, table, sql] of shapes) databaseIt(`finds ${label} (#5802)`, async () => {
   await withClient(async (client) => {
     await client.query("begin");
     try {
@@ -90,7 +90,7 @@ databaseIt("accepts a new public table that grants authenticated and service_rol
         grant select on public.tm_grant_probe_e to authenticated, service_role;
         create table public.tm_grant_probe_f (id int);
         grant select on public.tm_grant_probe_f to authenticated;`);
-      // anon is optional (MAIN 99, 3:42 PM ET); a table missing service_role still fails.
+      // anon is optional (3:42 PM ET); a table missing service_role still fails.
       expect(await tablesMissingGrants(client, { boundary })).toEqual([{ table: "tm_grant_probe_f", missing: ["service_role"] }]);
     } finally {
       await client.query("rollback");

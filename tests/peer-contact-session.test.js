@@ -26,7 +26,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-// #9229 round 1 (r1s3): the same person's later tokens.
+// #9229: the same person's later tokens.
 const jwtFor = (sub, exp, nonce) => [encode({ alg: "HS256", typ: "JWT" }), encode({ sub, exp, role: "authenticated", nonce }), "sig0"].join(".");
 const refreshedToken = jwtFor(officer, 9999999999, "refreshed");
 const officerAgainToken = jwtFor(officer, 9999999999, "signed-in-again");
@@ -99,7 +99,9 @@ const writers = [
   ["a contact request", (api) => api.request("UG-0123456789ABCDEF0123")],
   ["an answer to a contact request", (api) => api.respond("request-1", true)],
   ["a first message to an officer", (api) => api.startOfficer(member, "Hello")],
-  ["a cross-chapter message", (api) => api.sendCrossChapter([member], "Joint meeting?")],
+  ["a cross-chapter message", (api) => api.sendCrossChapter([member], "Joint meeting?", "00000000-0000-4000-8000-000000000001")],
+  ["a read mark", (api) => api.markRead("conversation-1")],
+  ["an unread mark", (api) => api.markUnread("conversation-1")],
   ["a block", (api) => api.setBlock("conversation-1", true)],
 ];
 
@@ -146,7 +148,7 @@ describe("a private two-person write on the website while the account changes", 
   });
 });
 
-// #9229 round 1 (r1s3): the binding is the person, not the token. Pinning the
+// #9229: the binding is the person, not the token. Pinning the
 // page's own token refused a legitimate write once the same person's token
 // was refreshed; now the write goes with the token the check itself read.
 describe("a private two-person write on the website after the same person's session changes", () => {

@@ -1,4 +1,3 @@
-// REQ-UNION-BASE-APPOINTMENT-HISTORY-READER-20260818, acceptance item 3:
 // "Upcoming, cancelled, rescheduled and reassigned states remain visually and
 // semantically distinct without relying on color alone on the physical iPhone
 // and Android proofs." The 2026-09-27 iPhone device window 9 found that the
@@ -15,42 +14,135 @@
 // supervising staff, the reason category for a worker). The action itself moves to the
 // hint, so a screen reader hears the facts first and the verb second.
 
-export type AppointmentCardSummary = {
+import { APPOINTMENT_TYPE_LABELS, type AppointmentType } from './appointmentBooking';
+import type { NativeUiKey, NativeUiText } from './nativeUiCopy';
+import type { MobileAppointment } from '../services/supabase';
+import type { StatusTone } from '../theme/statusRamp';
+
+type AppointmentCardSummary = {
   appointmentType: string;
   status: string;
-  startsAt: string;
   memberName?: string;
   stewardName?: string;
-  reasonCategory?: string;
+  reasonCategory?: string | null;
 };
 
 export const APPOINTMENT_CARD_ACCESSIBILITY_HINT = 'Opens the one-on-one history';
 
-/** Free-text record values are stored with underscores (office_hours, no_show). */
-export function humanizeAppointmentValue(value: string): string {
-  return value.replaceAll('_', ' ');
+const APPOINTMENT_STATUS_LABELS = {
+  confirmed: 'Confirmed',
+  cancelled: 'Cancelled',
+  completed: 'Completed',
+  no_show: 'No-show',
+  unrecorded: 'Outcome not recorded',
+} satisfies Record<AppointmentDisplayStatus, NativeUiKey>;
+
+/**
+ * Record #12808 (ios-member-122, android-member-130, android-coordinator-090):
+ * a meeting whose time has passed still carried its stored "Confirmed" weeks
+ * later. The stored status says nothing happened since booking, so a confirmed
+ * appointment whose end (or, without one, its start) is in the past shows
+ * "Outcome not recorded" until a steward records what happened.
+ */
+export type AppointmentDisplayStatus = MobileAppointment['status'] | 'unrecorded';
+
+// Confirmed, Completed, Cancelled and No-show shared one khaki pill and
+// differed only by a 10px dot. Each outcome now has its own soft tone
+// (standards 2.8), and the word still carries the meaning.
+export function appointmentStatusTone(status: string, canRecordOutcome: boolean): StatusTone {
+  if (status === 'completed') return 'ok';
+  if (status === 'no_show') return 'due';
+  if (status === 'cancelled') return 'neutral';
+  // A passed meeting with no outcome is the steward's to record, and only a
+  // note of fact for the member.
+  if (status === 'unrecorded') return canRecordOutcome ? 'due' : 'neutral';
+  return 'info';
 }
 
-/** The second visible line of a card, without the trailing "View history" cue. */
-export function appointmentCardDetailLine(item: AppointmentCardSummary, canSupervise: boolean): string {
-  if (canSupervise) return `${item.memberName ?? 'Worker'} · ${item.stewardName ?? 'Committee member'}`;
-  return humanizeAppointmentValue(item.reasonCategory ?? 'One-on-one');
+export function appointmentDisplayStatus(
+  item: { status: string; startsAt: string; endsAt?: string | null },
+  now: number,
+): string {
+  if (item.status !== 'confirmed') return item.status;
+  const end = Date.parse(item.endsAt ?? '');
+  const over = Number.isFinite(end) ? end : Date.parse(item.startsAt);
+  return Number.isFinite(over) && over < now ? 'unrecorded' : 'confirmed';
+}
+
+const APPOINTMENT_EVENT_LABELS = {
+  booked: 'Booked',
+  rescheduled: 'Rescheduled',
+  reassigned: 'Reassigned',
+  cancelled: APPOINTMENT_STATUS_LABELS.cancelled,
+  completed: APPOINTMENT_STATUS_LABELS.completed,
+  no_show: APPOINTMENT_STATUS_LABELS.no_show,
+  reminder_sent: 'Reminder sent',
+} satisfies Record<string, NativeUiKey>;
+
+const APPOINTMENT_ACTOR_LABELS = {
+  member: 'Worker',
+  steward: 'Committee',
+  system: 'System',
+  'chapter-staff': 'Campaign staff',
+} satisfies Record<string, NativeUiKey>;
+
+export function appointmentHistoryLabels(action: string, actorKind: string, t: NativeUiText) {
+  const actionKey = Object.hasOwn(APPOINTMENT_EVENT_LABELS, action)
+    ? APPOINTMENT_EVENT_LABELS[action as keyof typeof APPOINTMENT_EVENT_LABELS]
+    : 'Unknown meeting';
+  const actorKey = Object.hasOwn(APPOINTMENT_ACTOR_LABELS, actorKind)
+    ? APPOINTMENT_ACTOR_LABELS[actorKind as keyof typeof APPOINTMENT_ACTOR_LABELS]
+    : 'Unknown actor';
+  return { eventLabel: t(actionKey), actorLabel: t(actorKey) };
+}
+
+// The reason choices in the member booking form on the website.
+const APPOINTMENT_REASON_LABELS = {
+  general: 'General',
+  pay: 'Pay',
+  benefits: 'Benefits',
+  scheduling: 'Scheduling',
+  safety: 'Safety',
+  discipline: 'Discipline',
+  other: 'Other',
+} satisfies Record<string, NativeUiKey>;
+
+export function appointmentSummaryLabels(
+  item: Pick<AppointmentCardSummary, 'appointmentType' | 'status' | 'reasonCategory'>,
+  t: NativeUiText,
+) {
+  const type = item.appointmentType;
+  const typeKey = Object.hasOwn(APPOINTMENT_TYPE_LABELS, type)
+    ? APPOINTMENT_TYPE_LABELS[type as AppointmentType]
+    : 'One-on-one type unavailable';
+  const reason = item.reasonCategory;
+  const reasonKey = reason && Object.hasOwn(APPOINTMENT_REASON_LABELS, reason)
+    ? APPOINTMENT_REASON_LABELS[reason as keyof typeof APPOINTMENT_REASON_LABELS]
+    : 'One-on-one reason unavailable';
+  const statusLabel = t(Object.hasOwn(APPOINTMENT_STATUS_LABELS, item.status)
+    ? APPOINTMENT_STATUS_LABELS[item.status as AppointmentDisplayStatus]
+    : 'Unknown status');
+  return { typeLabel: t(typeKey), statusLabel, reasonLabel: t(reasonKey) };
 }
 
 /**
- * The accessible name of the card-wide history button. `scheduleLabel` is the
- * exact string the card's heading renders, so what is spoken equals what is
- * painted; the caller formats it once and passes it to both.
+ * The card and its history button use the same type, status, detail and schedule
+ * labels. Supervisors see names in place of the Member's reason.
  */
-export function appointmentCardAccessibilityLabel(
+export function appointmentCardLabels(
   item: AppointmentCardSummary,
   canSupervise: boolean,
   scheduleLabel: string,
-): string {
-  return [
-    humanizeAppointmentValue(item.appointmentType),
-    humanizeAppointmentValue(item.status),
-    scheduleLabel,
-    appointmentCardDetailLine(item, canSupervise),
-  ].join(', ');
+  t: NativeUiText,
+) {
+  const { typeLabel, statusLabel, reasonLabel } = appointmentSummaryLabels(item, t);
+  const detailLine = canSupervise
+    ? `${item.memberName ?? t('Worker')} · ${item.stewardName ?? t('Campaign committee')}`
+    : reasonLabel;
+  return {
+    typeLabel,
+    statusLabel,
+    detailLine,
+    accessibilityLabel: [typeLabel, statusLabel, scheduleLabel, detailLine].join(', '),
+  };
 }

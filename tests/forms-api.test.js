@@ -3,12 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FormsView } from "../src/views/FormsView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { isServiceBusyError, rpcErrorText } from "../src/lib/rpcErrorText.js";
-import { approveAndOpenFormCase, approveForm, formApprovalExpectation, formSignatureExpectation, getFormFilingStatus, isFormChangedSinceReview, isFormSavedElsewhere, openFormAsCase, readStoredFormDraft, returnForm, saveFormDraft, signMemberForm, stewardStartFormReview, submitForm } from "../src/lib/memberApi.js";
+import { isServiceBusyError, rpcRefusalKey } from "../src/lib/rpcErrorText.js";
+import { approveAndOpenFormCase, approveForm, formApprovalExpectation, formSignatureExpectation, getFormFilingStatus, isFormChangedSinceReview, isFormSavedElsewhere, openFormAsCase, readStoredFormDraft, readStoredFormDraftForEditor, returnForm, saveFormDraft, signMemberForm, stewardStartFormReview, submitForm } from "../src/lib/memberApi.js";
 
 describe("forms api", () => {
   // #8935: a replayed save refused as saved elsewhere reads the stored draft.
-  it("readStoredFormDraft reads the named form, or the newest open one of the template, for the member", async () => {
+  it("readStoredFormDraft reads the named form, or the newest open one of the template, for the worker", async () => {
     const calls = [];
     const client = (answer) => ({ from: (table) => {
       calls.push(["from", table]);
@@ -17,19 +17,49 @@ describe("forms api", () => {
       query.limit = async (...args) => { calls.push(["limit", ...args]); return answer; };
       return query;
     } });
-    expect(await readStoredFormDraft(client({ data: [{ id: "form-1", answers: { summary: "B" }, revision: 4 }], error: null }), { userId: "m-1", templateKey: "grievance", formId: "form-1" }))
-      .toEqual({ id: "form-1", answers: { summary: "B" }, revision: 4, settingsScope: {}, organizationId: null });
-    expect(calls).toEqual([["from", "member_forms"], ["select", "id,answers,revision,settings_scope,organization_id"], ["eq", "user_id", "m-1"], ["eq", "template_key", "grievance"], ["eq", "id", "form-1"], ["limit", 1]]);
+    expect(await readStoredFormDraft(client({ data: [{ id: "form-1", answers: { summary: "B" }, revision: 4, step: 2 }], error: null }), { userId: "m-1", templateKey: "grievance", formId: "form-1" }))
+      .toEqual({ id: "form-1", answers: { summary: "B" }, revision: 4, step: 2, settingsScope: {}, organizationId: null });
+    expect(calls).toEqual([["from", "member_forms"], ["select", "id,answers,revision,step,settings_scope,organization_id"], ["eq", "user_id", "m-1"], ["eq", "template_key", "grievance"], ["eq", "id", "form-1"], ["limit", 1]]);
     calls.length = 0;
     expect(await readStoredFormDraft(client({ data: [{ id: "form-2", answers: null }], error: null }), { userId: "m-1", templateKey: "grievance" }))
-      .toEqual({ id: "form-2", answers: {}, revision: null, settingsScope: {}, organizationId: null });
+      .toEqual({ id: "form-2", answers: {}, revision: null, step: null, settingsScope: {}, organizationId: null });
     expect(await readStoredFormDraft(client({ data: [{ id: "form-3", answers: {}, revision: 1, organization_id: "org-1", settings_scope: { chapterId: "c-1", unitId: "u-1" } }], error: null }), { userId: "m-1", templateKey: "grievance" }))
-      .toEqual({ id: "form-3", answers: {}, revision: 1, settingsScope: { chapterId: "c-1", unitId: "u-1" }, organizationId: "org-1" });
+      .toEqual({ id: "form-3", answers: {}, revision: 1, step: null, settingsScope: { chapterId: "c-1", unitId: "u-1" }, organizationId: "org-1" });
     expect(calls).toContainEqual(["in", "status", ["draft", "returned"]]);
     expect(await readStoredFormDraft(client({ data: [], error: null }), { userId: "m-1", templateKey: "grievance" })).toBeNull();
     expect(await readStoredFormDraft(client({ data: null, error: null }), { userId: "m-1", templateKey: "grievance" })).toBeNull();
     expect(await readStoredFormDraft(client({ data: [], error: null }), { userId: "", templateKey: "grievance" })).toBeNull();
     await expect(readStoredFormDraft(client({ data: null, error: { message: "denied" } }), { userId: "m-1", templateKey: "grievance" })).rejects.toThrow(/denied/);
+  });
+  // Tooling ledger 665 follow-up (#12692): App's editor read. A sealed
+  // template reads nothing; an ordinary one reads the named form, pinned to the
+  // member through asUser, with the row shape the lane compares.
+  it("readStoredFormDraftForEditor reads nothing for a sealed form and the pinned, named form otherwise", async () => {
+    const untouched = new Proxy({}, { get: () => { throw new Error("client used"); } });
+    expect(await readStoredFormDraftForEditor(untouched, { templateKey: "fmla_self", formId: "form-1", memberId: "m-1" })).toBeNull();
+    expect(await readStoredFormDraftForEditor(untouched, { templateKey: "fmla_family", formId: "form-1", memberId: "m-1" })).toBeNull();
+    expect(await readStoredFormDraftForEditor(untouched, { templateKey: "", formId: "form-1", memberId: "m-1" })).toBeNull();
+    const calls = [];
+    const client = (signedIn) => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: "token-1", user: { id: signedIn } } } }) },
+      from: (table) => {
+        calls.push(["from", table]);
+        const query = {};
+        for (const method of ["select", "eq", "in", "order"]) query[method] = (...args) => { calls.push([method, ...args]); return query; };
+        query.limit = () => ({ setHeader: async (name, value) => { calls.push(["header", name, value]); return { data: [{ id: "form-1", answers: { summary: "B" }, revision: 2, step: 1 }], error: null }; } });
+        return query;
+      },
+    });
+    expect(await readStoredFormDraftForEditor(client("m-1"), { templateKey: "grievance", formId: "form-1", memberId: "m-1" }, { asUser: { userId: "m-1", accessToken: "token-1" } }))
+      .toEqual({ id: "form-1", answers: { summary: "B" }, revision: 2, step: 1, settingsScope: {}, organizationId: null });
+    expect(calls).toContainEqual(["eq", "user_id", "m-1"]);
+    expect(calls).toContainEqual(["eq", "id", "form-1"]);
+    expect(calls).toContainEqual(["header", "Authorization", "Bearer token-1"]);
+    calls.length = 0;
+    // Another member signed in since the save began: nothing is read.
+    await expect(readStoredFormDraftForEditor(client("m-2"), { templateKey: "grievance", formId: "form-1", memberId: "m-1" }, { asUser: { userId: "m-1", accessToken: "token-1" } }))
+      .rejects.toThrow();
+    expect(calls).toEqual([]);
   });
   // #9092: a save based on a revision goes through save_member_form_draft
   // (or its unit companion) and answers {formId, revision}; one without a
@@ -81,15 +111,24 @@ describe("forms api", () => {
     expect(closed).toHaveBeenCalledTimes(1);
     expect(refused.details).toBe("form_not_editable");
   });
-  it("submitForm names what the submitter reviewed, and goes once without it before the migration", async () => {
+  // Tooling ledger 648: both databases have had the reviewed submit and sign
+  // functions since 20261113115500 and 20261113114500 (verified applied at
+  // 20261210120300). A missing function is now a failed write, sent once and
+  // never resent without the review it names.
+  it("submitForm names what the submitter reviewed, and never resends without it", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { status: "submitted" }, error: null });
     await submitForm({ rpc }, "form-1", { templateKey: "fmla_self", answers: { start_date: "2027-01-01" }, dataVersion: "v2", attachmentIds: ["file-1"] });
     expect(rpc).toHaveBeenCalledWith("submit_form", { p_form_id: "form-1", p_expected: { dataVersion: "v2", attachmentIds: ["file-1"] } });
-    const older = vi.fn()
-      .mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "Could not find the function" }, status: 404 })
-      .mockResolvedValueOnce({ data: { status: "submitted" }, error: null });
-    expect(await submitForm({ rpc: older }, "form-1", { templateKey: "grievance", answers: { summary: "x" }, attachmentIds: [] })).toEqual({ status: "submitted" });
-    expect(older).toHaveBeenLastCalledWith("submit_form", { p_form_id: "form-1" });
+    for (const missing of [
+      { data: null, error: { code: "PGRST202", message: "Could not find the function" }, status: 404 },
+      { data: null, error: { code: "42883", message: "function does not exist" }, status: 404 },
+    ]) {
+      const older = vi.fn().mockResolvedValueOnce(missing).mockResolvedValue({ data: { status: "submitted" }, error: null });
+      const failed = await submitForm({ rpc: older }, "form-1", { templateKey: "grievance", answers: { summary: "x" }, attachmentIds: [] }).catch((error) => error);
+      expect(failed.code).toBe(missing.error.code);
+      expect(older).toHaveBeenCalledTimes(1);
+      expect(older).toHaveBeenCalledWith("submit_form", { p_form_id: "form-1", p_expected: { answers: { summary: "x" }, attachmentIds: [] } });
+    }
     const changed = vi.fn().mockResolvedValue({ data: null, status: 409, error: { code: "PT409", message: "form changed since review", details: "form_changed_since_review" } });
     const refused = await submitForm({ rpc: changed }, "form-1", { templateKey: "grievance", answers: {}, attachmentIds: [] }).catch((error) => error);
     expect(changed).toHaveBeenCalledTimes(1);
@@ -120,10 +159,10 @@ describe("forms api", () => {
     expect(isFormSavedElsewhere(refused)).toBe(true);
     expect(isFormSavedElsewhere({ details: "form_not_editable" })).toBe(false);
   });
-  // #8949 round 1 (r1s1, r2s1): the replay's save and its recovery read are
+  // #8949: the replay's save and its recovery read are
   // pinned to the member who queued it. Once another member is signed in they
   // send nothing; otherwise they carry the pinned member's current token.
-  it("a pinned revision save and the pinned recovery read send nothing for another member, and carry the member's token", async () => {
+  it("a pinned revision save and the pinned recovery read send nothing for another member, and carry the worker's token", async () => {
     const asUser = { userId: "member-a", accessToken: "token-a-old" };
     const signedIn = (userId, token) => ({ getSession: vi.fn(async () => ({ data: { session: { user: { id: userId }, access_token: token } } })) });
     const rpc = vi.fn();
@@ -143,7 +182,7 @@ describe("forms api", () => {
     for (const method of ["select", "eq", "in", "order"]) query[method] = () => query;
     query.limit = () => pinnedAnswer({ data: [{ id: "form-1", answers: { summary: "A's answers" }, revision: 3 }], error: null });
     expect(await readStoredFormDraft({ from: () => query, auth: signedIn("member-a", "token-a-now") }, { userId: "member-a", templateKey: "grievance", formId: "form-1" }, { asUser }))
-      .toEqual({ id: "form-1", answers: { summary: "A's answers" }, revision: 3, settingsScope: {}, organizationId: null });
+      .toEqual({ id: "form-1", answers: { summary: "A's answers" }, revision: 3, step: null, settingsScope: {}, organizationId: null });
     expect(headers).toEqual([["Authorization", "Bearer token-a-now"], ["Authorization", "Bearer token-a-now"]]);
   });
   it("a unit save names its base too, and is never resent with fewer arguments", async () => {
@@ -175,7 +214,7 @@ describe("forms api", () => {
       p_form_id: "form-1", p_strokes: strokes, p_consent: true,
     });
   });
-  it("signMemberForm names what the signer reviewed, and goes once without it before the migration", async () => {
+  it("signMemberForm names what the signer reviewed, and never resends without it", async () => {
     const strokes = [[{ x: 1, y: 2 }, { x: 3, y: 4 }]];
     const rpc = vi.fn().mockResolvedValue({ data: { signedAt: "now" }, error: null });
     await signMemberForm({ rpc }, "form-1", strokes, true, { templateKey: "grievance", answers: { summary: "x" }, dataVersion: null, attachmentIds: ["file-1"] });
@@ -185,9 +224,11 @@ describe("forms api", () => {
     });
     const older = vi.fn()
       .mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "Could not find the function" }, status: 404 })
-      .mockResolvedValueOnce({ data: { signedAt: "now" }, error: null });
-    expect(await signMemberForm({ rpc: older }, "form-1", strokes, true, { templateKey: "grievance", answers: {} })).toEqual({ signedAt: "now" });
-    expect(older).toHaveBeenLastCalledWith("sign_member_form", { p_form_id: "form-1", p_strokes: strokes, p_consent: true });
+      .mockResolvedValue({ data: { signedAt: "now" }, error: null });
+    const failed = await signMemberForm({ rpc: older }, "form-1", strokes, true, { templateKey: "grievance", answers: {} }).catch((error) => error);
+    expect(failed.code).toBe("PGRST202");
+    expect(older).toHaveBeenCalledTimes(1);
+    expect(older).toHaveBeenCalledWith("sign_member_form", { p_form_id: "form-1", p_strokes: strokes, p_consent: true, p_expected: { answers: {} } });
   });
   it("a sealed form is named by its version, never by its plaintext answers", () => {
     expect(formSignatureExpectation({ templateKey: "fmla_self", answers: { start_date: "2027-01-01" }, dataVersion: "v2", attachmentIds: [] }))
@@ -260,7 +301,7 @@ describe("forms api", () => {
     const client = { rpc };
     const shown = [];
     const onSaveDraft = (fields) => saveFormDraft(client, fields).catch((error) => {
-      shown.push(rpcErrorText((key) => key, error, "toast.error"));
+      shown.push(rpcRefusalKey(error, "toast.error"));
       throw error;
     });
     render(h(LanguageProvider, { lang: "en" }, h(FormsView, {

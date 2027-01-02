@@ -21,7 +21,9 @@ export function scoreEngagementEvents(counts = {}) {
 }
 
 function bandForScore(score) {
-  return ENGAGEMENT_SCORE_BANDS.find((band) => score >= band.min && score <= band.max)?.id ?? "0-19";
+  // A score worked out from counts can carry a decimal; 39.5 belongs to 20-39, not to no band at all.
+  const whole = Math.floor(score);
+  return ENGAGEMENT_SCORE_BANDS.find((band) => whole >= band.min && whole <= band.max)?.id ?? "0-19";
 }
 
 export function buildEngagementScoring(snapshot = {}, viewer = {}) {
@@ -51,8 +53,20 @@ export function buildEngagementScoring(snapshot = {}, viewer = {}) {
     }
     grouped.set(chapterId, current);
   }
+  // The database sends each chapter's mean score per active member. The
+  // counts beside it are how many people did a thing, so the per-member caps
+  // below would give any published count full marks. They score a chapter only
+  // when the read carries no mean at all.
+  const meanByChapter = new Map(keepOrganizationRows(snapshot.series, organizationId)
+    .filter((row) => row.engagementMean !== undefined).map((row) => [row.chapterId, row.engagementMean]));
   const chapterCounts = [...grouped.values()];
-  const chapterRows = chapterCounts.map((row) => {
+  const chapterRows = meanByChapter.size > 0 ? chapters.filter((chapter) => Number.isFinite(meanByChapter.get(chapter.id))).map((chapter) => ({
+    id: chapter.id,
+    label: chapter.label || chapter.id,
+    memberCount: chapter.memberCount ?? 0,
+    memberBand: countBand(chapter.memberCount ?? 0, floor),
+    score: meanByChapter.get(chapter.id),
+  })).sort((a, b) => b.score - a.score || a.label.localeCompare(b.label)) : chapterCounts.map((row) => {
     const scored = scoreEngagementEvents(row.events || {});
     return {
       id: row.chapterId,
@@ -64,23 +78,32 @@ export function buildEngagementScoring(snapshot = {}, viewer = {}) {
     };
   }).sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
 
+  // A server mean can still fall below the browser's minimum. Count the
+  // omissions after both filters, even if the organization total is withheld.
+  const publishableChapterRows = chapterRows.filter((row) => enoughForCohort(row.memberCount, floor));
+  const withoutScore = (meanByChapter.size ? chapters.length : chapterRows.length) - publishableChapterRows.length;
+
   // Chapter cohorts can overlap in multi-chapter organizations. Only the
   // authoritative organization membership aggregate is a distinct-person
   // denominator for the organization gate.
   const memberCount = snapshot.membership?.organizationId === organizationId
     ? Number(snapshot.membership.active)
     : NaN;
-  if (!enoughForCohort(memberCount, floor)) {
+  const totalAvailable = enoughForCohort(memberCount, floor);
+  if (!totalAvailable || !publishableChapterRows.length) {
+    let reason = "anonymity_floor";
+    if (snapshot.membership?.missing) reason = "membership_not_received";
+    else if (totalAvailable && withoutScore > 0) reason = "no_chapter_score";
     return {
-      ...protectedCohort("anonymity_floor", floor),
+      ...protectedCohort(reason, floor),
       taxonomy: ENGAGEMENT_EVENT_TAXONOMY,
       histogram: null,
       chapters: [],
       mean: null,
+      withoutScore,
     };
   }
 
-  const publishableChapterRows = chapterRows.filter((row) => enoughForCohort(row.memberCount, floor));
   const histogram = Object.fromEntries(ENGAGEMENT_SCORE_BANDS.map((band) => [band.id, 0]));
   for (const row of publishableChapterRows) {
     histogram[bandForScore(row.score)] += 1;
@@ -99,5 +122,6 @@ export function buildEngagementScoring(snapshot = {}, viewer = {}) {
       suppressed: false,
     }])),
     chapters: publishableChapterRows,
+    withoutScore,
   };
 }

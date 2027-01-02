@@ -34,7 +34,8 @@ live("deadline sweeps on fixed Eastern dates", () => {
     db = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), application_name: "deadline-eastern-proof" });
     await db.connect();
     definitions = (await q(`select pg_get_functiondef(signature::regprocedure) definition
-      from unnest(array['private.case_deadline_notice_sweep()', 'private.staff_deadline_notice_sweep()']) signature`)).rows.map((row) => row.definition);
+      from unnest(array['private.case_deadline_notice_sweep(integer)', 'private.staff_deadline_notice_sweep(integer)',
+        'private.case_deadline_notice_sweep()', 'private.staff_deadline_notice_sweep()']) signature`)).rows.map((row) => row.definition);
   });
   afterAll(async () => { await db?.end(); });
 
@@ -147,7 +148,7 @@ live("deadline sweeps on fixed Eastern dates", () => {
       await clock("2026-11-11T09:00:00-05:00");
       await q("select private.case_deadline_notice_sweep()");
       expect(await notices(world.steward)).toHaveLength(2);
-      expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned case deadline today", "Assigned case deadline today"]);
+      expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned issue deadline today", "Assigned issue deadline today"]);
       await q("select private.case_deadline_notice_sweep()");
       expect(await notices(world.steward)).toHaveLength(2);
       expect((await q("select due_on::text,stage from private.staff_deadline_notice_marks where deadline_id=$1", [id])).rows).toEqual([{ due_on: "2026-11-11", stage: 3 }]);
@@ -229,23 +230,26 @@ live("deadline sweeps on fixed Eastern dates", () => {
     expect(gate.proname).toBe('lock_case_graph_statement');
   });
 
-  it("keeps instant reminder dispatch once-only while an extension gets its new day notice", async () => {
+  it("sends the instant reminder once for each date while an extension gets its new day notice (#15633)", async () => {
     const id = await deadline(await caseRow(null, true), "2026-11-10T22:00:00-05:00");
     await q("update public.casework_deadlines set reminder_at='2026-11-10T08:59:00-05:00' where id=$1", [id]);
     const dispatch = (await q("select pg_get_functiondef('private.casework_sweep_deadline_reminders(integer)'::regprocedure) definition")).rows[0].definition;
-    await clock("2026-11-10T09:00:00-05:00", [...definitions, dispatch]);
+    const decide = (await q("select pg_get_functiondef('public.casework_decide_deadline_extension(uuid,text,text)'::regprocedure) definition")).rows[0].definition;
+    await clock("2026-11-10T09:00:00-05:00", [...definitions, dispatch, decide]);
     await q("select private.staff_deadline_notice_sweep()");
     const before = (await q("select * from private.staff_deadline_notice_marks where deadline_id=$1", [id])).rows;
     expect((await q("select private.casework_sweep_deadline_reminders(200) sent")).rows[0].sent).toBe(1);
     expect((await q("select * from private.staff_deadline_notice_marks where deadline_id=$1", [id])).rows).toEqual(before);
     expect((await q("select private.casework_sweep_deadline_reminders(200) sent")).rows[0].sent).toBe(0);
     await extend(id, "2026-11-11T22:00:00-05:00");
+    expect((await q("select private.casework_sweep_deadline_reminders(200) sent")).rows[0].sent).toBe(0);
     await clock("2026-11-11T09:00:00-05:00", [...definitions, dispatch]);
     await q("select private.staff_deadline_notice_sweep()");
+    expect((await q("select private.casework_sweep_deadline_reminders(200) sent")).rows[0].sent).toBe(1);
     expect((await q("select private.casework_sweep_deadline_reminders(200) sent")).rows[0].sent).toBe(0);
     const rows = await notices(world.steward);
-    expect(rows.filter((n) => n.title === "Assigned case deadline today")).toHaveLength(2);
-    expect(rows.filter((n) => n.title === "A case deadline reminder is due")).toHaveLength(1);
+    expect(rows.filter((n) => n.title === "Assigned issue deadline today")).toHaveLength(2);
+    expect(rows.filter((n) => n.title === "An issue deadline reminder is due")).toHaveLength(2);
   });
 
   it("replaying the remap leaves converted adjacent Eastern keys exactly unchanged", async () => {
@@ -262,13 +266,13 @@ live("deadline sweeps on fixed Eastern dates", () => {
     const id = await caseRow("2026-11-12", true);
     await clock("2026-11-10T23:30:00-05:00");
     await q("select private.case_deadline_notice_sweep()");
-    expect(await notices(world.member)).toEqual([{ title: "Case deadline approaching", body: "A case deadline is 2 days away. Open Cases for the details." }]);
-    expect(await notices(world.steward)).toEqual([{ title: "Assigned case deadline approaching", body: "A deadline on a case assigned to you is 2 days away. Open Casework for the details." }]);
+    expect(await notices(world.member)).toEqual([{ title: "Issue deadline approaching", body: "An issue deadline is 2 days away. Open Issues for the details." }]);
+    expect(await notices(world.steward)).toEqual([{ title: "Assigned issue deadline approaching", body: "A deadline on an issue assigned to you is 2 days away. Open Issue work for the details." }]);
     expect((await q("select deadline_notice_1_sent_at is null pending from public.member_cases where id=$1", [id])).rows[0].pending).toBe(true);
     await clock("2026-11-11T00:30:00-05:00");
     await q("select private.case_deadline_notice_sweep()");
-    expect((await notices(world.member)).map((n) => n.title).sort()).toEqual(["Case deadline approaching", "Case deadline tomorrow"].sort());
-    expect((await notices(world.steward)).map((n) => n.title).sort()).toEqual(["Assigned case deadline approaching", "Assigned case deadline tomorrow"].sort());
+    expect((await notices(world.member)).map((n) => n.title).sort()).toEqual(["Issue deadline approaching", "Issue deadline tomorrow"].sort());
+    expect((await notices(world.steward)).map((n) => n.title).sort()).toEqual(["Assigned issue deadline approaching", "Assigned issue deadline tomorrow"].sort());
     await q("select private.case_deadline_notice_sweep()");
     expect(await notices(world.member)).toHaveLength(2);
     expect(await notices(world.steward)).toHaveLength(2);
@@ -278,8 +282,8 @@ live("deadline sweeps on fixed Eastern dates", () => {
     await caseRow("2026-11-10", true);
     await clock("2026-11-10T23:30:00-05:00");
     await q("select private.case_deadline_notice_sweep()");
-    expect((await notices(world.member)).map((n) => n.title)).toEqual(["Case deadline today"]);
-    expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned case deadline today"]);
+    expect((await notices(world.member)).map((n) => n.title)).toEqual(["Issue deadline today"]);
+    expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned issue deadline today"]);
   });
 
   for (const [instant, dueOn] of [
@@ -292,8 +296,8 @@ live("deadline sweeps on fixed Eastern dates", () => {
       await caseRow(dueOn, true);
       await clock(instant);
       await q("select private.case_deadline_notice_sweep()");
-      expect((await notices(world.member)).map((n) => n.body)).toEqual(["A case deadline is 2 days away. Open Cases for the details."]);
-      expect((await notices(world.steward)).map((n) => n.body)).toEqual(["A deadline on a case assigned to you is 2 days away. Open Casework for the details."]);
+      expect((await notices(world.member)).map((n) => n.body)).toEqual(["An issue deadline is 2 days away. Open Issues for the details."]);
+      expect((await notices(world.steward)).map((n) => n.body)).toEqual(["A deadline on an issue assigned to you is 2 days away. Open Issue work for the details."]);
     });
   }
 
@@ -302,7 +306,7 @@ live("deadline sweeps on fixed Eastern dates", () => {
     await caseRow("2026-11-12");
     await clock("2026-11-10T23:30:00-05:00");
     await q("select private.case_deadline_notice_sweep()");
-    expect((await notices(world.member)).map((n) => n.title)).toEqual(["Case deadline approaching"]);
+    expect((await notices(world.member)).map((n) => n.title)).toEqual(["Issue deadline approaching"]);
     expect((await notices(world.member))[0].body).toContain("2 days");
   });
 
@@ -312,7 +316,7 @@ live("deadline sweeps on fixed Eastern dates", () => {
     await clock("2026-11-10T23:30:00-05:00");
     await q("select private.staff_deadline_notice_sweep()");
     expect((await q("select due_on::text,stage from private.staff_deadline_notice_marks where deadline_id=$1", [id])).rows).toEqual([{ due_on: "2026-11-10", stage: 3 }]);
-    expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned case deadline today"]);
+    expect((await notices(world.steward)).map((n) => n.title)).toEqual(["Assigned issue deadline today"]);
     await clock("2026-11-11T00:30:00-05:00");
     await q("delete from private.staff_deadline_notice_marks where deadline_id=$1", [id]);
     await q("select private.staff_deadline_notice_sweep()");
@@ -332,8 +336,9 @@ live("deadline sweeps on fixed Eastern dates", () => {
       await q(replay);
       expect((await q("select * from cron.job order by jobid")).rows).toEqual(cronBefore);
       const cron = cronBefore.find((job) => job.jobname === "deadline-notices-tick");
-      expect(cron).toMatchObject({ schedule: "5 13 * * *", active: true });
-      expect(cron.command.trim()).toBe("select private.case_deadline_notice_sweep();");
+      // #9446 part 6b: every 15 minutes, each notice at its recipient's 8 AM.
+      expect(cron).toMatchObject({ schedule: "5-50/15 * * * *", active: true });
+      expect(cron.command.trim()).toBe("select private.case_deadline_notice_sweep(8)");
       expect((await q("select count(*)::int n from pg_proc where pronamespace in ('public'::regnamespace,'private'::regnamespace)")).rows).toEqual(functionsBefore);
       expect((await q("select due_on::text,stage from private.staff_deadline_notice_marks where deadline_id=$1", [id])).rows).toEqual([{ due_on: "2026-11-10", stage: 3 }]);
       await clock("2026-11-10T23:30:00-05:00");

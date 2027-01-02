@@ -35,7 +35,7 @@ describe("ChapterSheet tool rows", () => {
         />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("link", { name: /Campaign work/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Tasks" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Voting/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Meetings/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Be heard/ })).not.toBeInTheDocument();

@@ -63,16 +63,43 @@ describe("admin sign-in recovery client", () => {
     expect(JSON.stringify(error)).not.toContain("provider");
   });
 
-  it("maps malformed and unknown failures to the stable service error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, json: async () => { throw new Error("bad json"); } })));
+  it("maps unknown failures to the stable service error, and gives a reply that is not ours no code (#15804)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 504, json: async () => { throw new Error("bad json"); } })));
     await expect(recoverMemberSigninAddress(session, {
       userId, newEmail: "new@example.com", reason: "lost_inbox", identityVerified: false,
-    })).rejects.toMatchObject({ code: "service-unavailable" });
+    })).rejects.toMatchObject({ code: null, status: 504 });
 
     vi.stubGlobal("fetch", vi.fn(async () => response({ error: "provider-secret" }, 503)));
     await expect(recoverMemberSigninAddress(session, {
       userId, newEmail: "new@example.com", reason: "lost_inbox", identityVerified: false,
     })).rejects.toMatchObject({ code: "service-unavailable" });
+  });
+});
+
+describe("a gateway's own JSON (#15804)", () => {
+  it.each([
+    ["another service's words", { error: "Bad Gateway" }],
+    ["an error object", { error: { code: "504", message: "An error occurred" } }],
+    ["null", null],
+  ])("has no code and its status: %s", async (_name, body) => {
+    vi.stubGlobal("fetch", vi.fn(async () => response(body, 504)));
+    for (const call of [
+      () => recoverMemberSigninAddress(session, { userId, newEmail: "new@example.com", reason: "lost_inbox", identityVerified: true }),
+      () => reissueMemberPassword(session, { userId, identityVerified: true }),
+    ]) await expect(call()).rejects.toMatchObject({ code: null, status: 504 });
+  });
+});
+
+describe("an OK that is not our answer (#15804)", () => {
+  it.each([
+    ["an unreadable page", async () => { throw new Error("a page"); }],
+    ["our shape without completed", async () => ({ completed: false })],
+  ])("has no code and status 0: %s", async (_name, json) => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json })));
+    for (const call of [
+      () => recoverMemberSigninAddress(session, { userId, newEmail: "new@example.com", reason: "lost_inbox", identityVerified: true }),
+      () => reissueMemberPassword(session, { userId, identityVerified: true }),
+    ]) await expect(call()).rejects.toMatchObject({ code: null, status: 0 });
   });
 });
 
@@ -115,8 +142,8 @@ describe("admin password reissue client", () => {
     await expect(reissueMemberPassword(session, { userId, identityVerified: false }))
       .rejects.toMatchObject({ code: "service-unavailable" });
 
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, json: async () => { throw new Error("bad json"); } })));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 504, json: async () => { throw new Error("bad json"); } })));
     await expect(reissueMemberPassword(session, { userId, identityVerified: false }))
-      .rejects.toMatchObject({ code: "service-unavailable" });
+      .rejects.toMatchObject({ code: null, status: 504 });
   });
 });

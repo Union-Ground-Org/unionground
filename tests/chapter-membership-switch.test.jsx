@@ -20,8 +20,8 @@ function show(props, lang = "en") {
   return render(<LanguageProvider lang={lang}><ChapterMembershipSwitch {...props} /></LanguageProvider>);
 }
 
-describe("My chapter membership switch", () => {
-  it("adds nothing for a member of one chapter", () => {
+describe("My campaign membership switch", () => {
+  it("adds nothing for a member of one campaign", () => {
     const { container } = show({ chapters: twoChapters.slice(0, 1), selectedId: "hb-local", onSelect: vi.fn() });
     expect(container).toBeEmptyDOMElement();
   });
@@ -47,7 +47,7 @@ describe("My chapter membership switch", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("is placed on My chapter under the page header", () => {
+  it("is placed on My campaign under the page header", () => {
     render(
       <LanguageProvider lang="en">
         <ProductHubView

@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { createOrganizationIntelligenceAdapter } from "../src/features/organizationIntelligence/adapter.js";
 import { createWiredOrganizationIntelligenceAdapter } from "../src/lib/organizationIntelligenceWiring.js";
-import { easternToday } from "../src/features/orgChart/model.js";
+import { zoneDay, UNSET_GROUP_TIME_ZONE } from "../src/lib/zoneTime.js";
 import { OrganizationIntelligenceView } from "../src/views/OrganizationIntelligenceView.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 
 // REQ-UG-TENANT-ORG-CHART-BASELINE-20261030: administrator-controlled
 // seat updates. Synthetic organization, no real chart content.
@@ -24,7 +25,7 @@ const snapshot = () => ({
   chartNodes: [{
     id: "seat-1", chartKind: "union", nodeKind: "role", label: "Synthetic seat",
     positionX: 50, positionY: 8, sortOrder: 0,
-    seatStatus: "confirmed", seatStatusReviewedOn: easternToday(), vacant: false,
+    seatStatus: "confirmed", seatStatusReviewedOn: zoneDay(new Date(), UNSET_GROUP_TIME_ZONE), vacant: false,
   }, {
     id: "seat-2", chartKind: "union", nodeKind: "role", parentId: "seat-1", label: "Synthetic open seat",
     positionX: 50, positionY: 40, sortOrder: 1, seatStatus: "unknown", vacant: true,
@@ -74,6 +75,25 @@ describe("seat status wiring", () => {
 });
 
 describe("staff chart editor seat controls", () => {
+  it("ages the organization's seat in Tokyo without changing the stored review or the scoped seat", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-03-08T15:00:00Z"));
+      const data = snapshot();
+      data.chartNodes = data.chartNodes.map((entry, index) => ({ ...entry, seatStatus: "confirmed",
+        chapterId: index ? "chapter" : null, seatStatusReviewedOn: "2025-03-08" }));
+      const adapter = createOrganizationIntelligenceAdapter({ fetchIntelligence: async () => data });
+      const zones = { released: true, organization: { timeZone: "Asia/Tokyo" }, chapters: [], units: [] };
+      render(<GroupTimeZonesProvider value={{ zones }}><OrganizationIntelligenceView actor={actor} adapter={adapter} /></GroupTimeZonesProvider>);
+      await screen.findAllByText("Synthetic open seat");
+      const row = name => screen.getAllByText(name).map(item => item.closest(".oi-tree__node")).find(Boolean);
+      expect(within(row("Synthetic seat")).getByText("Stale")).toBeInTheDocument();
+      expect(within(row("Synthetic open seat")).queryByText("Stale")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const open = async () => {
     const saveChartNode = vi.fn(async () => ({ id: "seat-1" }));
     const adapter = createOrganizationIntelligenceAdapter({ fetchIntelligence: async () => snapshot(), saveChartNode });

@@ -12,7 +12,7 @@
 //   otherOrganization   an administrator of another organization
 //   signedOut           a signed-out visitor (anon)
 //
-// Owner direction (Nov 9, 2026, #7663): member personal details stay inside
+// #7663: member personal details stay inside
 // the smallest group, the unit's steward and the chapter's leaders. A call is
 // unexpected reach when an identity outside that group
 //   - gets a private marker back (case title, case note, form answer, email),
@@ -195,6 +195,14 @@ live("permission-scope matrix on a live database", () => {
     }
 
     // One savepoint per call, rolled back, so every call sees the same seed.
+    // Each savepoint is released once its call is checked. ROLLBACK TO keeps
+    // the savepoint open, so without RELEASE the next SAVEPOINT nests inside
+    // it: one level per call (about 14,700: 2,448 callable functions x six),
+    // and each level that got a transaction ID held its lock until the outer
+    // rollback (12,201 transactionid locks in one session, measured December
+    // 20, 2026). That outgrew the shared lock table (max_locks_per_transaction
+    // 64 x the connection slots, about 7,800 by default) whenever other proofs
+    // held locks too: "out of shared memory" under load, a pass alone.
     // A completed call that wrote anything is checked for changed rows that
     // reference the target member, case or form: their hash after the call
     // against the hash once the savepoint is rolled back.
@@ -232,10 +240,12 @@ live("permission-scope matrix on a live database", () => {
           for (const [index, rel] of changed.entries()) {
             if ((await targetRows(rel)) !== hashes[index]) kinds.add("write");
           }
+          await q("release savepoint scope_call");
           await become(identity);
           before = await writtenTables();
         } else {
           await q("rollback to savepoint scope_call");
+          await q("release savepoint scope_call");
           before = after;
         }
         for (const kind of kinds) reached[identity][kind].push(call.entry.sig);
@@ -267,6 +277,12 @@ live("permission-scope matrix on a live database", () => {
     const directory = process.env.DB_ASSURANCE_ARTIFACT_DIR || join(tmpdir(), "permission-scope-matrix");
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, "permission-scope-matrix.json"), `${JSON.stringify(report, null, 2)}\n`);
+    // The released savepoints leave no transaction ID lock behind per call
+    // (measured 1 with them, 12,201 without), so the shared lock table never
+    // has to hold this proof's whole run.
+    const xidLocks = (await q(
+      "select count(*)::int as n from pg_catalog.pg_locks where pid = pg_catalog.pg_backend_pid() and locktype = 'transactionid'")).rows[0].n;
+    expect(xidLocks, "transactionid locks held by the matrix session").toBeLessThan(10);
 
     // Every contract security definer was either called six times or is a
     // trigger-only function.

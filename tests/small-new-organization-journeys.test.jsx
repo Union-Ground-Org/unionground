@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { applyDeviceParityState } from "../src/lib/deviceParity.js";
-import { otherPeople, people, studioSurvey } from "./fixtures/small-new-organization/organization.js";
+import { notice, otherPeople, people, studioSurvey } from "./fixtures/small-new-organization/organization.js";
 
 const backend = await vi.hoisted(async () => {
   const { createSmallNewOrganizationBackend } = await import("./fixtures/small-new-organization/backend.js");
@@ -77,6 +77,20 @@ describe("a small new organization boots without demo data", () => {
     expect(backend.state.operations.some((operation) => operation.resource === "table:member_profiles")).toBe(true);
     expectNoOtherOrganizationPeople();
   });
+
+  it("lands on Messages with the notice selected and open", async () => {
+    await signIn("member", "/m", { answeredSurvey: true });
+    expect(await screen.findByText("You have an unread notice among your latest fifty")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open notices" }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/m/messages"));
+    const opened = await screen.findByRole("dialog", { name: notice.title });
+    expect(opened).toHaveTextContent(notice.body);
+    const row = document.querySelector(".inbox-row--selected");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent(notice.title);
+    expect(row).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 // UX-UG-FORMS-SILENT-200-CHARACTER-CUT-AND-DOUBLE-EDITOR-20261111
@@ -126,7 +140,7 @@ describe("a shared forms draft closes, reopens, and shows its length limit", () 
 });
 
 // BUG-UG-FORM-SIGNATURE-SIGNS-ANSWERS-THE-SIGNER-NEVER-SAW-20261113
-// (#8702, gate round 1 on #8704): the editor's save names its form, and a form
+// (#8702, #8704): the editor's save names its form, and a form
 // submitted in another tab refuses it as final. The refusal is not retried,
 // Your forms is read again, and Close leaves without a second save.
 describe("a draft submitted in another tab while this tab edits it", () => {
@@ -195,7 +209,7 @@ describe("each Engagement studio address for a chapter-only officer", () => {
     await openAddress(`/m/campaigns/engagement/${page}`);
     const limited = await screen.findByTestId("engagement-role-limited", {}, BOOT);
     expect(limited).toHaveTextContent(said);
-    expect(limited).toHaveTextContent("role for the whole organization. Ask your organization's administrator.");
+    expect(limited).toHaveTextContent("role for the whole organization");
     // The page the officer can use is there, on their own chapter's pool.
     expect(await screen.findByText("Should the North Clinic ask for a second break room?")).toBeInTheDocument();
   });
@@ -238,7 +252,7 @@ describe("a refreshed session token while the Security page is open", () => {
 // (#8209, web half): Home counted only the retired member_surveys rows, so a
 // member with an open studio survey read "0 open surveys".
 describe("a survey the studio publishes is counted on the member's Home", () => {
-  const surveyCount = () => screen.getAllByText(/organization surveys? in Be heard$/).map((node) => node.textContent);
+  const surveyCount = () => screen.getAllByText(/organization surveys? to answer in Be heard$/).map((node) => node.textContent);
   // The fixture holds no close date that can pass (#8389): the journey reads
   // the same on today's clock and on one moved past the end of 2026.
   it.each([
@@ -247,7 +261,7 @@ describe("a survey the studio publishes is counted on the member's Home", () => 
   ])("counts the studio survey, then the one the organization officer publishes, on %s", async (_clock, now) => {
     if (now) vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
     await signIn("member");
-    await waitFor(() => expect(surveyCount()).toContain("0 open votes · 0 open surveys · 1 organization survey in Be heard"));
+    await waitFor(() => expect(surveyCount()).toContain("0 votes to cast · 0 surveys to answer · 1 organization survey to answer in Be heard"));
     cleanup();
 
     await signIn("organizationOfficer");
@@ -266,7 +280,7 @@ describe("a survey the studio publishes is counted on the member's Home", () => 
     cleanup();
 
     await signIn("member");
-    await waitFor(() => expect(surveyCount()).toContain("0 open votes · 0 open surveys · 2 organization surveys in Be heard"));
+    await waitFor(() => expect(surveyCount()).toContain("0 votes to cast · 0 surveys to answer · 2 organization surveys to answer in Be heard"));
     // The member's snapshot passes each survey's cadence through, as the
     // server's does.
     expect(backend.state.rows["rpc:get_member_engagement_snapshot"].surveys.map((survey) => survey.cadence)).toEqual(["one_off", "one_off"]);

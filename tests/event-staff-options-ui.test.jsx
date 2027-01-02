@@ -12,6 +12,7 @@ import {
   generateCheckInCode,
 } from "../src/components/EventAuthoringCard.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { t } from "../src/lib/i18n.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 import { openPastEvents } from "./helpers/openPastEvents.js";
 import { eventScheduleInPast, eventTimeZoneLabel, eventModelLabels } from "../src/lib/eventModel.js";
@@ -31,7 +32,9 @@ function staffApi(overrides = {}) {
     setEventRsvpOpen: vi.fn().mockResolvedValue({ updated: true }),
     listEventDrafts: vi.fn().mockResolvedValue([]),
     saveEventDraft: vi.fn().mockResolvedValue({ id: "draft-1" }),
-    deleteEventDraft: vi.fn().mockResolvedValue({ deleted: true }),
+    listArchivedEventDrafts: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }),
+    restoreEventDraft: vi.fn(async (id) => ({ id, restored: true })),
+    archiveEventDraft: vi.fn(async (id) => ({ id, archived: true })),
     ...overrides,
   };
 }
@@ -55,6 +58,25 @@ function fillMeeting(startsAt = localInput(Date.now() + 3 * 86400000)) {
   ]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+it.each([
+  ["en", "Choose a campaign before saving this meeting."],
+  ["es", "Elige una campaña antes de guardar esta reunión."],
+])("explains a missing staff chapter and keeps the event draft (%s)", async (lang, message) => {
+  const api = staffApi({ createEvent: vi.fn().mockRejectedValue({ code: "42501", message: "Create meeting: staff chapter required" }) });
+  const { onNotice } = renderCard({ api, lang });
+  const label = (key) => t(lang, `admin.${key}`);
+  fireEvent.click(screen.getByRole("button", { name: label("newEvent") }));
+  for (const [field, value] of [["fieldTitle", "General meeting"], ["fieldStarts", localInput(Date.now() + 3 * 86400000)], ["fieldLocation", "Meeting room"], ["fieldSummary", "Monthly meeting"]]) {
+    fireEvent.change(screen.getByLabelText(label(field)), { target: { value } });
+  }
+  const title = screen.getByLabelText(label("fieldTitle"));
+  fireEvent.submit(title.closest("form"));
+  expect(await within(title.closest("form")).findByRole("alert")).toHaveTextContent(message);
+  expect(api.createEvent).toHaveBeenCalledOnce();
+  expect(title).toHaveValue("General meeting");
+  expect(onNotice).not.toHaveBeenCalled();
+});
+
 const savedMeeting = {
   id: "general-meeting", title: "General meeting", startsAt: new Date(Date.now() + 86400000).toISOString(),
   startsLabel: "Sat, Oct 31 · 6:00 PM", location: "Union hall", summary: "Monthly meeting",
@@ -76,11 +98,10 @@ describe("event form marks, time zone and past dates", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows the time zone the times are entered in, with its short name", () => {
+  it("shows the chapter time zone the times are entered in", () => {
     renderCard();
     fireEvent.click(screen.getByRole("button", { name: "New meeting" }));
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    expect(screen.getByText(new RegExp(`^Times are in ${zone.replace(/[/+]/g, "\\$&")}`))).toBeInTheDocument();
+    expect(screen.getByText(/^Times are in America\/New_York/u)).toBeInTheDocument();
   });
 
   it("warns before saving a start that has already passed, and still lets it save", async () => {
@@ -108,6 +129,12 @@ describe("event form marks, time zone and past dates", () => {
     fireEvent.click(screen.getByRole("button", { name: "Nueva reunión" }));
     expect(screen.getByText("Los campos marcados con * son obligatorios.")).toBeInTheDocument();
     expect(screen.getByText(/^Las horas están en /)).toBeInTheDocument();
+  });
+
+  it("does not warn when an edit leaves a past schedule alone", () => {
+    renderCard({ events: [{ ...savedMeeting, startsAt: "2020-01-02T15:00:00Z" }] });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByText(/This date has already passed/)).not.toBeInTheDocument();
   });
 });
 
@@ -143,14 +170,16 @@ describe("door check-in code", () => {
     expect(generateCheckInCode((bytes) => bytes.fill(32))).toBe("SG-AAAAAA");
   });
 
-  it("labels the saved code on the list and opens a door display without member data", () => {
+  it("isolates the door display and restores the opener without showing member data", async () => {
     renderCard({ events: [savedMeeting] });
+    fireEvent.click(screen.getByLabelText("Meeting tools for General meeting"));
     const line = screen.getByText("Door check-in code").closest("p");
     expect(within(line).getByText("SG-DOOR42")).toBeInTheDocument();
     const open = within(line).getByRole("button", { name: "Show door display" });
     fireEvent.click(open);
     const door = screen.getByRole("dialog", { name: "Door display for General meeting" });
     expect(door).toHaveAttribute("aria-modal", "true");
+    expect(open.closest("[inert]")).toHaveAttribute("aria-hidden", "true");
     expect(within(door).getByText("SG-DOOR42")).toBeInTheDocument();
     expect(within(door).getByText("General meeting")).toBeInTheDocument();
     expect(within(door).getByText("Open Meetings in Union Ground and enter this code to check in.")).toBeInTheDocument();
@@ -162,11 +191,13 @@ describe("door check-in code", () => {
     expect(close).toHaveFocus();
     fireEvent.click(close);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(open).toHaveFocus();
+    expect(open.closest("[inert]")).toBeNull();
+    await waitFor(() => expect(open).toHaveFocus());
   });
 
-  it("closes the door display with Escape and offers none for a cancelled or code-less event", () => {
+  it("closes the door display with Escape and offers none for a cancelled or code-less meeting", () => {
     renderCard({ events: [savedMeeting, { ...savedMeeting, id: "old", title: "Old", cancelledAt: "2026-10-01T00:00:00Z" }, { ...savedMeeting, id: "deadline", title: "Deadline", checkInCode: null }] });
+    fireEvent.click(screen.getByLabelText("Meeting tools for General meeting"));
     expect(screen.getAllByRole("button", { name: "Show door display" })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Show door display" }));
     fireEvent.keyDown(document, { key: "Escape" });
@@ -191,7 +222,7 @@ describe("RSVP switch", () => {
   });
 
   it("creates the event with RSVPs off in the same request when unticked", async () => {
-    // Gate round 1 on #6610: a separate switch call left the new event open
+    // #6610: a separate switch call left the new event open
     // for RSVPs until it ran.
     const { api, onNotice } = renderCard();
     fireEvent.click(screen.getByRole("button", { name: "New meeting" }));
@@ -214,7 +245,7 @@ describe("RSVP switch", () => {
     await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ eventKind: "deadline", rsvpOpen: true })));
   });
 
-  // Gate finding r4s1 on #7029: the switch sends the version the field
+  // #7029: the switch sends the version the field
   // update left, so an undo landing between the two requests refuses it.
   it("saves a changed switch on edit after the field update, at the version that update left", async () => {
     const { api, onNotice } = renderCard({ events: [savedMeeting], api: staffApi({ updateEvent: vi.fn().mockResolvedValue({ updated: false, version: 4 }) }) });
@@ -228,23 +259,84 @@ describe("RSVP switch", () => {
     expect(onNotice).toHaveBeenCalledWith("Meeting updated");
   });
 
-  // Gate round 1 on #7029: the field update bumps the event's version, so a
+  it.each([
+    ["en", "Edit", "Title", "Save", "Collect RSVPs",
+      "Union Ground is busy right now, so that did not finish. Try again in a moment."],
+    ["es", "Editar", "Título", "Guardar", "Recibir confirmaciones de asistencia",
+      "Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento."],
+  ])("shows a refused edit beside Save and keeps the form for retry in %s",
+    async (lang, editLabel, titleLabel, saveLabel, rsvpLabel, failure) => {
+      const api = staffApi();
+      api.updateEvent.mockRejectedValueOnce({ code: "57014", message: "statement timeout" });
+      const { onNotice, reload } = renderCard({ api, events: [savedMeeting], lang });
+      fireEvent.click(screen.getByRole("button", { name: editLabel }));
+      const title = screen.getByLabelText(titleLabel);
+      fireEvent.change(title, { target: { value: "Steward huddle" } });
+      const rsvp = screen.getByRole("checkbox", { name: rsvpLabel });
+      fireEvent.click(rsvp);
+      const save = screen.getByRole("button", { name: saveLabel });
+      fireEvent.click(save);
+
+      const alert = await within(save.closest("form")).findByRole("alert");
+      expect(alert).toHaveTextContent(failure);
+      expect(save.parentElement.nextElementSibling).toBe(alert);
+      expect(title).toHaveValue("Steward huddle");
+      expect(rsvp).not.toBeChecked();
+      expect(api.setEventRsvpOpen).not.toHaveBeenCalled();
+      expect(onNotice).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+  it.each([
+    ["en", "Edit", "Title", "Save", "Collect RSVPs",
+      "The meeting details are saved. We couldn't confirm whether the meeting is collecting RSVPs.",
+      "Somebody changed this first. Reload the list and try again."],
+    ["es", "Editar", "Título", "Guardar", "Recibir confirmaciones de asistencia",
+      "Los detalles de la reunión están guardados. No se pudo confirmar si la reunión recibe confirmaciones de asistencia.",
+      "Alguien lo cambió antes. Vuelve a cargar la lista e inténtalo de nuevo."],
+  ])("distinguishes saved details from a refused RSVP change in %s",
+    async (lang, editLabel, titleLabel, saveLabel, rsvpLabel, context, reason) => {
+      const api = staffApi({ updateEvent: vi.fn().mockResolvedValue({ updated: true, version: 6 }) });
+      api.setEventRsvpOpen.mockRejectedValueOnce({ code: "PT409" });
+      const { onNotice, reload } = renderCard({ api, events: [{ ...savedMeeting, version: 5 }], lang });
+      fireEvent.click(screen.getByRole("button", { name: editLabel }));
+      const title = screen.getByLabelText(titleLabel);
+      fireEvent.change(title, { target: { value: "Steward huddle" } });
+      const rsvp = screen.getByRole("checkbox", { name: rsvpLabel });
+      fireEvent.click(rsvp);
+      const save = screen.getByRole("button", { name: saveLabel });
+      fireEvent.click(save);
+
+      const alert = await within(save.closest("form")).findByRole("alert");
+      expect(alert).toHaveTextContent(`${context} ${reason}`);
+      expect(save.parentElement.nextElementSibling).toBe(alert);
+      expect(title).toHaveValue("Steward huddle");
+      expect(rsvp).not.toBeChecked();
+      expect(api.setEventRsvpOpen).toHaveBeenCalledExactlyOnceWith("general-meeting", false, 6);
+      expect(onNotice).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+  // #7029: the field update bumps the event's version, so a
   // retry after the switch fails sends the new version, not the opened one.
   it("retries a partial save with the version the field update left", async () => {
     const api = staffApi({
       updateEvent: vi.fn().mockResolvedValueOnce({ updated: true, version: 6 }).mockResolvedValue({ updated: false, version: 6 }),
       setEventRsvpOpen: vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue({ updated: true }),
     });
-    renderCard({ events: [{ ...savedMeeting, version: 5 }], api });
+    const { onNotice, reload } = renderCard({ events: [{ ...savedMeeting, version: 5 }], api });
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Collect RSVPs" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.setEventRsvpOpen).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).not.toBeDisabled());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the RSVP setting before saving again.");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.setEventRsvpOpen).toHaveBeenCalledTimes(2));
     expect(api.updateEvent.mock.calls.map(([, fields]) => fields.expectedVersion)).toEqual([5, 6]);
     expect(api.setEventRsvpOpen.mock.calls.map(([, , version]) => version)).toEqual([6, 6]);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledExactlyOnceWith("Meeting updated"));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 
   it("shows staff the closed state instead of a count, and hides the switch without the function", () => {
@@ -280,13 +372,13 @@ describe("staff-only drafts", () => {
     await waitFor(() => expect(api.listEventDrafts).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "New meeting" }));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Steward huddle" } });
-    const startsAt = localInput(Date.now() + 86400000);
+    const startsAt = "2028-07-20T18:00";
     fireEvent.change(screen.getByLabelText("Starts"), { target: { value: startsAt } });
     fireEvent.click(screen.getByRole("button", { name: "Save as staff-only draft" }));
     await waitFor(() => expect(api.saveEventDraft).toHaveBeenCalledOnce());
     const [draftId, fields] = api.saveEventDraft.mock.calls[0];
     expect(draftId).toBeNull();
-    expect(fields).toMatchObject({ title: "Steward huddle", startsAt: new Date(startsAt).toISOString(), rsvpOpen: true, eventKind: "meeting" });
+    expect(fields).toMatchObject({ title: "Steward huddle", startsAt: "2028-07-20T22:00:00.000Z", rsvpOpen: true, eventKind: "meeting" });
     expect(fields.checkInCode).toMatch(CODE);
     // #9985: the web name follows the title, so the draft keeps it.
     expect(fields).toHaveProperty("id", "steward-huddle");
@@ -298,13 +390,53 @@ describe("staff-only drafts", () => {
   it("asks for a title before saving a draft", () => {
     const { api, onNotice } = renderCard();
     fireEvent.click(screen.getByRole("button", { name: "New meeting" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save as staff-only draft" }));
-    expect(onNotice).toHaveBeenCalledWith("Give the draft a title first.");
+    const save = screen.getByRole("button", { name: "Save as staff-only draft" });
+    fireEvent.click(save);
+    expect(within(save.closest("form")).getByRole("alert")).toHaveTextContent("Give the draft a title first.");
+    expect(onNotice).not.toHaveBeenCalled();
     expect(api.saveEventDraft).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Steward huddle" } });
+    expect(screen.queryByText("Give the draft a title first.")).not.toBeInTheDocument();
   });
 
-  it("lists drafts, publishes one through the ordinary create and then deletes it", async () => {
-    const startsAt = new Date(Date.now() + 5 * 86400000).toISOString();
+  it.each([
+    ["en", "New meeting", "Title", "Save as staff-only draft", "Save",
+      "Union Ground is busy right now, so that did not finish. Try again in a moment.",
+      "Draft saved. Only staff can see it until you publish it."],
+    ["es", "Nueva reunión", "Título", "Guardar como borrador solo para el personal", "Guardar",
+      "Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento.",
+      "Borrador guardado. Solo el personal puede verlo hasta que lo publiques."],
+  ])("shows a refused draft save beside the action and keeps the draft for retry in %s",
+    async (lang, newEvent, titleLabel, saveLabel, submitLabel, failure, success) => {
+      const api = staffApi();
+      api.saveEventDraft.mockRejectedValueOnce({ code: "57014", message: "statement timeout" });
+      const { onNotice, reload } = renderCard({ api, lang });
+      fireEvent.click(screen.getByRole("button", { name: newEvent }));
+      const title = screen.getByLabelText(titleLabel);
+      fireEvent.change(title, { target: { value: "Steward huddle" } });
+      const save = screen.getByRole("button", { name: saveLabel });
+      fireEvent.click(save);
+
+      const alert = await within(save.closest("form")).findByRole("alert");
+      expect(alert).toHaveTextContent(failure);
+      expect(save.parentElement.nextElementSibling).toBe(alert);
+      expect(title).toHaveValue("Steward huddle");
+      expect(onNotice).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: submitLabel, exact: true }));
+      expect(screen.queryByText(failure)).not.toBeInTheDocument();
+
+      fireEvent.click(save);
+      await waitFor(() => expect(onNotice).toHaveBeenCalledExactlyOnceWith(success));
+      expect(api.saveEventDraft).toHaveBeenCalledTimes(2);
+      expect(api.createEvent).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(titleLabel)).not.toBeInTheDocument();
+    });
+
+  it("lists drafts, publishes one through the ordinary create and then archives it", async () => {
+    const startsAt = "2028-07-20T22:00:00.000Z";
     const draft = { id: "draft-7", fields: { title: "Steward huddle", startsAt, location: "Back room", summary: "Plan", checkInCode: "SG-HUDDLE", rsvpOpen: false, isPublic: true }, updatedAt: "2026-10-30T20:00:00Z" };
     const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([draft]) });
     const { onNotice } = renderCard({ api });
@@ -314,32 +446,37 @@ describe("staff-only drafts", () => {
     expect(within(section).getByText("Draft")).toBeInTheDocument();
     fireEvent.click(within(section).getByRole("button", { name: "Review and publish" }));
     expect(screen.getByLabelText("Title")).toHaveValue("Steward huddle");
-    expect(screen.getByLabelText("Starts")).toHaveValue(localInput(Date.parse(startsAt)));
+    expect(screen.getByLabelText("Starts")).toHaveValue("2028-07-20T18:00");
     expect(screen.getByLabelText("Check-in code (SG-…)")).toHaveValue("SG-HUDDLE");
     expect(screen.getByRole("checkbox", { name: "Collect RSVPs" })).not.toBeChecked();
     fireEvent.change(screen.getByLabelText("Web name"), { target: { value: "steward-huddle" } });
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(api.deleteEventDraft).toHaveBeenCalledWith("draft-7"));
+    await waitFor(() => expect(api.archiveEventDraft).toHaveBeenCalledWith("draft-7"));
     expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ id: "steward-huddle", title: "Steward huddle", isPublic: true, checkInCode: "SG-HUDDLE", rsvpOpen: false }));
     expect(api.setEventRsvpOpen).not.toHaveBeenCalled();
     expect(onNotice).toHaveBeenCalledWith("Meeting created");
     await waitFor(() => expect(api.listEventDrafts).toHaveBeenCalledTimes(2));
   });
 
-  it("reports a failed draft clean-up without losing the published event", async () => {
+  it.each([
+    ["en", "The meeting was published, but we could not confirm that the draft was archived."],
+    ["es", "La reunión se publicó, pero no pudimos confirmar que se archivó el borrador."],
+  ])("explains unconfirmed draft archive after publication (%s)", async (lang, notice) => {
     const draft = { id: "draft-9", fields: { title: "Huddle", startsAt: new Date(Date.now() + 86400000).toISOString(), location: "Room", summary: "Plan" } };
-    const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([draft]), deleteEventDraft: vi.fn().mockRejectedValue(new Error("delete refused")) });
-    const { onNotice } = renderCard({ api });
-    fireEvent.click(await screen.findByRole("button", { name: "Review and publish" }));
-    fireEvent.change(screen.getByLabelText("Web name"), { target: { value: "huddle" } });
-    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("delete refused"));
-    expect(onNotice).toHaveBeenCalledWith("Meeting created");
-    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+    const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([draft]), archiveEventDraft: vi.fn().mockRejectedValue(new Error("archive refused")) });
+    const { onNotice } = renderCard({ api, lang });
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "admin.publishDraft") }));
+    fireEvent.change(screen.getByLabelText(t(lang, "admin.fieldId")), { target: { value: "huddle" } });
+    const publish = screen.getByRole("button", { name: t(lang, "admin.publishEvent") });
+    fireEvent.click(publish);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(notice));
+    expect(onNotice).toHaveBeenCalledWith(t(lang, "admin.eventCreated"));
+    expect(onNotice).not.toHaveBeenCalledWith("archive refused");
+    expect(publish).not.toBeInTheDocument();
   });
 
   it("lists a draft with an unreadable date as unscheduled and keeps its controls", async () => {
-    // Gate round 1 on #6610: a bad saved value threw while formatting.
+    // #6610: a bad saved value threw while formatting.
     const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([
       { id: "bad-start", fields: { title: "Bad start", startsAt: "TBD", endsAt: "later" } },
       { id: "bad-date", fields: { title: "Bad date", eventKind: "deadline", eventDate: "2026-13-45" } },
@@ -347,21 +484,20 @@ describe("staff-only drafts", () => {
     renderCard({ api });
     const section = (await screen.findByText("Staff-only drafts")).closest(".xus-event-drafts");
     expect(within(section).getAllByText("No date yet")).toHaveLength(2);
-    expect(within(section).getAllByRole("button", { name: "Delete draft" })).toHaveLength(2);
+    expect(within(section).getAllByRole("button", { name: "Archive draft" })).toHaveLength(2);
     fireEvent.click(within(section).getAllByRole("button", { name: "Review and publish" })[0]);
     expect(screen.getByLabelText("Starts")).toHaveValue("");
   });
 
-  it("names this browser's zone for a reopened draft, never one it carried", async () => {
+  it("uses the current chapter clock for a reopened draft, ignoring its legacy zone hint", async () => {
     const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([{ id: "z", fields: { title: "Zoned", timezone: "Pacific/Kiritimati" } }]) });
     renderCard({ api });
     fireEvent.click(await screen.findByRole("button", { name: "Review and publish" }));
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    expect(screen.getByText(new RegExp(`^Times are in ${zone.replace(/[/+]/g, "\\$&")}`))).toBeInTheDocument();
+    expect(screen.getByText(/^Times are in America\/New_York/u)).toBeInTheDocument();
     expect(screen.queryByText(/Kiritimati/)).not.toBeInTheDocument();
   });
 
-  it("re-saves an opened draft in place and deletes a draft from the list", async () => {
+  it("re-saves an opened draft in place and archives a draft from the list", async () => {
     const draft = { id: "draft-8", fields: { title: "Unscheduled", eventKind: "deadline" } };
     const api = staffApi({ listEventDrafts: vi.fn().mockResolvedValue([draft]) });
     const { onNotice } = renderCard({ api });
@@ -371,9 +507,133 @@ describe("staff-only drafts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save as staff-only draft" }));
     await waitFor(() => expect(api.saveEventDraft).toHaveBeenCalledWith("draft-8", expect.objectContaining({ title: "Unscheduled", eventKind: "deadline" })));
     await act(async () => {});
-    fireEvent.click(within(screen.getByText("Staff-only drafts").closest(".xus-event-drafts")).getByRole("button", { name: "Delete draft" }));
-    await waitFor(() => expect(api.deleteEventDraft).toHaveBeenCalledWith("draft-8"));
-    expect(onNotice).toHaveBeenCalledWith("Draft deleted.");
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.click(within(screen.getByText("Staff-only drafts").closest(".xus-event-drafts")).getByRole("button", { name: "Archive draft" }));
+    await waitFor(() => expect(api.archiveEventDraft).toHaveBeenCalledWith("draft-8"));
+    expect(onNotice).toHaveBeenCalledWith("Draft archived.");
+  });
+
+  it("keeps a draft when archive is cancelled and restores it without publishing", async () => {
+    const draft = { id: "draft-8", fields: { title: "Huddle draft" } };
+    const archivedAt = "2026-12-01T15:25:00Z";
+    let archived = false;
+    const api = staffApi({
+      listEventDrafts: vi.fn(async () => archived ? [] : [draft]),
+      listArchivedEventDrafts: vi.fn(async () => ({
+        rows: archived ? [{ id: draft.id, title: draft.fields.title, archivedAt }] : [], nextCursor: null,
+      })),
+      archiveEventDraft: vi.fn(async (id) => { archived = true; return { id, archived: true }; }),
+      restoreEventDraft: vi.fn(async (id) => { archived = false; return { id, restored: true }; }),
+    });
+    const { onNotice } = renderCard({ api });
+    const archive = await screen.findByRole("button", { name: "Archive draft" });
+    archive.focus();
+    vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(archive);
+    expect(api.archiveEventDraft).not.toHaveBeenCalled();
+    fireEvent.click(archive);
+    await waitFor(() => expect(archive).not.toBeInTheDocument());
+    const toggle = screen.getByRole("button", { name: "Archived drafts" });
+    expect(toggle).toHaveFocus();
+    fireEvent.click(toggle);
+    const restore = await screen.findByRole("button", { name: "Restore draft" });
+    restore.focus();
+    fireEvent.click(restore);
+    expect(await screen.findByRole("button", { name: "Review and publish" })).toBeInTheDocument();
+    expect(restore).not.toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+    expect(onNotice).toHaveBeenCalledWith("Draft restored. No meeting was published.");
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps archived drafts visible when loading older drafts fails and retries that page", async () => {
+    const cursor = { id: "first", archivedAt: "2026-12-02T15:00:00Z" };
+    const api = staffApi({
+      listArchivedEventDrafts: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ ...cursor, title: "December forum" }], nextCursor: cursor })
+        .mockResolvedValueOnce({ rows: null })
+        .mockResolvedValueOnce({ rows: [{ id: "older", title: "November forum" }], nextCursor: null }),
+    });
+    renderCard({ api });
+    fireEvent.click(screen.getByRole("button", { name: "Archived drafts" }));
+    expect(await screen.findByText("December forum")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load older drafts" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("We could not load archived drafts");
+    expect(screen.getByText("December forum")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("November forum")).toBeInTheDocument();
+    expect(api.listArchivedEventDrafts.mock.calls).toEqual([[null], [cursor], [cursor]]);
+    expect(screen.getByText("December forum")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older drafts" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a draft archived when the server does not confirm restore", async () => {
+    const api = staffApi({
+      listArchivedEventDrafts: vi.fn().mockResolvedValue({ rows: [{ id: "draft-8", title: "Huddle draft" }] }),
+      restoreEventDraft: vi.fn().mockResolvedValue({ id: "draft-8", restored: false }),
+    });
+    const { onNotice, reload } = renderCard({ api });
+    fireEvent.click(screen.getByRole("button", { name: "Archived drafts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore draft" }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("We could not confirm the draft changed. Reload the list before trying again."));
+    expect(screen.getByText("Huddle draft")).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["en", "Archive draft", "Union Ground is busy right now, so that did not finish. Try again in a moment.", "Draft archived."],
+    ["es", "Archivar borrador", "Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento.", "Borrador archivado."],
+  ])("shows a refused draft archive beside the pressed action in %s", async (lang, archiveLabel, failure, success) => {
+    const draft = { id: "draft-8", fields: { title: "Huddle draft" } };
+    const other = { id: "draft-9", fields: { title: "Other draft" } };
+    const api = staffApi({
+      listEventDrafts: vi.fn().mockResolvedValueOnce([other, draft]).mockResolvedValue([other]),
+      archiveEventDraft: vi.fn().mockRejectedValueOnce({ code: "57014", message: "statement timeout" }).mockResolvedValue({ id: draft.id, archived: true }),
+    });
+    const { onNotice, reload } = renderCard({ api, lang });
+    const row = (await screen.findByText(draft.fields.title)).closest("li");
+    const remove = within(row).getByRole("button", { name: archiveLabel });
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.click(remove);
+
+    const alert = await within(row).findByRole("alert");
+    expect(alert).toHaveTextContent(failure);
+    expect(remove.parentElement.nextElementSibling).toBe(alert);
+    expect(screen.getAllByText(failure)).toHaveLength(1);
+    expect(within(screen.getByText(other.fields.title).closest("li")).queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.archiveEventDraft).toHaveBeenCalledExactlyOnceWith(draft.id);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.click(remove);
+    await waitFor(() => expect(row).not.toBeInTheDocument());
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(success);
+    expect(api.archiveEventDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the desk notice if a draft row disappears before the archive is refused", async () => {
+    const pending = Promise.withResolvers();
+    const draft = { id: "draft-8", fields: { title: "Huddle draft" } };
+    const api = staffApi({
+      listEventDrafts: vi.fn().mockResolvedValue([draft]),
+      archiveEventDraft: vi.fn().mockReturnValue(pending.promise),
+    });
+    const { onNotice, reload, view } = renderCard({ api });
+    const remove = await screen.findByRole("button", { name: "Archive draft" });
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.click(remove);
+    expect(api.archiveEventDraft).toHaveBeenCalledExactlyOnceWith(draft.id);
+
+    view.rerender(<LanguageProvider lang="en">
+      <EventAuthoringCard events={[]} api={staffApi()} onNotice={onNotice} reload={reload} chapterName="Harrow Bay" />
+    </LanguageProvider>);
+    await waitFor(() => expect(remove).not.toBeInTheDocument());
+    await act(async () => { pending.reject({ code: "57014", message: "statement timeout" }); });
+
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith("Union Ground is busy right now, so that did not finish. Try again in a moment.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps listing events when the drafts read fails, and offers no draft button without the functions", async () => {

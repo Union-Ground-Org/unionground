@@ -403,7 +403,7 @@ export function createExactSessionStorage(storage) {
           const claimed = pkceKeyKind(key)?.kind === "legacy" && exchangedPkceVerifiers.has(key);
           const exchanged = claimed ? exchangedPkceVerifiers.get(key) : raw;
           // The claim outlives its own removal: auth-js removes the mirror again
-          // when saving the exchanged session throws (#6287 r1), and that repeat
+          // when saving the exchanged session throws (#6287), and that repeat
           // must keep another flow's mirror too.
           if (!claimed) forgetExchangedPkce(key);
           // A mirror another flow wrote after this tab's read is that flow's.
@@ -445,8 +445,8 @@ export function createExactSessionStorage(storage) {
     // Refusal-only cleanup for a stored tuple whose access token carries no
     // session id (a hand-set or malformed tuple). The ordinary compare-and-
     // swap has no lineage to fence, so it answers false and the tuple would
-    // stay for the client's refresh to exchange later (gate round 3 on
-    // #5285). Under the same lock, the slot is removed only while
+    // stay for the client's refresh to exchange later (#5285).
+    // Under the same lock, the slot is removed only while
     // its raw value still holds the refused tuple's identity (access token,
     // refresh token and user id); a changed token, user or a replacement
     // lineage is preserved, and no fence is written for a lineage that does
@@ -472,7 +472,7 @@ export function createExactSessionStorage(storage) {
     // the expected one, before its fence is published: the boundary a
     // sign-out's PKCE cleanup snapshots its verifiers at (#6262). A
     // replacement session installed before it makes the clear refuse, so no
-    // replacement flow can be captured (#6290 r1); the snapshot counts only
+    // replacement flow can be captured (#6290); the snapshot counts only
     // when the clear then returns true.
     // Without Web Locks another tab can install a replacement session between
     // the read below and that snapshot, and start a flow under it. A

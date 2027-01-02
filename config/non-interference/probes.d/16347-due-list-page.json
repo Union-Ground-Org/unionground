@@ -1,0 +1,13 @@
+{
+  "note": "#16347: the page of the Coordinator's cases due this week that names its sort date.",
+  "functions": {
+    "list_coordinator_due_cases(p_after_due date, p_after_id uuid, p_limit integer)": {
+      "reason": "The first page of the caller's own due cases. It takes nobody's id: the rows are those public.list_coordinator_cases gives the caller, so another world changes nothing in it.",
+      "arguments": {
+        "p_after_due": null,
+        "p_after_id": null,
+        "p_limit": 200
+      }
+    }
+  }
+}

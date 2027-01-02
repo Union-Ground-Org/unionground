@@ -19,9 +19,9 @@ describe("chapter rail adapters", () => {
   });
 
   it("gives every chapter in one rail its own glyph", () => {
-    const names = ["Cedar Ridge Care Services", "DCF Springfield", "DMH Southeast", "DTA Springfield", "DCF Worcester", "DTA Worcester", "Springfield Office", "Southern Office", "DCF Chapter"];
+    const names = ["Cedar Ridge Care Services", "DCF Springfield", "DMH Southeast", "DTA Springfield", "DCF Millbrook", "DTA Millbrook", "Springfield Office", "Southern Office", "North County Transit Workers"];
     const chapters = normalizeDemoChapters(names.map((name, index) => ({ id: `c${index}`, name })));
-    expect(chapters.map((chapter) => chapter.abbreviation)).toEqual(["CRC", "DCFS", "DMHS", "DTAS", "DCFW", "DTAW", "SO", "SO2", "DCF"]);
+    expect(chapters.map((chapter) => chapter.abbreviation)).toEqual(["CRC", "DCFS", "DMHS", "DTAS", "DCFM", "DTAM", "SO", "SO2", "NCT"]);
     expect(new Set(chapters.map((chapter) => chapter.abbreviation)).size).toBe(names.length);
     // A glyph nobody else shows keeps its short form.
     expect(withDistinctAbbreviations([{ id: "a", name: "DCF Springfield", abbreviation: "DS" }])[0].abbreviation).toBe("DS");
@@ -29,7 +29,7 @@ describe("chapter rail adapters", () => {
     // a blank glyph stays blank rather than becoming "2".
     expect(withDistinctAbbreviations([
       { id: "a", name: "DCF", abbreviation: "DCF" },
-      { id: "b", name: "DCF Chapter", abbreviation: "DCF" },
+      { id: "b", name: "North County Transit Workers", abbreviation: "DCF" },
       { id: "c", name: "--", abbreviation: "" },
       { id: "d", name: "..", abbreviation: "" },
     ]).map((chapter) => chapter.abbreviation)).toEqual(["DCF", "DCF2", "", ""]);
@@ -53,7 +53,7 @@ describe("chapter rail adapters", () => {
   });
 
   // BUG-UG-CHAPTER-ROLES-HIDDEN-UNTIL-CHAPTER-SWITCH-20261003
-  it("lists every chapter the member belongs to, the selected one first, without duplicates", () => {
+  it("lists every chapter the worker belongs to, the selected one first, without duplicates", () => {
     const member = {
       chapterId: "hb-local",
       chapterName: "Harrow Bay Local",
@@ -72,7 +72,7 @@ describe("chapter rail adapters", () => {
     expect(normalizeLiveChapters(member).every((chapter) => chapter.memberCount === null && chapter.landing === null)).toBe(true);
   });
 
-  it("switches to another of the member's chapters before opening it, and changes nothing when refused", async () => {
+  it("switches to another of the worker's chapters before opening it, and changes nothing when refused", async () => {
     const open = vi.fn();
     const switchChapter = vi.fn().mockResolvedValue({ chapterId: "hb-hhs" });
     expect(await selectLiveChapter({ id: "hb-hhs" }, { currentChapterId: "hb-local", switchChapter, open })).toBe(true);
@@ -140,8 +140,8 @@ describe("chapter rail adapters", () => {
       chapterName: "Harborview Care United",
       memberCount: 999,
       staffCount: 22,
-      chapters: [{ id: "catalog", name: "Catalog chapter" }],
-      organization: { chapters: [{ id: "admin", name: "Admin chapter" }] },
+      chapters: [{ id: "catalog", name: "Catalog campaign" }],
+      organization: { chapters: [{ id: "admin", name: "Admin campaign" }] },
     };
 
     expect(normalizeLiveChapters(member)).toEqual([

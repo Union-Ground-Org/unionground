@@ -69,6 +69,10 @@ function normalizeChartNodes(snapshot) {
   }));
 }
 
+export function compareOrganizationChartNodes(a, b) {
+  return a.sortOrder - b.sortOrder || a.label.localeCompare(b.label);
+}
+
 export function buildOrganizationChartForest(snapshot) {
   const nodes = normalizeChartNodes(snapshot);
   const byKind = Object.fromEntries(ORGANIZATION_CHART_KINDS.map((kind) => [kind, []]));
@@ -78,7 +82,7 @@ export function buildOrganizationChartForest(snapshot) {
     for (const node of scoped) {
       if (node.parentId && children.has(node.parentId)) children.get(node.parentId).push(node);
     }
-    const sort = (items) => items.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label));
+    const sort = (items) => items.sort(compareOrganizationChartNodes);
     for (const item of children.values()) sort(item);
     const visit = (node, ancestry = new Set()) => {
       if (ancestry.has(node.id)) return { ...node, children: [] };
@@ -88,6 +92,13 @@ export function buildOrganizationChartForest(snapshot) {
     byKind[kind] = sort(scoped.filter((node) => !node.parentId)).map((node) => visit(node));
   }
   return Object.freeze({ nodes: Object.freeze(nodes), byKind: Object.freeze(byKind) });
+}
+
+// Another box that already is this chapter's box in the same chart. The server
+// does not refuse a second one, so the editor asks here before it saves.
+export function chapterBoxElsewhere(nodes, { id, chartKind, chapterId }) {
+  return nodes.find((node) => node.id !== id && node.chartKind === chartKind
+    && node.nodeKind === "chapter" && node.chapterId === chapterId) || null;
 }
 
 export function buildRelationshipGraph(snapshot) {

@@ -49,13 +49,13 @@ describe('loadWhatMattersTasks', () => {
   it('reads the worker\'s open tasks as primary or co-assignee in the selected campaign', async () => {
     backend.results.set('chapter_task_assignments', { data: [{ task_id: TASK }, { task_id: 'not-a-uuid' }, { task_id: 7 }], error: null });
     backend.results.set('chapter_tasks', { data: [
-      { id: TASK, title: 'Order the flyers', status: 'in_progress', due_date: '2026-11-10' },
+      { id: TASK, title: 'Order the flyers', status: 'in_progress', due_date: '2026-11-10', task_number: 199 },
       { id: 'undated', title: null, status: 'to_do', due_date: null },
       { id: 'done', title: 'Done', status: 'done', due_date: '2026-11-01' },
       { id: 9, title: 'Bad id', status: 'to_do', due_date: null },
     ], error: null });
     expect(await loadWhatMattersTasks(USER, 'ch-1')).toEqual([
-      { id: TASK, title: 'Order the flyers', dueDate: '2026-11-10' },
+      { id: TASK, title: 'Order the flyers', dueDate: '2026-11-10', taskNumber: 199 },
       { id: 'undated', title: '', dueDate: null },
     ]);
     expect(backend.calls).toContainEqual({ table: 'chapter_task_assignments', method: 'eq', args: ['assignee_id', USER] });
@@ -63,6 +63,7 @@ describe('loadWhatMattersTasks', () => {
     expect(backend.calls).toContainEqual({ table: 'chapter_task_assignments', method: 'select', args: ['task_id,chapter_tasks!inner(status)'] });
     expect(backend.calls).toContainEqual({ table: 'chapter_task_assignments', method: 'neq', args: ['chapter_tasks.status', 'done'] });
     expect(backend.calls).toContainEqual({ table: 'chapter_tasks', method: 'eq', args: ['chapter_id', 'ch-1'] });
+    expect(backend.calls).toContainEqual({ table: 'chapter_tasks', method: 'select', args: ['id,title,status,due_date,task_number'] });
     expect(backend.calls).toContainEqual({ table: 'chapter_tasks', method: 'neq', args: ['status', 'done'] });
     expect(backend.calls).toContainEqual({ table: 'chapter_tasks', method: 'or', args: [`assignee_id.eq.${USER},id.in.(${TASK})`] });
   });
@@ -88,7 +89,7 @@ describe('loadWhatMattersTasks', () => {
 
   it('ranks live Home with the worker\'s assigned tasks and never calls it caught up before they are read', () => {
     const hook = readFileSync(join(__dirname, '../features/home/WhatMattersNow.tsx'), 'utf8');
-    expect(hook).toContain('loadWhatMattersTasks(userID, chapterID),');
+    expect(hook).toContain('withReadDeadline(loadWhatMattersTasks(userID, chapterID)),');
     expect(hook).toContain('tasks: settled.tasks?.value ?? [],');
     expect(hook).toContain("const WHAT_MATTERS_INPUTS: readonly WhatMattersInput[] = ['ballots', 'events', 'surveys', 'notices', 'tasks'];");
   });
@@ -137,8 +138,8 @@ describe('loadWhatMattersTasks', () => {
     });
     backend.results.set('chapter_tasks', (calls: { method: string; args: unknown[] }[]) => {
       const owners = String(calls.find((call) => call.method === 'or')?.args[0] ?? '');
-      return { data: owners.includes(oldest) ? [{ id: oldest, title: 'File the September grievance answer', status: 'to_do', due_date: '2026-09-15' }] : [], error: null };
+      return { data: owners.includes(oldest) ? [{ id: oldest, title: 'File the September issue answer', status: 'to_do', due_date: '2026-09-15' }] : [], error: null };
     });
-    expect(await loadWhatMattersTasks(USER, 'ch-1')).toEqual([{ id: oldest, title: 'File the September grievance answer', dueDate: '2026-09-15' }]);
+    expect(await loadWhatMattersTasks(USER, 'ch-1')).toEqual([{ id: oldest, title: 'File the September issue answer', dueDate: '2026-09-15' }]);
   });
 });

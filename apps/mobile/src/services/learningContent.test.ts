@@ -121,7 +121,7 @@ describe('manager reads', () => {
     await expect(createLearningContentApi(fakeClient({ items: [row({ scope: 'organization', chapter_id: null })], hasMore: false, policy, canManage: true, isPlatformOwner: false }))
       .getWorkspace({ chapterId: 'chapter-a', scope: 'chapter', offset: 0 })).rejects.toBeInstanceOf(LearningContractError);
     await expect(createLearningContentApi(fakeClient({ items: [], hasMore: false, policy, canManage: false, isPlatformOwner: false }))
-      .getWorkspace({ chapterId: 'chapter-a', scope: 'chapter', offset: 0 })).rejects.toBeInstanceOf(LearningContractError);
+      .getWorkspace({ chapterId: 'chapter-a', scope: 'chapter', offset: 0 })).rejects.toMatchObject({ name: 'LearningRequestError', kind: 'forbidden' });
   });
 });
 

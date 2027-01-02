@@ -17,7 +17,7 @@ describe("#9533 A-19: one verification status across Admin pages", () => {
       organization: "Tamarack Valley HSU",
       status: t(lang, "admin.chapterLifecycle.status.verified"),
     });
-    expect(line).toMatch(lang === "en" ? /^Tamarack Valley HSU · Link to this campaign: Verified$/ : /^Tamarack Valley HSU · Vínculo con esta campaña: Verificad/);
+    expect(line).toMatch(lang === "en" ? /^Tamarack Valley HSU · Link to this campaign: Verified\./ : /^Tamarack Valley HSU · Vínculo con esta campaña: Verificad/);
   });
 
   // Vouch for chapters told every admin "As a verified organization you can
@@ -38,9 +38,9 @@ describe("#9533 B-20: Pulse states one privacy floor", () => {
     expect(t(lang, "pulse.withheld", { floor: 25 })).toContain("25");
   });
 
-  // "Your charts" (server-saved) said none while My reports showed a custom
-  // chart; that chart lives only in this browser, and its card now says so.
-  it.each(LANGS)("says a My reports custom chart is kept in this browser (%s)", (lang) => {
-    expect(t(lang, "reports.customSub")).toMatch(lang === "en" ? /this browser/ : /este navegador/);
+  it.each(LANGS)("names each chart list without promising device-only storage (%s)", (lang) => {
+    expect(t(lang, "reports.customSub")).toMatch(lang === "en" ? /My reports.*does not appear in Pulse/ : /Mis informes.*No aparece en Pulso/);
+    expect(t(lang, "pulse.yourChartsSub")).toMatch(lang === "en" ? /My reports do not appear here/ : /Mis informes no aparecen aquí/);
+    expect(t(lang, "pulse.noCharts")).toMatch(lang === "en" ? /Pulse charts/ : /gráficas guardadas de Pulso/);
   });
 });

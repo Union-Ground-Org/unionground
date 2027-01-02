@@ -39,7 +39,17 @@ export async function grantProbeStep(step, env = process.env, file) {
         throw new Error(`Hosted migration probe ${file}: ${error.code ?? ""} ${error.message}`, { cause: error });
       }
     } else {
-      await restoreDefaultTableGrants(client, JSON.parse(readFileSync(savedPath, "utf8")));
+      const saved = JSON.parse(readFileSync(savedPath, "utf8"));
+      // The probe revoked the defaults before replay. Do not accidentally
+      // reverse #16458 when restoring the snapshot taken before that file.
+      if (env.CI_DB_GRANT_PROBE_ADDED?.split(",").some(name => name.endsWith("_close_surplus_client_writes.sql"))) {
+        for (const entry of saved) {
+          if (["anon", "authenticated"].includes(entry.role)) {
+            entry.privileges = entry.privileges.filter(p => !["insert", "update", "delete"].includes(p));
+          }
+        }
+      }
+      await restoreDefaultTableGrants(client, saved.filter(entry => entry.privileges.length));
     }
   } finally {
     await client.end();

@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "migration": "20261221067275_vote_notices_pass_one_failure_and_waiting_alerts_ask_the_choice.sql",
+  "migration_sha256": "d7932735136545743bdb104024712815b1f908709d5169056ba485570a1ae1e5",
+  "add": [
+    {
+      "child": "private.ballot_notice_misses",
+      "parent": "private.ballot_notice_progress",
+      "name": "ballot_notice_misses_ballot_id_notice_fkey",
+      "columns": "{ballot_id,notice}",
+      "parent_columns": "{ballot_id,notice}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.ballot_notice_misses",
+      "parent": "auth.users",
+      "name": "ballot_notice_misses_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

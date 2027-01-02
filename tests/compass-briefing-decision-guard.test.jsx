@@ -10,7 +10,7 @@ import { engagementApi } from "../src/features/engagement/api.js";
 // second decideAction call while the first is still pending.
 
 const PREVIEW = "Now the employer owes a written Step 2 answer.";
-const SUMMARY = "The member needs a written response.";
+const SUMMARY = "The worker needs a written response.";
 const ACTION_TITLE = "Track the Step 2 response";
 
 function makeData() {
@@ -34,7 +34,7 @@ function makeData() {
       }, {
         id: "member-source",
         sender_kind: "member",
-        sender_name: "Member",
+        sender_name: "Worker",
         body: "Please follow up on the written answer.",
         created_at: "2026-07-12T11:00:00.000Z",
         read_at: null,
@@ -92,7 +92,7 @@ async function renderProposedAction() {
   return { pane, onNotice, decide, pending, engagementClient };
 }
 
-describe("Compass briefing decision in-flight guard", () => {
+describe("Guide briefing decision in-flight guard", () => {
   beforeEach(() => window.localStorage.clear());
 
   afterEach(() => {

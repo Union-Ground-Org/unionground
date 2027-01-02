@@ -41,3 +41,36 @@ describe("open a task from the notifications list (#9912)", () => {
     expect(await screen.findByText("The linked task is no longer available.")).toBeInTheDocument();
   });
 });
+
+it("opens the notifications list from an outbound notice link", async () => {
+  window.history.replaceState({}, "", "/m?demo=1&notifications=1");
+  render(<App />);
+  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull());
+  expect(new URLSearchParams(window.location.search).has("notifications")).toBe(false);
+});
+
+it("clears the unread badge only for the notice opened from the list", async () => {
+  window.history.replaceState({}, "", "/m?demo=1");
+  primeDemoHat("member");
+  const row = { id: "resolved-notice", kind: "cases", copy_key: "case.resolved", title: "Case update to open", body: "Open Cases for the outcome.", created_at: "2026-11-29T15:00:00Z", read_at: null };
+  primeDemoData({
+    ...fallbackData,
+    member: { ...fallbackData.member, notificationCount: 2 },
+    notifications: [row, { ...row, id: "other-notice", title: "Other unread case", created_at: "2026-11-29T14:00:00Z" }],
+  });
+  render(<App />);
+  const bell = (await screen.findAllByRole("button", { name: "Notifications, 2 unread" }))[0];
+  fireEvent.click(bell);
+  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+  fireEvent.click(within(dialog).getByRole("button", { name: /Case update to open/ }));
+  await waitFor(() => expect(window.location.pathname).toBe("/m/cases"));
+  expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull();
+
+  const updatedBell = (await screen.findAllByRole("button", { name: /Notifications, 1 unread/ }))[0];
+  fireEvent.click(updatedBell);
+  const reopened = await screen.findByRole("dialog", { name: "Notifications" });
+  expect(within(reopened).getByRole("button", { name: /Case update to open/ })).not.toHaveTextContent("Unread");
+  expect(within(reopened).getByRole("button", { name: /Other unread case/ })).toHaveTextContent("Unread");
+});

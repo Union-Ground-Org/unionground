@@ -51,3 +51,26 @@ it('conversation loader keeps only delivered rows and never loads scheduled copi
     'member_conversations', 'member_messages', 'member_message_reactions',
   ]);
 });
+// Ledger 1422: an exact record-link message that shares a second with the page
+// is placed by the time it names. "10:00:00Z" is earlier than "10:00:00.500Z",
+// though by code unit it would sort after it ("." comes before "Z").
+it('places an exact-link message by its time when it shares a second with the newest page', async () => {
+  backend.rpc.mockReset().mockResolvedValue({ data: { available: true, state: 'active' }, error: null });
+  backend.from.mockReset().mockImplementation((table: string) => {
+    let single = false;
+    const q: Record<string, unknown> = {};
+    for (const key of ['select', 'eq', 'in', 'order', 'limit', 'or']) q[key] = vi.fn(() => q);
+    q.maybeSingle = vi.fn(() => { single = true; return q; });
+    q.then = (resolve: (value: unknown) => unknown) => {
+      const data = table === 'member_conversations' ? { id: 'c1', user_id: 'me', title: 'Conversation', updated_at: '2026-09-01T10:00:00.500Z' }
+        : table === 'member_messages' ? (single
+          ? { id: 'm-exact', conversation_id: 'c1', sender_kind: 'member', body: 'Earlier', created_at: '2026-09-01T10:00:00Z' }
+          : [{ id: 'm-page', conversation_id: 'c1', sender_kind: 'member', body: 'Later', created_at: '2026-09-01T10:00:00.500Z' }])
+        : [];
+      return Promise.resolve({ data, error: null }).then(resolve);
+    };
+    return q;
+  });
+  const thread = await loadConversationThread('me', 'c1', { messageID: 'm-exact' });
+  expect(thread?.messages.map((message) => message.id)).toEqual(['m-exact', 'm-page']);
+});

@@ -20,14 +20,13 @@ import {
   MEMBER_HOME_BOOTSTRAP_RPC,
   memberHomeBootstrapArguments,
   memberHomeBootstrapQueries,
+  memberHomeBootstrapRows,
 } from "../src/lib/memberHomeBootstrap.js";
 
 const migration = readFileSync(new URL("../supabase/migrations/20261028150000_member_home_bootstrap.sql", import.meta.url), "utf8");
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const SIGNATURE = "public.get_member_home_bootstrap(p_action_log_since timestamp with time zone, p_resources text[])";
 const ALL = MEMBER_HOME_BOOTSTRAP_RESOURCES;
-// Served by get_member_home_bootstrap but not in the client registry.
-const UNREQUESTED_SERVED = ["member_case_updates"];
 
 describe("member Home bootstrap (static)", () => {
   it("is a stable security-invoker function reachable by the member role only, pinned in the contract and the proof lane", () => {
@@ -199,12 +198,7 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("member Home bootstrap on the comp
       const result = await bootstrap(name);
       expect(result.error).toBeNull();
       expect(result.data.user_id).toBe(users[name].id);
-      // The function names every resource it serves and fills only the ones
-      // asked for. This edition's loader reads case notes itself, newest
-      // first, so the registry does not ask for member_case_updates and the
-      // call reads none (null, not an empty list).
-      expect(Object.keys(result.data).toSorted()).toEqual(["user_id", ...MEMBER_HOME_BOOTSTRAP_RESOURCES.map(resource => resource.slice("table:".length)), ...UNREQUESTED_SERVED].toSorted());
-      for (const key of UNREQUESTED_SERVED) expect(result.data[key], `${key} for ${name}`).toBeNull();
+      expect(Object.keys(result.data).toSorted()).toEqual(["user_id", ...MEMBER_HOME_BOOTSTRAP_RESOURCES.map(resource => resource.slice("table:".length))].toSorted());
       const queries = memberHomeBootstrapQueries(users[name].id, nowMs);
       for (const resource of MEMBER_HOME_BOOTSTRAP_RESOURCES) {
         // This edition retired the points economy and closed its two tables to
@@ -213,8 +207,20 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("member Home bootstrap on the comp
           expect(result.data[resource.slice("table:".length)], `${resource} for ${name}`).toEqual([]);
           continue;
         }
-        const direct = await directRead(name, resource, queries[resource]);
-        expect(canonical(resource, result.data[resource.slice("table:".length)]), `${resource} for ${name}`).toEqual(canonical(resource, direct));
+        const calls = queries[resource];
+        // The migration ships before the web reader. Compare additive columns
+        // too, even while the website still requests its old projection.
+        const additiveColumns = {
+          "table:member_ballots": "max_selections",
+          "table:member_surveys": "privacy_min_responses",
+        };
+        const additive = additiveColumns[resource];
+        const resourceSelect = additive ? calls[0][1][0] : null;
+        const directCalls = resourceSelect && !resourceSelect.split(",").includes(additive)
+          ? [["select", [`${resourceSelect},${additive}`]], ...calls.slice(1)]
+          : calls;
+        const direct = await directRead(name, resource, directCalls);
+        expect(canonical(resource, memberHomeBootstrapRows(result.data, resource, users[name].id)), `${resource} for ${name}`).toEqual(canonical(resource, direct));
       }
       expect(result.data.member_notifications.map(row => row.title)).toEqual(["Second notice", "First notice"]);
       expect(result.data.member_cases.map(row => row.id)).toEqual([cases[name === "alpha" ? 0 : 1]]);
@@ -224,8 +230,10 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("member Home bootstrap on the comp
       const [ballotRow] = result.data.member_ballots.filter(row => row.id === ballot);
       expect(ballotRow.member_ballot_options.map(row => row.id)).toEqual([`${ballot}-a`, `${ballot}-b`]);
       expect(ballotRow.quorum_target).toBeNull();
+      expect(ballotRow.max_selections).toBe(1);
       const [surveyRow] = result.data.member_surveys.filter(row => row.id === survey);
       expect(surveyRow.member_survey_options.map(row => row.label)).toEqual(["Yes", "No"]);
+      expect(surveyRow.privacy_min_responses).toBe(25);
       expect(result.data.member_broadcasts.map(row => row.id).filter(id => broadcasts.includes(id))).toEqual([broadcasts[0]]);
       expect(result.data.member_broadcast_receipts.map(row => row.broadcast_id)).toEqual([broadcasts[0]]);
       expect(result.data.member_ballot_receipts.map(row => row.receipt_code)).toEqual([receipts[name === "alpha" ? 0 : 1]]);
@@ -236,9 +244,7 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("member Home bootstrap on the comp
   }, 60000);
 
   it("scopes self rows to the caller: a steward's call never carries another member's rows", async () => {
-    // Ask for the case notes too, so their branch is proven self-scoped even
-    // though the registry leaves them to the loader.
-    const beta = await bootstrap("beta", memberHomeBootstrapArguments(nowMs, [...ALL, ...UNREQUESTED_SERVED.map(key => `table:${key}`)]));
+    const beta = await bootstrap("beta");
     expect(beta.error).toBeNull();
     expect(beta.data.user_id).toBe(users.beta.id);
     expect(beta.data.member_roles).toEqual([{ role: "steward" }]);
@@ -249,6 +255,38 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("member Home bootstrap on the comp
     expect(beta.data.member_cases.map(row => row.id)).not.toContain(cases[0]);
     expect(beta.data.member_notifications.map(row => row.user_id)).toEqual([users.beta.id, users.beta.id]);
   });
+
+  it("keeps the newest case updates when an older update falls outside the 1,000-row window", async () => {
+    const [busyCase] = cases;
+    const quietCase = randomUUID();
+    await db.query(`insert into public.member_case_updates(case_id,user_id,body,created_at)
+      select $1,$2,'Window update ' || n,now() + n * interval '1 second'
+      from generate_series(1, 1001) n`, [busyCase, users.alpha.id]);
+    try {
+      const result = await bootstrap("alpha", memberHomeBootstrapArguments(nowMs, ["table:member_case_updates"]));
+      expect(result.error).toBeNull();
+      const updates = result.data.member_case_updates;
+      expect(updates).toHaveLength(1000);
+      expect(updates[0].body).toBe("Window update 2");
+      expect(updates.at(-1).body).toBe("Window update 1001");
+      expect(updates.every(row => row.case_id === busyCase && row.user_id === users.alpha.id)).toBe(true);
+
+      const calls = memberHomeBootstrapQueries(users.alpha.id, nowMs)["table:member_case_updates"];
+      const direct = await directRead("alpha", "table:member_case_updates", calls);
+      expect(direct).toEqual(updates.toReversed());
+
+      await db.query(`insert into public.member_cases(id,user_id,reference,title,case_type,step,status)
+        values($1,$2,$3,'Quiet case','other','Intake','active')`, [quietCase, users.alpha.id, `HB-quiet-${org.slice(0, 8)}`]);
+      await db.query(`insert into public.member_case_updates(case_id,user_id,body,created_at)
+        values($1,$2,'Quiet case note',now()-interval '1 day')`, [quietCase, users.alpha.id]);
+      const history = await clients.alpha.rpc("casework_case_history", { p_case_id: quietCase, p_limit: 50 });
+      expect(history.error).toBeNull();
+      expect(history.data).toContainEqual(expect.objectContaining({ kind: "note", details: expect.objectContaining({ body: "Quiet case note" }) }));
+    } finally {
+      await db.query("delete from public.member_cases where id=$1", [quietCase]);
+      await db.query("delete from public.member_case_updates where case_id=$1 and body like 'Window update %'", [busyCase]);
+    }
+  }, 60000);
 
   it("applies the action-log window argument exactly as the direct read's filter", async () => {
     const recent = await bootstrap("alpha");

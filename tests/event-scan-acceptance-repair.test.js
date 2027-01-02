@@ -66,7 +66,7 @@ describe("UB-EVT-05 final scan emitter", () => {
     expect(profileLock).toBeLessThan(consume);
   });
 
-  it("rechecks the locked token owner's eligibility after a chapter move", () => {
+  it("rechecks the locked token owner's eligibility after a campaign move", () => {
     expect(scan).toContain("p.chapter_id is not null");
     expect(scan).toContain("p.chapter_id = caller_chapter");
     expect(scan).toContain("ev.is_public_across_agencies");

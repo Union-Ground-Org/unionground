@@ -4,12 +4,11 @@ import type { CatalogRpcClient } from '../../../../src/features/unionCatalog/cat
 vi.mock('react-native-url-polyfill/auto', () => ({}));
 vi.mock('../lib/appLinkHosts', () => ({ APP_LINK_HOSTS: Object.freeze(['app.unionground.example']) }));
 vi.mock('../lib/config', () => ({ mobileConfig: { backendConfigured: true, supabaseUrl: 'https://public.example', supabasePublishableKey: 'sb_publishable_fixture' } }));
-vi.mock('./sampleSession', () => ({ isLiveSampleBackend: () => false }));
 const captured = vi.hoisted(() => ({ create: vi.fn((session: { access_token: string }) => ({ rpc: vi.fn(), token: session.access_token })) }));
 vi.mock('./supabase', () => ({ createCapturedSessionRpcClient: captured.create }));
 
 import type { Session } from '@supabase/supabase-js';
-import { getCatalogProfileClient, getPublicCatalogClient, readUnionProfile, readUnionSearch } from './unionCatalog';
+import { getCatalogProfileClient, getPublicCatalogClient, readUnionMapReleased, readUnionProfile, readUnionSearch } from './unionCatalog';
 import { appRouteFromRouterPath, isPublicAppRoute, parseAppRoute, routerPath } from '../lib/routes';
 
 function transport(responses: Record<string, unknown>) {
@@ -63,7 +62,7 @@ describe('native unified catalog reads', () => {
     expect(profile).toMatchObject({ found: true, organization: { name: long }, children: [{ name: child }] });
   });
 
-  // REQ-UG-CATALOG-DOCUMENTS-MEMBERS-ONLY-20261110: only a profile
+  // REQ-UNIONGROUND-CATALOG-DOCUMENTS-MEMBERS-ONLY-20261110: only a profile
   // read in the member's own session can carry document links.
   it('reads a profile in the worker session when there is one, and anonymously otherwise', () => {
     expect(getCatalogProfileClient(null)).toBe(getPublicCatalogClient());
@@ -90,8 +89,8 @@ describe('native unified catalog reads', () => {
   });
 
   it('uses registry query semantics and the requested page when catalog is inactive', async () => {
-    const query = { select: vi.fn(), eq: vi.fn(), or: vi.fn(), order: vi.fn(), range: vi.fn() };
-    for (const name of ['select', 'eq', 'or', 'order'] as const) query[name].mockReturnValue(query);
+    const query = { select: vi.fn(), eq: vi.fn(), not: vi.fn(), or: vi.fn(), order: vi.fn(), range: vi.fn() };
+    for (const name of ['select', 'eq', 'not', 'or', 'order'] as const) query[name].mockReturnValue(query);
     query.range.mockResolvedValue({ data: [{ id: 'registry-fixture', name: 'Example Local', local_number: '7' }], count: 42, error: null });
     const client = { rpc: vi.fn().mockResolvedValue({ data: { available: false }, error: null }), from: vi.fn().mockReturnValue(query) } as CatalogRpcClient;
     const result = await readUnionSearch(client, 'Local 7', 1);
@@ -121,5 +120,27 @@ describe('native catalog route identity', () => {
     for (const suffix of ['Local509', 'olms-900000001/extra', 'olms-900000001?admin=true', 'olms-900000001%2Fextra']) {
       expect(parseAppRoute(`unionground://public/unions/${suffix}`)).toBeNull();
     }
+  });
+});
+
+
+describe('anonymous union map release', () => {
+  it.each([undefined, {}, { released: [] }, { released: ['sign_in_design_2'] }, { released: 'unions_map_3d' }])(
+    'stays hidden for an absent, held or malformed release answer (%j)', async (data) => {
+      const { rpc, client } = transport({ get_public_section_release_state: data });
+      await expect(readUnionMapReleased(client)).resolves.toBe(false);
+      expect(rpc).toHaveBeenCalledWith('get_public_section_release_state');
+    },
+  );
+
+  it('requires a successful, explicit answer from the release calendar', async () => {
+    const data = { released: ['unions_map_3d'] };
+    const rpc = vi.fn().mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data, error: { message: 'RPC unavailable' } })
+      .mockResolvedValueOnce({ data, error: null });
+    const client = { rpc };
+    await expect(readUnionMapReleased(client)).resolves.toBe(false);
+    await expect(readUnionMapReleased(client)).resolves.toBe(false);
+    await expect(readUnionMapReleased(client)).resolves.toBe(true);
   });
 });

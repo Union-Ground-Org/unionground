@@ -59,6 +59,7 @@ describe("member boot reactions read (#7210)", () => {
       channel_post_id: null, task_message_id: null, reaction: "support", created_at: at,
     };
     const backend = client({
+      member_conversation_summaries: [{ conversation_id: "conversation-1", unread_count: 1 }],
       member_conversations: [{ id: "conversation-1", user_id: "member-1", title: "Chapter steward", updated_at: at }],
       member_messages: [
         { id: "message-1", conversation_id: "conversation-1", user_id: "member-1", sender_kind: "member", sender_name: "Darnell", body: "Hello", created_at: at },

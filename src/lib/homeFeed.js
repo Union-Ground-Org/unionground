@@ -4,7 +4,31 @@
 // twenty rows and reveals the archive on request. Pure derivation over `data`, no fetching:
 // the seed (and a live snapshot) already hold years of rows; the feed's job
 // is only to surface them.
+import { eventModelLabels } from "./eventModel.js";
+import { zoneForGroup } from "./groupTimeZoneModel.js";
+import { groupTimeZone } from "./zoneTime.js";
+
 export const HOME_FEED_PAGE = 20;
+
+export function homeViewerTimeZone(zones, chapterId) {
+  const memberClock = zones?.memberClock;
+  return memberClock && memberClock.chapterId === chapterId
+    ? groupTimeZone(memberClock.timeZone)
+    : zoneForGroup(zones, { chapterId });
+}
+
+export function homeEventWhen(event, lang, viewerZone, zones, { includeYear = false } = {}) {
+  if (!event.startsAt && !event.eventDate) {
+    return event.startsLabel ?? [event.dateLabel, event.timeLabel].filter(Boolean).join(" · ");
+  }
+  const local = eventModelLabels(event, lang, includeYear, viewerZone).startsLabel;
+  if (event.eventDate) return local;
+  const hostZone = event.timeZone ? groupTimeZone(event)
+    : zones?.chapters?.find((chapter) => chapter.chapterId === event.chapterId)?.timeZone;
+  if (!hostZone || hostZone === viewerZone) return local;
+  const host = eventModelLabels(event, lang, includeYear, hostZone).startsLabel;
+  return host === local ? local : `${local} · ${host}`;
+}
 
 // Home is personal chapter context, not the regional event directory. Keep
 // the member's chapter plus events explicitly published across every agency.

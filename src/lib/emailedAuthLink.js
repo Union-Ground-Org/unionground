@@ -1,5 +1,6 @@
 import { EMAIL_LINK_HOSTS } from "./emailLinkHosts.js";
 
+
 // Email credentials stay in fragments: neither the web server nor Referer
 // receives them. Only these two associated routes may carry email credentials.
 export const EMAIL_AUTH_PATHS = Object.freeze({

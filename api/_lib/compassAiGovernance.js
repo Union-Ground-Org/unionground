@@ -1,13 +1,7 @@
 import { assertMinimizedCompassMessages } from "./compassPrompts.js";
-import { createHmac, randomUUID } from "node:crypto";
 
-// The governed AI dispatch contract imported from the sibling product: a
-// platform mesh as primary and a centrally managed Fireworks fallback, both
-// under governance, minimization and tenant scope. Union Ground operates
-// no AI mesh and has no approved AI provider, so the mesh has no endpoint and
-// no host here and every mesh dispatch refuses as unconfigured. The gateway
-// and model identifiers below are kept only because the database's policy
-// rows and CHECK constraints name them; they reach no network target.
+// Union Ground's own mesh is the only Compass provider; the Fireworks outage
+// fallback is retired (Dec 8, 2026: Compass runs only our own models).
 
 const providerPolicy = Object.freeze({
   zeroDataRetention: true,
@@ -15,7 +9,8 @@ const providerPolicy = Object.freeze({
 });
 
 export const MESH_GATEWAY = "union-ground-mesh";
-export const FIREWORKS_GATEWAY = "union-ground-fireworks";
+// Union Ground operates no AI mesh, so the mesh has no model host here and every
+// mesh dispatch refuses as unconfigured.
 export const MESH_MODEL = "union-ground/compass-mesh:v1";
 // The aliases the database's policy rows may name; none reaches a host here.
 export const MESH_MODELS = Object.freeze(["union-ground/compass-mesh:v1", "union-ground/compass-mesh:v2"]);
@@ -49,18 +44,16 @@ export const AGENCY_CONNECTORS = Object.freeze({
     modelPattern: /^(gpt|o)[a-z0-9.-]{1,60}$/,
     shape: "chat_completions",
   }),
-  // Shared protocol definition for the central Fireworks fallback and legacy
-  // connector parsing. New tenant-owned connector activation is retired.
+  // An organization's own Fireworks account. The platform-wide fallback is gone.
   ai_connector_fireworks: Object.freeze({
     vendor: "fireworks",
     endpoint: "https://api.fireworks.ai/inference/v1/chat/completions",
-    // A Meta "contributor" model trains on what it is sent (owner instruction,
-    // October 2, 2026: public data only), so no contributor id is ever accepted.
+    // A Meta "contributor" model trains on what it is sent (public data only), so no contributor id is ever accepted.
     modelPattern: /^accounts\/fireworks\/models\/(?![a-z0-9.-]*contributor)[a-z0-9.-]{1,80}$/,
     shape: "chat_completions",
   }),
 });
-export const GATEWAY_IDS = Object.freeze([MESH_GATEWAY, FIREWORKS_GATEWAY, ...Object.keys(AGENCY_CONNECTORS)]);
+export const GATEWAY_IDS = Object.freeze([MESH_GATEWAY, ...Object.keys(AGENCY_CONNECTORS)]);
 
 export const COMPASS_AI_CONFIG = Object.freeze({
   gateway: MESH_GATEWAY,
@@ -81,21 +74,6 @@ const DIAGNOSTIC_CAUSES = new Set([
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,96}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const REQUEST_TIMEOUT_MS = 25_000;
-export const FIREWORKS_MAX_TOKENS = 4096;
-export const FIREWORKS_REASONING_EFFORT = "medium";
-// Fireworks retires gpt-oss-120b from serverless on November 7, 2026; the
-// failover moves to Muse Spark Open (US-only serverless, zero data retention
-// by default, open weights; MAIN decision October 22, 2026,
-// OPS-UG-FIREWORKS-FAILOVER-GPT-OSS-120B-SERVERLESS-RETIRED-20261022).
-export const FIREWORKS_DEFAULT_MODEL = "accounts/fireworks/models/muse-spark-open";
-// Request fields a model needs beyond the chat-completions body. Only a model
-// whose documented API accepts a field gets it; any other model, and every
-// other gateway, gets the body unchanged.
-export const FIREWORKS_MODEL_REQUEST_FIELDS = Object.freeze({
-  // gpt-oss spends part of max_tokens on its own reasoning before the answer.
-  // Medium effort (was low / 2048).
-  "accounts/fireworks/models/gpt-oss-120b": Object.freeze({ reasoning_effort: FIREWORKS_REASONING_EFFORT }),
-});
 
 function envValue(env, key) {
   return String(env?.[key] || "").trim();
@@ -138,22 +116,19 @@ export function meshEnvironmentTag(surface) {
   return surface === "demo" ? "sample" : "production";
 }
 
-// Primary resolution returns mesh. The separate failover authorization can
-// return centrally managed Fireworks with a server-derived isolation scope.
+// Resolution returns the mesh alias the policy row names.
 export function normalizeResolvedProvider(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const gateway = row.gateway;
   if (gateway === MESH_GATEWAY) {
     return MESH_MODELS.includes(row.model) ? { gateway, model: row.model, connector: null } : null;
   }
-  const connector = gateway === FIREWORKS_GATEWAY ? AGENCY_CONNECTORS.ai_connector_fireworks : AGENCY_CONNECTORS[gateway];
+  const connector = AGENCY_CONNECTORS[gateway];
   if (!connector) return null;
   const model = typeof row.model === "string" ? row.model : "";
   const apiKey = typeof row.api_key === "string" ? row.api_key : "";
   if (!connector.modelPattern.test(model) || apiKey.length < 16 || apiKey.length > 512) return null;
-  if (gateway === FIREWORKS_GATEWAY && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.isolation_scope || "")) return null;
-  return { gateway, model, connector: { ...connector, apiKey },
-    ...(gateway === FIREWORKS_GATEWAY ? { isolationScope: row.isolation_scope } : {}) };
+  return { gateway, model, connector: { ...connector, apiKey } };
 }
 
 // Every request carries Compass's minimization seal (or the one its caller
@@ -215,22 +190,6 @@ function buildProviderRequest(messages, access, { maxTokens, temperature, assert
   const body = connector.shape === "anthropic_messages"
     ? anthropicBody(model, minimized, { maxTokens, temperature })
     : chatCompletionsBody(model, minimized, { maxTokens, temperature });
-  if (provider.gateway === FIREWORKS_GATEWAY) {
-    if (!provider.isolationScope) throw new Error("platform provider scope unavailable");
-    // Never send tenant identifiers. Separate environments and organizations
-    // even when prompt prefixes match and the platform uses one billing key.
-    // A request that carries case content (access.cacheIsolation "request",
-    // REQ-UG-COMPASS-PAGE-AND-CASE-AWARE-HELP-20261001) adds a one-time
-    // nonce, so no later request, even from the same organization, can reuse
-    // its cached prefix.
-    const cacheScope = access?.cacheIsolation === "request" ? `:${randomUUID()}` : "";
-    headers["x-prompt-cache-isolation-key"] = createHmac("sha256", connector.apiKey)
-      .update(`${meshEnvironmentTag(access.surface)}:${provider.isolationScope}${cacheScope}`).digest("hex");
-    // A reasoning model spends part of max_tokens before the answer, so the
-    // ceiling leaves the full answer room after that reasoning (was 2048).
-    body.max_tokens = Math.max(maxTokens, FIREWORKS_MAX_TOKENS);
-    Object.assign(body, FIREWORKS_MODEL_REQUEST_FIELDS[model] ?? {});
-  }
   return {
     url: connector.endpoint,
     options: { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), redirect: "error" },

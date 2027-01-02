@@ -1,5 +1,5 @@
 export const boundedListsCatalogueSpanish = {
-  "today.stewardSeeAll": "Ver los {count} miembros del comité",
+  "today.stewardSeeAll": "Ver la lista completa ({count} miembros del comité)",
   "today.stewardShowFewer": "Mostrar menos miembros del comité",
   "engagement.surveyFilter": "Mostrar encuestas",
   "engagement.surveyFilter.all": "Todas",

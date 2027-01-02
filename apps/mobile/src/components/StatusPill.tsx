@@ -1,29 +1,19 @@
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 
-import { STATUS_ATTENTION_RING_TOKEN, statusRamp, statusStateForLabel, type StatusState } from '../theme/statusRamp';
+import { STATUS_PILL_EDGE_WIDTH, statusToneFor, statusTonePair, type StatusState, type StatusTone } from '../theme/statusRamp';
 import { radii, spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
 
 import { typeface } from '../theme/typeface';
-// The work-record status pill (visual-language brief §C): "22-24px tall capsule
-// (full-capsule radius), sentence-case, optional 6px leading dot; the dot
-// carries the status hue, the pill body stays tinted neutral. One saturated
-// fill per row maximum."
-//
-// The saturated-fill rule is why the body is `theme.muted` for every state
-// instead of a per-state fill: a gold "Steward review" pill and an aubergine
-// "Resolved" pill put two competing fills in one board header, and neither the
-// label nor the count could stay the loudest thing in the row.
+// The work-record status pill: a 22-24px capsule (full-capsule radius) in
+// sentence case. Record 12808 and standards 2.8 ("Status is a word on its soft
+// colour (ok, due, danger, info). Red means late or wrong and nothing else.
+// Never colour alone"): the word sits on its tone's soft surface in that
+// tone's ink. The old khaki body with a 6px dot made Confirmed, Cancelled,
+// Completed and No-show look alike on both phones, so the dot is gone and the
+// body carries the tone; the word is still the primary cue.
 export const STATUS_PILL_HEIGHT = 24;
-export const STATUS_PILL_DOT = 6;
-// Attention is the one state that has to survive a glance across a board, and
-// at 6px it was carried by colour alone (wave-2b finding w2b-2). It — and only
-// it — takes a larger dot with a 1px ring in the palette's ring step, so size
-// and stroke restate the state where hue cannot. Every other state keeps the
-// 6px dot; a second ringed state would flatten the difference again.
-export const STATUS_PILL_ATTENTION_DOT = 8;
-export const STATUS_PILL_ATTENTION_RING = 1;
 
 /**
  * Sentence case, not title case. The pill inherited `textTransform:
@@ -37,34 +27,18 @@ export function sentenceCase(label: string): string {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-export function StatusPill({ label, state, dot = true }: {
+export function StatusPill({ label, state, tone }: {
   label: string;
   /** Omit to derive the state from the label (free-text record statuses). */
   state?: StatusState;
-  /** The dot is optional per the brief; the label is always the primary cue. */
-  dot?: boolean;
+  /** A caller that knows the meaning (late, ended) names the tone directly. */
+  tone?: StatusTone;
 }) {
   const theme = useTheme();
-  const resolved = state ?? statusStateForLabel(label);
+  const { surface, ink, edge } = statusTonePair(theme, tone ?? statusToneFor(label, state));
   return (
-    <View style={[styles.pill, { backgroundColor: theme.muted }]}>
-      {/* Decorative: the hue only restates the label, so it is never the sole
-          carrier of the state (brief §C — glyph/label differentiates first). */}
-      {dot ? (
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no"
-          style={[
-            styles.dot,
-            { backgroundColor: statusRamp(theme)[resolved] },
-            // The ring's palette key is named once, in the ramp module beside
-            // the four state hues, so the component and the contrast audit
-            // cannot drift onto different tokens.
-            resolved === 'attention' ? [styles.attentionDot, { borderColor: theme[STATUS_ATTENTION_RING_TOKEN] }] : null,
-          ]}
-        />
-      ) : null}
-      <Text style={[styles.pillText, { color: theme.foreground }]}>{sentenceCase(label)}</Text>
+    <View style={[styles.pill, { backgroundColor: surface, borderColor: edge }]}>
+      <Text style={[styles.pillText, { color: ink }]}>{sentenceCase(label)}</Text>
     </View>
   );
 }
@@ -76,17 +50,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
     borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  dot: { width: STATUS_PILL_DOT, height: STATUS_PILL_DOT, borderRadius: STATUS_PILL_DOT / 2 },
-  attentionDot: {
-    width: STATUS_PILL_ATTENTION_DOT,
-    height: STATUS_PILL_ATTENTION_DOT,
-    borderRadius: STATUS_PILL_ATTENTION_DOT / 2,
-    borderWidth: STATUS_PILL_ATTENTION_RING,
+    borderWidth: STATUS_PILL_EDGE_WIDTH,
+    paddingHorizontal: spacing.sm - STATUS_PILL_EDGE_WIDTH,
+    // The 1pt edge (grey's light line) sits inside the pill's size.
+    paddingVertical: 4 - STATUS_PILL_EDGE_WIDTH,
   },
   pillText: { fontSize: 12, lineHeight: 16, ...typeface.controlStrong },
 });

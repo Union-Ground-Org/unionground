@@ -1,0 +1,278 @@
+{
+  "note": "#8359 area F (events, meetings, forms, documents, knowledge and learning). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "accept_organization_form_document(p_title text, p_form_key text, p_document_html text, p_source_sha256 text, p_cleared_field_count integer, p_attested boolean)": {
+      "reason": "An organization administrator attests and stores a fillable form document with one field as a new template for their organization.",
+      "arguments": {
+        "p_title": "Fictional area F form",
+        "p_form_key": "ni_8359f_form",
+        "p_document_html": "<form><label>Name <input name=\"name\"></label></form>",
+        "p_source_sha256": null,
+        "p_cleared_field_count": 0,
+        "p_attested": true
+      }
+    },
+    "add_appointment_blackout(p_start_date date, p_end_date date)": {
+      "reason": "A steward blocks three days of their own appointment calendar forty days ahead.",
+      "arguments": {
+        "p_start_date": "@b8359f__blackoutFrom",
+        "p_end_date": "@b8359f__blackoutTo"
+      }
+    },
+    "apply_dues_credit_event(p_obligation_id uuid, p_event_kind text, p_amount_cents integer, p_reason text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "reason": "An organization administrator with the selected dues financial identity credits one dollar to an obligation of their organization.",
+      "arguments": {
+        "p_obligation_id": "@b8359d__obligation",
+        "p_event_kind": "credit_adjustment",
+        "p_amount_cents": 100,
+        "p_reason": "Fictional area F credit",
+        "p_idempotency_key": "b8359f00-0000-4000-8000-000000000101",
+        "p_selected_hat": "admin",
+        "p_currency": null
+      }
+    },
+    "authorize_private_upload_inspection(p_kind text, p_file_id uuid)": {
+      "reason": "A member asks for the inspection of their own form attachment, whose stored object was already inspected.",
+      "arguments": {
+        "p_kind": "form",
+        "p_file_id": "@b31__file"
+      }
+    },
+    "book_appointment(p_type text, p_duration integer, p_starts_at timestamp with time zone, p_place text, p_steward uuid, p_reason text)": {
+      "reason": "A member books a half hour in a room with a steward of their chapter whose calendar is open at that time, fifteen days ahead.",
+      "arguments": {
+        "p_type": "office_hours",
+        "p_duration": 30,
+        "p_starts_at": "@b8359f__slot",
+        "p_place": "Fictional area F room",
+        "p_steward": "@appointment_scope__primary",
+        "p_reason": "general"
+      }
+    },
+    "bulk_update_member_operational_profiles(p_member_user_ids uuid[], p_field text, p_value text, p_idempotency_key uuid)": {
+      "reason": "An organization administrator sets the department of one member of their organization under an operation key.",
+      "arguments": {
+        "p_member_user_ids": "@b8359f__members",
+        "p_field": "department",
+        "p_value": "Fictional area F department",
+        "p_idempotency_key": "b8359f00-0000-4000-8000-000000000102"
+      }
+    },
+    "create_chapter_office_document(p_chapter text, p_title text, p_body text, p_summary text, p_unit uuid, p_committee uuid, p_published boolean)": {
+      "reason": "A chapter officer who may manage documents saves a draft document for their own selected chapter.",
+      "arguments": {
+        "p_chapter": "$chapterId",
+        "p_title": "Fictional area F document",
+        "p_body": "Fictional area F document body",
+        "p_summary": null,
+        "p_unit": null,
+        "p_committee": null,
+        "p_published": false
+      }
+    },
+    "prepare_sealed_form(p_template_key text)": {
+      "reason": "A member opens the sealed FMLA form for themselves in their own organization.",
+      "arguments": {
+        "p_template_key": "fmla_self"
+      }
+    },
+    "record_dues_manual_payment(p_obligation_id uuid, p_amount_cents integer, p_paid_on date, p_payment_method text, p_reason text, p_external_reference text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "reason": "An organization administrator with the selected dues financial identity records a one-dollar cash payment on an obligation of their organization.",
+      "arguments": {
+        "p_obligation_id": "@b8359d__obligation",
+        "p_amount_cents": 100,
+        "p_paid_on": "2026-11-02",
+        "p_payment_method": "manual_cash",
+        "p_reason": "Fictional area F payment",
+        "p_external_reference": null,
+        "p_idempotency_key": "b8359f00-0000-4000-8000-000000000103",
+        "p_selected_hat": "admin",
+        "p_currency": null
+      }
+    },
+    "record_member_access_event(p_expected_organization_id uuid, p_subject_user_id uuid, p_action text, p_entity_type text, p_entity_id text)": {
+      "reason": "Organization staff record that they viewed the profile of a member of their own organization.",
+      "arguments": {
+        "p_expected_organization_id": "$organizationId",
+        "p_subject_user_id": "@b8359f__subject",
+        "p_action": "viewed_profile",
+        "p_entity_type": "member",
+        "p_entity_id": "@b8359f__subject"
+      }
+    },
+    "register_member_form_file(p_form_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint, p_operation_id uuid)": {
+      "reason": "A member retries the registration of a file on their own sealed draft form under the operation key of a first try, and gets that file back.",
+      "arguments": {
+        "p_form_id": "@b8359f__sealedForm",
+        "p_filename": "fictional-area-f.pdf",
+        "p_mime_type": "application/pdf",
+        "p_size_bytes": 9,
+        "p_operation_id": "b8359f00-0000-4000-8000-000000000502"
+      }
+    },
+    "reject_knowledge_conversion(p_organization_id uuid, p_conversion_id uuid, p_reason text)": {
+      "reason": "Organization staff reject a succeeded text conversion of their own organization that is still awaiting review.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_conversion_id": "@b34__conversion",
+        "p_reason": "Fictional area F rejection"
+      }
+    },
+    "reschedule_appointment(p_id uuid, p_starts_at timestamp with time zone)": {
+      "reason": "A member moves their confirmed appointment with a steward of their chapter to an open half hour of the same steward.",
+      "arguments": {
+        "p_id": "@member_appointments__future",
+        "p_starts_at": "@b8359f__slot"
+      }
+    },
+    "restore_chapter_kb_revision(p_article_id uuid, p_revision_id bigint, p_confirm_verified boolean, p_idempotency_key uuid, p_chapter_id text)": {
+      "reason": "Knowledge staff restore the newest authored revision of an article of their own chapter, confirming it was verified, under an operation key.",
+      "arguments": {
+        "p_article_id": "@b28__article",
+        "p_revision_id": "@b8359f__revision",
+        "p_confirm_verified": true,
+        "p_idempotency_key": "b8359f00-0000-4000-8000-000000000105",
+        "p_chapter_id": "$chapterId"
+      }
+    },
+    "save_chapter_connection_profile(p_selected_hat text, p_chapter_id text, p_profile jsonb, p_publish boolean)": {
+      "reason": "An organization administrator saves an unpublished connection profile, located in the United States, for their own chapter.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_chapter_id": "$chapterId",
+        "p_profile": "{\"location\":{\"country\":\"US\"}}",
+        "p_publish": false
+      }
+    },
+    "save_chapter_financial_document(p_org uuid, p_chapter text, p_id uuid, p_revision integer, p_kind text, p_title text, p_body text, p_status text, p_budget uuid)": {
+      "reason": "Whoever may manage the financial documents of their own chapter saves a draft financial notice.",
+      "arguments": {
+        "p_org": "$organizationId",
+        "p_chapter": "$chapterId",
+        "p_id": null,
+        "p_revision": 0,
+        "p_kind": "financial_notice",
+        "p_title": "Fictional area F notice",
+        "p_body": "Fictional area F notice body",
+        "p_status": "draft",
+        "p_budget": null
+      }
+    },
+    "save_chapter_minutes(p_record_id uuid, p_title text, p_body text, p_occurred_at timestamp with time zone, p_location text, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb)": {
+      "reason": "Chapter staff save draft minutes of a meeting of their own selected chapter.",
+      "arguments": {
+        "p_record_id": null,
+        "p_title": "Fictional area F minutes",
+        "p_body": "Fictional area F minutes body",
+        "p_occurred_at": "2026-11-02T23:00:00+00:00",
+        "p_location": "Fictional area F hall",
+        "p_visibility": "chapter",
+        "p_action": "save",
+        "p_pinned": false,
+        "p_gap_note": null,
+        "p_expected_version": null,
+        "p_attendance": "[]"
+      }
+    },
+    "save_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb)": {
+      "reason": "Chapter staff save a draft decision record of their own selected chapter.",
+      "arguments": {
+        "p_record_id": null,
+        "p_record_type": "decision",
+        "p_title": "Fictional area F decision",
+        "p_body": "Fictional area F decision body",
+        "p_occurred_at": "2026-11-02T23:00:00+00:00",
+        "p_visibility": "chapter",
+        "p_action": "save",
+        "p_pinned": false,
+        "p_gap_note": null,
+        "p_expected_version": null,
+        "p_attendance": "[]"
+      }
+    },
+    "save_knowledge_collection(p_collection_id uuid, p_title text, p_description text, p_visibility text, p_scope text, p_chapter_id text)": {
+      "reason": "Knowledge staff create a staff-only collection for their own chapter.",
+      "arguments": {
+        "p_collection_id": null,
+        "p_title": "Fictional area F collection",
+        "p_description": "Fictional area F collection description",
+        "p_visibility": "staff",
+        "p_scope": "chapter",
+        "p_chapter_id": "$chapterId"
+      }
+    },
+    "save_organization_timeline_event(p_selected_hat text, p_id uuid, p_chapter_id text, p_event_kind text, p_title text, p_detail text, p_effective_on date, p_ended_on date, p_amount_cents bigint, p_amount_basis text, p_source_label text, p_source_as_of date, p_currency text)": {
+      "reason": "An organization administrator records a leadership term in their organization's timeline for their own chapter.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_id": null,
+        "p_chapter_id": "$chapterId",
+        "p_event_kind": "leadership_term",
+        "p_title": "Fictional area F leadership term",
+        "p_detail": "Fictional area F detail",
+        "p_effective_on": "2026-01-01",
+        "p_ended_on": null,
+        "p_amount_cents": null,
+        "p_amount_basis": null,
+        "p_source_label": null,
+        "p_source_as_of": null,
+        "p_currency": null
+      }
+    },
+    "save_scoped_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_access_unit_id uuid, p_access_committee_id uuid, p_expected_chapter text, p_expected_organization uuid)": {
+      "reason": "Chapter staff save a draft milestone record of their own selected chapter, naming that chapter and organization as expected.",
+      "arguments": {
+        "p_record_id": null,
+        "p_record_type": "milestone",
+        "p_title": "Fictional area F milestone",
+        "p_body": "Fictional area F milestone body",
+        "p_occurred_at": "2026-11-02T23:00:00+00:00",
+        "p_visibility": "chapter",
+        "p_action": "save",
+        "p_pinned": false,
+        "p_gap_note": null,
+        "p_expected_version": null,
+        "p_attendance": "[]",
+        "p_access_unit_id": null,
+        "p_access_committee_id": null,
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId"
+      }
+    },
+    "save_site_guide(p_title text, p_intro text, p_help_title text, p_help_body text, p_sections jsonb, p_idempotency_key uuid)": {
+      "reason": "An organization administrator saves their organization's site guide wording under an operation key.",
+      "arguments": {
+        "p_title": "Fictional area F guide",
+        "p_intro": "Fictional area F intro",
+        "p_help_title": "Fictional area F help",
+        "p_help_body": "Fictional area F help body",
+        "p_sections": "{}",
+        "p_idempotency_key": "b8359f00-0000-4000-8000-000000000104"
+      }
+    },
+    "sensitive_form_upload_target(p_file_id uuid)": {
+      "reason": "A member asks for the private upload target of a file on their own sealed draft form that is still waiting for its upload.",
+      "arguments": {
+        "p_file_id": "@b8359f__sealedFile"
+      }
+    },
+    "start_organization_learning_period(p_length_days integer)": {
+      "reason": "An organization administrator with a verified sign-in starts their union organization's fourteen-day learning period once its offer is switched on.",
+      "release": "features.guidance_onboarding.learning_period",
+      "arguments": {
+        "p_length_days": 14
+      }
+    },
+    "upsert_organization_network_profile(p_display_name text, p_summary text, p_visibility text, p_contact_mode text, p_parent_organization_id uuid, p_expected_updated_at timestamp with time zone)": {
+      "reason": "An organization administrator saves their organization's private network directory profile with no parent organization.",
+      "arguments": {
+        "p_display_name": "Fictional area F network",
+        "p_summary": "",
+        "p_visibility": "private",
+        "p_contact_mode": "disabled",
+        "p_parent_organization_id": null,
+        "p_expected_updated_at": null
+      }
+    }
+  }
+}

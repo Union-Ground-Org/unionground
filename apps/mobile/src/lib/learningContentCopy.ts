@@ -4,6 +4,7 @@
 // content locale, so a Spanish member reads Spanish controls around Spanish
 // content and is told plainly when none exists; English is never substituted.
 
+import { RIGHTS_GUIDE_TITLE } from './featureCatalog';
 import type {
   LearningAudience,
   LearningIssue,
@@ -31,11 +32,14 @@ export type LearningCopy = {
   quoteBodyLabel: string;
   // Home
   homeHeading: string;
+  homeReadFailed: string;
   next: string;
   position: (position: number, total: number) => string;
   hide: string;
   hiddenNote: string;
   hideError: string;
+  homeUnchanged: string;
+  homeUnconfirmed: string;
   readMore: string;
   showLess: string;
   keyPoints: string;
@@ -99,10 +103,14 @@ export type LearningCopy = {
   selectionKept: (count: number) => string;
   selectionLimit: (limit: number) => string;
   savePolicy: string;
+  noChanges: string;
+  waitForSave: string;
+  saveBeforeWithdrawal: string;
   policySaved: string;
   policyReload: string;
   contentHeading: string;
   workspaceEmpty: string;
+  listNotReadAgain: string;
   loadMoreItems: string;
   newQuote: string;
   newLesson: string;
@@ -120,6 +128,8 @@ export type LearningCopy = {
   isDefaultHint: string;
   counter: (count: number, limit: number) => string;
   counterLabel: (label: string, count: number, limit: number) => string;
+  entryLimit: (limit: number) => string;
+  entryCount: (count: number, limit: number) => string;
   addBullet: string;
   addTopic: string;
   removeEntry: (label: string, position: number) => string;
@@ -151,6 +161,9 @@ export type LearningCopy = {
   dateHint: string;
   timeHint: string;
   timeZoneNote: (zone: string) => string;
+  clockReading: string;
+  clockUnavailable: string;
+  clockRetry: string;
   invalidDateTime: string;
   published: string;
   scheduled: string;
@@ -175,9 +188,15 @@ export type LearningCopy = {
   heldStale: string;
   heldPolicyStale: string;
   heldUncertain: string;
+  heldUncertainAbsent: string;
+  heldUncertainUnread: string;
+  /** A new draft found in the content list after its answer was lost (#16114). */
+  foundSaved: (title: string) => string;
+  editLocked: string;
   saveAgain: string;
   // Failures
   conflict: string;
+  practice: string;
   notAuthorized: string;
   invalid: string;
   failed: string;
@@ -292,21 +311,26 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     localeState: { draft: 'Not reviewed', reviewed: 'Reviewed' },
     audience: { all: 'Everyone', members: 'Workers', staff: 'Staff' },
     fields: enFields,
+    noChanges: 'Make a change before saving.',
+    waitForSave: 'Wait for the current change to finish.',
+    saveBeforeWithdrawal: 'Save your changes before withdrawing this item.',
     lessonBodyLabel: 'Lesson text',
     quoteBodyLabel: 'Quote text',
     homeHeading: 'Today’s learning',
     next: 'Next',
     position: (position, total) => `${position} of ${total}`,
     hide: 'Hide from Home',
-    hiddenNote: 'Hidden from Home. You can show it again from Organizing rights.',
+    hiddenNote: `Hidden from Home. You can show it again from ${RIGHTS_GUIDE_TITLE.en}.`,
     hideError: 'Home could not be updated. Try again.',
+    homeUnchanged: 'No answer came. Home was checked and has not changed. Try again.',
+    homeUnconfirmed: 'We could not confirm whether Home changed. You can safely try again.',
     readMore: 'Read more',
     showLess: 'Show less',
     keyPoints: 'Key points',
     outcome: 'What you will learn',
     sourceLine: (source) => `Source: ${source}`,
     attributionLine: (attribution) => `— ${attribution}`,
-    openLearn: 'Open Organizing rights',
+    openLearn: `Open ${RIGHTS_GUIDE_TITLE.en}`,
     learnHeading: 'Mini-lessons',
     learnIntro: 'Short lessons your campaign reviewed and published.',
     learnLoadingTitle: 'Loading mini-lessons',
@@ -319,6 +343,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     learnErrorBody: 'They could not be confirmed for your current campaign.',
     learnNoChapterTitle: 'Choose a campaign',
     learnNoChapterBody: 'Learning content follows your selected campaign.',
+    homeReadFailed: 'Quotes and mini-lessons could not be loaded.',
     retry: 'Try again',
     loadMoreLessons: 'Load more mini-lessons',
     readLesson: 'Read lesson',
@@ -339,7 +364,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     backToAccount: 'Back to Account',
     managerTitle: 'Learning content',
     managerIntro: 'Write, review and publish quotes and mini-lessons for the scope you manage.',
-    backToLearn: 'Back to Organizing rights',
+    backToLearn: `Back to ${RIGHTS_GUIDE_TITLE.en}`,
     scopeHeading: 'Scope',
     scopeUnavailable: 'Your current role cannot manage this scope.',
     workspaceLoadingTitle: 'Loading content',
@@ -364,6 +389,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     policyReload: 'Reload current settings',
     contentHeading: 'Content in this scope',
     workspaceEmpty: 'No content in this scope yet.',
+    listNotReadAgain: 'This list could not be read again. What you see here may be out of date.',
     loadMoreItems: 'Load more items',
     newQuote: 'New quote',
     newLesson: 'New mini-lesson',
@@ -380,6 +406,8 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     isDefaultHint: 'Defaults reach every organization that has not narrowed its selection.',
     counter: (count, limit) => `${count}/${limit}`,
     counterLabel: (label, count, limit) => `${label}, ${count} of ${limit} characters`,
+    entryLimit: (limit) => `Up to ${limit} entries.`,
+    entryCount: (count, limit) => `${count} of ${limit} entries added.`,
     addBullet: 'Add key point',
     addTopic: 'Add topic',
     removeEntry: (label, position) => `Remove ${label.toLocaleLowerCase('en-US')} ${position}`,
@@ -392,7 +420,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     hidePreview: 'Hide preview',
     previewNote: 'Preview only. Workers see nothing until it is published.',
     previewHomeLabel: 'On Home',
-    previewLearnLabel: 'In Organizing rights',
+    previewLearnLabel: `In ${RIGHTS_GUIDE_TITLE.en}`,
     publicationHeading: 'Publication',
     publicationSaveFirst: 'Save your changes before publishing.',
     publicationBlocked: 'Before publishing:',
@@ -410,7 +438,10 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     endTime: 'End time (optional)',
     dateHint: 'YYYY-MM-DD',
     timeHint: 'HH:MM, 24-hour',
-    timeZoneNote: (zone) => `Times use this phone’s time zone (${zone}).`,
+    timeZoneNote: (zone) => `Times here are in this group’s time zone: ${zone}.`,
+    clockReading: 'Loading the group time zone…',
+    clockUnavailable: 'The group’s time zone could not be loaded. Load it again to choose a date and time.',
+    clockRetry: 'Reload group time zone',
     invalidDateTime: 'Enter the date as YYYY-MM-DD and the time as HH:MM.',
     published: 'Published.',
     scheduled: 'Scheduled.',
@@ -433,9 +464,14 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     heldLoading: 'Loading your work',
     heldStale: 'This item changed while you were away. Your changes are still here, but saving them will be refused: copy what you need, then open the item again from the list.',
     heldPolicyStale: 'These settings changed while you were away. Your choices are still here, but saving them will be refused: reload the current settings and choose again.',
-    heldUncertain: 'We could not confirm this draft was saved. Saving again can make a second copy. If you discard it, look for it in the content list before writing it again.',
+    heldUncertain: 'We could not confirm this draft was saved. Save again looks in the content list first, so it is not saved twice.',
+    heldUncertainAbsent: 'We could not confirm this draft was saved. We read the content list again and it is not there. Save again looks once more before it saves.',
+    heldUncertainUnread: 'We could not confirm this draft was saved, and the content list could not be read. When you are connected, Save again looks there first, so it is not saved twice.',
+    foundSaved: (title) => `Your draft was saved: ${title}.`,
+    editLocked: 'Finish saving or discard the pending changes before editing.',
     saveAgain: 'Save again',
     conflict: 'This item changed since you opened it. Go back to the list and open it again.',
+    practice: 'Practice only. The demo did not keep this.',
     notAuthorized: 'Your current role cannot make this change.',
     invalid: 'The server refused these values. Check the fields and try again.',
     failed: 'The change could not be confirmed. Check your connection and try again.',
@@ -450,21 +486,26 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     localeState: { draft: 'Sin revisar', reviewed: 'Revisado' },
     audience: { all: 'Todos', members: 'Trabajadores', staff: 'Personal' },
     fields: esFields,
+    noChanges: 'Haz un cambio antes de guardar.',
+    waitForSave: 'Espera a que termine el cambio en curso.',
+    saveBeforeWithdrawal: 'Guarda los cambios antes de retirar este elemento.',
     lessonBodyLabel: 'Texto de la lección',
     quoteBodyLabel: 'Texto de la cita',
     homeHeading: 'Aprendizaje de hoy',
     next: 'Siguiente',
     position: (position, total) => `${position} de ${total}`,
     hide: 'Ocultar en Inicio',
-    hiddenNote: 'Oculto en Inicio. Puedes volver a mostrarlo desde Conoce tus derechos.',
+    hiddenNote: `Oculto en Inicio. Puedes volver a mostrarlo desde «${RIGHTS_GUIDE_TITLE.es}».`,
     hideError: 'No se pudo actualizar Inicio. Inténtalo de nuevo.',
+    homeUnchanged: 'No hubo respuesta. Se consultó Inicio y no ha cambiado. Inténtalo de nuevo.',
+    homeUnconfirmed: 'No pudimos confirmar si Inicio cambió. Puedes volver a intentarlo sin riesgo.',
     readMore: 'Leer más',
     showLess: 'Mostrar menos',
     keyPoints: 'Puntos clave',
     outcome: 'Lo que aprenderás',
     sourceLine: (source) => `Fuente: ${source}`,
     attributionLine: (attribution) => `— ${attribution}`,
-    openLearn: 'Abrir Conoce tus derechos',
+    openLearn: `Abrir «${RIGHTS_GUIDE_TITLE.es}»`,
     learnHeading: 'Minilecciones',
     learnIntro: 'Lecciones breves que tu campaña revisó y publicó.',
     learnLoadingTitle: 'Cargando minilecciones',
@@ -477,6 +518,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     learnErrorBody: 'No se pudieron confirmar para tu campaña actual.',
     learnNoChapterTitle: 'Elige una campaña',
     learnNoChapterBody: 'El contenido de aprendizaje sigue a la campaña que elegiste.',
+    homeReadFailed: 'No pudimos cargar las citas y minilecciones.',
     retry: 'Intentar de nuevo',
     loadMoreLessons: 'Cargar más minilecciones',
     readLesson: 'Leer la lección',
@@ -497,7 +539,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     backToAccount: 'Volver a Cuenta',
     managerTitle: 'Contenido de aprendizaje',
     managerIntro: 'Escribe, revisa y publica citas y minilecciones para el alcance que administras.',
-    backToLearn: 'Volver a Conoce tus derechos',
+    backToLearn: `Volver a «${RIGHTS_GUIDE_TITLE.es}»`,
     scopeHeading: 'Alcance',
     scopeUnavailable: 'Tu rol actual no puede administrar este alcance.',
     workspaceLoadingTitle: 'Cargando contenido',
@@ -522,6 +564,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     policyReload: 'Recargar los ajustes actuales',
     contentHeading: 'Contenido en este alcance',
     workspaceEmpty: 'Todavía no hay contenido en este alcance.',
+    listNotReadAgain: 'No se pudo volver a cargar esta lista. Lo que ves aquí puede no estar al día.',
     loadMoreItems: 'Cargar más elementos',
     newQuote: 'Nueva cita',
     newLesson: 'Nueva minilección',
@@ -538,6 +581,8 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     isDefaultHint: 'Lo predeterminado llega a toda organización que no haya limitado su selección.',
     counter: (count, limit) => `${count}/${limit}`,
     counterLabel: (label, count, limit) => `${label}, ${count} de ${limit} caracteres`,
+    entryLimit: (limit) => `Hasta ${limit} elementos.`,
+    entryCount: (count, limit) => `${count} de ${limit} elementos agregados.`,
     addBullet: 'Agregar punto clave',
     addTopic: 'Agregar tema',
     removeEntry: (label, position) => `Quitar ${label.toLocaleLowerCase('es-US')} ${position}`,
@@ -550,7 +595,7 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     hidePreview: 'Ocultar vista previa',
     previewNote: 'Solo vista previa. Los trabajadores no ven nada hasta que se publique.',
     previewHomeLabel: 'En Inicio',
-    previewLearnLabel: 'En Conoce tus derechos',
+    previewLearnLabel: `En «${RIGHTS_GUIDE_TITLE.es}»`,
     publicationHeading: 'Publicación',
     publicationSaveFirst: 'Guarda tus cambios antes de publicar.',
     publicationBlocked: 'Antes de publicar:',
@@ -568,7 +613,10 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     endTime: 'Hora de fin (opcional)',
     dateHint: 'AAAA-MM-DD',
     timeHint: 'HH:MM, 24 horas',
-    timeZoneNote: (zone) => `Las horas usan la zona horaria de este teléfono (${zone}).`,
+    timeZoneNote: (zone) => `Las horas de este formulario usan la zona horaria de este grupo: ${zone}.`,
+    clockReading: 'Cargando la zona horaria del grupo…',
+    clockUnavailable: 'No se pudo cargar la zona horaria del grupo. Vuelve a cargarla para elegir una fecha y hora.',
+    clockRetry: 'Volver a cargar la zona horaria del grupo',
     invalidDateTime: 'Escribe la fecha como AAAA-MM-DD y la hora como HH:MM.',
     published: 'Publicado.',
     scheduled: 'Programado.',
@@ -591,9 +639,14 @@ export const learningContentCopy: Record<LearningLocale, LearningCopy> = {
     heldLoading: 'Cargando tu trabajo',
     heldStale: 'Este elemento cambió mientras no estabas. Tus cambios siguen aquí, pero se rechazará guardarlos: copia lo que necesites y vuelve a abrir el elemento desde la lista.',
     heldPolicyStale: 'Esta configuración cambió mientras no estabas. Tus elecciones siguen aquí, pero se rechazará guardarlas: vuelve a cargar la configuración actual y elige de nuevo.',
-    heldUncertain: 'No pudimos confirmar que este borrador se guardó. Guardarlo de nuevo puede crear una segunda copia. Si lo descartas, búscalo en la lista de contenido antes de escribirlo de nuevo.',
+    heldUncertain: 'No pudimos confirmar que este borrador se guardó. Guardar de nuevo busca primero en la lista de contenido, para que no se guarde dos veces.',
+    heldUncertainAbsent: 'No pudimos confirmar que este borrador se guardó. Volvimos a leer la lista de contenido y no está. Guardar de nuevo lo busca una vez más antes de guardar.',
+    heldUncertainUnread: 'No pudimos confirmar que este borrador se guardó y no se pudo leer la lista de contenido. Cuando tengas conexión, Guardar de nuevo busca primero ahí, para que no se guarde dos veces.',
+    foundSaved: (title) => `Tu borrador se guardó: ${title}.`,
+    editLocked: 'Termina de guardar o descarta los cambios pendientes antes de editar.',
     saveAgain: 'Guardar de nuevo',
     conflict: 'Este elemento cambió desde que lo abriste. Vuelve a la lista y ábrelo de nuevo.',
+    practice: 'Solo para practicar. La demostración no guardó esto.',
     notAuthorized: 'Tu rol actual no puede hacer este cambio.',
     invalid: 'El servidor rechazó estos valores. Revisa los campos e inténtalo de nuevo.',
     failed: 'No se pudo confirmar el cambio. Revisa tu conexión e inténtalo de nuevo.',

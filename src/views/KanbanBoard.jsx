@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BusyInput } from "../components/BusyControls.jsx";
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
+import { formatCount } from "../lib/formatCount.js";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import {
   AlertTriangle,
@@ -14,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { useNewTaskDraft } from "../features/tasks/useNewTaskDraft.js";
 import { PracticeMarker } from "../features/learningPeriod/LearningPeriod.jsx";
 import {
   STATUS_IDS,
@@ -23,9 +26,14 @@ import {
   statusCycle,
   workstreamColorIndex,
 } from "../lib/kanban.js";
-import { localeFor } from "../lib/i18n.js";
-import { localDateKey as isoDate, parseLocalDateKey as localDate } from "../lib/taskSchedule.js";
-import { limitTaskTitle } from "../lib/taskTitle.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
+import { classifyDeadline } from "../lib/taskSchedule.js";
+import { limitTaskTitle, TASK_TITLE_MAX, taskTitleLength } from "../lib/taskTitle.js";
+import { zoneDay } from "../lib/zoneTime.js";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
+import "./taskStatusKey.css";
 
 // The t0ggles inversion: columns are WORKSTREAMS, status is card color, and
 // cards auto-group by status inside each column. The drag engine is pointer
@@ -55,16 +63,8 @@ const COLUMN_SNAP_SLACK = 160;
 const INSERT_GAP_HALF = 8;
 const INSERT_EMPTY_OFFSET = 56;
 
-// Checked at lift time, in this file by design: the clone's scale-up is a
-// motion flourish, and matchMedia is the only signal jsdom can fake cheaply.
-function prefersReducedMotion() {
-  try {
-    return typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
+// Reduce Motion is checked at lift time (prefersReducedMotion): the clone's
+// scale-up is a motion flourish, and matchMedia is the signal jsdom can fake.
 
 function plainRect(rect) {
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
@@ -107,6 +107,13 @@ function collectRects(boardEl, draggedId) {
     });
   }
   return { draggedId, columns };
+}
+
+// A stored value with no label reads in words instead of printing its
+// translation key.
+function labelOrFallback(t, key, fallbackKey) {
+  const label = t(key);
+  return label === key ? t(fallbackKey) : label;
 }
 
 // The pure hit-test. Column by horizontal nearness (gutter drops snap to the
@@ -169,8 +176,16 @@ function computeInsertLine(rects, target) {
   return { colKey: col.key, top: y - col.listRect.top };
 }
 
+function FernColumnCount({ board, column, count, index, lang, t }) {
+  return <ChartArrival as="span" className="fern-work-count" name={JSON.stringify(["fern-work", board, column])}>
+    <span className="visually-hidden">{t("kanban.columnTaskCount", { count: formatCount(count, lang) })}</span>
+    <span aria-hidden="true"><ArrivalCount value={count} index={index} /></span>
+  </ChartArrival>;
+}
+
 export function KanbanBoard({
   tasks,
+  fern = false,
   workstreamNames,
   chapterId,
   t,
@@ -241,6 +256,40 @@ export function KanbanBoard({
       tasks: scoped.filter((task) => task.status === status).sort(byBoardOrder),
     }));
   }, [focusWorkstream, tasks]);
+  // Page 6 item 3 A: dates only help
+  // distinguish repeated titles among the cards this board actually draws.
+  const repeatedTitles = useMemo(() => {
+    const counts = new Map();
+    const countGroup = (group, colKey) => {
+      if (group.status === "done" && !doneVisible && !revealed.has(colKey)) return;
+      for (const task of group.tasks) counts.set(task.title, (counts.get(task.title) || 0) + 1);
+    };
+    if (focusColumns) {
+      for (const column of focusColumns) countGroup(column, `status:${column.status}`);
+    } else {
+      for (const column of boardColumns) {
+        for (const group of column.groups) countGroup(group, column.workstream);
+      }
+    }
+    return new Set([...counts].filter(([, count]) => count > 1).map(([title]) => title));
+  }, [boardColumns, focusColumns, doneVisible, revealed]);
+  // The board hides its scrollbar, so a lane cut at
+  // the right edge gave no sign that more lanes follow. The board marks when
+  // it can scroll further right, and the stylesheet fades that edge.
+  const [moreEnd, setMoreEnd] = useState(false);
+  useEffect(() => {
+    const board = boardRef.current;
+    if (board) setMoreEnd(board.scrollLeft + board.clientWidth < board.scrollWidth - 2);
+  }, [boardColumns, focusColumns]);
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board) return undefined;
+    const measure = () => setMoreEnd(board.scrollLeft + board.clientWidth < board.scrollWidth - 2);
+    board.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(board);
+    return () => { board.removeEventListener("scroll", measure); observer?.disconnect(); };
+  }, []);
 
   function reveal(colKey) {
     pendingRevealFocusRef.current = colKey;
@@ -491,6 +540,7 @@ export function KanbanBoard({
   }
 
   const cardHandlers = {
+    todayKey: useGroupCalendarDay({ chapterId }),
     chapterId,
     t,
     lang,
@@ -537,14 +587,19 @@ export function KanbanBoard({
         </div>
       )}
 
-    <section className="kan-board" ref={boardRef} aria-label={t("tasks.view.board")}>
-      {!focusWorkstream && boardColumns.map(({ workstream, groups }) => {
+    <section className="kan-board" ref={boardRef} data-more-end={moreEnd || undefined} aria-label={t("tasks.view.board")}>
+      {!focusWorkstream && boardColumns.map(({ workstream, groups }, index) => {
         return (
           <div className="kan-col" data-workstream={workstream} key={workstream}>
             <header className="kan-ws-head">
+              {fern && <span className={`kan-ws-icon kan-ws-${workstreamColorIndex(workstream)}`} aria-hidden="true">
+                {workstream.slice(0, 1).toUpperCase()}
+              </span>}
               <span className="kan-ws-head__label">
                 <h3 className="kan-ws-head__name">{workstream}</h3>
               </span>
+              {fern && <FernColumnCount board={chapterId} column={workstream} index={index} lang={lang} t={t}
+                count={groups.reduce((count, group) => count + (group.status === "done" && !doneVisible && !revealed.has(workstream) ? 0 : group.tasks.length), 0)} />}
               <button
                 type="button"
                 className="kan-ws-head__focus"
@@ -566,7 +621,7 @@ export function KanbanBoard({
                   );
                 }
                 return group.tasks.map((task) => (
-                  <KanCard key={task.id} task={task} ghost={drag?.task.id === task.id} {...cardHandlers} />
+                  <KanCard key={task.id} task={task} showCreated={repeatedTitles.has(task.title)} ghost={drag?.task.id === task.id} showStatus {...cardHandlers} />
                 ));
               })}
               {/* #9514: a column that draws no card keeps only the top New
@@ -587,7 +642,7 @@ export function KanbanBoard({
         );
       })}
 
-      {focusWorkstream && focusColumns.map(({ status, tasks: columnTasks }) => {
+      {focusWorkstream && focusColumns.map(({ status, tasks: columnTasks }, index) => {
         const colKey = `status:${status}`;
         const hideDone = status === "done" && !doneVisible && !revealed.has(colKey) && columnTasks.length > 0;
         return (
@@ -597,6 +652,8 @@ export function KanbanBoard({
               <span className="kan-ws-head__label">
                 <h3 className="kan-ws-head__name">{t(`tasks.status.${status}`)}</h3>
               </span>
+              {fern && <FernColumnCount board={chapterId} column={`${focusWorkstream}:${colKey}`} index={index}
+                count={hideDone ? 0 : columnTasks.length} lang={lang} t={t} />}
             </header>
             <div className="kan-col__list" ref={listRef(colKey)}>
               <NewTaskRow
@@ -611,7 +668,7 @@ export function KanbanBoard({
                 </button>
               ) : (
                 columnTasks.map((task) => (
-                  <KanCard key={task.id} task={task} ghost={drag?.task.id === task.id} {...cardHandlers} />
+                  <KanCard key={task.id} task={task} showCreated={repeatedTitles.has(task.title)} ghost={drag?.task.id === task.id} {...cardHandlers} />
                 ))
               )}
               <NewTaskRow
@@ -642,7 +699,7 @@ export function KanbanBoard({
           style={{ position: "fixed", left: 0, top: 0, width: 256 }}
           aria-hidden="true"
         >
-          <KanCard task={drag.task} chapterId={chapterId} t={t} lang={lang} commentCounts={commentCounts} attachmentCounts={attachmentCounts} clone />
+          <KanCard task={drag.task} showCreated={repeatedTitles.has(drag.task.title)} chapterId={chapterId} todayKey={cardHandlers.todayKey} t={t} lang={lang} commentCounts={commentCounts} attachmentCounts={attachmentCounts} clone />
         </div>
       )}
     </section>
@@ -655,12 +712,15 @@ export function KanbanBoard({
 // data-task-id, so the rect snapshot can never hit-test the floating copy.
 function KanCard({
   task,
+  showCreated = false,
+  todayKey,
   t,
   lang,
   commentCounts = null,
   attachmentCounts = null,
   ghost = false,
   clone = false,
+  showStatus = false,
   onOpenTask,
   onCycleStatus,
   onKeyDown,
@@ -670,10 +730,12 @@ function KanCard({
   const badge = checklistBadge(task.description);
   const commentCount = commentCounts?.get?.(task.id) || 0;
   const attachmentCount = attachmentCounts?.get?.(task.id) || 0;
-  const overdue = task.status !== "done" && task.dueDate && task.dueDate < isoDate(new Date());
-  const dueLabel = task.dueDate
-    ? new Intl.DateTimeFormat(localeFor(lang), { month: "short", day: "numeric" }).format(localDate(task.dueDate))
-    : null;
+  const timeZone = useGroupTimeZone({ chapterId: task.chapterId, unitId: task.unitId });
+  const createdDay = zoneDay(task.createdAt, timeZone);
+  const createdDate = formatCalendarDay(createdDay, lang);
+  const createdLabel = showCreated && createdDate ? t("kanban.cardCreated", { date: createdDate }) : "";
+  const dueLabel = formatCalendarDay(task.dueDate, lang);
+  const overdue = classifyDeadline(task, todayKey) === "overdue";
   const circleLabel = cycle.action === "advance"
     ? t("kanban.advanceTo", { status: t(`tasks.status.${cycle.to}`) })
     : cycle.action === "complete"
@@ -694,9 +756,10 @@ function KanCard({
   // status, assignee and due state even where no status heading is rendered.
   const summaryId = useId();
   const summary = [
-    t("kanban.cardStatus", { status: t(`tasks.status.${task.status}`) }),
+    t("kanban.cardStatus", { status: labelOrFallback(t, `tasks.status.${task.status}`, "tasks.statusUnavailable") }),
     assigneeNames.length ? t("kanban.cardAssignees", { names: assigneeNames.join(", ") }) : t("tasks.unassigned"),
     dueLabel ? t("kanban.cardDue", { date: dueLabel }) : t("kanban.cardNoDue"),
+    createdLabel,
     overdue ? t("tasks.overdue") : null,
     task.blocked ? t("tasks.blocked") : null,
   ].filter(Boolean).join(". ");
@@ -714,6 +777,7 @@ function KanCard({
     >
       {!clone && <span id={summaryId} hidden>{summary}</span>}
       <div className="kan-card__top">
+        {/* blocked-control: only on the drag clone, an aria-hidden picture of the card being moved */}
         <button
           type="button"
           className="kan-card__circle"
@@ -724,12 +788,16 @@ function KanCard({
           <CircleIcon size={13} aria-hidden="true" />
         </button>
         <span className={`kan-type kan-type--${task.taskType || "general"}`}>
-          {t(`tasks.type.${task.taskType || "general"}`)}
+          {labelOrFallback(t, `tasks.type.${task.taskType || "general"}`, "tasks.typeUnavailable")}
         </span>
+        {/* In a workstream column, where no status
+            heading is drawn, the card says its status in words. */}
+        {showStatus && <span className="task-status-chip" data-status={task.status}>{labelOrFallback(t, `tasks.status.${task.status}`, "tasks.statusUnavailable")}</span>}
         {!clone && <PracticeMarker table="public.chapter_tasks" id={task.id} />}
         <span className="kan-card__spacer" />
       </div>
 
+      {/* blocked-control: only on the drag clone, an aria-hidden picture of the card being moved */}
       <button
         type="button"
         className="kan-card__title"
@@ -745,12 +813,12 @@ function KanCard({
         <span>{assigneeNames.length ? assigneeNames[0].split(" ")[0] : t("tasks.unassigned")}</span>
         {assigneeNames.length > 1 && <span className="kan-card__assignee-more">+{assigneeNames.length - 1}</span>}
       </div>
-      {(task.dueDate || task.blocked) && (
+      {(dueLabel || task.blocked) && (
         <div className={`kan-card__due${overdue ? " kan-card__due--overdue" : ""}`}>
-          {task.dueDate && (
+          {dueLabel && (
             <>
               <Flag size={12} aria-hidden="true" />
-              <span>{dueLabel}</span>
+              <time dateTime={task.dueDate}>{dueLabel}</time>
               {overdue && <span className="visually-hidden">{t("tasks.overdue")}</span>}
             </>
           )}
@@ -762,8 +830,9 @@ function KanCard({
         </div>
       )}
 
-      {(badge || commentCount > 0 || attachmentCount > 0) && (
+      {(createdLabel || badge || commentCount > 0 || attachmentCount > 0) && (
         <footer className="kan-card__foot">
+          {createdLabel && <time dateTime={createdDay}>{createdLabel}</time>}
           {badge && (
             <span className="kan-check" role="img" aria-label={t("kanban.checklistCount", { done: badge.done, total: badge.total })}>
               <span aria-hidden="true">{badge.done}/{badge.total}</span>
@@ -795,13 +864,20 @@ function KanCard({
 function NewTaskRow({ parityKey, t, label, onCreate, hideWhenIdle = false }) {
   const [open, setOpen] = useDeviceParityState(`tasks.board.composer.${parityKey}.open`, false);
   const [title, setTitle] = useDeviceParityState(`tasks.board.composer.${parityKey}.title`, "");
-  const [busy, setBusy] = useState(false);
+  const [shortened, setShortened] = useState(false);
+  const titleHintId = useId();
+  const [running, setBusy] = useState(false);
   // Synchronous write lock (#8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const inputRef = useRef(null);
+  const empty = () => { setOpen(false); setTitle(""); setShortened(false); };
+  const draft = useNewTaskDraft(`task-new:board:${parityKey}`, { title, show: (kept) => { setTitle(kept); setOpen(true); }, reset: empty, t });
+  const busy = running || draft.saving;
+  const { returned } = draft;
   useEffect(() => {
-    if (open) inputRef.current?.focus();
+    if (open && !returned()) inputRef.current?.focus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only opening the box moves the focus.
   }, [open]);
 
   function submit() {
@@ -813,8 +889,10 @@ function NewTaskRow({ parityKey, t, label, onCreate, hideWhenIdle = false }) {
     if (!trimmed || busy) return;
     setBusy(true);
     try {
-      await onCreate(trimmed);
+      await draft.save(() => onCreate(trimmed));
+      draft.created();
       setTitle("");
+      setShortened(false);
     } catch {
       // The parent surfaces create errors; the draft stays for a retry.
     } finally {
@@ -831,6 +909,7 @@ function NewTaskRow({ parityKey, t, label, onCreate, hideWhenIdle = false }) {
       </button>
     );
   }
+  const titleLength = taskTitleLength(title);
   return (
     <div className="kan-newtask kan-newtask--open">
       <label>
@@ -839,8 +918,13 @@ function NewTaskRow({ parityKey, t, label, onCreate, hideWhenIdle = false }) {
           ref={inputRef}
           value={title}
           placeholder={t("kanban.composerPlaceholder")}
+          aria-describedby={titleHintId}
           pending={busy}
-          onChange={(event) => setTitle(limitTaskTitle(event.target.value, title))}
+          onChange={(event) => {
+            const next = limitTaskTitle(event.target.value, title);
+            setShortened(next !== event.target.value);
+            setTitle(next);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -850,12 +934,17 @@ function NewTaskRow({ parityKey, t, label, onCreate, hideWhenIdle = false }) {
               // A create in flight keeps its composer and title: if it fails,
               // the draft is still there to retry.
               if (busy) return;
-              setOpen(false);
-              setTitle("");
+              draft.leave(empty);
             }
           }}
         />
       </label>
+      <small id={titleHintId} className="mfa-caution" role="status">
+        {titleLength >= TASK_TITLE_MAX - 20
+          ? t("kanban.composerTitleCount", { count: titleLength, max: TASK_TITLE_MAX })
+          : t("kanban.composerTitleLimit", { max: TASK_TITLE_MAX })}
+        {shortened && <>{" "}{t("kanban.composerTitleShortened")}</>}
+      </small>
     </div>
   );
 }

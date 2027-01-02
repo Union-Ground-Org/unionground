@@ -11,18 +11,38 @@ const REFERENCE_MS = runnerTimeout(180_000);
 
 const original = readFileSync(new URL("../supabase/migrations/20260907150000_account_lifecycle_manifest.sql", import.meta.url), "utf8")
   .split("create function private.account_lifecycle_trigger_surface()")[1].split("$function$")[1];
-// The reviewed predecessor (cached lexical identifiers, 20260929034500) and the current
-// candidate, which walks those references as a materialized edge list (#8458).
-const predecessor = readFileSync(new URL("../supabase/migrations/20260929034500_account_lifecycle_trigger_inventory_tokens.sql", import.meta.url), "utf8")
+// Keep the historical regex as the oracle. For an ASCII identifier, an
+// exact substring is necessary for a case-sensitive word-boundary match.
+// Skip impossible pairs before compiling/executing the regex; unusual names
+// (including regex metacharacters) still take the original path.
+const reference = original.replace(
+  "p.proname::text object_name, p.prosrc,",
+  `p.proname::text object_name, p.prosrc,
+      pg_catalog.translate(p.proname::text,
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_', '') = '' as literal_name,`,
+).replace(
+  String.raw`join app_functions child on f.prosrc ~ ('\m' || child.object_name || '\M')`,
+  String.raw`join app_functions child on case
+      when child.literal_name and pg_catalog.strpos(f.prosrc, child.object_name) = 0 then false
+      else f.prosrc ~ ('\m' || child.object_name || '\M')
+    end`,
+);
+// The reviewed predecessor (materialized edge list, 20261112231000) and the current
+// candidate, which keeps app_functions skinny, splits trigger/rule roots, and
+// tokenizes only reachable functions (#8477).
+const predecessor = readFileSync(new URL("../supabase/migrations/20261112231000_account_lifecycle_trigger_surface_edge_plan.sql", import.meta.url), "utf8")
   .split("as $function$")[1].split("$function$")[0];
-const migration = readFileSync(new URL("../supabase/migrations/20261112231000_account_lifecycle_trigger_surface_edge_plan.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../supabase/migrations/20261221067093_account_lifecycle_trigger_surface_lazy_plan.sql", import.meta.url), "utf8");
+const rollback = readFileSync(new URL("../supabase/rollback/20261221067093_account_lifecycle_trigger_surface_lazy_plan.sql", import.meta.url), "utf8");
 const candidate = migration.split("as $function$")[1].split("$function$")[0];
 const transactionBody = migration.replace(/^begin;$/m, "").replace(/^commit;$/m, "");
+const rollbackBody = rollback.replace(/^begin;$/m, "").replace(/^commit;$/m, "");
 const signature = "returns table(kind text, schema_name text, table_name text, object_name text, definition_hash text) language sql stable security definer set search_path = ''";
 const md5 = (value) => createHash("md5").update(value).digest("hex");
 
 it("pins the reviewed predecessor and the deployed function contract", () => {
   expect(migration).toContain(`is distinct from '${md5(predecessor)}'`);
+  expect(rollback).toContain(`is distinct from '${md5(candidate)}'`);
   const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
   expect(contract.functions.find((row) => row.sig === "private.account_lifecycle_trigger_surface()"))
     .toEqual({ sig: "private.account_lifecycle_trigger_surface()", secdef: true, exec: "", sourceMd5: md5(candidate) });
@@ -63,20 +83,17 @@ live("account lifecycle inventory on a disposable database", () => {
     context.db = client;
     await client.query("set statement_timeout = '60s'");
     // pg_temp is excluded from both inventories, so this reference cannot
-    // change their application-function graph. Execute the original bytes.
-    await client.query(`create function pg_temp.original_trigger_surface() ${signature} as $original$${original}$original$`);
+    // change their application-function graph.
+    await client.query(`create function pg_temp.original_trigger_surface() ${signature} as $original$${reference}$original$`);
     await client.query("begin");
   });
   afterEach(async (context) => { await endCaseConnections(context.db); });
 
   async function surface(client, name) {
     const historicalReference = name === "pg_temp.original_trigger_surface";
-    // The pre-optimization reference evaluates a regex for every function
-    // pair. Keep its original bytes and full-catalog comparison, with a
-    // bounded reference-only budget sized to the runner (scripts/lib/
-    // runner-timeout.mjs): 180 s ran out on GitHub's ubuntu-24.04 runner (PR
-    // run 43153907635, proof shard 1). The savepoint restores the production
-    // 60s budget even when the reference query fails.
+    // Keep the reference-only budget bounded with the existing runner
+    // multiplier. The savepoint restores the production 60s budget even
+    // when the full-catalog reference query fails.
     if (historicalReference) {
       await client.query("savepoint original_inventory_budget");
       await client.query(`set local statement_timeout = '${REFERENCE_MS}ms'`);
@@ -197,5 +214,22 @@ live("account lifecycle inventory on a disposable database", () => {
     expect((await client.query("show statement_timeout")).rows[0].statement_timeout).toBe("1min");
     expect((await client.query("show lock_timeout")).rows[0].lock_timeout).toBe("5s");
     expect((await client.query("select md5(prosrc) hash from pg_proc where oid='private.account_lifecycle_trigger_surface()'::regprocedure")).rows[0].hash).toBe(md5(candidate));
+  }, runnerTimeout(90_000));
+
+  it("rolls back to the exact predecessor, refuses drift, and re-applies cleanly", async ({ db: client }) => {
+    const before = await surface(client, "private.account_lifecycle_trigger_surface");
+    await client.query(rollbackBody);
+    expect((await client.query("select md5(prosrc) hash from pg_proc where oid='private.account_lifecycle_trigger_surface()'::regprocedure")).rows[0].hash).toBe(md5(predecessor));
+    expect((await client.query("select prosecdef,provolatile,proconfig from pg_proc where oid='private.account_lifecycle_trigger_surface()'::regprocedure")).rows[0])
+      .toEqual({ prosecdef: true, provolatile: "s", proconfig: ['search_path=""'] });
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      expect((await client.query("select has_function_privilege($1,'private.account_lifecycle_trigger_surface()','EXECUTE') allowed", [role])).rows[0].allowed).toBe(false);
+    }
+    await client.query("savepoint drift_rollback");
+    await expect(client.query(rollbackBody)).rejects.toThrow("account lifecycle trigger inventory changed");
+    await client.query("rollback to savepoint drift_rollback");
+    await client.query(transactionBody);
+    expect((await client.query("select md5(prosrc) hash from pg_proc where oid='private.account_lifecycle_trigger_surface()'::regprocedure")).rows[0].hash).toBe(md5(candidate));
+    expect(await surface(client, "private.account_lifecycle_trigger_surface")).toEqual(before);
   }, runnerTimeout(90_000));
 });

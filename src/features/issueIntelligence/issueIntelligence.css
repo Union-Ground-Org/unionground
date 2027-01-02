@@ -32,9 +32,9 @@
 .issue-link strong { grid-column: 1; font-size: var(--sg-font-size-body); font-weight: 800; }
 .issue-link small { grid-column: 1; font-size: var(--sg-font-size-small); line-height: 1.45; color: var(--sg-color-sec); }
 .issue-link span { grid-column: 2; grid-row: 1 / span 2; color: var(--sg-color-green-text); font-size: 20px; }
-.issue-panel h2 { margin: 0; font-family: var(--sg-font-family-display); font-size: var(--sg-font-size-subhead); font-weight: 900; color: var(--sg-color-ink); }
+.issue-panel h2 { margin: 0; font-family: var(--sg-font-family-display); font-size: var(--sg-font-size-subhead); font-weight: 800; color: var(--sg-color-ink); }
 .issue-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--sg-color-border-strong); border-radius: 14px; background: var(--sg-color-card); min-width: 0; }
-.issue-card__title { margin: 0; font-size: var(--sg-font-size-lead); font-weight: 900; color: var(--sg-color-ink); }
+.issue-card__title { margin: 0; font-size: var(--sg-font-size-lead); font-weight: 800; color: var(--sg-color-ink); }
 .issue-tag {
   justify-self: start; border-radius: 999px; padding: 3px 10px; border: 1px solid var(--sg-color-border-strong);
   background: var(--sg-color-card-2); color: var(--sg-color-ink); font-size: var(--sg-font-size-label); font-weight: 900; letter-spacing: .06em; text-transform: uppercase;
@@ -58,5 +58,5 @@
 .issue-toggle:disabled { cursor: not-allowed; color: var(--sg-color-sec); border-color: var(--sg-color-border); }
 .issue-error { margin: 0; font-size: var(--sg-font-size-small); color: var(--sg-color-danger); }
 .issue-state { display: grid; gap: 6px; }
-.issue-state p { margin: 0; color: var(--sg-color-ink); }
+.issue-state :is(p, div:where([data-spoken])) { margin: 0; color: var(--sg-color-ink); }
 .issue-state--empty { padding: 14px; border: 1px dashed var(--sg-color-border-strong); border-radius: 12px; }

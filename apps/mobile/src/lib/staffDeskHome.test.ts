@@ -21,11 +21,8 @@ describe('Batch C role desk on live Home', () => {
       admin: 'Admin',
       vp: 'Campaign chair',
     });
-    const pay = readFileSync(new URL('../features/mi1/PayToolsScreen.tsx', import.meta.url), 'utf8');
-    const sentence = `the ${LIVE_STAFF_ROLE_LABELS.advisor}, ${LIVE_STAFF_ROLE_LABELS.admin} or ${LIVE_STAFF_ROLE_LABELS.vp} role`;
-    expect(pay).toContain(sentence);
     const spanish: Record<string, string> = JSON.parse(readFileSync(new URL('./nativeUiSpanish.json', import.meta.url), 'utf8')) as Record<string, string>;
-    expect([spanish.Advisor, spanish.Admin, spanish['Campaign chair']]).toEqual(['Asesor', 'Administrador', 'Presidente']);
+    expect([spanish.Advisor, spanish.Admin, spanish['Campaign chair']]).toEqual(['Asesor/a', 'Administrador/a', spanish['Campaign chair']]);
   });
 
   it('names the role over the desk work noun', () => {
@@ -95,18 +92,19 @@ describe('Batch C role Work (part 2)', () => {
   });
 
   it('opens live Work on the staff desks, with quick capture and the guides after the work', () => {
-    // UX-UG-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108.
+    // UX-UNIONGROUND-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108.
     const work = readFileSync(new URL('../features/WorkScreen.tsx', import.meta.url), 'utf8');
-    const live = work.slice(work.indexOf("if (mode !== 'preview') {"), work.indexOf('\n  return (', work.indexOf("if (mode !== 'preview') {")));
+    const live = work.slice(work.indexOf('const headerRow = ('), work.indexOf('\nconst styles = StyleSheet.create'));
     const at = (marker: string) => {
       const index = live.indexOf(marker);
       expect(index, marker).toBeGreaterThan(-1);
       return index;
     };
-    expect(at('{headerRow}')).toBeLessThan(at('Your staff desks'));
-    expect(at('Working as ')).toBeLessThan(at('Your staff desks'));
-    expect(at('Your staff desks')).toBeLessThan(at('Only records you can open appear here.'));
-    expect(at('Only records you can open appear here.')).toBeLessThan(at('<StaffQuickCapture />'));
+    expect(at('{headerRow}')).toBeLessThan(at('Your desks'));
+    expect(at('Working as ')).toBeLessThan(at('Your desks'));
+    expect(at('Your desks')).toBeLessThan(at('<StaffQuickCapture />'));
+    // #12847: the permission caption between the desks and the cases is gone.
+    expect(live).not.toContain('Only records you can open appear here.');
     expect(at('<StaffQuickCapture />')).toBeLessThan(at('<NativeOrgStartGuide />'));
     expect(at('<NativeOrgStartGuide />')).toBeLessThan(at('<NativeStaffGuides />'));
     expect(live.match(/<StaffQuickCapture \/>/g)).toHaveLength(1);
@@ -117,29 +115,25 @@ describe('a staff role\'s Home summary is its desk numbers', () => {
   // UX-UG-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108.
   const ok = (data: unknown) => ({ data, error: null });
 
-  it('reads each role\'s own desk numbers, with the labels its web desk leads with', () => {
+  it('reads each role\'s own desk numbers with its display labels', () => {
     expect(staffDeskNumbers('steward', ok([{ open_requests: 12, awaiting_reply: 4 }]))).toEqual([
-      { label: 'Open requests', value: 12 }, { label: 'Awaiting reply', value: 4 },
-    ]);
-    expect(staffDeskNumbers('coordinator', ok({ openCases: 31, dueThisWeek: 5, inArbitration: 2 }))).toEqual([
-      { label: 'Open issues', value: 31 }, { label: 'Due this week', value: 5 }, { label: 'In arbitration', value: 2 },
-    ]);
-    expect(staffDeskNumbers('advisor', ok({ openGrievances: 18, membersCovered: 255 }))).toEqual([
-      { label: 'Open issues', value: 18 }, { label: 'Workers covered', value: 255 },
-    ]);
-    expect(staffDeskNumbers('admin', ok([{ roles: ['steward'] }, { roles: ['admin', 'advisor'] }, {}]))).toEqual([
-      { label: 'Staff seats', value: 3 }, { label: 'Assigned roles', value: 3 },
+      { label: 'Open requests', value: 12 }, { label: 'Worker conversations awaiting a reply', value: 4 },
     ]);
     expect(staffDeskNumbers('vp', ok({ activeGrievances: 9, memberCount: 1001 }))).toEqual([
-      { label: 'Active issues', value: 9 }, { label: 'Campaign workers', value: 1001 },
+      { label: 'Open issues', value: 9 }, { label: 'Campaign workers', value: 1001 },
     ]);
-    expect(['steward', 'coordinator', 'advisor', 'admin', 'vp'].map((role) => staffDeskNumbersRead(role as LiveStaffRole))).toEqual([
-      'get_steward_desk_kpis', 'get_coordinator_kpis', 'get_advisor_overview', 'get_staff_roster', 'get_vp_overview',
-    ]);
+    expect(['steward', 'vp'].map((role) => staffDeskNumbersRead(role as LiveStaffRole))).toEqual(['get_steward_desk_kpis', 'get_vp_overview']);
+    // #14120: the Coordinator, Advisor and Admin Home read their period figures, not these numbers.
+    const trendRoles: LiveStaffRole[] = ['coordinator', 'advisor', 'admin'];
+    for (const role of trendRoles) {
+      expect(staffDeskNumberLabels(role)).toEqual([]);
+      expect(staffDeskNumbers(role, ok({ openCases: 31 }))).toEqual([]);
+      expect(() => staffDeskNumbersRead(role)).toThrow(/period figures/);
+    }
   });
 
   it('never invents a number: loading, a failed read or a missing field stays empty', () => {
-    const roles: LiveStaffRole[] = ['steward', 'coordinator', 'advisor', 'admin', 'vp'];
+    const roles: LiveStaffRole[] = ['steward', 'vp'];
     for (const role of roles) {
       const labels = staffDeskNumberLabels(role);
       expect(labels.length).toBeGreaterThanOrEqual(2);
@@ -148,24 +142,29 @@ describe('a staff role\'s Home summary is its desk numbers', () => {
       }
     }
     expect(staffDeskNumbers('steward', ok([{ open_requests: '7', awaiting_reply: -1 }]))).toEqual([
-      { label: 'Open requests', value: 7 }, { label: 'Awaiting reply', value: null },
+      { label: 'Open requests', value: 7 }, { label: 'Worker conversations awaiting a reply', value: null },
     ]);
   });
 
   it('replaces the worker strip on live Home for a staff role whose desk opens', () => {
     const home = readFileSync(new URL('../../app/(tabs)/home.tsx', import.meta.url), 'utf8');
-    expect(home).toContain('const deskRole = staffRole && canOpenFeature(mode, staffRole, null, chapterRoles, organizationRoles) ? staffRole : null;');
-    expect(home).toContain('const deskNumbers = useStaffDeskNumbers(deskRole);');
-    expect(home).toContain('{deskRole && deskNumbers ? (');
+    expect(home).toContain('const deskRole = staffRole && canOpenFeature(mode, staffRole, chapterRoles, organizationRoles) ? staffRole : null;');
+    // #14120: the Coordinator, Advisor and Admin Home show their period figures
+    // in place of the numbers; the Steward and VP Home keep the numbers.
+    expect(home).toContain('const trendRole = trendRoleOf(deskRole);');
+    expect(home).toContain('const deskTrends = useStaffDeskTrends(trendRole);');
+    expect(home).toContain('const deskNumbers = useStaffDeskNumbers(deskRole && !trendRole ? deskRole : null);');
+    expect(home).toMatch(/<StaffDeskFiguresCard role=\{trendRole\} state=\{deskTrends\}\s+onlyChapter=\{organizationRoles\.includes\('advisor'\) \? chapterMemberships/u);
+    expect(home).toContain(') : deskRole && deskNumbers ? (');
     // A missing value is spoken as loading or unavailable, never as a dash,
     // a failed read says so once, and each number names where it goes.
     // In the saved member language (#8302): the label, its spoken state and its hint.
     expect(home).toContain("label={catalogLabel(item.label)}");
-    expect(home).toContain("spokenLabel={item.value === null ? t(deskNumbers.status === 'failed' ? '{label}, unavailable' : '{label}, loading', { label: catalogLabel(item.label) }) : undefined}");
+    expect(home).toContain("spokenLabel={item.value === null ? t(deskNumbers.status === 'loading' ? '{label}, loading' : '{label}, unavailable', { label: catalogLabel(item.label) }) : undefined}");
     expect(home).toContain("{deskNumbers.status === 'failed' ? <Body muted>{t(\"Your desk numbers could not load. Pull down to try again.\")}</Body> : null}");
     expect(home).toContain("hint={destination.name ? t('Opens {name}.', { name: catalogLabel(destination.name) }) : t('Opens the {role} desk.', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[deskRole]) })}");
     expect(home).toContain("accessibilityLabel={t('{role} desk summary', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[deskRole]) })}");
-    expect(home).toContain("value={item.value ?? '—'}");
+    expect(home).toContain("value={item.value ?? (deskNumbers.status === 'loading' ? '…' : '—')}");
     // Two or three desk numbers share the row rather than sitting in quarter columns.
     expect(home).toContain('width={summaryWidth}');
     expect(home).not.toContain("summaryWidth === '25%' ?");

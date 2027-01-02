@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectedRecordActions } from '../src/features/connectedWorkflows/ConnectedRecordActions.jsx';
+import { LanguageProvider } from '../src/lib/LanguageContext.jsx';
 import { ConnectedReminders } from '../src/features/connectedWorkflows/ConnectedReminders.jsx';
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from './helpers/busyWriteFocus.js';
 
@@ -18,6 +19,64 @@ async function openMessage() {
 }
 
 describe('connected drafts and record lifetime', () => {
+  it("applies the organization's chapter term to connected-action scope refusals", async () => {
+    const api = setup({ context: vi.fn().mockResolvedValue({ available: false, reason: 'scope_changed' }) });
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.chapter": "unit" }}><ConnectedRecordActions reference={reference} api={api} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('organization or unit no longer matches');
+  });
+
+  it.each([
+    ['en', 'Actions', 'America/Los_Angeles', 'Jul 30, 2026, 9:00 AM PDT'],
+    ['es', 'Acciones', 'America/Los_Angeles', '30 jul 2026, 9:00 a. m. PDT'],
+    ['en', 'Actions', null, 'Jul 30, 2026, 12:00 PM EDT'],
+    ['es', 'Acciones', null, '30 jul 2026, 12:00 p. m. EDT'],
+  ])('shows the event start in the group zone when Actions opens (%s, %s, %s)', async (lang, actionLabel, eventZone, stamp) => {
+    const api = setup({ context: vi.fn().mockResolvedValue({ ...context, timezone: { basis: 'instant', startsAt: '2026-07-30T16:00:00Z', eventZone } }) });
+    const event = { ...reference, id: 'event-1', kind: 'event' };
+    render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole('button', { name: actionLabel }));
+    expect(await screen.findByText(stamp)).toBeVisible();
+    expect(api.context).toHaveBeenCalledWith(event);
+  });
+
+  it.each([
+    ['en', 'Actions', 'Remind me…', 'Set a reminder', 'Tomorrow, same time', 'Set reminder', 'Cancel', 'Reminder set.', /reminder limit has been reached/],
+    ['es', 'Acciones', 'Recordarme…', 'Crear recordatorio', 'Mañana, a la misma hora', 'Programar recordatorio', 'Cancelar', 'Recordatorio creado.', /límite de recordatorios programados/],
+  ])('keeps a refused event reminder beside the chosen time in %s', async (lang, actions, remind, title, tomorrow, confirm, cancel, success, refusal) => {
+    const event = { ...reference, id: 'event-1', kind: 'event' };
+    const api = setup();
+    api.remind.mockRejectedValueOnce({ code: 'rate_limited' }).mockRejectedValueOnce({ code: 'rate_limited' });
+    render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole('button', { name: actions }));
+    const openPicker = await screen.findByRole('button', { name: remind });
+    await waitFor(() => expect(openPicker).toBeEnabled());
+    fireEvent.click(openPicker);
+    const picker = await screen.findByRole('group', { name: title });
+    fireEvent.click(within(picker).getByRole('button', { name: tomorrow }));
+    const chosen = picker.querySelector('input').value;
+    const submit = within(picker).getByRole('button', { name: confirm });
+    fireEvent.click(submit);
+
+    const alert = await screen.findByRole('alert');
+    expect(picker.parentElement.nextElementSibling).toBe(alert);
+    expect(alert).toHaveTextContent(refusal);
+    expect(picker.querySelector('input')).toHaveValue(chosen);
+    expect(screen.queryByText(success)).not.toBeInTheDocument();
+
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.remind).toHaveBeenCalledTimes(2));
+    expect(api.remind.mock.calls[1]).toEqual(api.remind.mock.calls[0]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+    fireEvent.click(within(picker).getByRole('button', { name: cancel }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(openPicker);
+    fireEvent.click(await screen.findByRole('button', { name: tomorrow }));
+    fireEvent.click(screen.getByRole('button', { name: confirm }));
+    expect(await screen.findByText(success)).toHaveAttribute('aria-live', 'polite');
+  });
+
   it('shows distinct reminder source titles, member notes and honest missing-source fallbacks', async () => {
     const api = setup({ listReminders: vi.fn().mockResolvedValue({ items: [
       { id: 'shift', kind: 'event', status: 'scheduled', remindAt: '2027-01-01T17:00:00Z', available: true, title: 'Quillmere shift meeting', note: 'Bring the schedule proposal' },
@@ -46,7 +105,7 @@ describe('connected drafts and record lifetime', () => {
     expect(screen.getByRole('checkbox', { name: 'Alex' })).not.toBeChecked();
     expect(api.send).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Please review this task.' } });
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(api.send).toHaveBeenCalledWith(reference, ['person-1'], 'Please review this task.', expect.any(String)));
@@ -70,16 +129,67 @@ describe('connected drafts and record lifetime', () => {
     expect(api.send.mock.calls[2][3]).not.toBe(api.send.mock.calls[0][3]);
   });
 
-  it('rechecks access at send and clears a draft when membership has changed', async () => {
-    const api = setup(); render(<ConnectedRecordActions reference={reference} api={api} />);
+  it('hides stale recipients and only restores the draft within the same record scope', async () => {
+    const api = setup();
+    const view = render(<ConnectedRecordActions reference={reference} api={api} scopeKey="first" />);
     await openMessage();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Private draft' } });
-    api.context.mockResolvedValue({ available: false });
+    api.context.mockResolvedValueOnce({ available: false, reason: 'scope_changed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('This item’s organization or campaign no longer matches this view. Refresh the page and try again.');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(api.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('textbox')).toHaveValue('Private draft');
+    expect(screen.getByRole('checkbox', { name: 'Alex' })).not.toBeChecked();
+
+    view.rerender(<ConnectedRecordActions reference={reference} api={api} scopeKey="second" />);
+    await openMessage();
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
+  it.each([
+    [{ message: 'opt_in_required' }, 'This action requires contact permission for the meeting.'],
+    [undefined, 'This item is no longer available.'],
+  ])('explains a message permission change reported before the write (%j)', async (reasons, notice) => {
+    const api = setup();
+    render(<ConnectedRecordActions reference={reference} api={api} />);
+    await openMessage();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Draft' } });
+    api.context.mockResolvedValueOnce({ ...context, canMessage: false, reasons });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(notice);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the record when Retry follows a failed task action and the message draft is hidden', async () => {
+    const taskContext = { ...context, canCreateTask: true };
+    const api = setup({
+      context: vi.fn().mockResolvedValue(taskContext),
+      createTask: vi.fn().mockRejectedValue(new Error('Write unconfirmed')),
+    });
+    render(<ConnectedRecordActions reference={reference} api={api} staffAccess />);
+    await openMessage();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Saved for later' } });
+    api.context.mockResolvedValueOnce({ ...taskContext, canMessage: false });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await screen.findByText('This item is no longer available.');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(api.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create follow-up task' }));
+    await screen.findByText('Action not confirmed. Try again.');
+
+    const contextReads = api.context.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Actions' })).toBeEnabled());
+    expect(api.context).toHaveBeenCalledTimes(contextReads + 1);
+    expect(api.recipients).toHaveBeenCalledTimes(1);
+    expect(api.createTask).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('does not transfer late recipients to another selected record', async () => {

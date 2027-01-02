@@ -105,13 +105,16 @@ describe('HomeHandleRow', () => {
     await flushMicrotasks();
   });
 
-  it('sits directly under live Home\'s worker summary, before the section that follows', () => {
+  it('keeps the iOS row below the worker summary and places the Android row above it', () => {
     const home = readFileSync(fileURLToPath(new NodeURL('../../app/(tabs)/home.tsx', import.meta.url)), 'utf8');
     const live = home.slice(home.indexOf('function AuthenticatedHome()'));
-    const summaryEnd = live.indexOf('<Metric value={metrics.completedThisWeek}');
-    const row = live.indexOf('<HomeHandleRow />');
+    const summaryEnd = live.indexOf('width={lastMemberRowWidth} onPress', live.indexOf('label={t("Weekly goal")}'));
+    const androidRow = live.indexOf('{handleRowOnTop ? <HomeHandleRow /> : null}');
+    const row = live.indexOf('{handleRowOnTop ? null : <HomeHandleRow />}');
     const nextSection = live.indexOf('<WhatMattersNowSection item={ranking.item}');
     expect(summaryEnd).toBeGreaterThan(0);
+    expect(androidRow).toBeGreaterThan(0);
+    expect(androidRow).toBeLessThan(summaryEnd);
     expect(row).toBeGreaterThan(summaryEnd);
     expect(row).toBeLessThan(nextSection);
     // #8175: the optional recruited count is the summary's last item.

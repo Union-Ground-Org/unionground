@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // BUG-UG-NATIVE-SEVEN-FEATURE-KEYS-OPEN-ONLY-THE-GENERIC-SCREEN-20261113
 // (#8630) and REQ-UG-NATIVE-FORMS-FULL-PARITY-WITH-THE-WEBSITE-20261113
-// (#8699, an owner decision): the
+// (#8699): the
 // phone saves ordinary forms through save_form_draft and sealed FMLA forms
 // through the web's sensitive-content transport, signs through
 // sign_member_form and submits through submit_form. The co-signed grievance
@@ -17,7 +17,10 @@ const sealed = vi.hoisted(() => ({ rpc: vi.fn(), origin: vi.fn() }));
 // The captured-session client answers through the same backend, and records
 // whose session it was pinned to.
 vi.mock('./supabase', () => ({ getSupabaseClient: () => backend, createCapturedSessionRpcClient: (pinned: { user: { id: string } }) => { backend.pinned(pinned.user.id); return backend; } }));
-vi.mock('../../../../src/lib/sensitiveContentApi.js', () => ({ sensitiveContentRpc: sealed.rpc }));
+vi.mock('../../../../src/lib/sensitiveContentApi.js', async (original) => ({
+  ...await original() as typeof import('../../../../src/lib/sensitiveContentApi.js'),
+  sensitiveContentRpc: sealed.rpc,
+}));
 vi.mock('./privateFileAccess', () => ({ privateFileApiOrigin: sealed.origin }));
 
 import {
@@ -29,12 +32,15 @@ import {
   loadFormTemplates,
   loadMyForms,
   loadMyOpenFormDraft,
+  loadSharedFormForReading,
+  loadTypedSignatureName,
   missingRequiredFields,
   myFormWasFiled,
   openFormAnswers,
   readStoredFormAnswers,
   sameStoredAnswers,
   saveMyFormDraft,
+  sentFormSignedAt,
   signMyForm,
   startableFormTemplates,
   submitMyForm,
@@ -54,8 +60,9 @@ beforeEach(() => {
   backend.from.mockImplementation((table: string) => {
     calls.push(['from', table]);
     const query: Record<string, unknown> = {};
-    for (const method of ['select', 'eq', 'in', 'order']) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
+    for (const method of ['select', 'eq', 'neq', 'in', 'order', 'or']) query[method] = (...args: unknown[]) => { calls.push([method, ...args]); return query; };
     query.limit = async (...args: unknown[]) => { calls.push(['limit', ...args]); return answer; };
+    query.maybeSingle = async () => answer;
     query.range = async (...args: unknown[]) => { calls.push(['range', ...args]); return pages.length ? pages.shift() : answer; };
     return query;
   });
@@ -86,14 +93,14 @@ const template = formTemplateFromRow(row) as FormTemplate;
 // Part 2 of #8699: nothing stays on the website. The co-signed grievance is
 // edited and saved on the phone like any ordinary form.
 describe('every form on the phone', () => {
-  it('edits every draft or returned form, the co-signed grievance included', () => {
+  it('edits every draft or returned form, the co-signed issue included', () => {
     expect(formIsEditable({ status: 'draft', templateKey: 'fmla_self' })).toBe(true);
     expect(formIsEditable({ status: 'returned', templateKey: 'fmla_family' })).toBe(true);
     expect(formIsEditable({ status: 'draft', templateKey: 'alliance_grievance' })).toBe(true);
     expect(formIsEditable({ status: 'submitted', templateKey: 'grievance' })).toBe(false);
   });
 
-  it('saves the co-signed grievance through save_form_draft', async () => {
+  it('saves the co-signed issue through save_form_draft', async () => {
     answer = { data: 'form-a', error: null };
     expect(await saveMyFormDraft({ ...template, key: 'alliance_grievance' }, { summary: 'Short' }, 0, lane())).toEqual({ formID: 'form-a', dataVersion: null, answers: { summary: 'Short' } });
     expect(calls).toEqual([['rpc', 'save_form_draft', { p_template_key: 'alliance_grievance', p_answers: { summary: 'Short' }, p_step: 0 }]]);
@@ -105,6 +112,74 @@ const fmla = { ...template, key: 'fmla_self' };
 const sealedForm = (fields: Partial<MemberForm> = {}): MemberForm => ({
   id: '11111111-1111-4111-8111-111111111111', templateKey: 'fmla_self', templateVersion: 1, status: 'draft', answers: {}, step: 0, reviewNote: '',
   updatedAt: '', signed: false, signatureCurrent: false, sealedMarker: true, sealedPlaintext: false, storedAnswers: {}, ...fields,
+});
+
+describe('draft save sign-in verification', () => {
+  it.each([{ draft: template, operation: 'save_form_draft' }, { draft: fmla, operation: 'save_sealed_form_draft' }])(
+    'keeps $operation unconfirmed when sign-in changes after the answer request', async ({ draft, operation }) => {
+      const changeSession = () => {
+        backend.auth.getSession.mockResolvedValue(session('user-2'));
+      };
+      backend.rpc.mockClear().mockImplementation(async () => {
+        changeSession();
+        return { data: 'form-9', error: null };
+      });
+      sealed.rpc.mockImplementation(async () => {
+        changeSession();
+        return { data: { formId: 'form-9', dataVersion: 'v-2' }, error: null };
+      });
+
+      await expect(saveMyFormDraft(draft, { summary: 'Overtime' }, 0, lane({ formID: 'form-9' })))
+        .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'sent' });
+      const callsMade = [...backend.rpc.mock.calls.map((call) => call[0]), ...sealed.rpc.mock.calls.map((call) => call[1])];
+      expect(callsMade).toEqual([operation]);
+    },
+  );
+
+  it('keeps a sealed save unconfirmed if sign-in is lost during the read that checks it', async () => {
+    sealed.rpc.mockResolvedValueOnce({ data: null, error: { code: 'SENSITIVE_DATA_UNAVAILABLE' } });
+    sealed.rpc.mockImplementationOnce(async () => {
+      backend.auth.getSession.mockResolvedValue({ data: { session: null }, error: new Error('Session unavailable') });
+      return { data: [], error: null };
+    });
+
+    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane({ formID: 'form-9' })))
+      .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'sent' });
+    expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual(['save_sealed_form_draft', 'get_sealed_forms']);
+  });
+
+  it.each(['reply', 'read-back', 'status'])('preserves a sealed conflict when sign-in is lost at %s', async (step) => {
+    sealed.rpc.mockResolvedValueOnce({ data: null, error: { code: 'SEALED_DRAFT_CONFLICT' } });
+    sealed.rpc.mockResolvedValueOnce({
+      data: [{ id: 'form-9', answers: { summary: 'Other answers' }, dataVersion: 'v-3' }], error: null,
+    });
+    answer = { data: [{ status: 'draft' }], error: null };
+    const current = backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-1'));
+    if (step !== 'reply') current.mockResolvedValueOnce(session('user-1'));
+    if (step === 'status') current.mockResolvedValueOnce(session('user-1'));
+    current.mockResolvedValue(session('user-2'));
+
+    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane({ formID: 'form-9', dataVersion: 'v-2' })))
+      .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'conflict-refused' });
+    expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual(step === 'reply'
+      ? ['save_sealed_form_draft'] : ['save_sealed_form_draft', 'get_sealed_forms']);
+    expect(calls.some(([method]) => method === 'from')).toBe(step === 'status');
+  });
+
+  it('reports a newer sealed version without treating an unknown save reply as a refusal', async () => {
+    sealed.rpc.mockResolvedValueOnce({ data: null, error: { code: 'SENSITIVE_DATA_UNAVAILABLE' } });
+    sealed.rpc.mockResolvedValueOnce({
+      data: [{ id: 'form-9', answers: { summary: 'Other answers' }, dataVersion: 'v-3' }], error: null,
+    });
+    answer = { data: [{ status: 'returned' }], error: null };
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-1'))
+      .mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-1')).mockResolvedValue(session('user-2'));
+
+    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane({ formID: 'form-9', dataVersion: 'v-2' })))
+      .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'read-back-changed' });
+    expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual(['save_sealed_form_draft', 'get_sealed_forms']);
+    expect(calls).toContainEqual(['from', 'member_forms']);
+  });
 });
 
 describe('sealed FMLA answers', () => {
@@ -130,14 +205,14 @@ describe('sealed FMLA answers', () => {
     expect(sealed.rpc.mock.calls[0]?.[2]).toMatchObject({ expectedDataVersion: 'v-2', formId: 'form-9' });
   });
 
-  it('drops the answers when the signed-in worker changes during the save', async () => {
+  it('stops before sending answers when the signed-in worker changes', async () => {
     sealed.rpc.mockResolvedValue({ data: { formId: 'form-9' }, error: null });
     backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValue(session('user-2'));
-    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane())).rejects.toMatchObject({ reason: 'session-changed' });
+    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane())).rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: undefined });
     expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual([]);
   });
 
-  // Gate stage 136 on #8700 (r1): the session is captured before the portal
+  // #8700: the session is captured before the portal
   // origin is resolved, so a switch from member A to member B during that wait
   // prepares and saves nothing, rather than B's token carrying A's answers into
   // a form prepared for B.
@@ -181,7 +256,7 @@ describe('sealed FMLA answers', () => {
     expect(sealed.rpc).not.toHaveBeenCalled();
   });
 
-  // Gate stage 136 on #8700 (r1s3): a reply lost after the save committed
+  // #8700: a reply lost after the save committed
   // does not leave the editor retrying a version the server has moved past.
   it('adopts the stored version after a lost save reply only when the stored answers are exactly the ones sent', async () => {
     sealed.rpc.mockImplementation(async (_client: unknown, operation: string) => (operation === 'save_sealed_form_draft'
@@ -194,20 +269,20 @@ describe('sealed FMLA answers', () => {
     // changed form, never adopted (the #8700 device run ruling).
     await expect(saveMyFormDraft(fmla, { summary: 'Leave in April' }, 0, lane({ formID: 'form-9', dataVersion: 'v-2' }))).rejects.toMatchObject({ reason: 'form-changed' });
     // A read-back that fails stays a failure, which carries the answers sent
-    // so the next save can recognise them (r3s3).
+    // so the next save can recognise them.
     sealed.rpc.mockImplementation(async () => ({ data: null, error: { code: 'SENSITIVE_DATA_UNAVAILABLE' } }));
     await expect(saveMyFormDraft(fmla, { summary: 'Leave in April' }, 0, lane({ formID: 'form-9', dataVersion: 'v-2' }))).rejects.toMatchObject({ reason: 'failed', sent: { summary: 'Leave in April' } });
     sealed.rpc.mockImplementation(async (_client: unknown, operation: string) => (operation === 'save_sealed_form_draft'
       ? { data: null, error: { code: 'SENSITIVE_DATA_UNAVAILABLE' } }
       : { data: [{ id: 'form-9', answers: { summary: 'Leave in March' }, dataVersion: 'v-3' }], error: null }));
-    // The same answers on a form already submitted are not a save (r3s1).
+    // The same answers on a form already submitted are not a save.
     answer = { data: [{ status: 'submitted' }], error: null };
     await expect(saveMyFormDraft(fmla, { summary: 'Leave in March' }, 0, lane({ formID: 'form-9', dataVersion: 'v-2' }))).rejects.toMatchObject({ reason: 'closed' });
   });
 
-  // Gate stage 138 on #8700 (r3s3): answers stored by a save whose reply and
+  // #8700: answers stored by a save whose reply and
   // read-back were both lost are recognised before newer answers are sent.
-  // Gate stage 146 on #8700 (r7s1): an empty draft prepared but never given
+  // #8700: an empty draft prepared but never given
   // answers has no envelope, so a read of it returns a null version; that is a
   // successful read, and the newer answers are sent against it.
   // #8700 device run, ruled for #8699 part 2: a sealed save refused because
@@ -253,7 +328,7 @@ describe('sealed FMLA answers', () => {
       .toMatchObject({ formID: 'form-9', dataVersion: 'after-v-2' });
     expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual(['get_sealed_forms', 'save_sealed_form_draft']);
     // A save that fails after recognising one still hands its version back
-    // as the baseline (gate stage 139 on #8700, r6s2).
+    // as the baseline (#8700).
     sealed.rpc.mockImplementation(async (_client: unknown, operation: string) => (operation === 'save_sealed_form_draft'
       ? { data: null, error: { code: 'SENSITIVE_DATA_UNAVAILABLE' } }
       : { data: [{ id: 'form-9', answers: { summary: 'Leave in March' }, dataVersion: 'v-2' }], error: null }));
@@ -288,6 +363,14 @@ describe('sealed FMLA answers', () => {
     expect(sealed.rpc).not.toHaveBeenCalled();
     // A sealed draft with no envelope yet opens empty, with no baseline.
     expect(await openFormAnswers(sealedForm({ sealedMarker: false }), 'user-1')).toEqual({ answers: {}, dataVersion: null });
+  });
+
+
+  it('drops the answers when the signed-in worker changes during the save', async () => {
+    sealed.rpc.mockResolvedValue({ data: { formId: 'form-9' }, error: null });
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValue(session('user-2'));
+    await expect(saveMyFormDraft(fmla, { summary: 'Private' }, 0, lane())).rejects.toMatchObject({ reason: 'session-changed' });
+    expect(sealed.rpc.mock.calls.map((call) => call[1])).toEqual([]);
   });
 });
 
@@ -328,7 +411,8 @@ describe('signing and submitting', () => {
 
   it('submits through submit_form naming what the worker reviewed, and words the server’s refusals', async () => {
     answer = { data: { id: 'form-1', status: 'submitted' }, error: null };
-    await submitMyForm('service_request', 'user-1', review());
+    // An answer that does not say whether a Steward can read it counts as yes.
+    expect(await submitMyForm('service_request', 'user-1', review())).toBe(null);
     // The same reviewed content the signature names (#8705).
     expect(calls).toEqual([['rpc', 'submit_form', { p_form_id: 'form-1', p_expected: { attachmentIds: [], answers: { summary: 'Short' } } }]]);
     expect(backend.pinned).toHaveBeenCalledWith('user-1');
@@ -349,6 +433,13 @@ describe('signing and submitting', () => {
     // Changed since the review, even signed again elsewhere: nothing is filed.
     answer = { data: null, error: { code: 'PT409', message: 'form changed since review', details: 'form_changed_since_review' } };
     await expect(submitMyForm('service_request', 'user-1', review())).rejects.toMatchObject({ reason: 'form-changed' });
+    // Nobody could read it: refused for a union the member has left, said for a chapter without a Steward.
+    answer = { data: null, error: { code: '22023', message: 'form belongs to a union you are not in', details: 'form_union_left' } };
+    await expect(submitMyForm('service_request', 'user-1', review())).rejects.toMatchObject({ reason: 'union-left' });
+    answer = { data: { status: 'submitted', stewardCanRead: true, submittedAt: '2026-12-28T15:00:00Z' }, error: null };
+    expect(await submitMyForm('service_request', 'user-1', review())).toBe(null);
+    answer = { data: { status: 'submitted', stewardCanRead: false, submittedAt: '2026-12-28T15:00:00Z' }, error: null };
+    expect(await submitMyForm('service_request', 'user-1', review())).toBe('2026-12-28T15:00:00Z');
   });
 });
 
@@ -361,14 +452,14 @@ describe('templates', () => {
   });
 
   it('reads Spanish labels with an English fallback', () => {
-    const spanish = formTemplateFromRow(row, true) as FormTemplate;
+    const spanish = formTemplateFromRow(row, 'es') as FormTemplate;
     expect(spanish.label).toBe('Solicitud');
     expect(spanish.blurb).toBe('Ask for help.');
     expect(spanish.steps[0]?.title).toBe('Qué pasó');
     expect(spanish.steps[0]?.fields[0]?.label).toBe('Resumen');
   });
 
-  // Gate stage 118 on #8668 (r1s3): only a new form drops the Dues choice; a
+  // #8668: only a new form drops the Dues choice; a
   // saved form keeps its pinned template whole, so a later save keeps its answer.
   it('drops the Dues choice only for a new form where the organization runs no dues', () => {
     expect(formTemplateForNewStart(template, false).steps[0]?.fields[2]?.options.map((option) => option.value)).toEqual(['pay']);
@@ -377,7 +468,7 @@ describe('templates', () => {
     expect(cleanFormAnswers(template, { category: 'dues', summary: 'Changed only the summary' })).toEqual({ category: 'dues', summary: 'Changed only the sum' });
   });
 
-  // Gate stage 118 on #8668 (r1s5): the registry is read a page at a time until a short page.
+  // #8668: the registry is read a page at a time until a short page.
   it('reads every registry page, and fails rather than show a partial list', async () => {
     pages = [{ data: Array.from({ length: 500 }, (_, index) => ({ ...row, version: index + 1 })), error: null }, { data: [{ ...row, version: 501 }], error: null }];
     const templates = await loadFormTemplates();
@@ -394,7 +485,7 @@ describe('templates', () => {
     const closed = formTemplateFromRow({ ...row, key: 'old_form', available_to_start: false }) as FormTemplate;
     expect(startableFormTemplates([seed1, seed3, own1, closed])).toEqual([own1]);
     expect(startableFormTemplates([seed1, seed3])).toEqual([seed3]);
-    // Gate stage 118 on #8668 (r1s4): precedence first, then the active check,
+    // #8668: precedence first, then the active check,
     // so an organization that turned its own copy off does not revive the seed.
     const ownOff = formTemplateFromRow({ ...row, version: 1, is_platform_seed: false, organization_id: 'org-1', active: false }) as FormTemplate;
     expect(startableFormTemplates([seed1, seed3, ownOff])).toEqual([]);
@@ -407,7 +498,7 @@ describe('answers', () => {
   it('names the required answers still missing', () => {
     expect(missingRequiredFields(template, {})).toEqual(['Summary', 'Date', 'Category', 'I agree']);
     expect(missingRequiredFields(template, { summary: 'Short shift', date: '2026-11-13', category: 'pay', agree: true })).toEqual([]);
-    // Gate stage 136 on #8700 (r1s2): an explicit No is an answer, as on the web and in submit_form.
+    // #8700: an explicit No is an answer, as on the web and in submit_form.
     expect(missingRequiredFields(template, { summary: 'Short shift', date: '2026-11-13', category: 'pay', agree: false })).toEqual([]);
   });
 
@@ -440,9 +531,9 @@ describe('answers', () => {
     await expect(saveMyFormDraft(template, {}, 0, lane())).rejects.toMatchObject({ reason: 'failed' });
   });
 
-  // Gate stage 138 on #8700 (r3s1): an editor bound to a form never follows
+  // #8700: an editor bound to a form never follows
   // it into another draft once it is submitted or replaced.
-  // Gate stage 139 on #8700 (r5s1, #8702): an editor bound to a form names it,
+  // #8700, #8702: an editor bound to a form names it,
   // and the server refuses under its lock, writing nothing, when that form is
   // no longer the member's editable one.
   it('names the bound form on every save and stops when the server says it is no longer editable', async () => {
@@ -528,7 +619,32 @@ describe('an ordinary save names its base', () => {
     expect(rpcCalls()).toHaveLength(1);
   });
 
-  // #8952 review G7-1, as #8309 rules for the website: a save is never resent
+  it.each([false, true])('keeps the conflict refusal if sign-in is lost during read-back (unit=%s)', async (unitScoped) => {
+    answering(elsewhere);
+    answer = { data: [{ answers: { summary: 'Lost reply' } }], error: null };
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-1'))
+      .mockResolvedValue(session('user-2'));
+    const unit = unitScoped ? { unitId: 'south', actorId: 'user-1', chapterId: 'chapter-a', organizationId: 'org-a' } : undefined;
+    const editing = { ...lane({ formID: 'form-1', unconfirmed: [{ summary: 'Lost reply' }] }), baseAnswers: { summary: 'Old' }, unit };
+
+    await expect(saveMyFormDraft(template, { summary: 'Next' }, 0, editing))
+      .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'conflict-refused' });
+    expect(calls).toContainEqual(['from', 'member_forms']);
+    expect(rpcCalls().map(([, name]) => name)).toEqual([unitScoped ? 'save_unit_form_draft' : 'save_form_draft']);
+  });
+
+  it.each([false, true])('keeps a direct save conflict when the next sign-in check fails (unit=%s)', async (unitScoped) => {
+    answering(elsewhere);
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValue(session('user-2'));
+    const unit = unitScoped ? { unitId: 'south', actorId: 'user-1', chapterId: 'chapter-a', organizationId: 'org-a' } : undefined;
+    const editing = { ...lane({ formID: 'form-1', unconfirmed: [{ summary: 'Lost reply' }] }), baseAnswers: { summary: 'Old' }, unit };
+
+    await expect(saveMyFormDraft(template, { summary: 'Next' }, 0, editing))
+      .rejects.toMatchObject({ reason: 'session-changed', draftSaveOutcome: 'conflict-refused' });
+    expect(calls.map(([method, name]) => [method, name])).toEqual([['rpc', unitScoped ? 'save_unit_form_draft' : 'save_form_draft']]);
+  });
+
+  // #8952, as #8309 rules for the website: a save is never resent
   // with fewer arguments, so a server without the base refuses it as unsaved
   // rather than taking the unbased overwrite the base exists to refuse.
   it('never resends a save without its base, whatever the refusal, and carries the answers of a save with no answer', async () => {
@@ -549,7 +665,7 @@ describe('the unit a form was made for (#7667)', () => {
   it('reads the unit stamp, and reads without it from a server that predates it', async () => {
     answer = { data: [{ id: 'f1', template_key: 'service_request', status: 'draft', answers: {}, settings_scope: { chapterId: 'c', unitId: 'north', unitName: 'North' } },
       { id: 'f2', template_key: 'service_request', status: 'draft', answers: {}, settings_scope: {} }], error: null };
-    const [bound, unbound] = await loadMyForms('user-1');
+    const [bound, unbound] = (await loadMyForms('user-1')).forms;
     expect(bound?.boundUnit).toEqual({ unitId: 'north' });
     expect(unbound?.boundUnit).toBeUndefined();
     answer = { data: null, error: { code: '42703', message: 'column member_forms.settings_scope does not exist' } };
@@ -558,9 +674,50 @@ describe('the unit a form was made for (#7667)', () => {
     // is that it was made, without the column.
     await expect(loadMyForms('user-1')).rejects.toBeTruthy();
     expect(calls.filter((call) => call[0] === 'select').map((call) => call[1])).toEqual([
+      'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest,settings_scope,template_scope',
+      'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest',
+    ]);
+  });
+});
+
+// #9300: once each organization numbers its own template versions, a form's
+// key and version can match two readable registry rows: the selected
+// organization's current template and another organization's template behind a
+// historical form. The form's template scope tells them apart.
+describe('the template scope a form names (#9300)', () => {
+  it('reads each form’s template scope, and reads without it from a server that has none yet', async () => {
+    answer = { data: [{ id: 'f1', template_key: 'custom_intake', template_version: 1, status: 'draft', answers: {}, template_scope: 'org-b' },
+      { id: 'f2', template_key: 'custom_intake', template_version: 1, status: 'draft', answers: {} }], error: null };
+    const [scoped, unscoped] = (await loadMyForms('user-1')).forms;
+    expect(scoped?.templateScope).toBe('org-b');
+    expect(unscoped).not.toHaveProperty('templateScope');
+    answer = { data: null, error: { code: '42703', message: 'column member_forms.template_scope does not exist' } };
+    calls.length = 0;
+    // The stub answers every query alike: the read is made again without the
+    // scope, then (still refused) without the unit stamp, as before.
+    await expect(loadMyForms('user-1')).rejects.toBeTruthy();
+    expect(calls.filter((call) => call[0] === 'select').map((call) => call[1])).toEqual([
+      'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest,settings_scope,template_scope',
       'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest,settings_scope',
       'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest',
     ]);
+  });
+
+  it('opens a form under its exact template when another organization’s template shares the key and version', () => {
+    const ownA = formTemplateFromRow({ ...row, key: 'custom_intake', version: 1, is_platform_seed: false, organization_id: 'org-a' }) as FormTemplate;
+    const historicalB = formTemplateFromRow({ ...row, key: 'custom_intake', version: 1, is_platform_seed: false, organization_id: 'org-b', available_to_start: false }) as FormTemplate;
+    const seed = formTemplateFromRow({ ...row, version: 1 }) as FormTemplate;
+    expect([ownA.scope, historicalB.scope, seed.scope]).toEqual(['org-a', 'org-b', 'platform']);
+    // A server column wins over the derived scope.
+    expect(formTemplateFromRow({ ...row, template_scope: 'platform' })?.scope).toBe('platform');
+    const form = { templateKey: 'custom_intake', templateVersion: 1 };
+    // Before #9300 this returned A's template for B's form (#9298).
+    expect(templateForForm([ownA, historicalB], { ...form, templateScope: 'org-b' })).toBe(historicalB);
+    expect(templateForForm([historicalB, ownA], { ...form, templateScope: 'org-a' })).toBe(ownA);
+    expect(templateForForm([ownA], { ...form, templateScope: 'org-b' })).toBeNull();
+    expect(templateForForm([seed], { templateKey: 'service_request', templateVersion: 1, templateScope: 'platform' })).toBe(seed);
+    // A form from today's server names no scope; its key and version are unique there.
+    expect(templateForForm([historicalB], form)).toBe(historicalB);
   });
 });
 
@@ -571,19 +728,48 @@ describe('the worker’s own forms', () => {
       { id: 'f2', template_key: 'fmla_self', template_version: 1, status: 'draft', answers: { sealed: true, condition: 'private' }, step: 0, review_note: null, updated_at: '2026-11-12T15:00:00Z', filer_signed_at: '2026-11-12T16:00:00Z', filer_signature_digest: 'digest' },
       { id: 'f3', template_key: 'fmla_family', template_version: 1, status: 'draft', answers: { reason: 'plaintext before the backfill' }, step: 0, review_note: null, updated_at: '2026-11-11T15:00:00Z', filer_signed_at: null },
     ], error: null };
-    const forms = await loadMyForms('user-1');
+    const { forms } = await loadMyForms('user-1');
     expect(calls).toContainEqual(['eq', 'user_id', 'user-1']);
-    expect(calls).toContainEqual(['select', 'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest,settings_scope']);
+    expect(calls).toContainEqual(['select', 'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest,settings_scope,template_scope']);
     // A plain field named "sealed" on an ordinary template is an answer (#6329).
     expect(forms[0]).toEqual({ id: 'f1', templateKey: 'service_request', templateVersion: 2, status: 'returned', answers: { summary: 'Short', hours: '6', sealed: true }, step: 1, reviewNote: 'Add the date.', updatedAt: '2026-11-13T15:00:00Z', signed: false, signatureCurrent: false, sealedMarker: false, sealedPlaintext: false,
       // The base an ordinary save names is the row as stored, the number included (#8806).
       storedAnswers: { summary: 'Short', hours: 6, sealed: true } });
     expect(forms[1]).toMatchObject({ storedAnswers: {}, answers: {}, signed: true, signatureCurrent: true, sealedMarker: true, sealedPlaintext: false });
     expect(forms[2]).toMatchObject({ answers: {}, sealedMarker: false, sealedPlaintext: true });
-    expect(await loadMyForms('')).toEqual([]);
+    expect(await loadMyForms('')).toEqual({ forms: [], earlierCursor: null });
   });
 
-  // Gate stage 118 on #8668 (r1s2): the open draft save_form_draft would write
+  it('pages past 100 forms with the same update time and stops on an exact final page', async () => {
+    const updatedAt = '2026-11-13T15:00:00.050101+00:00';
+    const rows = Array.from({ length: 200 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(200 - index).padStart(12, '0')}`, updated_at: updatedAt, answers: {},
+    }));
+    answer = { data: rows.slice(0, 101), error: null };
+    const page = await loadMyForms('user-1');
+    const cursor = { id: rows[99]?.id, updatedAt };
+    expect(page.forms.map((form) => form.id)).toEqual(rows.slice(0, 100).map((row) => row.id));
+    expect(page.earlierCursor).toEqual(cursor);
+    expect(calls).toEqual(expect.arrayContaining([['order', 'updated_at', { ascending: false }], ['order', 'id', { ascending: false }], ['limit', 101]]));
+    // #12411: archived drafts are left out on the server, so the page and its cursor stay exact.
+    expect(calls).toContainEqual(['neq', 'status', 'archived']);
+    if (!page.earlierCursor) throw new Error('Expected more forms');
+    calls.length = 0;
+    answer = { data: rows.slice(100), error: null };
+    const final = await loadMyForms('user-1', page.earlierCursor);
+    expect(calls).toContainEqual(['eq', 'user_id', 'user-1']);
+    expect(calls).toContainEqual(['or', `updated_at.lt."${updatedAt}",and(updated_at.eq."${updatedAt}",id.lt."${cursor.id}")`]);
+    expect(final.forms.map((form) => form.id)).toEqual(rows.slice(100).map((row) => row.id));
+    expect(final.earlierCursor).toBeNull();
+  });
+
+  it('discards the page when the worker changes during the read', async () => {
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-2'));
+    await expect(loadMyForms('user-1')).rejects.toMatchObject({ reason: 'session-changed' });
+    expect(backend.pinned).toHaveBeenCalledWith('user-1');
+  });
+
+  // #8668: the open draft save_form_draft would write
   // into is found by template key, not only among the recent forms.
   it('finds the worker’s open draft of a template by key, newest first', async () => {
     answer = { data: [{ id: 'f9', template_key: 'grievance', template_version: 1, status: 'draft', answers: { summary: 'Older draft' }, step: 2, review_note: null, updated_at: '2026-01-02T15:00:00Z', filer_signed_at: null }], error: null };
@@ -599,7 +785,7 @@ describe('the worker’s own forms', () => {
   });
 });
 
-// Gate stage 138 on #8700 (r3s2, server fix #8702): a signature is read back
+// #8700 (server fix #8702): a signature is read back
 // against the answers stored now.
 describe('reading a signed form back', () => {
   it('reads an ordinary form’s stored answers on the worker’s session, and a sealed one through get_sealed_forms', async () => {
@@ -623,5 +809,72 @@ describe('reading a signed form back', () => {
     expect(sameStoredAnswers(template, { summary: 'Short', hours: 'x', stray: 'y' }, { summary: 'Short' })).toBe(true);
     expect(sameStoredAnswers(template, { category: 'pay', summary: 'Short' }, { summary: 'Short', category: 'pay' })).toBe(true);
     expect(sameStoredAnswers(template, { summary: 'Short' }, { summary: 'Shorter' })).toBe(false);
+  });
+});
+
+// #15990: what the member's own pages say about the signature on a sent form.
+// #15959: somebody else's form is read only once the opening stands in the
+// member's access history.
+describe('the entry before a shared form is read', () => {
+  const opening = ['rpc', 'record_member_file_opening', { p_kind: 'form', p_id: 'form-1' }];
+  const asked = (call: Call) => call[0] === 'rpc' && call[1] === 'record_member_file_opening';
+  const readsAnswers = (call: Call) => call[0] === 'select' && String(call[1]).includes('answers');
+
+  it.each([
+    ['refused', { code: '42501', message: 'not authorized' }],
+    ['unionless', { code: '55000', message: 'no union to record this opening in' }],
+    ['unrecorded', { code: '55P03', message: 'lock timeout' }],
+  ])('reads nothing when it is %s', async (reason, error) => {
+    answer = { data: null, error };
+    await expect(loadSharedFormForReading('form-1', 'user-1')).rejects.toMatchObject({ reason });
+    expect(calls).toContainEqual(opening);
+    expect(calls.some(readsAnswers)).toBe(false);
+  });
+
+  it('asks before the answers are read', async () => {
+    backend.rpc.mockImplementation(async (name: string, args: unknown) => { calls.push(['rpc', name, args]); return { data: { ok: true }, error: null }; });
+    await loadSharedFormForReading('form-1', 'user-1').catch(() => undefined);
+    expect(calls.findIndex(asked)).toBeGreaterThan(-1);
+    expect(calls.findIndex(asked)).toBeLessThan(calls.findIndex(readsAnswers));
+  });
+
+  it.each([['from the person’s own list', true], ['from a message', false]])('asks nothing for one’s own form %s', async (_where, own) => {
+    answer = { data: { user_id: 'user-1' }, error: null };
+    await loadSharedFormForReading('form-1', 'user-1', 'en', own).catch(() => undefined);
+    expect(calls.some(asked)).toBe(false);
+    expect(calls.some(readsAnswers)).toBe(true);
+  });
+});
+
+describe('the signature on a form that was sent', () => {
+  const row = (fields: Record<string, unknown>) => ({ id: 'f1', template_key: 'grievance', template_version: 1, answers: {}, updated_at: '2026-12-24T12:15:00Z', filer_signed_at: '2026-12-24T12:12:00Z', filer_signature_digest: 'digest', ...fields });
+
+  it('has its time while the form is sent, and none for a draft, a returned form or a signature that no longer holds', async () => {
+    answer = { data: [
+      row({ status: 'submitted' }), row({ status: 'in_review' }), row({ status: 'approved' }),
+      row({ status: 'draft' }), row({ status: 'returned' }),
+      row({ status: 'submitted', filer_signature_digest: null }), row({ status: 'submitted', filer_signed_at: null }),
+    ], error: null };
+    const { forms } = await loadMyForms('user-1');
+    const at = '2026-12-24T12:12:00Z';
+    expect(forms.map(sentFormSignedAt)).toEqual([at, at, at, null, null, null, null]);
+  });
+
+  it('names the typed signature, answers null for a drawn one, never takes an unclear answer for drawn, and fails without one', async () => {
+    const status = (fields: Record<string, unknown>) => { answer = { data: { formId: 'f1', filerSigned: true, filerSignatureKind: 'drawn', filerTypedName: null, ...fields }, error: null }; };
+    status({ filerSignatureKind: 'typed', filerTypedName: 'Hoa Dinh' });
+    expect(await loadTypedSignatureName('f1', 'user-1')).toBe('Hoa Dinh');
+    expect(calls).toContainEqual(['rpc', 'get_form_filing_status', { p_form_id: 'f1' }]);
+    expect(backend.pinned).toHaveBeenCalledWith('user-1');
+    status({});
+    expect(await loadTypedSignatureName('f1', 'user-1')).toBeNull();
+    for (const unclear of [{ filerSignatureKind: null }, { filerSignatureKind: 'typed' }, { filerSigned: false }]) {
+      status(unclear);
+      expect(await loadTypedSignatureName('f1', 'user-1')).toBeUndefined();
+    }
+    status({ formId: 'f2' });
+    await expect(loadTypedSignatureName('f1', 'user-1')).rejects.toMatchObject({ reason: 'unavailable' });
+    answer = { data: null, error: { code: '42501' } };
+    await expect(loadTypedSignatureName('f1', 'user-1')).rejects.toMatchObject({ reason: 'unavailable' });
   });
 });

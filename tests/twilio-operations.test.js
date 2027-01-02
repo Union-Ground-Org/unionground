@@ -72,6 +72,20 @@ describe("CR-089 Twilio operations", () => {
     expect(bodyDigest("A common policy notice", "short")).toBeNull();
   });
 
+  it.each([
+    "ALTO", "PARAR", "PARE", "DETENER", "CANCELAR", "CANCELE", "BAJA", "TERMINAR", "SALIR", "REVOCAR",
+  ])("reads the Spanish word %s as STOP however it is typed", (word) => {
+    const typed = [word, word.toLowerCase(), `${word}.`, `¡${word}!`, ` \r\n${word}\n `, word.replace(/A/, "Á"), word.replace(/E/, "e\u0301")];
+    for (const body of typed) expect(classifyTwilioConsent(body)).toEqual({ eventType: "opt_out", keyword: word });
+  });
+
+  it("never guesses from more than the word, in either language", () => {
+    for (const body of [
+      "STOP PLEASE", "Alto por favor", "No voy a parar", "Baja médica", "¿Cómo cancelar la cita?", "Para", "Salario",
+      "START PLEASE", "Alta", "Iniciar", "Sí",
+    ]) expect(classifyTwilioConsent(body)).toEqual({ eventType: "unknown", keyword: null });
+  });
+
   it("builds one bounded provider request and reduces failures to stable codes", async () => {
     const fetchImpl = vi.fn(async (_url, init) => {
       expect(String(init.body)).toContain("To=%2B15085550123");

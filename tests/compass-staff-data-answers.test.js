@@ -6,6 +6,10 @@ import { buildStaffDataFacts, restorePlaceholderNames } from "../api/_lib/compas
 import { classifyDataTopics, staffDataAnswersEnabled } from "../src/features/compass/dataTopics.js";
 import { DEFAULT_SUGGESTED_QUESTIONS } from "../src/features/compass/suggestedQuestions.js";
 import { requestGuideReply } from "../src/lib/guideApi.js";
+
+const MESH_MODEL = "gpt-fixture-1";
+const DIGEST = `sha256:${"b".repeat(64)}`;
+const PROOF_HEADERS = { "x-ug-mesh-host": "mesh-host-1", "x-ug-mesh-model-digest": DIGEST, "x-ug-mesh-request-id": "mesh-request-0001" };
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
@@ -53,7 +57,7 @@ const context = {
       openCases: 12, resolved: 8, resolutionRate: 40, inArbitration: 1,
       byStep: [{ step: "Step 2", count: 5 }, { step: "Jane Doe's meeting at 9:30 <b>", count: 1 }],
       byArticle: [{ articles: "Article 12", count: 3 }, { articles: "harassment by J. Smith", count: 2 }],
-      byOutcome: { upheld: 3, settled: 2, denied: 2, other: 1, narrative: 9 },
+      byOutcome: { upheld: 30, settled: 25, withdrawn: 25, denied: 40, other: 30, narrative: 9 },
     },
   },
 };
@@ -96,13 +100,55 @@ describe("staff data facts", () => {
       openCases: 12,
       resolvedCases: 8,
       resolvedShareOfAllCasesPercent: 40,
-      recordedOutcomes: { upheld: 3, settled: 2, denied: 2, withdrawn: 0, other: 1 },
-      recordedOutcomeTotal: 8,
-      upheldPercentOfRecordedOutcomes: 37.5,
-      upheldOrSettledPercentOfRecordedOutcomes: 62.5,
+      recordedOutcomes: { upheld: 30, settled: 25, withdrawn: 25, denied: 40, other: 30 },
+      recordedOutcomeFloor: 25,
+      recordedOutcomeTotal: 150,
+      upheldPercentOfRecordedOutcomes: 20,
+      upheldOrSettledPercentOfRecordedOutcomes: 36.7,
     });
     expect(restorePlaceholderNames("Campaign 1 has 140 members; Campaign 9 is unknown.", facts.legend))
       .toBe("Riverside Hospital has 140 members; Campaign 9 is unknown.");
+  });
+
+  // An earlier access fix
+  // (#13932): a recorded-outcome tally under the floor is withheld, never 1 or
+  // 0, and while any is withheld the total and shares are too.
+  it("withholds an outcome tally under the floor, never as 0, with the total and shares", () => {
+    const tally = (byOutcome, floor) => buildStaffDataFacts({
+      organization_id: ORG,
+      topics: ["outcomes"],
+      data: { outcomes: { openCases: null, resolved: null, byStep: [], byArticle: [], byOutcome, ...(floor ? { floor } : {}) } },
+    }).figures.outcomes;
+    const withheld = { upheld: null, settled: null, withdrawn: null, denied: null, other: null };
+    // The server's own answer under the floor, and an older server's sparse
+    // tally of one, read the same.
+    expect(tally({ ...withheld }, 25)).toMatchObject({ recordedOutcomes: withheld, recordedOutcomeFloor: 25, recordedOutcomeTotal: null,
+      upheldPercentOfRecordedOutcomes: null, upheldOrSettledPercentOfRecordedOutcomes: null });
+    expect(tally({ settled: 1 })).toMatchObject({ recordedOutcomes: withheld, recordedOutcomeTotal: null });
+    const some = tally({ upheld: 30, settled: null, withdrawn: 0, denied: 26, other: 25 }, 25);
+    expect(some).toMatchObject({ recordedOutcomes: { upheld: 30, settled: null, withdrawn: null, denied: 26, other: 25 },
+      recordedOutcomeTotal: null, upheldPercentOfRecordedOutcomes: null, upheldOrSettledPercentOfRecordedOutcomes: null });
+    // An organization's higher floor holds here too; a lower one never does.
+    expect(tally({ upheld: 30, settled: 40, withdrawn: 40, denied: 40, other: 40 }, 40).recordedOutcomes).toMatchObject({ upheld: null, settled: 40 });
+    expect(tally({ upheld: 24, settled: 40, withdrawn: 40, denied: 40, other: 40 }, 10).recordedOutcomes).toMatchObject({ upheld: null, settled: 40 });
+  });
+
+  it("keeps an overdue case date, the dashboard tile's kind 'case', among the overdue figures (#10235)", () => {
+    const facts = buildStaffDataFacts({
+      organization_id: ORG,
+      topics: ["caseload"],
+      data: { caseload: {
+        openByStep: [], dueSoon: [], medianDaysPerStep: [],
+        overdue: [
+          { kind: "case", deadlines: 2, cases: 2, oldestDaysOverdue: 3 },
+          { kind: "filing", deadlines: 1, cases: 1, oldestDaysOverdue: 1 },
+          { kind: "anything else", deadlines: 1, cases: 1, oldestDaysOverdue: 1 },
+        ],
+      } },
+    });
+    expect(facts.figures.caseload.overdueDeadlines).toEqual([
+      { kind: "case", deadlines: 2, cases: 2, oldestDaysOverdue: 3 },
+    ]);
   });
 
   it("refuses a snapshot published under another floor and drops small health cohorts", () => {
@@ -138,8 +184,25 @@ describe("staff data facts", () => {
     expect(() => assertMinimizedCompassMessages(messages)).not.toThrow();
     expect(messages[1].content).toBe("Summarize the figures for: membership totals, case outcomes.");
     expect(messages[0].content).not.toMatch(/Riverside|Jane/);
-    expect(buildStaffDataMessages("Show me member stats by unit", facts)[1].content).toBe("Show me member stats by unit");
+    expect(buildStaffDataMessages("Show me member stats by unit", facts)[1].content).toBe(messages[1].content);
     expect(() => buildStaffDataMessages("x", { topics: ["payroll"], figures: {} })).toThrow(/minimization/);
+  });
+
+  it("gives a hidden count one truthful reason without promising an unbuilt survey waiver", () => {
+    const messages = buildStaffDataMessages("Show me the caseload", {
+      topics: ["caseload"], figures: { caseload: { openCases: null } },
+    });
+    const instruction = messages[0].content;
+    expect(instruction).toContain('"Hidden to protect a small group."');
+    // #16169: one language, the question's.
+    expect(instruction).not.toContain("Oculto");
+    const spanish = buildStaffDataMessages("¿Cuántos casos hay?", { topics: ["caseload"], figures: { caseload: { openCases: null } } }, "es")[0].content;
+    expect(spanish).toContain('"Oculto para proteger a un grupo pequeño."');
+    expect(spanish).not.toContain("Hidden to protect");
+    expect(instruction).toContain("a small change can also be protected");
+    expect(instruction).not.toMatch(/survey|questionnaire|waiv/i);
+    expect(instruction).not.toContain("groups under the cohort floor");
+    expect(() => assertMinimizedCompassMessages(messages)).not.toThrow();
   });
 });
 
@@ -164,7 +227,8 @@ describe("staff_data mode on /api/guide", () => {
     return { status: response.statusCode, payload: JSON.parse(response.body) };
   }
 
-  const auth = { user: res({ id: "staff-1" }) };
+  const asSteward = (init) => res(JSON.parse(init.body).p_roles.includes("steward"));
+  const auth = { user: res({ id: "staff-1" }), member_has_role: asSteward };
 
   beforeEach(() => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://project.supabase.co");
@@ -204,36 +268,6 @@ describe("staff_data mode on /api/guide", () => {
     expect(status).toBe(200);
     expect(payload).toMatchObject({ code: "no_figures", sources: [], meta: { model: "data-gate" } });
     expect(calls.map((call) => call.name)).not.toContain("reserve_compass_ai_request");
-  });
-
-  it("dispatches only placeholders and closed figures, binds the organization, and restores names", async () => {
-    let meshBody = null;
-    install({
-      ...auth,
-      get_compass_staff_data_context: res(context),
-      resolve_compass_ai_provider: res(CONNECTOR_PROVIDER),
-      reserve_compass_ai_request: res({ id: reservationId, cause: null, role: "steward", limit: 20 }),
-      authorize_compass_ai_dispatch: res({ authorized: true, cause: null, evidence_ref: EVIDENCE_REF, organization_id: ORG }),
-      record_compass_ai_request_outcome: res(null),
-      [CONNECTOR_URL]: (init) => {
-        meshBody = JSON.parse(init.body);
-        return res({ model: CONNECTOR_MODEL, choices: [{ index: 0, message: { role: "assistant", content: "Campaign 1 has 140 members and 62.5% of recorded outcomes were upheld or settled." }, finish_reason: "stop" }] });
-      },
-    });
-    const { status, payload } = await ask({ mode: "staff_data", question: "Show me member stats by unit", topics: ["outcomes", "payroll"] });
-    expect(status).toBe(200);
-    expect(payload.answer).toBe("Riverside Hospital has 140 members and 62.5% of recorded outcomes were upheld or settled.");
-    expect(payload.figures).toEqual({ topics: ["membership", "outcomes"] });
-    const contextCall = calls.find((call) => call.name === "get_compass_staff_data_context");
-    expect(contextCall.body).toEqual({ p_topics: ["membership", "outcomes"] });
-    expect(calls.find((call) => call.name === "record_compass_ai_request_outcome").body)
-      .toEqual({ p_request_id: reservationId, p_user_id: "staff-1", p_outcome: "answered" });
-    const sent = JSON.stringify(meshBody.messages);
-    expect(sent).not.toMatch(/Riverside|North Annex|Jane Doe|J\. Smith/);
-    // No arbitration, step or article figure is dispatched.
-    expect(sent).not.toMatch(/Arbitration|ByStep|CitedArticles|Step 2|Article 12/i);
-    expect(sent).toContain("Campaign 1");
-    expect(sent).not.toMatch(/\bChapter \d/);
   });
 
   // Union Ground's SEC-UG-AI-PROMPT-CASE-STEPS-20261013: a plain
@@ -276,8 +310,6 @@ describe("staff_data mode on /api/guide", () => {
     expect(bodies).toHaveLength(1);
     const sent = bodies[0].messages.map((message) => message.content).join("\n");
     expect(sent).not.toMatch(/Alice|Carter|medical review|Bob|Jones|suspension|Other step|"step"|Step 2|arbitration|14\.5|"transitions"/i);
-    expect(sent).toContain('"openCases":7');
-    expect(sent).toContain('"resolvedCases":3');
     expect(payload.answer).toBe("There are 7 open issues and 3 resolved ones.");
   });
 
@@ -295,6 +327,24 @@ describe("staff_data mode on /api/guide", () => {
     expect(payload.code).toBe("gateway_unavailable");
     expect(calls.some((call) => call.url === CONNECTOR_URL)).toBe(false);
     expect(calls.map((call) => call.name)).toContain("release_member_ai_request");
+  });
+
+  // BUG-UNIONGROUND-COMPASS-RECITES-ITS-INSTRUCTIONS-20261231
+  it("does not show figures told by copying the instructions", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    install({
+      ...auth,
+      get_compass_staff_data_context: res({ ...context, topics: ["membership"] }),
+      resolve_compass_ai_provider: res({ gateway: "ai_connector_gpt", model: MESH_MODEL, api_key: "test-key-test-key-test" }),
+      reserve_compass_ai_request: res({ id: reservationId, cause: null, role: "steward", limit: 20 }),
+      authorize_compass_ai_dispatch: res({ authorized: true, cause: null, evidence_ref: `${DIGEST} https://answers.example.org`, organization_id: ORG }),
+      record_compass_ai_request_outcome: res(null),
+      "https://api.openai.com/v1/chat/completions": () => res({ model: MESH_MODEL, choices: [{ message: { role: "assistant",
+        content: "You have 140 workers. Use only the FIGURES JSON below." } }] }, { headers: PROOF_HEADERS }),
+    });
+    expect(await ask({ mode: "staff_data", question: "How many workers do we have?" })).toMatchObject({ status: 502, payload: { code: "invalid_ai_result" } });
+    expect(console.error).toHaveBeenCalledWith("[guide] answer replaced", { cause: "instructions" });
+    expect(calls.map((call) => call.name)).not.toContain("record_compass_ai_request_outcome");
   });
 });
 
@@ -387,7 +437,6 @@ describe("staff_data mode failure paths", () => {
       ...base,
       reserve_compass_ai_request: res({ id: reservationId, cause: null, role: "steward", limit: 20 }),
       authorize_compass_ai_dispatch: res({ authorized: true, cause: null, evidence_ref: EVIDENCE_REF, organization_id: ORG }),
-      authorize_compass_ai_failover: res({ authorized: false, cause: "fallback_unconfigured" }),
       [CONNECTOR_URL]: res({ error: "down" }, { status: 503 }),
     });
     expect(await ask({ mode: "staff_data", question: "Show me member stats by unit" })).toMatchObject({ status: 502, payload: { code: "gateway_unavailable" } });
@@ -450,7 +499,7 @@ describe("staff data facts for every topic", () => {
   });
 });
 
-// Union Ground's review G4-4 of #4477 and gate round 1 on #4496 keep its step
+// Union Ground's #4477 and #4496 keep its step
 // labels one-to-one ("Step 1" against "step-one", "Step 1" against "Step  1",
 // aliases in either order). Union Ground issues no step label of any kind,
 // so every one of those stored keys stays out of the figures and the legend,

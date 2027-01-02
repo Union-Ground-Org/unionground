@@ -1,5 +1,5 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { authenticate, bearerToken, json, methodGuard, requireEnv, supabaseRpc } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseRpc, withoutVerdict } from "./_lib/http.js";
 import { renderFormFilingPdf } from "../src/lib/formFilingPdf.js";
 import { isShippedLanguage } from "../src/lib/languages.js";
 import { filingFont } from "./_lib/filingFont.js";
@@ -26,14 +26,18 @@ export default async function handler(request, response) {
     return json(response, 400, { error: "A valid form and language are required." });
   }
 
-  const user = await authenticate(supabaseUrl, publishableKey, token).catch(() => null);
-  if (!user?.id) return json(response, 401, { error: "Your session expired. Sign in again." });
+  const caller = await authenticateCaller(supabaseUrl, publishableKey, token);
+  if (caller.outcome === "unavailable") return json(response, 503, { error: "Filing copy unavailable right now." });
+  if (!caller.user?.id) return json(response, 401, { error: "Your session expired. Sign in again." });
+  const user = caller.user;
 
   let allowed;
   try {
     allowed = await supabaseRpc(supabaseUrl, publishableKey, token,
       "can_access_form_filing", { p_form_id: formId });
-  } catch {
+  } catch (error) {
+    // An unanswered check says nothing about the form, so it names no form.
+    if (withoutVerdict(error)) return json(response, 503, { error: "Filing copy unavailable right now." });
     // Collapse provider refusal, wrong scope and missing rows: callers cannot
     // use the endpoint to distinguish another member's approved form.
     return json(response, 404, { error: "Filing copy unavailable." });

@@ -1,3 +1,4 @@
+import { Chip } from "../../components/Chip.jsx";
 // The knowledge workspace's shared presentation primitives.
 //
 // KnowledgeWorkspacePanel kept these private, so KnowledgeConversionReviewCard
@@ -20,16 +21,19 @@ export function Card({ title, sub, icon: Icon, children }) {
   </article>;
 }
 
-// `value` is a raw column token that the pill capitalizes. `children` is an
-// already-translated phrase, which must not be re-capitalized, so it carries
-// the `--phrase` modifier; every state of one list uses the same one, because a
-// pill styled for one state out of four reads as an inconsistency and not as
-// emphasis.
-export function Status({ value, children }) {
-  if (children !== undefined) {
-    return <span className="knowledge-workspace__status knowledge-workspace__status--phrase">{children}</span>;
-  }
-  return <span className="knowledge-workspace__status">{String(value || "unset").replaceAll("_", " ")}</span>;
+// `children` is an already-translated phrase, which must not be re-capitalized,
+// so it carries the `--phrase` modifier; every state of one list uses the same
+// one, because a pill styled for one state out of four reads as an
+// inconsistency and not as emphasis. The raw-token `value` form went with the
+// last caller that showed a stored value, so a stored value never
+// reaches a person through this pill.
+//
+// The pill was one style for
+// every state, so a state still waiting wore the same look as a finished one.
+// It is now the status chip with its tone: the caller passes
+// ok, due, danger or info; a label that is not a status stays neutral.
+export function Status({ children, tone = "neutral" }) {
+  return <Chip tone={tone} className="knowledge-workspace__status knowledge-workspace__status--phrase">{children}</Chip>;
 }
 
 export function Empty({ children }) {

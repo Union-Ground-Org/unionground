@@ -3,7 +3,7 @@ import { useLang } from "../lib/LanguageContext.jsx";
 import { localeFor } from "../lib/i18n.js";
 
 // The participation path, in order. These were an inline
-// `lang === "es" ? {…} : {…}` table — a second translation catalogue hiding
+// hand-written table of Spanish beside English — a second translation catalogue hiding
 // inside a view, invisible to the en/es parity test that guards every other
 // string in the app.
 const RUNG_KEYS = [
@@ -72,7 +72,7 @@ export function RewardsView({ data, onProfile, onAssistant }) {
           {events.map((event) => {
             const rule = rules.find((item) => item.recognitionKind === event.recognitionKind);
             return (
-              <article className="conversation" key={event.id}>
+              <article className="conversation rule-row" key={event.id}>
                 <span className="conversation__avatar" aria-hidden="true">✓</span>
                 <span>
                   <strong>{rule?.label || event.recognitionKind}</strong>

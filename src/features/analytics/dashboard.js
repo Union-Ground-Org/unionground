@@ -62,6 +62,8 @@ export function normalizeAnalyticsSnapshot(snapshot, organizationId) {
       active: null,
       newIn90: null,
       suppressed: true,
+      // Never sent is not the same as held back for a small group.
+      missing: true,
     };
   const series = organizationRows(snapshot.series, trustedOrganizationId);
   const placeholderSources = snapshot.attendanceCohorts?.suppressed === true

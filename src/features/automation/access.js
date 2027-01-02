@@ -1,5 +1,12 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// Kept here, beside the access check, so the app's router and page links can
+// validate an automation source id without loading the control plane and its
+// capability catalogue before first paint. controlPlane.js re-exports it.
+export function isUuid(value) {
+  return typeof value === "string" && UUID.test(value);
+}
+
 export const AUTOMATION_AUTHOR_ROLES = Object.freeze([
   "steward",
   "coordinator",

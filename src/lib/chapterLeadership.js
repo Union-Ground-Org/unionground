@@ -13,7 +13,7 @@
 export const ROLE_TITLE_WORDS = Object.freeze({
   // The edition's own leadership labels (settings.leadershipPresident and
   // settings.leadershipAdministrator, en and es) are listed too.
-  president: Object.freeze(["president", "chapter president", "presidente", "presidenta", "presidente/a", "chapter lead", "líder del capítulo", "líder de la campaña"]),
+  president: Object.freeze(["president", "chapter president", "presidente", "presidenta", "presidente/a", "chapter lead", "líder del capítulo", "líder de la campaña", "campaign chair", "presidencia de campaña"]),
   administrator: Object.freeze([
     "administrator", "admin", "chapter administrator", "chapter admin", "campaign administrator", "campaign admin",
     "administrador", "administradora", "administrador/a", "administrador/a del capítulo", "administrador/a de la campaña",
@@ -40,6 +40,7 @@ export function leadershipRoleLine(person, t) {
     person?.president && !title ? t("settings.leadershipPresident") : null,
     person?.administrator ? t("settings.leadershipAdministrator") : null,
     person?.organizationAdministrator ? t("settings.leadershipOrganizationAdministrator") : null,
+    person?.regionalRep ? t("officerContact.regionalRep") : null,
   ].filter((part) => typeof part === "string" && part.trim());
   const seen = new Set();
   return parts.filter((part) => {

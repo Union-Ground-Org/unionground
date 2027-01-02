@@ -3,11 +3,12 @@
 // a remounted editor can retry them, which makes them member data held in
 // memory. They belong to one authentication session: the shell ends the
 // session on every identity change, including sign-out and the next sign-in
-// as the same member, so a later session never applies or replays them
-// (BUG-UG-FORM-DRAFT-SNAPSHOT-SESSION-SCOPE-20261027). This lives
+// as the same member, so a later session never applies or replays them. A step-up
+// brings back the typed words of a form, not a lane or a save
+// (stepUpText.js). This lives
 // outside the lazily loaded view so the shell can end the session without
 // loading it.
-import { OUTBOX_REPLAY_DEFERRED } from "./outbox.js";
+import { deleteQueuedEntryIf, OUTBOX_REPLAY_DEFERRED, pendingCount } from "./outbox.js";
 
 let generation = 0;
 
@@ -42,7 +43,7 @@ export function replayedNewFormFor(owner, templateKey) {
 }
 
 // Drops the member's note for the template once this page learns it is no
-// longer the open form to open ( round 1, r1s1 and r2s1): any note when
+// longer the open form to open: any note when
 // a save of the template was confirmed (the save lane now holds the form it
 // wrote), or only a note naming formId when that form was found deleted,
 // discarded, submitted or closed elsewhere.
@@ -76,8 +77,7 @@ const laneOf = (memberId, templateKey) => (memberId ? memberDraftSaves.get(`memb
 // realm with neither (no browser the app supports) gets no id at all: its
 // editors carry no token, so an entry they queue moves no lane, as an entry
 // from the previous build does (the next save is refused and shown instead).
-// A clock id could be equal in two pages, so there is none ( round 1,
-// r2s2).
+// A clock id could be equal in two pages, so there is none.
 export function pageSessionId(source = globalThis.crypto) {
   try {
     if (typeof source?.randomUUID === "function") return source.randomUUID();
@@ -160,7 +160,12 @@ function moveTheQueuingEditorsLane(queue, fields, result, { token, epoch, owner 
   if ((queue.formEpoch ?? 0) !== epoch || (queue.formId && queue.formId !== formId)) return false;
   if (Number.isSafeInteger(result.revision)) {
     if (!Number.isSafeInteger(fields.baseRevision) || (queue.confirmed?.revision ?? 0) !== fields.baseRevision) return false;
-    return advanceFormDraftLane(queue, { formId, revision: result.revision, answers: fields.answers, epoch });
+    const moved = advanceFormDraftLane(queue, { formId, revision: result.revision, answers: fields.answers, epoch });
+    // Tooling ledger 718: a replay that moves the lane is this editor's own
+    // confirmed save, as a reply is (FormsView saveDraftInOrder), so a list row
+    // at that revision still carrying older answers cannot put them back.
+    if (moved) queue.savedSinceLoad = true;
+    return moved;
   }
   if (typeof result.dataVersion !== "string" && result.dataVersion !== null) return false;
   // A sealed form: its dataVersion names one write and has no order, so only
@@ -171,6 +176,8 @@ function moveTheQueuingEditorsLane(queue, fields, result, { token, epoch, owner 
   queue.versions?.delete(result.dataVersion);
   queue.versions?.add(result.dataVersion);
   queue.confirmed = { answers: fields.answers ?? {}, baseVersion: result.dataVersion, revision: queue.confirmed?.revision ?? 0 };
+  // The same for a sealed form's replay.
+  queue.savedSinceLoad = true;
   return true;
 }
 
@@ -183,8 +190,83 @@ function sameAnswers(left, right) {
   return JSON.stringify(canonical(left ?? {})) === JSON.stringify(canonical(right ?? {}));
 }
 
+// Tooling ledger 665. A save of an ordinary form whose reply was lost is
+// queued in the outbox (App's handleSaveDraft), and the lane still names the
+// revision before it, because no reply moved it. The lane notes that save
+// (queuedSave, FormsView saveDraftInOrder). The editor's next save names the
+// old revision and is refused as saved elsewhere, although the only write
+// since may be that queued save. The lane then reads its form as stored: when
+// it holds exactly the queued answers at a higher revision, the lane has not
+// moved since the note, and the editor that queued it is the only one mounted
+// (as for its replay, moveTheQueuingEditorsLane), the queued save committed. The lane moves to that
+// revision as its own confirmed save, and the refused save is sent once more
+// on it, so the newest keystrokes are kept. Before that resend, the editor
+// removes the queued entry from the outbox (App's onForgetQueuedDraft, under
+// the entry's cross-tab lock, only the entry naming this form, base revision
+// and answers), so no other tab and no later page replays it into a refusal. The confirmation is also kept on the lane,
+// one per queued save (confirmedEntries, by form and base revision),
+// until that entry is removed. If removal fails, its replay can still count
+// as committed after the lane wrote past it, without moving anything.
+// It returns the confirmed entry, or null.
+export function recoverQueuedLaneSave(queue, stored, { epoch, owner, templateKey }) {
+  const queued = queue?.queuedSave;
+  if (!queued || !stored?.id || queued.formId !== stored.id || queue.formId !== stored.id) return null;
+  const mounted = owner && templateKey ? mountedEditors.get(replayKey(owner, templateKey)) : undefined;
+  if (typeof queued.editorToken !== "string" || !mounted || mounted.size !== 1 || !mounted.has(queued.editorToken)) return null;
+  if ((queue.formEpoch ?? 0) !== epoch || queued.epoch !== epoch) return null;
+  if ((queue.confirmed?.revision ?? 0) !== queued.baseRevision) return null;
+  if (!Number.isSafeInteger(stored.revision) || stored.revision <= queued.baseRevision || !sameAnswers(stored.answers, queued.answers)) return null;
+  if (!advanceFormDraftLane(queue, { formId: stored.id, revision: stored.revision, answers: queued.answers, epoch })) return null;
+  queue.savedSinceLoad = true;
+  queue.queuedSave = null;
+  const entry = { formId: stored.id, baseRevision: queued.baseRevision, answers: queued.answers, step: queued.step ?? 0, revision: stored.revision };
+  if (!queue.confirmedEntries) queue.confirmedEntries = new Map();
+  queue.confirmedEntries.set(confirmedKey(entry), entry);
+  return entry;
+}
+
+const confirmedKey = (entry) => `${entry.formId}\u0000${entry.baseRevision}`;
+
+// Whether the fields of a queued entry are the save a lane confirmed: the
+// same form, base revision, step and answers (jsonb equality).
+export function isConfirmedQueuedSave(confirmed, fields) {
+  return Boolean(confirmed && fields && fields.formId === confirmed.formId && fields.baseRevision === confirmed.baseRevision
+    && (fields.step ?? 0) === (confirmed.step ?? 0) && sameAnswers(fields.answers, confirmed.answers));
+}
+
+// Successful locked deletion makes this confirmation obsolete.
+// A later confirmation under the same key belongs to a different recovery.
+export function forgetConfirmedQueuedSave(queue, confirmed) {
+  if (confirmed && queue?.confirmedEntries?.get(confirmedKey(confirmed)) === confirmed) {
+    queue.confirmedEntries.delete(confirmedKey(confirmed));
+  }
+}
+
+// Removing a recovered entry also updates the shell's pending count, under
+// the same captured member operation. A failed recount does not undo deletion.
+export async function forgetQueuedFormDraft({ store, memberId, templateKey, matches, operation, onPending }) {
+  if (!memberId || operation?.userId !== memberId || !operation.isCurrent()) return false;
+  const removed = await deleteQueuedEntryIf(store, `${memberId}|formDraft|${templateKey}`,
+    (entry) => entry.kind === "formDraft" && matches(entry.args?.fields));
+  if (!removed || !operation.isCurrent()) return removed;
+  const remaining = await pendingCount(store, memberId).catch(() => null); // swallow-ok: deletion already succeeded; the next replay pass reconciles the badge
+  if (operation.isCurrent() && Number.isSafeInteger(remaining)) onPending(remaining);
+  return removed;
+}
+
+// The entry a lane confirmed by recoverQueuedLaneSave, taken once by its
+// replay.
+function takeLaneConfirmedEntry(queue, fields) {
+  if (!queue?.confirmedEntries || !fields?.formId || !Number.isSafeInteger(fields.baseRevision)) return null;
+  const key = confirmedKey(fields);
+  const entry = queue.confirmedEntries.get(key);
+  if (!isConfirmedQueuedSave(entry, fields)) return null;
+  queue.confirmedEntries.delete(key);
+  return entry;
+}
+
 // Whether a stored draft read for recovery is the very draft a queued entry
-// was for ( round 1, r2s2;  round 1, r2s1). The read's own filter is
+// was for. The read's own filter is
 // the person and the template. Each other field is compared only where the
 // database stores it for that kind of form:
 // - The form id, when the entry names one.
@@ -198,7 +280,7 @@ function sameAnswers(left, right) {
 //   that exact form whatever its stamp: while settings are held the server
 //   keeps an existing stamp (lines 502 to 508), and save_member_form_draft
 //   wrote that very row, the person's own open form of the template named by
-//   its id (20261120222533 lines 108 to 117);  final, r4s1. An entry
+//   its id (20261120222533 lines 108 to 117). An entry
 //   with no unit that names no form matches only a draft with no unit.
 // - The organization: member_forms.organization_id is set only for a sealed
 //   (FMLA) form, by prepare_sealed_form (20261028174500, lines 30 to 31 and
@@ -225,12 +307,26 @@ function storedIsEntryDraft(stored, fields) {
   return stored.organizationId == null || fields.organizationId === undefined || stored.organizationId === fields.organizationId;
 }
 
+// The refusals a replayed save can meet when it had already committed and only
+// its reply was lost. form_saved_elsewhere: it moved the revision itself.
+// "unit membership changed" (42501): a unit save that
+// committed while per-unit settings were released is refused on replay once
+// they are held (save_unit_member_form_draft checks resolve_settings_unit
+// before any revision, 20261113124000), or while the person is no longer a
+// member of that unit. Either way the stored draft decides: only the entry's
+// own draft holding exactly its answers counts as committed, and for the
+// 42501 refusal only at a revision past the entry's base.
+function replayRefusalMayBeOwnLostReply(error, fields) {
+  if (error?.details === "form_saved_elsewhere") return true;
+  return fields?.unitId != null && error?.code === "42501" && /unit membership changed/.test(String(error?.message ?? ""));
+}
+
 // Replays one queued form save for the member who queued it (the outbox's
 // formDraft executor). memberId and isCurrent come from the session-guard
 // operation the caller captured before anything was awaited (
 // 364). Every await can end that session, and the app's client then speaks
 // for the next member, so the operation is checked again after each one,
-// before anything else is sent or read ( round 1, r1s1 and r2s1). The
+// before anything else is sent or read. The
 // caller pins save and readStored to that member as well (App's executor,
 // asUser): they send nothing unless the member is still signed in, and go out
 // with the member's token.
@@ -272,13 +368,30 @@ export async function replayFormDraft({ memberId, fields, save, readStored = nul
     try {
       result = await save(fields);
     } catch (error) {
-      if (error === superseded || error?.details !== "form_saved_elsewhere" || !readStored) throw error;
+      if (error === superseded || !replayRefusalMayBeOwnLostReply(error, fields)) throw error;
       assertCurrent();
-      const stored = await readStored(fields);
-      assertCurrent();
-      if (!storedIsEntryDraft(stored, fields) || !sameAnswers(stored.answers, fields?.answers)) throw error;
-      result = Number.isSafeInteger(fields?.baseRevision) && Number.isSafeInteger(stored.revision)
-        ? { formId: stored.id, revision: stored.revision } : stored.id;
+      // The editor's lane already found this entry committed and wrote past it.
+      const confirmed = queue && laneOf(memberId, fields?.templateKey) === queue ? takeLaneConfirmedEntry(queue, fields) : null;
+      if (confirmed) {
+        result = { formId: confirmed.formId, revision: confirmed.revision };
+      } else {
+        if (!readStored) throw error;
+        const stored = await readStored(fields);
+        assertCurrent();
+        if (!storedIsEntryDraft(stored, fields) || !sameAnswers(stored.answers, fields?.answers)) throw error;
+        // Tooling ledger 1179: form_saved_elsewhere already means the revision
+        // moved past the entry's base. The held-settings refusal comes before any
+        // revision check, so the stored draft must show the write itself: a
+        // revision past the base. The revision rises only when the answers
+        // change (20261120222533), so a committed save that changed only the
+        // step stays at the base; it counts when the stored step is the entry's
+        // too. A draft at the base with another step is refused.
+        if (error?.details !== "form_saved_elsewhere" && Number.isSafeInteger(fields?.baseRevision)
+          && !(Number.isSafeInteger(stored.revision) && stored.revision > fields.baseRevision)
+          && !(stored.revision === fields.baseRevision && Number.isSafeInteger(stored.step) && stored.step === (fields.step ?? 0))) throw error;
+        result = Number.isSafeInteger(fields?.baseRevision) && Number.isSafeInteger(stored.revision)
+          ? { formId: stored.id, revision: stored.revision } : stored.id;
+      }
     }
     assertCurrent();
     // An ordinary new form's entry (no form named, a base revision) that the

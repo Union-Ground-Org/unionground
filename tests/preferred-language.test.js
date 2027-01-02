@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { preferredLanguage } from "../src/lib/preferredLanguage.js";
 
 function windowStub({ stored, language, throwOnGet = false } = {}) {
@@ -54,6 +54,16 @@ describe("preferredLanguage", () => {
     stubNavigatorLanguage("");
     expect(preferredLanguage(windowStub({ stored: null, language: "" }))).toBe("en");
     expect(preferredLanguage(null)).toBe("en");
+  });
+
+  it("defaults to English outside a browser without a device language", () => {
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("navigator", undefined);
+    try {
+      expect(preferredLanguage()).toBe("en");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls through a throwing localStorage.getItem instead of crashing", () => {

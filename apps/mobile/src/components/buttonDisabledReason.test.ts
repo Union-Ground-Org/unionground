@@ -10,6 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const announced = vi.hoisted(() => vi.fn<(message: string) => () => void>());
 vi.mock('react-native', () => ({
+  Pressable: ({ children, onPress, disabled, accessibilityState, style }: PropsWithChildren<{
+    onPress: () => void; disabled?: boolean; accessibilityState: { disabled: boolean };
+    style: (state: { pressed: boolean }) => { opacity: number } | { opacity: number }[];
+  }>) => {
+    const resting = style({ pressed: false });
+    const opacity = Array.isArray(resting) ? resting.at(-1)?.opacity : resting.opacity;
+    return h('button', { disabled, 'aria-disabled': accessibilityState.disabled, style: { opacity }, onClick: onPress }, children);
+  },
   Animated: { ScrollView: 'div', View: 'div', event: vi.fn() },
   Platform: { OS: 'ios', select: (options: Record<string, unknown>) => options.ios ?? options.default },
   StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1, flatten: (style: unknown) => style },
@@ -48,6 +56,7 @@ vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({
 }) }));
 
 const { Button } = await import('./ui');
+const { ReasonedPressable } = await import('./ReasonedPressable');
 
 let root: Root;
 let host: HTMLDivElement;
@@ -63,6 +72,25 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
+
+it('announces a blocked row instead of acting, then drops the reason when enabled', async () => {
+  const row = (disabled: boolean) => h(ReasonedPressable, {
+    disabled, disabledReason: reason, onPress, style: ({ pressed }) => ({ opacity: pressed ? 0.82 : 1 }),
+  }, 'Save');
+  await act(async () => root.render(row(true)));
+  expect(control().getAttribute('aria-disabled')).toBe('true');
+  expect(Number(control().style.opacity)).toBeLessThan(1);
+  expect(host.textContent).toContain(reason);
+  await act(async () => control().click());
+  expect(announced).toHaveBeenCalledWith(reason);
+  expect(onPress).not.toHaveBeenCalled();
+  await act(async () => root.render(row(false)));
+  expect(control().style.opacity).toBe('1');
+  expect(host.textContent).not.toContain(reason);
+  await act(async () => control().click());
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(announced).toHaveBeenCalledTimes(1);
+});
 
 describe('shared phone Button with a reason it is unavailable', () => {
   it('stays pressable, speaks as dimmed with the reason, and a press explains instead of acting', async () => {

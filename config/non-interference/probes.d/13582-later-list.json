@@ -1,0 +1,25 @@
+{
+  "note": "#13582: the Later list of saved messages. Every answer is the caller's own saved rows or a refusal; the fixtures save the probed private message for every fixture person (batch 36), and b13582__saved is the member's (and the unit member's) own saved row. Double-underscore keys stay off generic parameters and the neighbour builders do not copy them, so a neighbour call passes null and is refused the same way either way.",
+  "functions": {
+    "list_member_later(p_status text, p_before_saved_at timestamp with time zone, p_before_id uuid, p_limit integer)": {
+      "reason": "One part of the caller's own Later, read through the caller's own read check; a neighbour's saved rows are never the caller's, so the answer cannot change with a neighbour.",
+      "arguments": {
+        "p_status": "in_progress",
+        "p_limit": 50
+      }
+    },
+    "remove_member_later_item(p_id uuid)": {
+      "reason": "Removes the caller's own saved row by its id; the call rolls back. Another person's row, or a null id, answers removed false whether or not the neighbour exists.",
+      "arguments": {
+        "p_id": "@b13582__saved"
+      }
+    },
+    "set_member_later_status(p_id uuid, p_status text)": {
+      "reason": "Moves the caller's own saved row to Archived; the call rolls back. Another person's row, or a null id, is refused the same way whether or not the neighbour exists.",
+      "arguments": {
+        "p_id": "@b13582__saved",
+        "p_status": "archived"
+      }
+    }
+  }
+}

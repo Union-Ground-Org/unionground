@@ -5,7 +5,9 @@ import { PRIVATE_FILE_MAX_BYTES } from "./privateFileSafety.js";
 // union-document-contributions (REQ-UNIONGROUND-UNION-DOCUMENT-INTAKE-PAGE-
 // 20261022) is the public /contribute bucket; its targets come only from the
 // service-only authorize_union_document_file_inspection lease.
-const BUCKETS = new Set(["case-files", "chapter-task-files", "member-form-files", "organization-knowledge", "union-document-contributions"]);
+// catalog-fillable-forms (#15482) holds blank catalog form pages; its target
+// is the digest public.get_catalog_fillable_form returned to this caller.
+const BUCKETS = new Set(["case-files", "chapter-task-files", "member-form-files", "organization-knowledge", "union-document-contributions", "catalog-fillable-forms"]);
 function failure(reason) { return new Error(`private-file-storage-${reason}`); }
 
 function storageUrl(backend, target) {

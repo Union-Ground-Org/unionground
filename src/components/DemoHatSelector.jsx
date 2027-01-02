@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { useMenuPresence } from "../lib/useTransitionPresence.js";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
 
 export const DEMO_HAT_INTRO_KEY = "sg:demo:desktop-hat-intro-seen:v1";
 // BUG-UG-DEMO-SHELL-ROLE-MENU-STUCK-OPEN-AND-STEWARD-OPENS-IN-SPANISH-20261124:
@@ -22,11 +23,13 @@ function rememberIntro(storage) {
   try { storage?.setItem(DEMO_HAT_INTRO_KEY, "true"); } catch { /* Storage may be unavailable. */ }
 }
 
-function reduceMotionPreferred() {
-  try { return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true; } catch { return false; }
-}
+const reduceMotionPreferred = () => prefersReducedMotion();
 
-export function DemoHatSelector({ options = [], active, onChange, introduce = false, introReady = true, pageKey = null }) {
+// `ask`: App passes { id, hat, page } when a staff link
+// was refused because the worn role cannot open it. The menu opens with a line
+// saying why, the role that opens the page in reach; the person still picks.
+// The page the refusal landed on does not close it; any later page does.
+export function DemoHatSelector({ options = [], active, onChange, introduce = false, introReady = true, pageKey = null, ask = null }) {
   const { t } = useLang();
   const menuId = useId();
   const triggerRef = useRef(null);
@@ -37,6 +40,8 @@ export function DemoHatSelector({ options = [], active, onChange, introduce = fa
   const previousIntroduceRef = useRef(introduce);
   const [open, setOpen] = useState(false);
   const [intro, setIntro] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const askPageRef = useRef(null);
   const activeIndex = Math.max(0, options.findIndex((option) => option.key === active));
   const [rovingIndex, setRovingIndex] = useState(activeIndex);
   const activeOption = options[activeIndex] ?? options[0] ?? null;
@@ -48,6 +53,8 @@ export function DemoHatSelector({ options = [], active, onChange, introduce = fa
     restoreFocusRef.current = restoreFocus;
     setOpen(false);
     setIntro(false);
+    setAsking(false);
+    askPageRef.current = null;
   };
 
   const openMenu = (index = activeIndex, { focus = true, showIntro = false } = {}) => {
@@ -94,8 +101,22 @@ export function DemoHatSelector({ options = [], active, onChange, introduce = fa
   useEffect(() => {
     if (pageKeyRef.current === pageKey) return;
     pageKeyRef.current = pageKey;
+    if (askPageRef.current !== null && askPageRef.current === pageKey) return;
     closeMenu(false);
   }, [pageKey]);
+
+  // A refused staff link opens the menu with its reason, the
+  // role that opens the page in reach. Declared after the page effect, so the
+  // refusal's own page change in the same render cannot close it again.
+  useEffect(() => {
+    if (!ask?.id) return;
+    const index = options.findIndex((option) => option.key === ask.hat);
+    askPageRef.current = ask.page ?? null;
+    openMenu(index >= 0 ? index : activeIndex, { focus: false });
+    setAsking(true);
+  // A new ask id is the only trigger; later option or role changes are not.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask?.id]);
 
   // The intro's hint line is brief: it leaves after DEMO_HAT_INTRO_MS. The
   // menu itself is never closed by a timer (someone may be reading it with
@@ -107,6 +128,23 @@ export function DemoHatSelector({ options = [], active, onChange, introduce = fa
     const timer = setTimeout(() => setIntro(false), DEMO_HAT_INTRO_MS);
     return () => clearTimeout(timer);
   }, [open, intro]);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current || !triggerRef.current) return undefined;
+    const menuNode = menuRef.current;
+    const selector = triggerRef.current.parentElement;
+    const fitMenu = () => {
+      const top = selector.getBoundingClientRect().top + menuNode.offsetTop;
+      menuNode.style.maxHeight = `${Math.max(0, window.innerHeight - top - 8)}px`;
+    };
+    fitMenu();
+    window.addEventListener("resize", fitMenu);
+    window.addEventListener("scroll", fitMenu);
+    return () => {
+      window.removeEventListener("resize", fitMenu);
+      window.removeEventListener("scroll", fitMenu);
+    };
+  }, [open]);
 
   useLayoutEffect(() => {
     if (open) {
@@ -207,7 +245,9 @@ export function DemoHatSelector({ options = [], active, onChange, introduce = fa
           inert={menu.closing ? true : undefined}
           onTransitionEnd={menu.onTransitionEnd}
         >
-          {intro && <p className="demo-hat-selector__intro" role="status">{t("demo.hatIntro")}</p>}
+          {asking
+            ? <p className="demo-hat-selector__intro" role="status">{t("demo.hatAskForPage")}</p>
+            : intro && <p className="demo-hat-selector__intro" role="status">{t("demo.hatIntro")}</p>}
           <div id={menuId} role="menu" aria-label={t("demo.hatsLabel")}>
             {options.map((option, index) => (
               <button

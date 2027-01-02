@@ -5,15 +5,73 @@
 // seeds the casework ULP window.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { sha256Hex, validateDocument } from "../scripts/lib/provenance.mjs";
+import { canonicalJson, sha256Hex, validateDocument } from "../scripts/lib/provenance.mjs";
 import { findMigrationName, fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../data/reference/labor-rights/${name}`, import.meta.url), "utf8"));
 const agencies = read("agencies.json");
 const documents = read("documents.json");
+const filing = read("filing-jurisdictions.json");
 const UNITS = new Set(["day", "business_day", "week", "month", "year"]);
 
 describe("rights and law library data", () => {
+  const ulpSafety = (rules) => (rules ?? []).filter((r) => r.kind === "ulp" || r.kind === "safety");
+
+  it("keeps each California period bound to the agency that administers that route", () => {
+    expect(validateDocument(filing).errors).toEqual([]);
+    const california = filing.jurisdictions.find((row) => row.country === "US" && row.subdivision === "CA");
+    expect(ulpSafety(california?.rules)).toMatchObject([
+      { kind: "ulp", period: { value: 6, unit: "month" }, provenance: {
+        source: { url: "https://perb.ca.gov/how-to-file-an-unfair-practice-charge/" },
+      } },
+      { kind: "safety", period: { value: 1, unit: "year" }, provenance: {
+        source: { url: "https://www.dir.ca.gov/dlse/RetaliationComplaintProcedure.htm" },
+      } },
+    ]);
+  });
+
+  it("keeps Michigan's public-sector and safety-retaliation periods bound to the agencies and statutes", () => {
+    const michigan = filing.jurisdictions.find((row) => row.country === "US" && row.subdivision === "MI");
+    expect(ulpSafety(michigan?.rules)).toMatchObject([
+      {
+        kind: "ulp", period: { value: 6, unit: "month" }, agency: "Michigan Employment Relations Commission (MERC)",
+        provenance: { source: { url: "https://www.legislature.mi.gov/Laws/MCL?objectName=mcl-423-216" } },
+      },
+      {
+        kind: "safety", period: { value: 30, unit: "day" }, agency: "Michigan Occupational Safety and Health Administration (MIOSHA)",
+        provenance: { source: { url: "https://www.legislature.mi.gov/Laws/MCL?objectName=mcl-408-1065" } },
+      },
+    ]);
+  });
+
+  it("keeps Washington's public-sector and safety-retaliation periods bound to current statutes", () => {
+    const washington = filing.jurisdictions.find((row) => row.country === "US" && row.subdivision === "WA");
+    expect(ulpSafety(washington?.rules)).toMatchObject([
+      {
+        kind: "ulp", period: { value: 6, unit: "month" }, agency: "Washington Public Employment Relations Commission (PERC)",
+        provenance: { source: { url: "https://app.leg.wa.gov/RCW/default.aspx?cite=41.56.051" } },
+      },
+      {
+        kind: "safety", period: { value: 90, unit: "day" }, agency: "Washington State Department of Labor & Industries (L&I)",
+        provenance: { source: { url: "https://app.leg.wa.gov/RCW/default.aspx?cite=49.17.160" } },
+      },
+    ]);
+  });
+
+  it("keeps Oregon's public-sector and safety-retaliation periods bound to the agencies and statutes", () => {
+    const oregon = filing.jurisdictions.find((row) => row.country === "US" && row.subdivision === "OR");
+    expect(ulpSafety(oregon?.rules)).toMatchObject([
+      {
+        kind: "ulp", period: { value: 180, unit: "day" }, agency: "Oregon Employment Relations Board (ERB)",
+        provenance: { source: { url: "https://www.oregonlegislature.gov/bills_laws/ors/ors243.html" } },
+      },
+      {
+        kind: "safety", period: { value: 1, unit: "year" }, agency: "Oregon Bureau of Labor and Industries (BOLI)",
+        provenance: { source: { url: "https://www.oregonlegislature.gov/bills_laws/ors/ors654.html" } },
+      },
+    ]);
+  });
+
   it("validates every record and resolves every input in the same file", () => {
     for (const doc of [agencies, documents]) {
       const result = validateDocument(doc);
@@ -119,6 +177,43 @@ describe("rights and law library data", () => {
       expect(deadline("ma-public-whistleblower-suit").extension).toMatch(/waives the employee's rights and remedies for the same acts under any other contract, collective bargaining agreement, state law, rule or regulation, or the common law/);
     });
 
+    it("gives every situation card a Spanish title and first paragraph that say what the English says", () => {
+      const figures = (text) => (text.match(/\d+/g) ?? []).sort();
+      const shortNames = (text) => [...new Set(text.match(/\b(?:DLS|DLR|DIA|PFML|FMLA|OSHA|MCAD|EEOC|NLRB)\b/g) ?? [])].sort();
+      for (const row of agencies.scenarios) {
+        for (const [english, spanish] of [[row.title, row.title_es], [row.summary, row.summary_es]]) {
+          expect(spanish?.trim(), row.id).toBeTruthy();
+          expect(spanish, row.id).not.toBe(english);
+          expect(figures(spanish), row.id).toEqual(figures(english));
+          expect(shortNames(spanish), row.id).toEqual(shortNames(english));
+          expect(spanish, row.id).not.toMatch(/\b(?:usted|the|your|you)\b/i);
+        }
+        // The record covers the Spanish too: a changed sentence needs a new one.
+        const { provenance, ...content } = row;
+        expect(sha256Hex(canonicalJson(content)), row.id).toBe(provenance.content_sha256);
+      }
+    });
+
+    it("sends federal government workers in Massachusetts to federal OSHA, not to the state, in both languages", () => {
+      // osha.gov/stateplans/ma: the state plan covers state and local government workers, not federal ones.
+      const row = agencies.scenarios.find((item) => item.id === "unsafe-workplace");
+      expect(row.summary).toContain("In Massachusetts, DLS covers state and local government workers. Federal OSHA covers federal government workers and most private-sector workers.");
+      expect(row.summary_es).toContain("En Massachusetts, el DLS cubre a los trabajadores del gobierno estatal y local. La OSHA federal cubre a los trabajadores del gobierno federal y a la mayoría de los del sector privado.");
+      expect(`${row.summary} ${row.summary_es}`).not.toMatch(/DLS covers public employers|DLS cubre a los empleadores públicos/);
+    });
+
+    it("never says elsewhere before a list that has Massachusetts in it, in both languages", () => {
+      for (const row of agencies.scenarios) {
+        for (const text of [row.summary, row.summary_es, row.urgency_text, row.urgency_text_es]) {
+          expect(text, row.id).not.toMatch(/(?:elsewhere|in other (?:places|states)|en otros (?:lugares|estados)|en otras partes)[^.]*Massachusetts/i);
+        }
+      }
+      // osha.gov/stateplans: 22 plans for both sectors; seven for state and local government workers only.
+      const { summary, summary_es: spanish } = agencies.scenarios.find((item) => item.id === "unsafe-workplace");
+      expect(summary).toMatch(/22 states and territories run their own OSHA-approved plan for both sectors, and seven run one for state and local government workers only: [^.]*Massachusetts/);
+      expect(spanish).toMatch(/22 estados y territorios tienen su propio plan aprobado por OSHA para ambos sectores, y siete tienen uno solo para quienes trabajan en el gobierno estatal o local: [^.]*Massachusetts/);
+    });
+
     it("scopes the unsafe-workplace scenario to every state and links the retaliation deadlines", () => {
       const scenario = agencies.scenarios.find((row) => row.id === "unsafe-workplace");
       expect(scenario.summary).toMatch(/depends on your state and on whether you work for a public or private employer/);
@@ -126,9 +221,9 @@ describe("rights and law library data", () => {
         expect(scenario.summary).toContain(text);
       }
       // No absolute "no filing deadline" claim, and the Massachusetts-only
-      // routes (including the DLR charge) are labelled as such.
+      // lawsuit is labelled as such.
       expect(scenario.urgency_text).not.toMatch(/no filing deadline/);
-      expect(scenario.urgency_text).toMatch(/For Massachusetts public employees: 30 days for a DLS complaint, six months for a DLR prohibited-practice charge/);
+      expect(scenario.urgency_text).toContain("gives up other claims over the same acts under a contract, a union contract, state law or the common law. Ask before you choose that lawsuit.");
       expect(scenario.also_see).toEqual(expect.arrayContaining(["osha", "ma-dlr"]));
       expect(scenario.deadline_ids).toEqual(expect.arrayContaining(["osha-whistleblower", "dls-whistleblower", "dlr-ulp-charge", "ma-public-whistleblower-suit"]));
       const published = new Set(agencies.agencies.flatMap((row) => row.deadlines).map((row) => row.id));

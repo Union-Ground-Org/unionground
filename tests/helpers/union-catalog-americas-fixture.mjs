@@ -89,6 +89,7 @@ export function americasSnapshotRecord(country) {
   const [subdivision = null, postal = null, language = null, timezone = null] = LOCALES[country] ?? [];
   const record = {
     name: `Example ${country} Workers Union`,
+    staging_status: "admitted",
     catalog_key: exportKey(country),
     tier: country === "CA" ? "national" : "local",
     country, subdivision, postal_code: postal, language, timezone,

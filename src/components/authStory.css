@@ -60,11 +60,12 @@
     font-family: Georgia, "Times New Roman", serif;
     font-size: 39px;
     font-weight: 400;
-    letter-spacing: -1.8px;
+    letter-spacing: var(--ug-fern-tight-tracking, -1.8px);
     line-height: 1.1;
     white-space: pre-line;
   }
   .auth-screen--design-3 .auth-lead { max-width: 300px; margin-inline: auto; text-align: center; }
+  .auth-screen--design-3 .auth-card > .iac-brand { place-items: center; }
 
   /* Design 4, "together": a green half for the story, the form on paper. */
   .sgauth-shell .auth-screen--design-4 {
@@ -76,7 +77,7 @@
   }
   .auth-screen--design-4 .sgauth-column { align-self: center; justify-self: center; width: min(100%, 365px); padding-block: 32px; }
   .auth-screen--design-4 .auth-card { border: 0; box-shadow: none; background: transparent; padding-inline: 0; }
-  .auth-screen--design-4 .auth-card h1 { font-size: 30px; letter-spacing: -1.3px; }
+  .auth-screen--design-4 .auth-card h1 { font-size: 30px; letter-spacing: var(--ug-fern-tight-tracking, -1.3px); }
   .sgauth-design-side { min-width: 0; }
   /* The sign-in grid centres its items; the green half fills its whole cell. */
   .auth-screen--design-4 .sgauth-design-side { justify-self: stretch; align-self: stretch; width: 100%; background: var(--sg-light-brand); }

@@ -1,0 +1,22 @@
+{
+  "note": "#9493 regional format reads and writes exercise the caller's organization and its neighbour. The dedicated organization regional formats database proof verifies the changes, audit row and foreign-organization refusal.",
+  "functions": {
+    "get_organization_regional_formats(p_organization_id uuid)": {
+      "reason": "An active member reads the caller's organization settings. A foreign organization requires a membership there.",
+      "arguments": {
+        "p_organization_id": "$organizationId"
+      }
+    },
+    "set_organization_regional_formats(p_organization_id uuid, p_country text, p_date_order text, p_clock text, p_week_start integer, p_weekend_days integer[])": {
+      "reason": "An MFA-assured administrator edits the caller's organization to an explicit regional format.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_country": "GB",
+        "p_date_order": "DMY",
+        "p_clock": "h23",
+        "p_week_start": 1,
+        "p_weekend_days": [6, 7]
+      }
+    }
+  }
+}

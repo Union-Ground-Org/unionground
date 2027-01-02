@@ -17,6 +17,9 @@ type PollCopy = {
   tally: (total: number, members?: number) => string;
   result: (label: string, share: number, votes: number, total: number) => string;
   vote: (result: string) => string;
+  viewResults: (question: string) => string;
+  resultsUnavailable: string;
+  retryResults: (question: string) => string;
 };
 
 export const channelPollCopy: Record<'en' | 'es', PollCopy> = {
@@ -30,6 +33,9 @@ export const channelPollCopy: Record<'en' | 'es', PollCopy> = {
     tally: (total, members) => `${total}${members ? ` OF ${members}` : ''} VOTED`,
     result: (label, share, votes, total) => `${label}, currently ${share} percent, ${votes} of ${total} votes`,
     vote: (result) => `Vote ${result}`,
+    viewResults: (question) => `View poll results: ${question}`,
+    resultsUnavailable: 'These poll results could not load.',
+    retryResults: (question) => `Retry poll results: ${question}`,
   },
   es: {
     live: 'ENCUESTA ABIERTA',
@@ -41,5 +47,8 @@ export const channelPollCopy: Record<'en' | 'es', PollCopy> = {
     tally: (total, members) => `${total}${members ? ` DE ${members}` : ''} VOTARON`,
     result: (label, share, votes, total) => `${label}, actualmente ${share} por ciento, ${votes} de ${total} votos`,
     vote: (result) => `Votar ${result}`,
+    viewResults: (question) => `Ver resultados de la encuesta: ${question}`,
+    resultsUnavailable: 'No se pudieron cargar los resultados de esta encuesta.',
+    retryResults: (question) => `Volver a cargar los resultados de la encuesta: ${question}`,
   },
 };

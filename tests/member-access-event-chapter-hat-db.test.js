@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { findMigrationName, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 const sql = stripComments(loadMigrationSql("member_access_event_chapter_hat_audience"));
 const flat = sql.replace(/\s+/g, " ").trim();
@@ -61,7 +61,7 @@ describe("member access event chapter-hat audience migration", () => {
   });
 
   it("pins the widened audience and the lock in the database contract", () => {
-    const currentSql = stripComments(loadMigrationSql("unit_stewards_member_data_per_member"));
+    const currentSql = fnBody(stripComments(loadMigrationSql("case_access_entries_follow_the_case")), WRITER_SIG);
     const entry = contract.functions.find((fn) => fn.sig === WRITER_SIG);
     expect(entry).toBeTruthy();
     expect(entry.secdef).toBe(true);
@@ -69,7 +69,7 @@ describe("member access event chapter-hat audience migration", () => {
     for (const needle of [
       "perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);",
       "and private.member_has_chapter_staff_grant(",
-      "from public.member_role_chapters rc",
+      "from private.effective_chapter_roles rc",
       "and rc.chapter_id = selected_chapter",
       "and chapter.organization_id = org",
     ]) expect(entry.bodyContains).toContain(needle);
@@ -133,6 +133,14 @@ async function seed(client) {
       await client.query("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,$2,$3) on conflict do nothing", [user, role, ids[key]]);
     }
   }
+  // #15953: an entry for a case asks whether the case may be read, so the case is
+  // real: the subject's, in chapter A, with chapter A's steward assigned.
+  ids.case = randomUUID();
+  await client.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ role: "authenticated", sub: ids.subject, session_id: ids.subjectSession, aal: "aal1" })]);
+  await client.query("insert into public.member_cases(id,user_id,organization_id,chapter_id,reference,title,case_type) values($1,$2,$3,$4,$5,'Synthetic matter','Other')",
+    [ids.case, ids.subject, ids.orgA, ids.chapterA, `HAT-${ids.case.slice(0, 8)}`]);
+  await client.query("select set_config('request.jwt.claims','{}',true)");
+  await client.query("update public.member_cases set steward_user_id=$2 where id=$1", [ids.case, ids.chapterSteward]);
   return ids;
 }
 
@@ -153,7 +161,7 @@ async function withFixture(run) {
     };
     // Run one writer call as `user`; the row it wrote is read back as the
     // superuser before the savepoint is rolled back.
-    const record = async (user, { org = ids.orgA, subject = ids.subject, action = "viewed_case", entity = "case", entityId = "case-access-hat-1" } = {}) => {
+    const record = async (user, { org = ids.orgA, subject = ids.subject, action = "viewed_case", entity = "case", entityId = ids.case } = {}) => {
       const label = `access_hat_${++savepoint}`;
       await client.query(`savepoint ${label}`);
       try {

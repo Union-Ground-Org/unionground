@@ -1,0 +1,15 @@
+/* A closed or cancelled live poll is one row in the staff list; its
+   full card opens under it on demand. Loaded only by StaffEngagement (the
+   Campaigns view is lazy), so the eager stylesheet does not grow. */
+.eng-poll-closed { display: grid; gap: 6px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.eng-poll-closed__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px 12px; }
+.eng-poll-closed__row .eng-kicker { margin: 0; }
+.eng-poll-closed__row h3 { margin: 0; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.eng-poll-closed > div > .eng-card { margin-block-start: 6px; }
+@media (max-width: 40rem) {
+  .eng-poll-closed__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .eng-poll-closed__row .eng-kicker, .eng-poll-closed__row h3 { grid-column: 1 / -1; }
+}
+/* After a poll moves, a short line says where it went. It stays
+   in the page while empty, so its first message is announced. */
+.eng-poll-moved { margin: 0; color: var(--muted-foreground); font-size: 13px; }

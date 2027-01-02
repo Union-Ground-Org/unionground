@@ -7,14 +7,23 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useNativeUi } from '../../lib/useNativeUi';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Card, Heading } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
 import { whatMattersCopy } from '../../lib/whatMattersCopy';
-import { useEasternCalendarDay } from '../../lib/useEasternCalendarDay';
+import { whatMattersTone } from '../../lib/whatMattersTone';
+import { useAccessibilityAnnouncementQueue } from '../../lib/announce';
+import { useZoneCalendarDay } from '../../lib/useZoneCalendarDay';
+import { withReadDeadline } from '../../lib/readDeadline';
+import { groupTimeZone, zoneDay } from '../../../../../src/lib/zoneTime.js';
+import { useNativeGroupClock } from '../../lib/useNativeGroupClock';
+import { useMinute } from '../../lib/useMinute';
+import { useDashboardReading, useFailedReadRetry } from '../../lib/workspaceReading';
 import {
+  caseDeadlineZones,
   rankWhatMattersNow,
   type WhatMattersBallot,
   type WhatMattersCase,
@@ -38,6 +47,8 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { spacing } from '../../theme/tokens';
 
 import { typeface } from '../../theme/typeface';
+import { compareStamps } from '../../lib/compareText';
+
 type WhatMattersInputs = {
   ballots: WhatMattersBallot[];
   events: WhatMattersEvent[];
@@ -90,40 +101,52 @@ export type WhatMattersRanking = { status: WhatMattersStatus; item: WhatMattersI
 // member caught up, while whatever the other inputs found still shows.
 // 'on' until the member configuration says otherwise.
 export function useWhatMattersNow(
-  { includePersonalCases = true }: { includePersonalCases?: boolean } = {},
+  { includePersonalCases = true, returns = 0 }: { includePersonalCases?: boolean; returns?: number } = {},
 ) {
-  const { mode, session, dashboard } = useApp();
-  const now = useEasternCalendarDay();
+  const { mode, session, dashboard, chosenStaffRole } = useApp();
+  // Votes, surveys and events still count on the zone a group reads by default.
+  const now = useZoneCalendarDay([null, ...(dashboard?.cases ?? []).flatMap(caseDeadlineZones)]);
   const [enabled, setEnabled] = useState(true);
   const [read, setRead] = useState<WhatMattersRead | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // Each read is numbered. A read is never cancelled when the dashboard is
-  // replaced (the conversation poll does that every 30 s), so a slow read
-  // still lands; mergeWhatMattersRead decides what of it is kept.
+  const [readFailed, setReadFailed] = useState(false);
+  const reading = useDashboardReading(dashboard);
+  const [switchFailed, setSwitchFailed] = useState(false);
+  const check = useFailedReadRetry(readFailed || switchFailed);
+  // Redrawn each minute, so a vote that has closed is no longer the next action.
+  useMinute();
+  // Each read is numbered. A read is never cancelled when a newer one starts,
+  // so a slow read still lands; mergeWhatMattersRead decides what of it is kept.
   const requested = useRef(0);
   const userID = session?.user.id ?? null;
   const chapterID = dashboard?.member.chapterID ?? null;
   const owner = `${userID ?? ''}:${chapterID ?? ''}`;
 
-  // Re-read on every dashboard refresh (pull to refresh, foreground) so a vote
-  // or RSVP made elsewhere stops being the next action. A re-read keeps the
-  // last settled result on screen until it settles itself.
+  // Re-read on every dashboard refresh (pull to refresh, foreground), change
+  // of role and return to Home, so a vote or RSVP made elsewhere stops being
+  // the next action; after a failed read, also with the next check for
+  // messages. A re-read keeps the last settled result on screen until it
+  // settles itself.
   useEffect(() => {
-    if (mode !== 'authenticated' || !session?.access_token || !userID || !dashboard) return undefined;
+    if (mode !== 'authenticated' || !session?.access_token || !userID || !reading) return undefined;
     let active = true;
-    void loadWhatMattersSwitch(session).then((value) => { if (active) setEnabled(value); }).catch(() => {});
+    void withReadDeadline(loadWhatMattersSwitch(session)).then(
+      (value) => { if (active) { setEnabled(value); setSwitchFailed(false); } },
+      () => { if (active) setSwitchFailed(true); },
+    );
     const request = ++requested.current;
     void Promise.allSettled([
-      loadWhatMattersBallots(),
-      loadWhatMattersEvents(userID, chapterID),
-      loadWhatMattersSurveys(session),
-      loadWhatMattersNotices(userID),
-      loadWhatMattersTasks(userID, chapterID),
+      withReadDeadline(loadWhatMattersBallots()),
+      withReadDeadline(loadWhatMattersEvents(userID, chapterID)),
+      withReadDeadline(loadWhatMattersSurveys(session)),
+      withReadDeadline(loadWhatMattersNotices(userID)),
+      withReadDeadline(loadWhatMattersTasks(userID, chapterID)),
     ]).then(([ballots, events, surveys, notices, tasks]) => {
+      if (request === requested.current) setReadFailed([ballots, events, surveys, notices, tasks].some((result) => result.status === 'rejected'));
       setRead((previous) => mergeWhatMattersRead(previous, owner, request, { ballots, events, surveys, notices, tasks }));
     });
     return () => { active = false; };
-  }, [mode, session, userID, chapterID, owner, dashboard, attempt]);
+  }, [mode, session, userID, chapterID, owner, reading, returns, chosenStaffRole, attempt, check]);
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const settled = read && read.owner === owner ? read : null;
@@ -134,7 +157,7 @@ export function useWhatMattersNow(
     const notices = settled.notices?.value ?? [];
     const item = rankWhatMattersNow({
       cases: includePersonalCases ? dashboard?.cases ?? [] : [],
-      ballots: settled.ballots?.value ?? [],
+      ballots: (settled.ballots?.value ?? []).filter((ballot) => !(Date.parse(ballot.closesAt ?? '') <= now.getTime())),
       events: settled.events?.value ?? [],
       surveys: settled.surveys?.value ?? [],
       notices: isBroadcastDismissed ? notices.filter((notice) => !isBroadcastDismissed(notice.id)) : notices,
@@ -146,7 +169,11 @@ export function useWhatMattersNow(
     if (unread && item.kind === 'caught_up') return { status: 'failed', item: null };
     return { status: 'ready', item };
   }
-  return { enabled, now, retry, rank };
+  // #13168: the open votes and surveys, for Home's next-deadline card: the
+  // last good read for this member and chapter, or null when never read.
+  const ballots = settled ? settled.ballots?.value ?? null : null;
+  const surveys = settled ? settled.surveys?.value ?? null : null;
+  return { enabled, now, retry, rank, ballots, surveys };
 }
 
 // The section before the ranking can be trusted: a neutral loading line, or an
@@ -156,13 +183,23 @@ function WhatMattersNowPending({ status, onRetry }: { status: Exclude<WhatMatter
   const theme = useTheme();
   const failed = status === 'failed';
   const line = failed ? t('Could not check what needs your attention') : t('Checking what needs your attention…');
+  const detail = failed ? t('Your open tasks, votes, meetings, surveys and notices could not be read. Retry to check again.') : '';
+  const announcement = detail ? `${line}. ${detail}` : line;
+  const announceStatus = useAccessibilityAnnouncementQueue(useId());
+  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
+  // a failed check is queued for VoiceOver and TalkBack alike, and the line
+  // carries no live region, so it is heard once (#10918).
+  useEffect(() => {
+    if (!failed) return undefined;
+    return announceStatus(announcement);
+  }, [announceStatus, announcement, failed]);
   return (
     <View style={styles.section}>
       <Heading level={2}>{t('What matters for you now')}</Heading>
-      <Card hero style={[styles.card, { borderLeftColor: failed ? theme.accent : theme.border }]}>
-        <View accessible accessibilityLabel={line} accessibilityLiveRegion="polite">
+      <Card hero accent={failed ? theme.accent : theme.border} style={styles.card}>
+        <View accessible accessibilityLabel={line}>
           <Body muted={!failed}>{line}</Body>
-          {failed ? <Body muted>{t('Your open tasks, votes, meetings, surveys and notices could not be read. Retry to check again.')}</Body> : null}
+          {failed ? <Body muted>{detail}</Body> : null}
         </View>
         {failed ? <Button label={t('Retry')} variant="secondary" onPress={onRetry} /> : null}
       </Card>
@@ -170,18 +207,22 @@ function WhatMattersNowPending({ status, onRetry }: { status: Exclude<WhatMatter
   );
 }
 
-export function WhatMattersNowSection({ item, status, onRetry, hasPersonalItems = false }: WhatMattersRanking & {
+export function WhatMattersNowSection({ item, status, onRetry, hasPersonalItems = false, stepDeadlinesUnavailable = false }: WhatMattersRanking & {
   onRetry: () => void;
   hasPersonalItems?: boolean;
+  stepDeadlinesUnavailable?: boolean;
 }) {
   const { t } = useNativeUi();
+  // Only a vote prints a moment here; its day is the reader's own group's (#9446).
+  const { viewerZone } = useNativeGroupClock(item?.kind === 'open_vote');
   if (status !== 'ready' || !item) return <WhatMattersNowPending status={status === 'failed' ? 'failed' : 'loading'} onRetry={onRetry} />;
+  if (item.kind === 'caught_up' && stepDeadlinesUnavailable) return null;
   return (
     <View style={styles.section}>
       <Heading level={2}>{t('What matters for you now')}</Heading>
       {hasPersonalItems && item.kind === 'caught_up'
         ? <Body muted>{t('Nothing else needs your attention right now.')}</Body>
-        : <WhatMattersItemCard item={item} hero />}
+        : <WhatMattersItemCard item={item} hero viewerZone={viewerZone} stepDeadlinesUnavailable={stepDeadlinesUnavailable} />}
     </View>
   );
 }
@@ -201,7 +242,7 @@ export function createPersonalCaseCards(cases: readonly WhatMattersCase[], now: 
     const card = (
       <View key={memberCase.id} style={styles.section}>
         <Body>{memberCase.title || memberCase.reference}</Body>
-        <WhatMattersItemCard item={item} />
+        <WhatMattersItemCard item={item} stepDeadlinesUnavailable={memberCase.stepDeadlinesUnavailable} />
       </View>
     );
     return [{ card, firstDate }];
@@ -212,17 +253,23 @@ export function createPersonalCaseCards(cases: readonly WhatMattersCase[], now: 
     if (left.firstDate === right.firstDate) return 0;
     if (!left.firstDate) return 1;
     if (!right.firstDate) return -1;
-    return left.firstDate.localeCompare(right.firstDate);
+    return compareStamps(left.firstDate, right.firstDate);
   });
   return { cards: entries.map(({ card }) => card), hasAlert };
 }
 
-function WhatMattersItemCard({ item, hero }: { item: WhatMattersItem; hero?: boolean }) {
+function WhatMattersItemCard({ item, hero, viewerZone = groupTimeZone(null) as string, stepDeadlinesUnavailable }: { item: WhatMattersItem; hero?: boolean; viewerZone?: string; stepDeadlinesUnavailable?: boolean }) {
   const { language, locale } = useNativeUi();
   const router = useRouter();
   const theme = useTheme();
-  const copy = whatMattersCopy(item, language);
-  const accent = item.urgency === 'critical' ? theme.destructive : item.urgency === 'warning' ? theme.accent : theme.primary;
+  const copy = whatMattersCopy(item, language, { caseTitleFirst: hero, timeZone: viewerZone });
+  const unresolvedCase = item.kind === 'case_in_progress' && stepDeadlinesUnavailable;
+  const headline = unresolvedCase && !hero && item.kind === 'case_in_progress'
+    ? item.case.title || item.case.reference
+    : copy.line;
+  const detail = unresolvedCase ? null : copy.detail;
+  const tone = whatMattersTone(item);
+  const accent = tone === 'danger' ? theme.statusDanger : tone === 'due' ? theme.statusDue : theme.primary;
   const icon = item.kind === 'caught_up' ? 'checkmark-circle-outline'
     : item.kind === 'open_vote' ? 'checkbox-outline'
       : item.kind === 'rsvp' ? 'calendar-outline'
@@ -233,21 +280,30 @@ function WhatMattersItemCard({ item, hero }: { item: WhatMattersItem; hero?: boo
                 : 'alert-circle-outline';
   const href = copy.href;
   return (
-    <Card hero={hero} style={[styles.card, { borderLeftColor: accent }]}>
+    <Card hero={hero} accent={accent} style={styles.card}>
       <View style={styles.head}>
-        <Ionicons name={icon} size={18} color={accent} accessibilityElementsHidden />
+        <Ionicons name={icon} size={REASON_ICON_SIZE} color={accent} style={styles.headIcon} accessibilityElementsHidden />
         <Text style={[styles.reason, { color: theme.mutedForeground }]}>{copy.reason.toLocaleUpperCase(locale)}</Text>
       </View>
-      <Heading level={3} fitWords>{copy.line}</Heading>
+      <Heading level={3} fitWords>{headline}</Heading>
+      {detail ? <Body>{detail}</Body> : null}
       {copy.meta ? <Body muted>{copy.meta}</Body> : null}
       {href && copy.action ? <Button label={copy.action} onPress={() => { void haptics.select(); router.push(href as never); }} /> : null}
     </Card>
   );
 }
 
+const REASON_LINE_HEIGHT = 15;
+const REASON_ICON_SIZE = 18;
+
 const styles = StyleSheet.create({
   section: { gap: spacing.sm },
-  card: { gap: spacing.xs, borderLeftWidth: 4 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  reason: { flex: 1, fontSize: 11, lineHeight: 15, ...typeface.controlStrong, letterSpacing: 0.8 },
+  // Record 12862 (ios-coordinator-175, android-vp-105): text starts where an
+  // unstriped card's does; #12869: the stripe is the Card's accent, inside its clip.
+  card: { gap: spacing.xs },
+  // Record 12862 (android-coordinator-124): as on the takeover cards (#13137), the icon sits on the reason's first
+  // line, not midway down a wrapped reason.
+  head: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
+  headIcon: { marginTop: (REASON_LINE_HEIGHT - REASON_ICON_SIZE) / 2 },
+  reason: { flex: 1, fontSize: 11, lineHeight: REASON_LINE_HEIGHT, ...typeface.controlStrong, letterSpacing: 0.8 },
 });

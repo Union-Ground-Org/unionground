@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { createContext, useCallback, useContext, useMemo, useState, type PropsWithChildren } from 'react';
-import { Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { Text } from './Text';
+import { useIsFocused, useRouter } from 'expo-router';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode, type Ref } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -11,55 +10,102 @@ import {
   floatingControlHitHeight,
   floatingControlTop,
 } from '../lib/chrome';
-import {
-  PINNED_TITLE_FONT_SIZE,
-  PINNED_TITLE_LINE_HEIGHT,
-  pinnedRowBackingHeight,
-  pinnedRowContentInset,
-  pinnedTitleLeft,
-  pinnedTitleLineEstimate,
-  pinnedTitleRight,
-  pinnedTitleScale,
-  pinnedTitleTop,
-} from '../lib/chromeGeometry';
+import { PINNED_TITLE_BARE_INSET, compactDemoPillWidth, pinnedTitleLeft, pinnedTitleLineEstimate, pinnedTitleRight, pinnedTitleScale, pushedScreenContentInset } from '../lib/chromeGeometry';
+import { sideBarTopOffset, useWindowEdges } from '../lib/readingRegions';
+import { openMoreMenu, type MoreChoice } from '../lib/moreMenu';
+import { OpenedEdgeContext } from '../lib/openedEdge';
 import { nativeUiText, type NativeLanguage } from '../lib/nativeUiCopy';
 import { controlSlotTop, echoesScreenName, pinnedHeaderLayout } from '../lib/pinnedHeaderOrder';
-import { runScreenBackInterceptor } from '../lib/screenBack';
+import { runScreenBackInterceptor, useHasScreenBackInterceptor } from '../lib/screenBack';
+import { TRAILING_CONTROL_SHIFT, useDemoPillVisibility, useHoldTrailingControl } from '../lib/trailingControl';
 import { haptics } from '../services/haptics';
 import { useTheme } from '../theme/ThemeProvider';
 import { spacing } from '../theme/tokens';
 import { typeface } from '../theme/typeface';
-import { FontScaleRelayout } from './FontScaleRelayout';
+import { Text } from './Text';
 import { FrostedCapsule, withAlpha } from './TopChrome';
+import { PinnedHeaderContext, PinnedHeaderNameContext, usePinnedHeaderScreenName, type PinnedHeaderChrome } from './pinnedHeaderContext';
 
 // A pushed surface's top chrome. Since
-// UX-UG-NATIVE-TITLE-BESIDE-BACK-CONTROL-20261115 (the owner's pick on
-// the phone layout plan, Nov 15, 2026) the title sits on one row beside the
-// back control: on iPhone the frosted back circle, then the title; on Android
-// the back arrow, then the title. The compact hat capsule (drawn by
-// HatSwitcher) keeps the right end of the same row. A canvas backing behind
-// the row keeps scrolled content from reading through the title, with no line
-// along its bottom edge. The row's heading is still an invisible
-// slot spanning the screen, so a screen reader reads the title before Back
-// (pinnedHeaderOrder.ts); the painted title is hidden from it.
+// UX-UG-NATIVE-TITLE-BESIDE-BACK-CONTROL-20261115 the
+// title sits on one row beside the back
+// control: on iPhone the frosted back circle, then the title; on Android the
+// back arrow, then the title. The compact hat capsule (drawn by HatSwitcher)
+// keeps the right end of the same row. No screen draws a band at its top,
+// so page titles scroll with their content. Message histories open at
+// the newest entry and keep their title in its own capsule. The accessible
+// heading spans the screen and reads before Back (pinnedHeaderOrder.ts). Both
+// painted copies are hidden from the accessibility tree.
+// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
+// a conversation between two people passes `person` instead of
+// `historyTitle`. The person's picture floats at the top centre with a capsule
+// under it naming them and their role; Back keeps the top left. Each paints
+// only itself, so scrolled history shows around them (no band, blur or fade).
+// A More circle takes the top right only when it
+// holds something (`more`, Block in a peer conversation), on its own frosted
+// circle with a 48 pt target; the compact DEMO pill steps in to sit left of it
+// (lib/trailingControl.ts).
+
+/** The other person in a two-person conversation, painted at the top centre. */
+export type ConversationPerson = { name: string; role?: string | null; initials: string };
+
+export const PERSON_AVATAR_SIZE = 40;
+const PERSON_CAPSULE_LINE = 18;
+const PERSON_CAPSULE_PAD = 4;
+
+/**
+ * Lines the name capsule may take: from a 1.3 text scale the name and role
+ * wrap to a second line rather than lose the role to an ellipsis.
+ */
+export function conversationPersonLines(fontScale: number): number {
+  return pinnedTitleScale(fontScale) >= 1.3 ? 2 : 1;
+}
+
+/** Height of the picture and the name capsule under it, at a text size. */
+export function conversationPersonHeight(fontScale: number): number {
+  return PERSON_AVATAR_SIZE + spacing.xs + conversationPersonLines(fontScale) * PERSON_CAPSULE_LINE * pinnedTitleScale(fontScale) + 2 * PERSON_CAPSULE_PAD;
+}
+
+/** The capsule's words and the heading's: the name, then the role when known. */
+export function conversationPersonLabel(person: ConversationPerson): string {
+  return person.role ? `${person.name} · ${person.role}` : person.name;
+}
 
 export const BACK_FALLBACK_ROUTE = '/(tabs)/home';
 
-export function PinnedHeader({ title, screenName, headingTestID, onBack, language = 'en', titleHeight = 0, onTitleLayout }: {
-  /** The surface's page title, painted on the row beside the back control. */
+const NOTHING_TO_ADD: readonly MoreChoice[] = [];
+
+/**
+ * A pushed screen's More: shown only when it holds something. A conversation,
+ * channel, task or case also holds what the person may add from it, unless the
+ * side edge carries those.
+ */
+export type PinnedHeaderMore =
+  | { /** The menu's own choices, read when it opens. */ choices: () => readonly MoreChoice[] }
+  | { /** The screen's own sheet, given what may be added to show there. */ onPress: (add?: readonly MoreChoice[]) => void; busy?: boolean }
+  /**
+   * #17129: the page is being read and its own choices are not known yet. More is busy, so
+   * nobody opens a menu that lacks them; where there is nothing to add it is not drawn. A page
+   * that could not be read hands over null, and More holds what may be added.
+   */
+  | { reading: true };
+
+export function PinnedHeader({ title, screenName, headingTestID, headingRef, onBack, language = 'en', historyTitle = false, person = null, more = null, portrait }: {
+  /** The surface's page title, or the confirmed thread name for a history. */
   title?: string;
   /**
-   * The surface's name when no separate title is given. It is painted on the
-   * row the same way, and a scene heading with these exact words is not painted
-   * again (ui.tsx `Heading`, `useScreenNameAlreadySpoken`).
+   * The fallback heading when no title is given. Ordinary pages may paint
+   * it in their content. A history capsule paints only the thread's title.
    */
   screenName?: string;
   headingTestID?: string;
+  headingRef?: Ref<View>;
   onBack?: (() => void) | null;
   language?: NativeLanguage;
-  /** The painted title's measured height, for the backing below the row. */
-  titleHeight?: number;
-  onTitleLayout?: (height: number) => void;
+  historyTitle?: boolean;
+  person?: ConversationPerson | null;
+  portrait?: (size: number) => ReactNode;
+  more?: PinnedHeaderMore | null;
 }) {
   const theme = useTheme();
   // The back circle's light fill, the one the DEMO pill carries (a control, not a bar).
@@ -67,19 +113,33 @@ export function PinnedHeader({ title, screenName, headingTestID, onBack, languag
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  // The title's own size for this text size, font and line together, capped.
+  const demoPill = useDemoPillVisibility();
+  const demoPillWidth = demoPill.shown ? compactDemoPillWidth(fontScale, Platform.OS) : FLOATING_CONTROL_HIT_WIDTH;
   const titleScale = pinnedTitleScale(fontScale);
-  const showBack = onBack !== null;
-  // One heading per surface, painted once, on the row.
-  const heading = title ?? screenName;
+  const opened = useContext(OpenedEdgeContext);
+  // The side edge of an opened screen may hold Back and More instead.
+  const showBack = onBack !== null && !opened?.back;
+  // One heading per surface, announced once, on the row.
+  const heading = person ? conversationPersonLabel(person) : title ?? screenName;
   // A pushed surface can be the first route in the stack — deep link, push
   // notification tap, cold start on a saved route — and then there is nothing
   // to pop. The chevron used to do nothing at all in that state.
   const canGoBack = router.canGoBack();
-  const backLabel = nativeUiText(language)(onBack || canGoBack ? 'Back' : 'Home');
+  const localBack = useHasScreenBackInterceptor();
+  const backLabel = nativeUiText(language)(onBack || localBack || canGoBack ? 'Back' : 'Home');
   const controlTop = floatingControlTop(insets.top, spacing.xs);
+  const windowEdges = useWindowEdges();
+  const sideBarLift = Platform.OS === 'ios' ? sideBarTopOffset(insets, windowEdges) : 0;
   const bandHeight = floatingControlHitHeight(insets.top, controlTop);
-  const backingHeight = pinnedRowBackingHeight(insets.top, spacing.xs, heading ? titleHeight : 0);
+  // The 40pt avatar stays centred on the top row, clear of Back and of the
+  // right-hand controls (More and the grown Android compact DEMO pill, verified
+  // in chromeGeometry.test.ts). The name capsule sits 18pt below every painted
+  // control (pointerEvents="none"), so the slot spans the page gutters rather
+  // than squeezing the name symmetrically against the top row's right-hand
+  // controls (ledger 1834: 80pt slot / 64pt text cut "Alex Ramirez" to
+  // "Alex / Ram..." at 320dp, font scale 2.0). The channel name capsule below
+  // shares the control row and keeps the pill's full width clear.
+  const personInset = PINNED_TITLE_BARE_INSET;
 
   function goBack() {
     void haptics.select();
@@ -100,15 +160,32 @@ export function PinnedHeader({ title, screenName, headingTestID, onBack, languag
     router.replace(BACK_FALLBACK_ROUTE);
   }
 
+  const add = opened && !opened.tools ? opened.add : NOTHING_TO_ADD;
+  function openMore() {
+    if (more && 'reading' in more) return;
+    if (more && 'onPress' in more) { more.onPress(add); return; }
+    const choices = [...add, ...(more?.choices() ?? [])];
+    if (opened) opened.menu(choices);
+    else openMoreMenu(nativeUiText(language), choices);
+  }
+  const reading = more !== null && 'reading' in more;
+  const hasMore = more !== null && !reading;
+  const moreBusy = reading || Boolean(more && 'onPress' in more && more.busy);
+  const showMore = !opened?.tools && (hasMore || add.length > 0);
+  const latest = useRef({ goBack, openMore });
+  latest.current = { goBack, openMore };
+  const publish = opened?.publish;
+  const edgeBackLabel = onBack === null ? null : backLabel;
+  useLayoutEffect(() => {
+    if (!publish) return undefined;
+    publish({ backLabel: edgeBackLabel, more: hasMore, moreBusy, run: (control) => { if (control === 'back') latest.current.goBack(); else latest.current.openMore(); } });
+    return () => publish(null);
+  }, [publish, edgeBackLabel, hasMore, moreBusy]);
+
   return (
-    <View pointerEvents="box-none" style={[styles.header, { height: Math.max(controlTop + bandHeight, backingHeight) }]}>
-      {/* The canvas behind the row: the page's own colour, so it cannot be
-          seen at rest or once content has scrolled under it. No line marks
-          its bottom edge (UX-UG-NATIVE-SHARED-CHROME-EDGE-BANDS-20261118). */}
-      <View
-        pointerEvents="none"
-        style={[styles.backing, { height: backingHeight, backgroundColor: theme.background }]}
-      />
+    // Only the capsules paint. Scrolled content shows through the rest.
+    <View pointerEvents="box-none" style={[styles.header, { height: controlTop + sideBarLift + bandHeight },
+      { left: insets.left, right: insets.right }]}>
       {/*
         The slot, not the text, is the heading element, and its frame starts
         `headingSlotLift` above the control band (pinnedHeaderOrder.ts) so the
@@ -121,49 +198,76 @@ export function PinnedHeader({ title, screenName, headingTestID, onBack, languag
         resolve to it even though this frame overlaps it.
       */}
       <View
-        style={[styles.titleSlot, { top: controlTop - pinnedHeaderLayout.headingSlotLift, height: bandHeight + pinnedHeaderLayout.headingSlotLift }]}
+        ref={headingRef}
+        style={[styles.titleSlot, sideBarLift ? { marginTop: sideBarLift } : null, { top: controlTop - pinnedHeaderLayout.headingSlotLift, height: bandHeight + pinnedHeaderLayout.headingSlotLift }]}
         pointerEvents="none"
         accessible={Boolean(heading)}
         accessibilityRole={heading ? 'header' : undefined}
         accessibilityLabel={heading}
         testID={headingTestID}
       />
-      {heading ? (
-        // The painted title: beside the back control, two lines at most, then
-        // an ellipsis. The slot above carries its full words for a screen
-        // reader, so this copy stays out of the accessibility tree.
+      {person ? (
+        // The person slot spans the page gutters; the centred avatar
+        // clears Back and the compact DEMO pill.
         <View
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={[styles.titleRow, { top: pinnedTitleTop(controlTop), left: pinnedTitleLeft(showBack), right: pinnedTitleRight() }]}
+          testID="conversation-person"
+          style={[styles.personSlot, { top: controlTop + sideBarLift, left: personInset, right: personInset }]}
         >
-          {/* A text size change while the screen is open mounts the title
-              again, so it is never drawn in the frame measured at the old
-              size (iOS kept that frame and cut the words off). */}
-          <FontScaleRelayout>
+          {/* The picture keeps its initials inside the circle at every text
+              size; the heading slot reads the full name and role. */}
+          <View style={[styles.personAvatar, { backgroundColor: theme.primary }]}>
+            <Text allowFontScaling={false} style={[styles.personInitials, { color: theme.primaryForeground }]}>{person.initials}</Text>
+          </View>
+          <FrostedCapsule style={styles.personCapsule}>
+            {Platform.OS === 'ios' ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: backCircleFill }]} /> : null}
             <Text
-              numberOfLines={2}
-              ellipsizeMode="tail"
+              key={titleScale}
               allowFontScaling={false}
-              onLayout={onTitleLayout ? (event: LayoutChangeEvent) => onTitleLayout(event.nativeEvent.layout.height) : undefined}
-              style={[styles.title, { color: theme.foreground, fontSize: PINNED_TITLE_FONT_SIZE * titleScale, lineHeight: PINNED_TITLE_LINE_HEIGHT * titleScale }]}
+              numberOfLines={conversationPersonLines(fontScale)}
+              ellipsizeMode="tail"
+              style={[styles.personText, { color: theme.foreground, fontSize: 13 * titleScale, lineHeight: PERSON_CAPSULE_LINE * titleScale }]}
             >
-              {heading}
+              {conversationPersonLabel(person)}
             </Text>
-          </FontScaleRelayout>
+          </FrostedCapsule>
+        </View>
+      ) : historyTitle && title ? (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.historyTitleSlot, { top: controlTop + sideBarLift, left: pinnedTitleLeft(showBack), right: pinnedTitleRight(demoPillWidth) + (showMore && demoPill.role ? TRAILING_CONTROL_SHIFT : 0) }]}
+        >
+          <FrostedCapsule style={styles.historyTitleCapsule}>
+            {Platform.OS === 'ios' ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: backCircleFill }]} /> : null}
+            <Text
+              key={titleScale}
+              allowFontScaling={false}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.historyTitleText, { color: theme.foreground, fontSize: 15 * titleScale, lineHeight: 20 * titleScale }]}
+            >
+              {title}
+            </Text>
+          </FrostedCapsule>
         </View>
       ) : null}
-      <View style={[styles.leading, { top: controlTop + controlSlotTop(bandHeight, bandHeight), height: bandHeight }]} pointerEvents="box-none">
+      {/* Keep the named portrait control outside the decorative heading copy. */}
+      {person && portrait ? <View pointerEvents="box-none"
+        style={[styles.personSlot, { top: controlTop + sideBarLift, left: personInset, right: personInset, height: bandHeight }]}>
+        {portrait(PERSON_AVATAR_SIZE)}
+      </View> : null}
+      <View style={[styles.leading, { top: controlTop + controlSlotTop(bandHeight, bandHeight), height: bandHeight }, sideBarLift ? { marginTop: sideBarLift } : null]} pointerEvents="box-none">
         {showBack ? (
           // The tap target is the slot: 48pt wide, and tall enough from the
           // circle's top edge that 48pt of it sits below the safe-area line
           // (floatingControlHitHeight), so it never reaches up into the
-          // status-bar frame, where a tap is never delivered (gate round 3 on
-          // PR #4254). No hitSlop, which would push it there. The content
-          // starts below the band (pinnedRowContentInset), so the part of it
-          // under the circle covers nothing
-          // (BUG-UG-NATIVE-TOUCH-TARGETS-UNDER-48PX-20261019).
+          // status-bar frame, where a tap is never delivered (#4254).
+          // No hitSlop, which would push it there.
+          // (BUG-UNIONGROUND-NATIVE-TOUCH-TARGETS-UNDER-48PX-20261019).
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={backLabel}
@@ -171,15 +275,17 @@ export function PinnedHeader({ title, screenName, headingTestID, onBack, languag
             style={styles.backTarget}
           >
             {({ pressed }) => Platform.OS === 'android' ? (
-              // Android: the Material back arrow, then the title, as the
-              // platform's own top app bar draws it.
-              <View style={[styles.backArrow, pressed ? { opacity: 0.6 } : null]}>
-                <Ionicons name="arrow-back" size={24} color={theme.foreground} />
-              </View>
+              // Android: the Material back arrow, as the platform's own top
+              // app bar draws it, on its own capsule (opaque on Android), so
+              // it still reads once content has scrolled under it (#9607).
+              <FrostedCapsule style={[styles.backCircle, { borderColor: theme.border }, pressed ? { opacity: 0.6 } : null]}>
+                <View style={styles.backGlyph}>
+                  <Ionicons name="arrow-back" size={18} color={theme.foreground} />
+                </View>
+              </FrostedCapsule>
             ) : (
               <FrostedCapsule style={[styles.backCircle, { borderColor: theme.border }, pressed ? { opacity: 0.82 } : null]}>
-                {/* The light fill the DEMO pill carries, so the two controls
-                    read as one family on the solid top edge. */}
+                {/* The DEMO pill shares this light fill over scrolling content. */}
                 <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: backCircleFill }]} />
                 <View style={styles.backGlyph}>
                   <Ionicons name="chevron-back" size={16} color={theme.foreground} />
@@ -189,29 +295,43 @@ export function PinnedHeader({ title, screenName, headingTestID, onBack, languag
           </Pressable>
         ) : null}
       </View>
+      {showMore ? <MoreCircle onPress={openMore} busy={moreBusy} top={controlTop + sideBarLift + controlSlotTop(bandHeight, bandHeight)} height={bandHeight} label={nativeUiText(language)('More options')} fill={backCircleFill} /> : null}
     </View>
   );
 }
 
-type PinnedHeaderChrome = {
-  /** The content start line below the title row (pinnedRowContentInset). */
-  contentInset: number;
-};
-
-const PinnedHeaderContext = createContext<PinnedHeaderChrome | null>(null);
-
-export function usePinnedHeaderChrome(): PinnedHeaderChrome | null {
-  return useContext(PinnedHeaderContext);
+// The More circle: Back's circle at the right gutter, in the column the
+// compact DEMO pill otherwise holds. While its screen is in front it tells
+// the pill to step in beside it.
+function MoreCircle({ onPress, busy, top, height, label, fill }: { onPress: () => void; busy: boolean; top: number; height: number; label: string; fill: string }) {
+  const theme = useTheme();
+  useHoldTrailingControl(useIsFocused());
+  return (
+    <View style={[styles.trailing, { top, height }]} pointerEvents="box-none">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={busy}
+        accessibilityState={{ disabled: busy, busy }}
+        onPress={() => { void haptics.select(); onPress(); }}
+        style={styles.backTarget}
+        testID="pinned-header-more"
+      >
+        {({ pressed }) => (
+          <FrostedCapsule style={[styles.backCircle, { borderColor: theme.border }, pressed ? { opacity: Platform.OS === 'android' ? 0.6 : 0.82 } : null]}>
+            {Platform.OS === 'ios' ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} /> : null}
+            <View style={styles.backGlyph}>
+              {busy ? <ActivityIndicator size="small" color={theme.foreground} accessible={false} />
+                : <Ionicons name="ellipsis-horizontal" size={16} color={theme.foreground} />}
+            </View>
+          </FrostedCapsule>
+        )}
+      </Pressable>
+    </View>
+  );
 }
 
-// The name the title row paints and announces for this surface, published so
-// the scene below does not paint or say it a second time. Null on a tab root,
-// which has no back control and no title row.
-const PinnedHeaderNameContext = createContext<string | null>(null);
-
-export function usePinnedHeaderScreenName(): string | null {
-  return useContext(PinnedHeaderNameContext);
-}
+export { OutsidePinnedHeader, usePinnedHeaderChrome, usePinnedHeaderScreenName, type PinnedHeaderChrome } from './pinnedHeaderContext';
 
 export type ScreenNameEcho = {
   /**
@@ -251,45 +371,69 @@ export function useScreenNameAlreadySpoken(text: unknown): ScreenNameEcho {
   return echoesScreenName(text, screenName) ? ALREADY_SPOKEN : SPEAK;
 }
 
-// Host for a pushed surface: renders the title row over the scene and hands
-// the content start line below it down to whichever Screen renders inside it,
-// so callers never repeat the arithmetic.
-export function PinnedHeaderScreen({ title, screenName, headingTestID, onBack, language, children }: PropsWithChildren<{
+// Host for a pushed surface: renders the back control and the heading slot
+// over the scene, and hands the content start line and the title to paint
+// down to whichever scroll surface renders inside it, so callers never repeat
+// the arithmetic.
+export function PinnedHeaderScreen({ title, screenName, headingTestID, onBack, language, historyTitle = false, wholeTitle = false, person = null, more = null, portrait, children }: PropsWithChildren<{
   title?: string;
   screenName?: string;
   headingTestID?: string;
   onBack?: (() => void) | null;
-  language?: NativeLanguage;
+  /** Required: a screen that left it out had its Back button announced in English to a Spanish reader (#14362). */
+  language: NativeLanguage;
+  historyTitle?: boolean;
+  /** Show every line of the screen's own page title at large text instead of cutting it at two (#15973). */
+  wholeTitle?: boolean;
+  person?: ConversationPerson | null;
+  portrait?: (size: number) => ReactNode;
+  more?: PinnedHeaderMore | null;
 }>) {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  const heading = title ?? screenName ?? null;
+  const pageTitle = historyTitle || person ? null : title ?? screenName ?? null;
   // Until the title has laid out, the row is sized for one line at this text
   // size; a second line moves the content start line down once measured.
   const [measuredTitle, setMeasuredTitle] = useState<{ key: string; height: number } | null>(null);
-  const titleKey = `${heading ?? ''}|${fontScale}`;
-  const titleHeight = heading
-    ? (measuredTitle?.key === titleKey ? measuredTitle.height : pinnedTitleLineEstimate(fontScale))
-    : 0;
+  const titleKey = `${pageTitle ?? ''}|${fontScale}`;
+  const titleHeight = person
+    ? conversationPersonHeight(fontScale)
+    : pageTitle
+      ? (measuredTitle?.key === titleKey ? measuredTitle.height : pinnedTitleLineEstimate(fontScale))
+      : 0;
   const onTitleLayout = useCallback((height: number) => {
     setMeasuredTitle((current) => (current?.key === titleKey && current.height === height ? current : { key: titleKey, height }));
   }, [titleKey]);
-  const contentInset = pinnedRowContentInset(insets.top, spacing.xs, titleHeight);
-  const chrome = useMemo<PinnedHeaderChrome>(() => ({ contentInset }), [contentInset]);
+  const windowEdges = useWindowEdges();
+  const contentInset = pushedScreenContentInset(insets.top, spacing.xs, titleHeight);
+  const effectiveContentInset = contentInset + (Platform.OS === 'ios' ? sideBarTopOffset(insets, windowEdges) : 0);
+  const edgeHoldsBack = useContext(OpenedEdgeContext)?.back ?? false;
+  const hasBack = onBack !== null && !edgeHoldsBack;
+  const heading = person ? conversationPersonLabel(person) : title ?? screenName ?? null;
+  const headingRef = useRef<View | null>(null);
+  const focusHeading = useCallback(() => {
+    if (!heading || !headingRef.current) return false;
+    AccessibilityInfo.sendAccessibilityEvent?.(headingRef.current, 'focus');
+    return true;
+  }, [heading]);
+  const chrome = useMemo<PinnedHeaderChrome>(() => ({ contentInset: effectiveContentInset, title: pageTitle, hasBack, whole: wholeTitle, onTitleLayout, focusHeading }), [effectiveContentInset, pageTitle, hasBack, wholeTitle, onTitleLayout, focusHeading]);
 
   return (
     <PinnedHeaderContext.Provider value={chrome}>
-      <PinnedHeaderNameContext.Provider value={title ?? screenName ?? null}>
+      <PinnedHeaderNameContext.Provider value={person ? conversationPersonLabel(person) : title ?? screenName ?? null}>
         <View style={styles.host}>
           {children}
           <PinnedHeader
             title={title}
             screenName={screenName}
             headingTestID={headingTestID}
+            headingRef={headingRef}
             onBack={onBack}
             language={language}
-            titleHeight={titleHeight}
-            onTitleLayout={onTitleLayout}
+            historyTitle={historyTitle}
+            person={person}
+            portrait={portrait}
+            more={more}
           />
         </View>
       </PinnedHeaderNameContext.Provider>
@@ -299,10 +443,8 @@ export function PinnedHeaderScreen({ title, screenName, headingTestID, onBack, l
 
 const styles = StyleSheet.create({
   host: { flex: 1 },
-  // Above the scene and the ramp: the row floats over the content, and the
-  // frame ends with the backing so nothing below it is covered.
+  // The transparent frame ends with the back control's tap band.
   header: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30 },
-  backing: { position: 'absolute', top: 0, left: 0, right: 0 },
   // The 48pt-wide tap target, anchored at the circle's top edge and holding
   // 48pt below the safe-area line.
   // Rendered after the heading slot and raised, so the overlapping heading
@@ -313,23 +455,41 @@ const styles = StyleSheet.create({
     width: FLOATING_CONTROL_HIT_WIDTH,
     zIndex: 1,
   },
+  // More keeps the right gutter, in the compact DEMO pill's column.
+  trailing: {
+    position: 'absolute',
+    right: pinnedHeaderLayout.trailingInset,
+    width: FLOATING_CONTROL_HIT_WIDTH,
+    zIndex: 1,
+  },
   backTarget: { flex: 1, alignItems: 'center', justifyContent: 'flex-start' },
   // The painted circle: FLOATING_CONTROL_SIZE square at the top of the target,
   // so the target grows downwards, over the gap below the row, rather than
   // upwards into the status bar.
   // A hairline keyline in theme.border (3.5:1 or better on every theme, the
-  // DEMO pill's own boundary), so the circle still reads as a button where it
-  // sits on the solid top edge rather than over scrolled content.
+  // DEMO pill's own boundary), so the circle still reads as a button over the
+  // canvas at rest as well as over scrolled content.
   backCircle: { width: FLOATING_CONTROL_SIZE, height: FLOATING_CONTROL_SIZE, borderWidth: StyleSheet.hairlineWidth },
   backGlyph: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  // Android's arrow sits where the circle would, centred on the same line.
-  backArrow: { height: FLOATING_CONTROL_SIZE, width: FLOATING_CONTROL_HIT_WIDTH, alignItems: 'center', justifyContent: 'center' },
-  // The painted title: the one title scale (owner decision, October 10, 2026),
-  // 22/28 at the default text size, two lines at most; the row scales both
-  // numbers together (pinnedTitleScale).
-  titleRow: { position: 'absolute' },
-  // The page title is a heading: Archivo 800 from the typography tokens.
-  title: { ...typeface.heading, fontSize: 22, lineHeight: 28, letterSpacing: -0.25 },
+  historyTitleSlot: { position: 'absolute', alignItems: 'flex-start' },
+  historyTitleCapsule: {
+    maxWidth: '100%',
+    minHeight: FLOATING_CONTROL_SIZE,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  historyTitleText: { ...typeface.controlStrong, includeFontPadding: false },
+  personSlot: { position: 'absolute', alignItems: 'center', gap: spacing.xs },
+  personAvatar: { width: PERSON_AVATAR_SIZE, height: PERSON_AVATAR_SIZE, borderRadius: PERSON_AVATAR_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
+  personInitials: { fontSize: 16, lineHeight: 20, ...typeface.controlStrong, includeFontPadding: false },
+  personCapsule: {
+    maxWidth: '100%',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: PERSON_CAPSULE_PAD,
+  },
+  personText: { ...typeface.controlStrong, includeFontPadding: false, textAlign: 'center' },
   // Stretched across the screen rather than shrink-wrapped: the frame is what
   // iOS sorts, and it paints nothing at all.
   titleSlot: {

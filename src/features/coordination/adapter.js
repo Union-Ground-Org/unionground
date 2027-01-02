@@ -2,11 +2,13 @@ import { withLoadDeadline } from "../../lib/loadDeadline.js";
 import { captureSanitizedDiagnostic } from "../../lib/deferredObservability.js";
 import {
   COORDINATION_EXPORT_FORMATS,
+  COORDINATION_MEMBER_QUERY_LIMIT,
   COORDINATION_RPCS,
   EMPTY_COORDINATION_EXTENSIONS,
   EMPTY_COORDINATION_SNAPSHOT,
 } from "./contract.js";
 import {
+  canRecordChapterlessOutreach,
   canManageCoordination,
   canPerformCoordinationIntent,
   canReadCoordination,
@@ -92,6 +94,17 @@ async function rpc(client, name, args) {
 const STAFF_PROJECTION_DEADLINE_MS = 6_000;
 
 export function createOrganizationCoordinationAdapter(client, { staffProjectionDeadlineMs = STAFF_PROJECTION_DEADLINE_MS } = {}) {
+  function chapterlessOptions(actor, input) {
+    const current = normalizeCoordinationActor(actor);
+    if (!canRecordChapterlessOutreach(current)) {
+      throw Object.assign(new Error("chapterless organization admin required"), { code: "42501" });
+    }
+    return withLoadDeadline(rpc(client, COORDINATION_RPCS.chapterlessOutreachOptions, {
+      p_organization_id: current.selectedOrganizationId,
+      ...input,
+    }), staffProjectionDeadlineMs);
+  }
+
   // The staff-only mount arms. Each is an ADDITION to the snapshot every hat
   // reads, so a rejection or a slow answer degrades that one projection to its
   // empty value and names itself; it never rejects the mount. Before this, one
@@ -289,6 +302,29 @@ export function createOrganizationCoordinationAdapter(client, { staffProjectionD
       if (!canPerformCoordinationIntent(actor, "downloadExport")) throw Object.assign(new Error("coordination staff role required"), { code: "42501" });
       return rpc(client, COORDINATION_RPCS.exportPayload, { p_run_id: runId });
     },
+    async loadChapterlessOutreachCampaigns(actor, afterId = null) {
+      const data = await chapterlessOptions(actor, { p_after_id: afterId });
+      if (!Array.isArray(data?.campaigns)) throw new Error("invalid outreach campaign response");
+      return { campaigns: data.campaigns, nextCampaignId: data.nextCampaignId || null };
+    },
+    async searchMembers(actor, query) {
+      const current = normalizeCoordinationActor(actor);
+      if (!canManageCoordination(current) || !coordinationScopeIsAuthoritative(current)) {
+        throw Object.assign(new Error("coordination staff role required"), { code: "42501" });
+      }
+      const needle = String(query ?? "").trim();
+      if (needle.length < 2 || needle.length > COORDINATION_MEMBER_QUERY_LIMIT) {
+        throw Object.assign(new Error("invalid member search length"), { code: "22023" });
+      }
+      const data = canRecordChapterlessOutreach(current)
+        ? await chapterlessOptions(current, { p_member_query: needle })
+        : await withLoadDeadline(rpc(client, COORDINATION_RPCS.searchMembers, {
+          p_organization_id: current.selectedOrganizationId,
+          p_query: needle,
+        }), staffProjectionDeadlineMs);
+      if (!Array.isArray(data?.items)) throw new Error("invalid coordination member search response");
+      return { items: data.items, hasMore: data.hasMore === true };
+    },
     async outreach(actor, input = {}) {
       if (!canPerformCoordinationIntent(actor, "outreach")) throw Object.assign(new Error("coordination staff role required"), { code: "42501" });
       return rpc(client, COORDINATION_RPCS.outreach, {
@@ -301,13 +337,25 @@ export function createOrganizationCoordinationAdapter(client, { staffProjectionD
     },
     async saveProfile(actor, input = {}) {
       if (!canPerformCoordinationIntent(actor, "saveProfile")) throw Object.assign(new Error("coordination staff role required"), { code: "42501" });
-      return rpc(client, COORDINATION_RPCS.profile, {
+      const baseArgs = {
         p_display_name: input.displayName,
         p_summary: input.summary || "",
         p_visibility: input.visibility || "private",
         p_contact_mode: input.contactMode || "disabled",
         p_parent_organization_id: input.parentOrganizationId || null,
-      });
+      };
+      try {
+        return await rpc(client, COORDINATION_RPCS.profile, {
+          ...baseArgs,
+          p_expected_updated_at: input.expectedUpdatedAt ?? null,
+        });
+      } catch (error) {
+        const missingVersionedRpc = error?.code === "PGRST202"
+          || (error?.status === 404 && !error?.code)
+          || (error?.code === "42883" && /upsert_organization_network_profile/.test(String(error?.message || "")));
+        if (!missingVersionedRpc) throw error;
+        return rpc(client, COORDINATION_RPCS.profile, baseArgs);
+      }
     },
     async setPermission(actor, input = {}) {
       if (!canPerformCoordinationIntent(actor, "setPermission")) throw Object.assign(new Error("coordination staff role required"), { code: "42501" });

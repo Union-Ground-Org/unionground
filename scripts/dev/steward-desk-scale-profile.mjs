@@ -250,12 +250,16 @@ async function seed(client, distribution = "balanced") {
     join public.member_conversations conversation
       on conversation.id = ('b0000000-0000-4000-8000-' || lpad((((n - 1) % ${SCALE.conversations}) + 1)::text, 12, '0'))::uuid
   `);
+  // The column's default asks private.current_member_organization() once per row,
+  // for 11,920 rows; after other files have left the tables' statistics behind it
+  // can take over 45 seconds (#8477). Nobody is signed in here, so it answers null.
   await client.query(`
-    insert into public.member_steward_requests (id, user_id, lesson_id, status, created_at)
+    insert into public.member_steward_requests (id, user_id, lesson_id, status, created_at, organization_id)
     select ('c0000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
       ('a0000000-0000-4000-8000-' || lpad((((n - 1) % ${SCALE.organizationMemberships}) + 1)::text, 12, '0'))::uuid,
       'scale-lesson', case when n <= 6130 then 'requested' else 'closed' end,
-      clock_timestamp() - n * interval '1 second'
+      clock_timestamp() - n * interval '1 second',
+      null::uuid
     from generate_series(1, ${SCALE.requests}) as n
   `);
   await client.query(`

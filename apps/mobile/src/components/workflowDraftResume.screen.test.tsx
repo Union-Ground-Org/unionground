@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement as h, useState } from 'react';
+import { act, createElement as h, useEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 import { getExposed, press, render, setPlatform, type, type Rendered, TextInput } from '../testing/reactNativeStandIn';
@@ -12,7 +12,7 @@ type ConnectedWorkflowModule = typeof import('../lib/connectedWorkflows');
 
 const port = vi.hoisted(() => ({ context: vi.fn(), recipients: vi.fn(), send: vi.fn(), createTask: vi.fn(), organizerCandidates: vi.fn(), sequence: 0 }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => null }));
@@ -21,9 +21,13 @@ vi.mock('./ConnectedTaskEditor', () => ({ ConnectedTaskEditor: () => {
   const [value, onChangeText] = useState('');
   return h(TextInput, { accessibilityLabel: 'Task title', value, onChangeText });
 } }));
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
-vi.mock('./ReminderPicker', () => ({ ReminderPicker: ({ visible }: { visible: boolean }) => {
+vi.mock('./ReminderPicker', () => ({ ReminderPicker: ({ visible, onGone }: { visible: boolean; onGone?: () => void }) => {
   const [value, onChangeText] = useState('');
+  // As the real picker, it says when it has gone (#16015).
+  const was = useRef(visible);
+  useEffect(() => { if (was.current && !visible) onGone?.(); was.current = visible; }, [visible, onGone]);
   return visible ? h(TextInput, { accessibilityLabel: 'Reminder note', value, onChangeText }) : null;
 } }));
 vi.mock('../lib/connectedWorkflows', async (original) => {
@@ -55,7 +59,7 @@ const copy = () => connectedActionsCopy[app.dashboard?.member.language === 'es' 
 async function draft() {
   screen = await render(tree());
   await press(getExposed(screen.container, `${sourceKind === 'event' ? copy().eventActions : copy().taskActions}: Review notes`));
-  await press(getExposed(screen.container, 'Message…'));
+  await press(getExposed(screen.container, copy().message));
   await type(getExposed(screen.container, copy().messageBody), '  Exact unfinished work / borrador\n  ');
   await press(getExposed(screen.container, 'Alex'));
 }
@@ -78,6 +82,20 @@ afterEach(async () => { await screen?.unmount(); screen = null; vi.useRealTimers
 
 describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume on %s', (platform) => {
   beforeEach(() => setPlatform(platform));
+  // #12797 (android-steward-331): until the signed-in reads finish, the row
+  // keeps its height with nothing offered, so cards do not grow after paint.
+  it('holds the actions row, empty and silent, until the signed-in reads finish', async () => {
+    sourceKind = 'event';
+    app = { ...initialApp(), resumeDraftReads: { dashboard: true, memberships: false, staff: true } };
+    screen = await render(tree());
+    const placeholder = screen.container.querySelector('[data-testid="workflow-actions-placeholder"]');
+    expect(placeholder?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.container.querySelector('button,[role="button"]')).toBeNull();
+    app = initialApp();
+    await screen.rerender(tree());
+    expect(screen.container.querySelector('[data-testid="workflow-actions-placeholder"]')).toBeNull();
+    expect(getExposed(screen.container, `${copy().eventActions}: Review notes`)).not.toBeNull();
+  });
   it.each<'en' | 'es'>(['en', 'es'])('restores text, compose mode and recipients after fresh source and recipient access in %s', async (language) => {
     app.dashboard!.member.language = language;
     await draft(); await boot();
@@ -114,6 +132,16 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(screen.container.querySelector('textarea')).toBeNull();
     expect(port.send).not.toHaveBeenCalled();
   });
+  // #15526: a PIN session refused only for the password has lost no access.
+  it('keeps the message, its recipients and the open form when the send only needs the password', async () => {
+    await draft();
+    port.send.mockRejectedValueOnce(Object.assign(new Error('not_authorized'), { code: 'not_authorized', cause: { code: '42501', message: 'step-up required' } }));
+    await press(getExposed(screen!.container, copy().send));
+    expect(port.send).toHaveBeenCalledTimes(1);
+    const box = screen!.container.querySelector('textarea');
+    expect(box?.value).toBeTruthy();
+    expect(getExposed(screen!.container, copy().send).getAttribute('aria-disabled')).not.toBe('true');
+  });
   it('keeps pending sends busy through remount and consumes the accepted attempt', async () => {
     const sending = deferred<object>(); port.send.mockReturnValue(sending.promise);
     await draft(); await press(getExposed(screen!.container, copy().send));
@@ -124,6 +152,35 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(port.send).toHaveBeenCalledTimes(1);
     await act(async () => sending.resolve({}));
     expect(screen!.container.querySelector('textarea')).toBeNull();
+    expect(port.send).toHaveBeenCalledTimes(1);
+  });
+  it.each<'en' | 'es'>(['en', 'es'])('keeps a refused message after refreshing the recipients in %s', async (language) => {
+    app.dashboard!.member.language = language;
+    await draft();
+    port.send.mockRejectedValueOnce({ code: 'recipient_unavailable' });
+    await press(getExposed(screen!.container, copy().send));
+    expect(screen!.container.querySelector('textarea')).toBeNull();
+    expect(screen!.container.querySelector('[role="alert"]')?.textContent).toContain(copy().recipientUnavailable);
+    port.recipients.mockResolvedValue({ ...page(), items: [{ id: 'maria', label: 'María' }] });
+    await press(getExposed(screen!.container, copy().retry));
+    expect(screen!.container.querySelector('textarea')?.value).toBe('  Exact unfinished work / borrador\n  ');
+    const other = getExposed(screen!.container, 'María');
+    expect(other.getAttribute('aria-checked')).toBe('false');
+    expect(getExposed(screen!.container, copy().send).getAttribute('aria-disabled')).toBe('true');
+    expect(port.send).toHaveBeenCalledTimes(1);
+    await press(other);
+    await press(getExposed(screen!.container, copy().send));
+    expect(port.send).toHaveBeenNthCalledWith(2, { ...context().reference, chapterId: 'chapter-a', organizationId: 'org-a' },
+      ['maria'], 'Exact unfinished work / borrador', 'workflow-attempt-2');
+  });
+  it('keeps a refused draft hidden if refreshing the source confirms access was lost', async () => {
+    await draft();
+    port.send.mockRejectedValueOnce({ code: 'recipient_unavailable' });
+    await press(getExposed(screen!.container, copy().send));
+    port.context.mockResolvedValueOnce({ ...context(), available: false });
+    await press(getExposed(screen!.container, copy().retry));
+    expect(screen!.container.querySelector('textarea')).toBeNull();
+    expect(readResumeDraft(resumeDraftKey(app, 'workflow', 'task:task-a'))).toBeNull();
     expect(port.send).toHaveBeenCalledTimes(1);
   });
   it('keeps work concealed on a temporary read failure and restores it on explicit retry', async () => {
@@ -206,7 +263,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(port.send.mock.calls[1]?.[3]).toBe(firstID);
     expect(port.send.mock.calls[1]?.slice(0, 3)).toEqual(port.send.mock.calls[0]?.slice(0, 3));
   });
-  it.each([{ code: '42501' }, { status: 403 }])('keeps the earlier unknown send after a refused retry: %j', async (refusal) => {
+  it.each([{ code: '42501' }, { status: 403 }, { code: 'recipient_unavailable' }])('keeps the earlier unknown send after a refused retry: %j', async (refusal) => {
     port.send.mockRejectedValueOnce(new Error('Reply lost')).mockRejectedValueOnce(refusal);
     await draft(); await press(getExposed(screen!.container, copy().send));
     const firstID: unknown = port.send.mock.calls[0]?.[3];
@@ -231,7 +288,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(readResumeDraft(resumeDraftKey(app, 'workflowSend', 'task:task-a'))).toBeNull();
     expect(port.send).toHaveBeenCalledTimes(1);
     await press(getExposed(screen!.container, `${copy().taskActions}: Review notes`));
-    await press(getExposed(screen!.container, 'Remind me…'));
+    await press(getExposed(screen!.container, copy().remind));
     getExposed(screen!.container, 'Reminder note');
   });
   it.each<'en' | 'es'>(['en', 'es'])('keeps Discard reachable when a removed recipient conceals the unknown attempt in %s', async (language) => {
@@ -248,7 +305,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(port.send).toHaveBeenCalledTimes(1);
     port.recipients.mockResolvedValue(page());
     await press(getExposed(screen!.container, `${copy().taskActions}: Review notes`));
-    await press(getExposed(screen!.container, 'Message…'));
+    await press(getExposed(screen!.container, copy().message));
     expect((getExposed(screen!.container, copy().messageBody) as HTMLTextAreaElement).value).toBe('');
   });
   it('does not offer Discard while the original dispatch is still pending', async () => {
@@ -296,7 +353,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     expect(readResumeDraft(resumeDraftKey(app, 'workflow', 'task:task-a'))).toBeNull();
     expect(readResumeDraft(resumeDraftKey(app, 'workflowSend', 'task:task-a'))).toBeNull();
     await press(getExposed(screen!.container, `${copy().taskActions}: Review notes`));
-    await press(getExposed(screen!.container, 'Message…'));
+    await press(getExposed(screen!.container, copy().message));
     await type(getExposed(screen!.container, copy().messageBody), 'Replacement after Discard');
     await act(async () => finish());
     expect((getExposed(screen!.container, copy().messageBody) as HTMLTextAreaElement).value).toBe('Replacement after Discard');
@@ -412,7 +469,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     port.createTask.mockResolvedValue({ task: { id: 'linked-a' }, created: true });
     screen = await render(tree());
     await press(getExposed(screen.container, `${copy().taskActions}: Review notes`));
-    await press(getExposed(screen.container, editor === 'reminder' ? 'Remind me…' : 'Create follow-up task'));
+    await press(getExposed(screen.container, editor === 'reminder' ? copy().remind : copy().createTask));
     const label = editor === 'reminder' ? 'Reminder note' : 'Task title';
     await type(getExposed(screen.container, label), 'Keep nested unfinished input');
     app.session = { ...session, access_token: 'refreshed-nested-a' };
@@ -425,7 +482,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected composer resume 
     app = initialApp(); app.session = { ...session, user: { ...session.user, id: 'member-b' } };
     await screen!.rerender(tree());
     await press(getExposed(screen!.container, `${copy().taskActions}: Review notes`));
-    await press(getExposed(screen!.container, 'Message…'));
+    await press(getExposed(screen!.container, copy().message));
     await type(getExposed(screen!.container, copy().messageBody), 'Replacement account draft');
     await act(async () => sending.resolve(accepted ? {} : Promise.reject(new Error('Reply lost'))));
     expect((getExposed(screen!.container, copy().messageBody) as HTMLTextAreaElement).value).toBe('Replacement account draft');

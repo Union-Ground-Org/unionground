@@ -1,6 +1,6 @@
 // @vitest-environment node
-// Union Ground organizing content and access in the database (owner
-// decisions D4 and D5, 2026-10-15), proven on the owned disposable stack in
+// Union Ground organizing content and access in the database,
+// proven on the owned disposable stack in
 // rolled-back transactions:
 //   * seeded rights lessons and Guide rows promise no union representation,
 //     steward or grievance procedure, and the weingarten lesson keeps its id;
@@ -69,7 +69,7 @@ live("Union Ground organizing content and access", () => {
   it("seeds rights lessons that hold before recognition, keeping the weingarten id", async () => {
     const lessons = (await client.query(`select id, label, title, description, steps, script, title_es, description_es, steps_es, script_es
       from public.member_rights_lessons order by order_index`)).rows;
-    expect(lessons.map((lesson) => lesson.id)).toEqual(["loudermill", "weingarten", "harassment", "pip", "safety"]);
+    expect(lessons.map((lesson) => lesson.id)).toEqual(["loudermill", "weingarten", "harassment", "pip", "safety", "retaliation"]);
     for (const lesson of lessons) {
       expect(JSON.stringify(lesson), lesson.id).not.toMatch(PROMISES_A_UNION);
       expect(lesson.steps_es, lesson.id).toHaveLength(lesson.steps.length);

@@ -126,12 +126,38 @@ live("member referral attribution on a disposable database", () => {
     const referred = await member(t);
     const invitation = await acceptedInvitation(t, referred);
     expect(await record(invitation, await codeOf(first))).toEqual({ recorded: true });
-    expect(await record(invitation, await codeOf(second))).toEqual({ recorded: false });
+    expect(await record(invitation, await codeOf(second))).toEqual({ recorded: false, reason: "different-referral" });
     await client.query("savepoint s");
     await expect(client.query("insert into private.member_referrals(referrer_user_id,referred_user_id,organization_id,code) values ($1,$2,$3,'ABCDEF012345')", [second, referred, t.org]))
       .rejects.toMatchObject({ code: "23505" });
     await client.query("rollback to savepoint s");
     expect((await client.query("select referrer_user_id from private.member_referrals where referred_user_id=$1", [referred])).rows).toEqual([{ referrer_user_id: first }]);
+  }));
+
+  it("confirms an existing credit after the referrer leaves but refuses a new one", () => inTransaction(async () => {
+    const t = await tenant("hwl7");
+    const referrer = await member(t);
+    const referred = await member(t);
+    const invitation = await acceptedInvitation(t, referred);
+    const code = await codeOf(referrer);
+    expect(await record(invitation, code)).toEqual({ recorded: true });
+    await client.query("update public.organization_memberships set status='revoked', revoked_at=now() where organization_id=$1 and user_id=$2", [t.org, referrer]);
+    const another = await acceptedInvitation(t, await member(t));
+    expect(await record(another, code)).toEqual({ recorded: false, reason: "no-member" });
+    expect(await record(invitation, code)).toEqual({ recorded: true });
+  }));
+
+  it("does not confirm another organization's referral for the same person and code", () => inTransaction(async () => {
+    const home = await tenant("hwl7");
+    const other = await tenant("rtl9");
+    const referrer = await member(home);
+    const referred = await member(home);
+    const code = await codeOf(referrer);
+    expect(await record(await acceptedInvitation(home, referred), code)).toEqual({ recorded: true });
+    await client.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [other.org, referrer]);
+    expect(await record(await acceptedInvitation(other, referred), code)).toEqual({ recorded: false, reason: "different-referral" });
+    expect((await client.query("select organization_id from private.member_referrals where referred_user_id=$1", [referred])).rows)
+      .toEqual([{ organization_id: home.org }]);
   }));
 
   it("refuses a referral across organizations, and an invitation that was not accepted", () => inTransaction(async () => {
@@ -152,7 +178,9 @@ live("member referral attribution on a disposable database", () => {
 
 
   // #8772: a referral over the cap waits for a later week instead of being consumed.
-  // The cap week is date_trunc('week', now()), the same as every other weekly point cap.
+  // The cap week starts on Monday in the person's own time zone, the same as every other
+  // weekly point cap. On a Sunday evening the UTC week is already the next one (#8477).
+  const capWeek = (person) => `(date_trunc('week', now() at time zone private.person_time_zone(${person})) at time zone private.person_time_zone(${person}))`;
   const waiting = async (referrer) => (await client.query(
     `select (select count(*)::int from private.member_referral_payouts_waiting w where w.referrer_user_id = $1) as waiting,
             (select count(*)::int from private.member_referrals r where r.referrer_user_id = $1 and r.activated_at is not null) as active`,
@@ -161,9 +189,9 @@ live("member referral attribution on a disposable database", () => {
   // a week had passed (one test transaction has one now()).
   const aWeekPasses = async (referrer) => {
     await client.query(
-      "update public.member_point_events set occurred_at = date_trunc('week', now()) - interval '1 day' where user_id=$1 and action_kind='referral'", [referrer]);
+      `update public.member_point_events set occurred_at = ${capWeek("$1")} - interval '1 day' where user_id=$1 and action_kind='referral'`, [referrer]);
     await client.query(
-      "update private.member_referral_payouts_waiting set waiting_since = date_trunc('week', now()) - interval '1 day' where referrer_user_id=$1", [referrer]);
+      `update private.member_referral_payouts_waiting set waiting_since = ${capWeek("$1")} - interval '1 day' where referrer_user_id=$1`, [referrer]);
   };
   async function referralsCheckedIn(t, referrer, count, label) {
     const code = await codeOf(referrer);
@@ -183,7 +211,7 @@ live("member referral attribution on a disposable database", () => {
 
   // The waiting payout outlasts the referral row.
 
-  // Gate final r3s1/r4s2: any successful check-in settles a waiting payout,
+  // Any successful check-in settles a waiting payout,
   // through the real check-in RPC, even while check-ins earn 0 points.
 
   // The backfill judges each old activation by
@@ -231,7 +259,7 @@ live("member referral attribution on a disposable database", () => {
     // The cap was raised to 5 after the activation: the cap then was 2, so it is owed.
     await ruleRevision(await lastWeek(20), rule(50, 2), rule(50, 5));
     await client.query("update public.member_point_rules set weekly_cap = 5 where action_kind = 'referral'");
-    // Gate final r3s2: a second referrer whose awards carry later transaction-start
+    // A second referrer whose awards carry later transaction-start
     // timestamps than the activation they capped is still backfilled; the backfill
     // takes no count, so timestamp order does not matter.
     const other = await member(t);

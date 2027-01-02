@@ -1,3 +1,4 @@
+import { fieldInLanguage, inReaderLanguage } from "./bilingualContent.js";
 import { t } from "./i18n.js";
 import { normalizeText } from "./searchIndex.js";
 
@@ -12,10 +13,10 @@ import { normalizeText } from "./searchIndex.js";
 // Resolution order: exact chip match (both locales) → keyword score over the
 // fixtures' own keyword lists → the telework record branch → honest no-match.
 
-// The three suggested-question chips (FloatingControls compassChipKeys),
-// mapped to the fixture slugs that actually ground them. The chips keep
-// their original key names but ask organizing questions: what a
-// supervisor may ask, employer pressure, and what a card majority means.
+// The three suggested-question chips (FloatingControls compassStarters),
+// mapped to the fixture slugs that actually ground them. Telework maps to no
+// article on purpose: the seeded KB has none, and the honest demo answer for
+// it comes from the member's own case record instead.
 const CHIP_SLUGS = [
   { key: "compass.chipDiscipline", slugs: ["supervisor-questions", "section-7-concerted-activity"] },
   { key: "compass.chipGrievance", slugs: ["captive-meeting"] },
@@ -64,7 +65,7 @@ function previewRef(value) {
 }
 
 function fixtureText(item, field, lang) {
-  return (lang === "es" && item[`${field}_es`]) || item[field];
+  return fieldInLanguage(item, field, lang);
 }
 
 function sourceFor(article, lang) {
@@ -88,7 +89,7 @@ function teleworkAnswer(data, lang) {
       reference: teleworkCase.reference,
       title: fixtureText(teleworkCase, "title", lang),
       articles: fixtureText(teleworkCase, "articles", lang),
-      requested: (lang === "es" && approvedRequest.answers_es?.requested) || approvedRequest.answers.requested,
+      requested: inReaderLanguage(lang, approvedRequest.answers.requested, approvedRequest.answers_es?.requested),
     })}`,
     sources: [{
       id: "resolved-telework",

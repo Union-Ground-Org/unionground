@@ -9,6 +9,8 @@ export const getAppCatalogue = {
   en: {
     "getApp.eyebrow": "Invited workers",
     "getApp.title": "Get Union Ground",
+    // area 7 (audit finding g5-043): one short line first; the
+    // first-sign-in detail follows the download choices, in a note.
     "getApp.intro": "Union Ground accounts are by invitation only. After you accept your invitation, we email you a temporary sign-in password. Sign in with your email address and that password, then choose your own password in Settings, under Security.",
     "getApp.webTitle": "Website",
     "getApp.webBody": "Works in any up-to-date browser on a computer or phone.",
@@ -16,14 +18,12 @@ export const getAppCatalogue = {
     "getApp.iosTitle": "iPhone",
     "getApp.androidTitle": "Android",
     "getApp.appUnavailable": "The app isn't available to download yet. Use the website in your phone's browser for now.",
-    // REQ-UG-LOVABLE-PUBLIC-SITE-BATCH-B-PORT-20261103 (WEB-PUB-17):
-    // with neither app listed, one note replaces two identical cards.
+    // With neither app listed, one note replaces two identical cards.
     "getApp.phoneAppsTitle": "Phone apps",
     "getApp.appsUnavailable": "The iPhone and Android apps aren't available to download yet. Use the website in your phone's browser for now.",
     "getApp.qrLabel": "QR code that opens this page",
     "getApp.qrBody": "On a computer? Scan this code with your phone's camera to open this page on your phone.",
     "getApp.noInvitation": "No invitation yet?",
-    "getApp.appAction": "Get the app",
   },
   es: {
     "getApp.eyebrow": "Trabajadores invitados",
@@ -40,6 +40,5 @@ export const getAppCatalogue = {
     "getApp.qrLabel": "Código QR que abre esta página",
     "getApp.qrBody": "¿Estás en una computadora? Escanea este código con la cámara de tu teléfono para abrir esta página en tu teléfono.",
     "getApp.noInvitation": "¿Todavía no tienes invitación?",
-    "getApp.appAction": "Obtener la app",
   },
 };

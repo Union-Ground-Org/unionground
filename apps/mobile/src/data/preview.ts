@@ -75,7 +75,7 @@ export type PreviewCompassHistory = {
   threadID: string | null;
   title: string | null;
   messages: CompassMessage[];
-  threads: { id: string; title: string; messages: CompassMessage[] }[];
+  threads: { id: string; title: string; creationOrder: number; messages: CompassMessage[] }[];
 };
 
 export type PreviewDeskItem = {
@@ -594,7 +594,7 @@ export const PREVIEW_KNOWLEDGE: PreviewKnowledge[] = [
   },
   {
     id: 'acting-together',
-    title: 'Acting together on a workplace issue',
+    title: 'Acting together on a worksite issue',
     ref: 'NLRB public page · Concerted activity (general information)',
     body: 'When two or more coworkers raise an issue together — a petition about overnight staffing, a group asking for posted schedules, a delegation to the administrator — the NLRB’s public page on concerted activity describes this kind of group action in general terms. The committee helps plan who speaks, what you ask for, and how to keep everyone together.',
     keywords: ['together', 'concerted', 'petition', 'delegation', 'group'],
@@ -1263,7 +1263,7 @@ const bundles: Record<PreviewHatKey, PreviewBundle> = {
       events: campaignEvents,
       appointments: [],
       forms: [
-        { id: 'tmpl-issue-report', title: 'Issue report', status: 'active', updated: 'Jul 23' },
+        { id: 'tmpl-issue-report', title: 'Workplace issue report', status: 'active', updated: 'Jul 23' },
         { id: 'tmpl-staffing-log', title: 'Staffing log', status: 'active', updated: 'Jul 23' },
         { id: 'tmpl-one-on-one', title: 'One-on-one notes', status: 'draft', updated: 'Aug 10' },
       ],
@@ -1493,11 +1493,12 @@ export function previewConversationThreadsFor(key: PreviewHatKey): Record<string
 
 export function previewCompassHistoryFor(key: PreviewHatKey): PreviewCompassHistory {
   const role = previewHat(key).label;
-  const threads = [2025, 2024, 2023].map((year) => {
+  const threads = [2025, 2024, 2023].map((year, index) => {
     const source = PREVIEW_KNOWLEDGE[(year - 2023) % PREVIEW_KNOWLEDGE.length]!;
     return {
       id: `preview-compass-${key}-${year}`,
       title: `${year} · ${role} follow-up`,
+      creationOrder: 3 - index,
       messages: [
         {
           id: `preview-compass-${key}-${year}-question`,

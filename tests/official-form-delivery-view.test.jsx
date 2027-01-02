@@ -76,14 +76,14 @@ describe("official form member delivery", () => {
     const onSubmit = vi.fn().mockResolvedValue({});
     renderView({ props: { onSignForm, onSubmit } });
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
-    expect(screen.getByRole("button", { name: "Submit for committee review" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit for committee member review" })).toHaveAttribute("aria-disabled", "true");
 
     drawAndConsent();
     fireEvent.click(screen.getByRole("button", { name: "Save signature" }));
     await waitFor(() => expect(onSignForm).toHaveBeenCalledWith("form-1", expect.any(Array), true,
       { templateKey: template.key, answers: {}, dataVersion: null, attachmentIds: [] }));
-    const submit = screen.getByRole("button", { name: "Submit for committee review" });
-    expect(submit).toBeEnabled();
+    const submit = screen.getByRole("button", { name: "Submit for committee member review" });
+    expect(submit).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(submit);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("form-1", { templateKey: template.key, answers: {}, dataVersion: null, attachmentIds: [] }));
   });
@@ -95,11 +95,11 @@ describe("official form member delivery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
     drawAndConsent();
     fireEvent.click(screen.getByRole("button", { name: "Save signature" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Submit for committee review" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit for committee member review" })).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.change(screen.getByLabelText("Attach supporting file"), { target: { files: [new File(["x"], "proof.txt", { type: "text/plain" })] } });
     await confirmEvidenceUpload();
     await waitFor(() => expect(onAddFormFile).toHaveBeenCalledWith("form-1", expect.any(File), { onPhase: expect.any(Function) }));
-    expect(screen.getByRole("button", { name: "Submit for committee review" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit for committee member review" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText(/save your signature again/i)).toBeInTheDocument();
   });
 
@@ -111,7 +111,7 @@ describe("official form member delivery", () => {
   });
 });
 
-// r3s2 (gate stage 138 on #8700): another session saved the form between the
+// #8700: another session saved the form between the
 // reviewed save and the signature. The database signs nothing and refuses; the
 // parent re-reads the forms, and the editor shows the stored answers for a
 // fresh review before the member signs again.
@@ -142,8 +142,8 @@ describe("a signature refused because the form changed since review", () => {
   beforeEach(() => clearDeviceParityState());
 
   it.each([
-    ["en", { resume: "Resume draft", consent: /intend this drawing/, save: "Save signature", submit: "Submit for committee review", alert: /changed somewhere else after you reviewed it, so it was not signed/ }],
-    ["es", { resume: "Continuar borrador", consent: /Quiero que este dibujo sea mi firma/, save: "Guardar firma", submit: "Enviar para revisión del comité", alert: /se cambió en otro lugar después de que lo revisaste, así que no se firmó/ }],
+    ["en", { resume: "Resume draft", consent: /intend this drawing/, save: "Save signature", submit: "Submit for committee member review", alert: /changed somewhere else after you reviewed it, so it was not signed/ }],
+    ["es", { resume: "Continuar borrador", consent: /Quiero que este dibujo sea mi firma/, save: "Guardar firma", submit: "Enviar a revisión de un miembro del comité", alert: /se cambió en otro lugar después de que lo revisaste, así que no se firmó/ }],
   ])("shows the stored answers and signs nothing (%s)", async (lang, labels) => {
     const handlers = { onSaveDraft: vi.fn().mockResolvedValue("form-1"), onSignForm: vi.fn() };
     let rerender;
@@ -171,16 +171,16 @@ describe("a signature refused because the form changed since review", () => {
       { templateKey: reviewTemplate.key, answers: { summary: "Overtime skipped on Tuesday" }, dataVersion: null, attachmentIds: [] });
     await waitFor(() => expect(screen.getByText("Overtime skipped on Wednesday")).toBeInTheDocument());
     expect(screen.queryByText("Overtime skipped on Tuesday")).toBeNull();
-    expect(screen.getByRole("button", { name: labels.submit })).toBeDisabled();
+    expect(screen.getByRole("button", { name: labels.submit })).toHaveAttribute("aria-disabled", "true");
 
     // Signing again names the stored answers the member now sees.
     fireEvent.click(screen.getByRole("button", { name: labels.save }));
     await waitFor(() => expect(handlers.onSignForm).toHaveBeenCalledTimes(2));
     expect(handlers.onSignForm.mock.calls[1][3].answers).toEqual({ summary: "Overtime skipped on Wednesday" });
-    await waitFor(() => expect(screen.getByRole("button", { name: labels.submit })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: labels.submit })).not.toHaveAttribute("aria-disabled", "true"));
   });
 
-  // #8704 round 1: the attachments shown, and so the manifest the signature
+  // #8704: the attachments shown, and so the manifest the signature
   // names, come from the parent's latest read of the form, not the snapshot
   // the editor opened with.
   const draw = () => {
@@ -230,7 +230,7 @@ describe("a signature refused because the form changed since review", () => {
     expect(handlers.onSignForm.mock.calls[0][3]).toMatchObject({ answers: { summary: "Overtime skipped on Thursday" }, attachmentIds: ["file-9"] });
   });
 
-  // #8704 round 1: form_not_editable is final. The rejected save leaves the
+  // #8704: form_not_editable is final. The rejected save leaves the
   // editor, nothing typed afterwards is sent, and Close reaches the list.
   it.each([
     ["en", "Close form", /already submitted somewhere else/],
@@ -283,8 +283,8 @@ describe("a signature refused because the form changed since review", () => {
   // or re-signed the form in between, nothing is filed: the stored content is
   // shown for review, a fresh signature is asked for, and nothing is retried.
   it.each([
-    ["en", { resume: "Resume draft", submit: "Submit for committee review", alert: /changed somewhere else after you reviewed it, so it was not submitted/ }],
-    ["es", { resume: "Continuar borrador", submit: "Enviar para revisión del comité", alert: /se cambió en otro lugar después de que lo revisaste, así que no se envió/ }],
+    ["en", { resume: "Resume draft", submit: "Submit for committee member review", alert: /changed somewhere else after you reviewed it, so it was not submitted/ }],
+    ["es", { resume: "Continuar borrador", submit: "Enviar a revisión de un miembro del comité", alert: /se cambió en otro lugar después de que lo revisaste, así que no se envió/ }],
   ])("refuses a submission the form changed under, shows the stored content and does not retry (%s)", async (lang, labels) => {
     const signedDraft = { ...reviewed, filerSignedAt: "2026-11-14T12:00:00Z", filerSignatureDigest: "digest-reviewed", files: [letter] };
     const replaced = { ...signedDraft, answers: { summary: "Replaced on the phone and signed there" }, filerSignatureDigest: "digest-replaced" };
@@ -297,7 +297,7 @@ describe("a signature refused because the form changed since review", () => {
     ({ rerender } = render(submitView(lang, [signedDraft], handlers)));
     fireEvent.click(screen.getByRole("button", { name: labels.resume }));
     const submit = await screen.findByRole("button", { name: labels.submit });
-    await waitFor(() => expect(submit).toBeEnabled());
+    await waitFor(() => expect(submit).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(submit);
     await waitFor(() => expect(screen.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(labels.alert));
     expect(handlers.onSubmit).toHaveBeenCalledTimes(1);
@@ -306,7 +306,7 @@ describe("a signature refused because the form changed since review", () => {
     expect(await screen.findByText("Replaced on the phone and signed there")).toBeInTheDocument();
     expect(screen.queryByText("Overtime skipped on Tuesday")).toBeNull();
     // A fresh signature over the stored content is asked for; nothing resubmits.
-    expect(screen.getByRole("button", { name: labels.submit })).toBeDisabled();
+    expect(screen.getByRole("button", { name: labels.submit })).toHaveAttribute("aria-disabled", "true");
     expect(handlers.onSubmit).toHaveBeenCalledTimes(1);
   });
 
@@ -335,8 +335,8 @@ describe("a signature refused because the form changed since review", () => {
   // session saved since, nothing was written: the stored answers replace the
   // ones here, the rejected edit is not resent, and a fresh signature is asked.
   it.each([
-    ["en", { resume: "Resume draft", back: "Back", next: "Next", submit: "Submit for committee review", alert: /changed somewhere else, so your latest change here was not saved/ }],
-    ["es", { resume: "Continuar borrador", back: "Atrás", next: "Siguiente", submit: "Enviar para revisión del comité", alert: /se cambió en otro lugar, así que tu último cambio aquí no se guardó/ }],
+    ["en", { resume: "Resume draft", back: "Back", next: "Next", submit: "Submit for committee member review", alert: /changed somewhere else, so your latest change here was not saved/ }],
+    ["es", { resume: "Continuar borrador", back: "Atrás", next: "Siguiente", submit: "Enviar a revisión de un miembro del comité", alert: /se cambió en otro lugar, así que tu último cambio aquí no se guardó/ }],
   ])("shows the stored draft when a save is refused as based on older answers, and does not resend it (%s)", async (lang, labels) => {
     const signedDraft = { ...reviewed, revision: 2, filerSignedAt: "2026-11-14T12:00:00Z", filerSignatureDigest: "digest-1" };
     const newer = { ...signedDraft, revision: 3, answers: { summary: "Website added a witness" }, filerSignatureDigest: "digest-website" };
@@ -357,7 +357,7 @@ describe("a signature refused because the form changed since review", () => {
     expect(handlers.onSaveDraft.mock.calls[1][0]).toMatchObject({ formId: "form-1", answers: { summary: "Phone edit" }, baseRevision: 2 });
     expect(await screen.findByText("Website added a witness")).toBeInTheDocument();
     expect(screen.queryByText("Phone edit")).toBeNull();
-    expect(screen.getByRole("button", { name: labels.submit })).toBeDisabled();
+    expect(screen.getByRole("button", { name: labels.submit })).toHaveAttribute("aria-disabled", "true");
     expect(handlers.onSaveDraft).toHaveBeenCalledTimes(2);
   });
 });

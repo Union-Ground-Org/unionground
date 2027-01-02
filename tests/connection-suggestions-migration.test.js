@@ -120,7 +120,7 @@ describe("chapter connection suggestions migration (static)", () => {
     expect(code).not.toMatch(/create\s+policy/i);
     expect(code).not.toMatch(/\bgrant\s+(?!execute)[a-z, ]+\s+on\s+(table\s+)?private\./i);
     expect(code).not.toMatch(/create\s+table\s+public\./i);
-    expect(code).not.toMatch(/insert\s+into\s+public\.(organizations|chapters|member_profiles|union_orgs)\b/i);
+    expect(code).not.toMatch(/insert\s+into\s+public\.(organizations|Campaigns|member_profiles|union_orgs)\b/i);
   });
 
   it("joins the five foreign-keyed tables to the case graph and reviews their triggers", () => {
@@ -502,7 +502,7 @@ live("chapter connection suggestions on a disposable database", () => {
     for (const [chapter, org] of [[CH.a1, ID.orgA], [CH.a2, ID.orgA], [CH.b1, ID.orgB], [CH.b2, ID.orgB], [CH.c1, ID.orgC]]) {
       await db.query(
         "insert into public.chapters(id, name, slug, organization_id, is_default, order_index) values ($1, $2, $1, $3, false, $4)",
-        [chapter, `Connection chapter ${chapter}`, org, order += 1],
+        [chapter, `Connection campaign ${chapter}`, org, order += 1],
       );
     }
     for (const [userId, org, chapter] of [...actors, ...contributors]) {
@@ -606,13 +606,13 @@ live("chapter connection suggestions on a disposable database", () => {
     });
   }, LIVE_TIMEOUT);
 
-  it("reads the workspace for the selected chapter with the exact hat, and refuses everyone else", async () => {
+  it("reads the workspace for the selected campaign with the exact hat, and refuses everyone else", async () => {
     const admin = await rpc(ID.adminA, "get_chapter_connection_workspace", { p_selected_hat: "admin" });
     expect(admin, admin.message).toMatchObject({ code: "" });
     expect(admin.value).toMatchObject({
-      organizationId: ID.orgA, chapterId: CH.a1, chapterName: `Connection chapter ${CH.a1}`,
+      organizationId: ID.orgA, chapterId: CH.a1, chapterName: `Connection campaign ${CH.a1}`,
       profile: null, draft: null, canPublish: true, hiddenChapterIds: [],
-      chapters: [{ id: CH.a1, name: `Connection chapter ${CH.a1}` }, { id: CH.a2, name: `Connection chapter ${CH.a2}` }],
+      chapters: [{ id: CH.a1, name: `Connection campaign ${CH.a1}` }, { id: CH.a2, name: `Connection campaign ${CH.a2}` }],
     });
     expect(admin.value.taxonomy).toMatchObject({
       issueKeys: [...CONNECTION_ISSUE_TOPICS], sectorKeys: [...CONNECTION_SECTORS],
@@ -687,7 +687,7 @@ live("chapter connection suggestions on a disposable database", () => {
     expect((await db.query("select count(*)::int as n from private.chapter_connection_profiles")).rows[0].n).toBe(0);
   }, LIVE_TIMEOUT);
 
-  it("lets organization advisor/admin/vp or a chapter-scoped admin publish their own chapter, nobody else", async () => {
+  it("lets organization advisor/admin/vp or a campaign-scoped admin publish their own chapter, nobody else", async () => {
     await within("write_gate", async () => {
       const steward = await rpc(ID.stewardA, "save_chapter_connection_profile", { p_selected_hat: "steward", p_chapter_id: CH.a1, p_profile: JSON.stringify(profileInput()), p_publish: false });
       expect(steward.code).toBe("42501");
@@ -716,7 +716,7 @@ live("chapter connection suggestions on a disposable database", () => {
       expect(published, published.message).toMatchObject({ code: "" });
       const profile = published.value.profile;
       expect(profile).toMatchObject({
-        id: CH.a1, kind: "chapter", displayName: `Connection chapter ${CH.a1}`, profileRevision: 1,
+        id: CH.a1, kind: "chapter", displayName: `Connection campaign ${CH.a1}`, profileRevision: 1,
         publication: { status: "published", version: 1 },
         location: { country: "US", state: "MA", metro: "Greater Boston" },
         sectorKeys: ["healthcare", "public-services"], expertiseOffered: ["staffing", "safety"],
@@ -728,8 +728,8 @@ live("chapter connection suggestions on a disposable database", () => {
       expect(JSON.stringify(profile)).not.toMatch(LEAK);
       await moved();
 
-      const republished = await rpc(ID.adminA, "save_chapter_connection_profile", { p_selected_hat: "admin", p_chapter_id: CH.a1, p_profile: JSON.stringify(profileInput({ location: { country: "US", state: "MA", metro: "Worcester" } })), p_publish: true });
-      expect(republished.value.profile).toMatchObject({ profileRevision: 2, publication: { version: 2 }, location: { metro: "Worcester" } });
+      const republished = await rpc(ID.adminA, "save_chapter_connection_profile", { p_selected_hat: "admin", p_chapter_id: CH.a1, p_profile: JSON.stringify(profileInput({ location: { country: "US", state: "MA", metro: "Harborview" } })), p_publish: true });
+      expect(republished.value.profile).toMatchObject({ profileRevision: 2, publication: { version: 2 }, location: { metro: "Harborview" } });
       await moved();
 
       const unpublished = await rpc(ID.adminA, "save_chapter_connection_profile", { p_selected_hat: "admin", p_chapter_id: CH.a1, p_profile: JSON.stringify(profileInput()), p_publish: false });
@@ -781,7 +781,7 @@ live("chapter connection suggestions on a disposable database", () => {
       expect(page.value.snapshotToken).toMatch(TOKEN);
       const b1 = page.value.rows.find((row) => row.id === CH.b1);
       expect(b1).toMatchObject({
-        kind: "chapter", displayName: `Connection chapter ${CH.b1}`, publication: { status: "published", version: 1 },
+        kind: "chapter", displayName: `Connection campaign ${CH.b1}`, publication: { status: "published", version: 1 },
         localKey: "olms-543210", unionFamilyKey: "tamarack-proof", identityProvenance: { localKey: "verified", unionFamilyKey: "verified" },
       });
       expect(page.value.rows.find((row) => row.id === CH.c1)).toMatchObject({ kind: "local", localKey: null, unionFamilyKey: "afscme", identityProvenance: { localKey: null, unionFamilyKey: "declared" } });
@@ -904,9 +904,9 @@ live("chapter connection suggestions on a disposable database", () => {
         .toEqual({ contributor_user_id: contributor(3), pulse_event_id: eventOf(3) });
 
       for (const [kind, sourceId, why] of [
-        ["grievance", caseOf(27), "unresolved case"],
+        ["grievance", caseOf(27), "unresolved issue"],
         ["grievance", sessionOf(1), "a survey session id offered as a grievance"],
-        ["grievance", "50927000-0000-4000-8000-0000000fffff", "unknown case"],
+        ["grievance", "50927000-0000-4000-8000-0000000fffff", "unknown issue"],
         ["survey", caseOf(1), "a case id offered as a survey"],
         ["feedback", eventOf(6), "a pulse that was only shown"],
         ["feedback", null, "no source"],
@@ -934,7 +934,7 @@ live("chapter connection suggestions on a disposable database", () => {
       // predicate nor the survey review gate, so it cannot tag either kind;
       // an organization admin clears both, including a restricted case; a
       // steward and a foreign admin are refused outright.
-      for (const [sourceId, why] of [[caseOf(4), "unrestricted case"], [caseOf(28), "restricted case"]]) {
+      for (const [sourceId, why] of [[caseOf(4), "unrestricted issue"], [caseOf(28), "restricted issue"]]) {
         const refused = await rpc(ID.chapterAdminA1, "set_chapter_connection_source_tags", { p_selected_hat: "admin", p_chapter_id: CH.a1, p_source_kind: "grievance", p_source_id: sourceId, p_topic_keys: ["pay"] });
         expect(refused.code, why).toBe("22023");
         expect(refused.message, why).toMatch(/source record unavailable/);

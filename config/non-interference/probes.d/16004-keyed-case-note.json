@@ -1,0 +1,31 @@
+{
+  "note": "#16004, #16240: the keyed forms of the three staff case notes. Each probe is the unkeyed form's own reviewed probe with a key nobody has used, so the call saves a new note; the replay under a used key is proven in tests/same-write-saves-once-db.test.js.",
+  "functions": {
+    "casework_add_case_note(p_case_id uuid, p_body text, p_mention_ids uuid[], p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A coordinator notes the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_body": "Fictional casework note",
+        "p_mention_ids": [],
+        "p_operation_id": "16004000-0000-4000-8000-000000000003"
+      }
+    },
+    "coordinator_add_case_note(p_case_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A coordinator notes the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_body": "Fictional coordinator note",
+        "p_operation_id": "16004000-0000-4000-8000-000000000002"
+      }
+    },
+    "steward_add_case_note(p_case_id uuid, p_body text, p_occurred_on date, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: The assigned steward notes the variant's assigned case.",
+      "arguments": {
+        "p_case_id": "@member_cases__assigned",
+        "p_body": "Fictional steward note",
+        "p_occurred_on": "2026-11-20",
+        "p_operation_id": "16004000-0000-4000-8000-000000000001"
+      }
+    }
+  }
+}

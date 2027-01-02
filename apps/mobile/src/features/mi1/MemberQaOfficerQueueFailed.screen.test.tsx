@@ -11,7 +11,7 @@ import { syncResumeDraftContext } from '../../lib/resumeDraftHolder';
 import { buildNativeQaActor, qaText } from '../../lib/mi1QaShared';
 import { nativeUiText } from '../../lib/nativeUiCopy';
 
-const question = { id: '22222222-2222-4222-8222-222222222222', title: 'Fictional break room question', body: 'A body', status: 'open', authoredByMe: false, replies: [] };
+const question = { id: '22222222-2222-4222-8222-222222222222', title: 'Fictional break room question', body: 'A body', status: 'open', authoredByMe: false, authorDisplayName: 'Fictional worker Rivera', replies: [] };
 const queue = vi.hoisted(() => ({ fail: 0, empty: false, calls: 0, hold: null as Promise<void> | null }));
 const client = { rpc: async (name: string) => {
   if (name === 'list_member_qa_officer_queue') {
@@ -23,7 +23,10 @@ const client = { rpc: async (name: string) => {
   return { data: name.startsWith('get') ? question : [], error: null };
 } };
 const app = () => ({ mode: 'authenticated', session: { user: { id: 'steward-1' }, access_token: 'fixture' }, organizationID: 'o' });
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native', () => import('../../testing/reactNativeStandIn'));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock('../../components/ui', () => import('../../testing/uiStandIn'));
 vi.mock('../../lib/announce', () => ({ useAccessibilityAnnouncementQueue: () => () => () => {} }));
 vi.mock('../../state/AppProvider', () => ({ useApp: () => app() }));
@@ -43,7 +46,8 @@ async function open(language: 'en' | 'es') {
   view = await render(h(MemberQaScreen, { actor, live: true, language }));
   await settle();
 }
-const text = () => view?.container.textContent ?? '';
+// As a person reads it, without the unseen character that holds a role name together.
+const text = () => (view?.container.textContent ?? '').replaceAll('\u2060', '');
 afterEach(async () => { await view?.unmount(); view = null; queue.fail = 0; queue.empty = false; queue.calls = 0; queue.hold = null; syncResumeDraftContext({ ...app(), mode: 'signed-out', session: null }); });
 
 const QUEUE_LANGUAGES: Array<'en' | 'es'> = ['en', 'es'];
@@ -69,6 +73,17 @@ describe.each(QUEUE_LANGUAGES)('the officer question queue, in %s', (language) =
     await settle();
     expect(text()).toContain(question.title);
     expect(text()).not.toContain(failed);
+  });
+
+  // #14665 area 4: a row says what the website queue's row says.
+  it('shows each waiting question with its status, its text, who asked, and the help line', async () => {
+    await open(language);
+    expect(text()).toContain(nativeUiText(language)('When a worker asks a question in {questions}, answer it here in the {reply} field.',
+      { questions: qaText(language, 'title'), reply: qaText(language, 'replyOfficial') }));
+    expect(text()).toContain(question.title);
+    expect(text()).toContain(qaText(language, 'waiting'));
+    expect(text()).toContain('A body');
+    expect(text()).toContain('Fictional worker Rivera');
   });
 
   it('keeps the empty sentence for a queue that answers with none', async () => {

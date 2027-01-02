@@ -72,9 +72,9 @@ describe("the owed member notice is durable", () => {
       expect(body).toContain("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[])");
       expect(body).toContain("public.member_has_role(array['admin'])");
       expect(body).toContain("p_user_id is null or p_user_id = caller");
-      expect(body).toContain("c.organization_id = private.current_member_organization()");
-      expect(body).toContain("security definer");
-      expect(body).toContain("set search_path = ''");
+      expect(body).toContain("c.organization_id = private.current_mobile_staff_organization()"); // #9687 unit 2
+      expect(body).toMatch(/security definer/i);
+      expect(body).toMatch(/set search_path (?:=|to) ''/i);
       // Flat 42501 everywhere, so neither RPC is a membership oracle.
       expect([...body.matchAll(/errcode = '(\w+)'/g)].map((match) => match[1]))
         .toEqual(Array(body.match(/errcode = '\w+'/g).length).fill("42501"));
@@ -100,7 +100,7 @@ describe("the owed member notice is durable", () => {
     expect(body).toContain("private.member_has_chapter_role(m.chapter_id, array['admin'])");
     expect(body).toContain("from public.member_chapter_memberships m");
     expect(body).toContain("m.status = 'active'");
-    expect(body).toContain("c.organization_id = private.current_member_organization()");
+    expect(body).toContain("c.organization_id = private.current_mobile_staff_organization()"); // #9687 unit 2
     expect(body).not.toContain("private.member_has_chapter_role(p.chapter_id, array['admin'])");
   });
 

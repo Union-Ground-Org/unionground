@@ -5,7 +5,9 @@ import { Text } from './Text';
 import { ArrivingBars } from './ArrivingBars';
 import { pollShares, type ChannelPoll } from '../data/demoChannels';
 import { channelPollCopy, channelPollIsClosed } from '../lib/channelPoll';
+import { useRequestGeneration } from '../lib/useRequestGeneration';
 import { minimumTouchTarget, radii, spacing, type ThemeTokens } from '../theme/tokens';
+import { Button, Notice } from './ui';
 
 import { typeface } from '../theme/typeface';
 export function ChannelPollCard({ poll, members, language, theme, onVote }: {
@@ -13,7 +15,7 @@ export function ChannelPollCard({ poll, members, language, theme, onVote }: {
   members?: number;
   language: 'en' | 'es';
   theme: ThemeTokens;
-  onVote: (index: number) => void;
+  onVote?: (index: number) => void;
 }) {
   const [clock, setClock] = useState(Date.now);
   // Close an already-visible card at its deadline, including after resume.
@@ -27,7 +29,7 @@ export function ChannelPollCard({ poll, members, language, theme, onVote }: {
     });
     return () => { clearTimeout(timer); subscription.remove(); };
   }, [poll.closesAt, clock]);
-  const closed = channelPollIsClosed(poll);
+  const closed = !onVote || channelPollIsClosed(poll);
   const copy = channelPollCopy[language];
   const withheld = poll.options.some((option) => option.votes === null);
   const total = poll.options.reduce((sum, option) => sum + (option.votes ?? 0), 0);
@@ -61,7 +63,7 @@ export function ChannelPollCard({ poll, members, language, theme, onVote }: {
         ) : (
           <Pressable key={option.label} accessibilityRole="button" accessibilityState={{ selected: mine }}
             accessibilityLabel={copy.vote(resultLabel)} style={style}
-            onPress={() => { if (!channelPollIsClosed(poll)) onVote(index); }}>
+            onPress={() => { if (!channelPollIsClosed(poll)) onVote?.(index); }}>
             {result}
           </Pressable>
         );
@@ -73,11 +75,44 @@ export function ChannelPollCard({ poll, members, language, theme, onVote }: {
   );
 }
 
+export function ClosedChannelPoll({ pollID, question, language, theme, load }: {
+  pollID: string;
+  question: string;
+  language: 'en' | 'es';
+  theme: ThemeTokens;
+  load: () => Promise<ChannelPoll>;
+}) {
+  const [result, setResult] = useState<ChannelPoll | 'idle' | 'loading' | 'failed'>('idle');
+  const requests = useRequestGeneration(pollID);
+  const copy = channelPollCopy[language];
+
+  async function showResults() {
+    const request = requests.begin();
+    setResult('loading');
+    try {
+      const tally = await load();
+      if (request.isCurrent()) setResult(tally);
+    } catch {
+      if (request.isCurrent()) setResult('failed');
+    }
+  }
+
+  if (typeof result === 'object') return <ChannelPollCard poll={result} language={language} theme={theme} />;
+  return (
+    <View style={styles.resultControl}>
+      {result === 'failed' ? <Notice>{copy.resultsUnavailable}</Notice> : null}
+      <Button label={result === 'failed' ? copy.retryResults(question) : copy.viewResults(question)}
+        variant="secondary" busy={result === 'loading'} onPress={() => { void showResults(); }} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  resultControl: { gap: spacing.xs, maxWidth: 320 },
   poll: { borderWidth: StyleSheet.hairlineWidth, borderLeftWidth: 4, borderRadius: radii.sm, padding: spacing.md, gap: spacing.sm, maxWidth: 320 },
   pollLabelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   liveDot: { width: 7, height: 7, borderRadius: 4 },
-  pollLabel: { fontSize: 10.5, lineHeight: 14, ...typeface.controlStrong, letterSpacing: 1 },
+  pollLabel: { fontSize: 11, lineHeight: 15, ...typeface.controlStrong, letterSpacing: 1 },
   pollQuestion: { fontSize: 15, lineHeight: 21, ...typeface.controlStrong },
   pollOption: { minHeight: minimumTouchTarget, borderWidth: 1, borderRadius: radii.sm, overflow: 'hidden', justifyContent: 'center' },
   pollFill: { position: 'absolute', top: 0, bottom: 0, left: 0 },

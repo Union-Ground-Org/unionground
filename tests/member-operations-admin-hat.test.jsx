@@ -12,7 +12,7 @@ const admin = buildMi1FeatureActor({
   mfaSatisfied: true,
 });
 const workspace = { state: "ready", organizationId: "organization-one", directory: { items: [] } };
-const denied = "Worker operations access could not be verified for this organization. Try again or contact an organization administrator.";
+const denied = "Worker operations access could not be verified for this organization. Try again or contact an organization Admin.";
 
 function open(actor = admin, result = { data: workspace }) {
   const client = { rpc: vi.fn().mockResolvedValue(result) };

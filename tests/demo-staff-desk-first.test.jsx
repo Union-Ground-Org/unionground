@@ -33,6 +33,7 @@ describe("staff desk and its guides", () => {
       expect(source, key).toContain(`views.${key} = withPlaneGuides(<>`);
       expect(source, key).not.toContain(`views.${key} = <>{planeGuideSlot}`);
     }
-    expect(source).toContain("views[view] = deskWithGuides(staffGuidePage, staffGuideCard, sharedPersonaSession);");
+    // #10029: every page takes the same wrapper; the card only on the open view's page.
+    expect(source).toContain("if (views[key]) views[key] = deskWithGuides(views[key], key === view ? staffGuideCard : null, sharedPersonaSession);");
   });
 });

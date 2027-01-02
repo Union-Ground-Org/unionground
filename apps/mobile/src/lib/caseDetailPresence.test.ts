@@ -52,8 +52,8 @@ describe('issue detail presence through session revalidation', () => {
     expect(caseScreen).toContain("import { attachmentPanelMounted, caseDetailPresence, shouldClearLoadedCaseDetail } from '../../src/lib/caseDetailPresence';");
     expect(caseScreen).toContain("const keepLoaded = !shouldClearLoadedCaseDetail({ mode, loadedID: loadedID.current, nextID });");
     expect(caseScreen).toContain("const presence = caseDetailPresence({ mode, loading, hasItem: item !== null });");
-    expect(caseScreen).toContain("if (presence === 'loading') return <Screen><StateMessage title=\"Loading issue\"");
-    expect(caseScreen).toContain("{attachmentPanelMounted({ mode, hasLiveDetail: detail !== null && mode !== 'preview' }) ? (");
+    expect(caseScreen).toContain("if (presence === 'loading') return <Screen><StateMessage loading title={t('Loading issue')}");
+    expect(caseScreen).toContain('{attachmentPanelMounted({ mode, hasLiveDetail: detail !== null }) ? (');
     // The old gates that unmounted the panel on every revalidation are gone.
     expect(caseScreen).not.toContain("if (loading || mode === 'booting') return");
     expect(caseScreen).not.toContain("{mode === 'authenticated' ? (\n        <AttachmentPanel");

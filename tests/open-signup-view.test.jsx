@@ -7,7 +7,8 @@ import {
   signInAfterSignup, takeSignupToken, TURNSTILE_SCRIPT_URL,
 } from "../src/lib/openSignup.js";
 import { OpenSignupView } from "../src/views/OpenSignupView.jsx";
-import { PORTAL_HOST, PORTAL_ORIGIN, SAMPLE_HOST } from "./helpers/fictional-provider.js";
+import { PORTAL_HOST } from "./helpers/fictional-provider.js";
+import { expectOneWriteFromOneTick, expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
 
@@ -129,18 +130,31 @@ describe("/signup request form", () => {
     expect(widget.remove).toHaveBeenCalledWith("widget-1");
   });
 
-  it("shows the not-available page and loads nothing when signup is off", () => {
-    const loadWidget = vi.fn();
-    render(
-      <LanguageProvider lang="en">
-        <OpenSignupView available={false} loadWidget={loadWidget} />
-      </LanguageProvider>,
-    );
-    expect(screen.getByRole("heading", { name: "Union Ground accounts are by invitation." })).toBeInTheDocument();
-    // Invitation-only while the owner's switch is off: the way in is an invitation.
-    expect(screen.getByRole("link", { name: "Request an invite" })).toHaveAttribute("href", "/request-invite");
-    expect(loadWidget).not.toHaveBeenCalled();
-    expect(document.querySelector('input[name="email"]')).toBeNull();
+  it("requires the replacement widget to pass after a language change", async () => {
+    const widget = fakeWidget();
+    const loadWidget = () => Promise.resolve(widget);
+    const form = (lang) => <LanguageProvider lang={lang}><OpenSignupView available siteKey="key" loadWidget={loadWidget} /></LanguageProvider>;
+    const { container, rerender } = render(form("en"));
+    await fillAndPass(container, widget);
+    const previous = widget.options;
+    expect(screen.getByRole("button", { name: "Email me a link" })).toBeEnabled();
+    rerender(form("es"));
+    await waitFor(() => expect(widget.render).toHaveBeenCalledTimes(2));
+    const submit = screen.getByRole("button", { name: "Envíame un enlace" });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    act(() => previous.callback("expired-widget-token"));
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    act(() => widget.options.callback("replacement-token"));
+    expect(submit).not.toHaveAttribute("aria-disabled");
+    act(() => previous["expired-callback"]());
+    expect(submit).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("does not submit an incomplete form even when a submit event bypasses the button", async () => {
+    const { container, fetcher, widget } = renderView();
+    await waitFor(() => expect(widget.render).toHaveBeenCalled());
+    fireEvent.submit(container.querySelector("form"));
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("renders in Spanish", async () => {
@@ -170,7 +184,7 @@ describe("open signup browser helpers", () => {
     expect(openSignupEligible()).toBe(false);
     expect(openSignupEligible({ ...saas, siteKey: "" })).toBe(false);
     expect(openSignupEligible({ ...saas, backendKind: "sample" })).toBe(false);
-    expect(openSignupEligible({ ...saas, hostname: SAMPLE_HOST })).toBe(false);
+    expect(openSignupEligible({ ...saas, hostname: "unionground.invalid" })).toBe(false);
   });
 
   // REQ-UG-PUBLIC-SIGNUP-OWNER-SWITCH-20261003: the owner's switch ships
@@ -181,7 +195,7 @@ describe("open signup browser helpers", () => {
     expect(openSignupAvailable({ ...saas, switchOpen: false })).toBe(false);
     expect(openSignupAvailable({ ...saas, switchOpen: "true" })).toBe(false);
     expect(openSignupAvailable({ ...saas, switchOpen: true })).toBe(true);
-    expect(openSignupAvailable({ ...saas, switchOpen: true, hostname: SAMPLE_HOST })).toBe(false);
+    expect(openSignupAvailable({ ...saas, switchOpen: true, hostname: "unionground.invalid" })).toBe(false);
   });
 
   it("reads the switch as on only from a 200 that says open", async () => {
@@ -256,5 +270,18 @@ describe("open signup browser helpers", () => {
     client.auth.setSession.mockResolvedValueOnce({ error: new Error("bad") });
     expect(await signInAfterSignup(fetcher, client, "e", "p")).toBe(false);
     expect(await signInAfterSignup(vi.fn().mockRejectedValue(new Error("x")), client, "e", "p")).toBe(false);
+  });
+
+  it("keeps the submit button focused and pending, and sends once from one tick", async () => {
+    const { container, fetcher, widget } = renderView();
+    await fillAndPass(container, widget);
+    const submit = container.querySelector('form button[type="submit"]');
+    await expectOneWriteFromOneTick(fetcher, [() => fireEvent.click(submit), () => fireEvent.click(submit)]);
+  });
+
+  it("keeps the submit button focused and pending while the request runs", async () => {
+    const { container, fetcher, widget } = renderView({ fetcher: vi.fn().mockResolvedValue(reply(429, {})) });
+    await fillAndPass(container, widget);
+    await expectHeldWriteFocus(fetcher, container.querySelector('form button[type="submit"]'));
   });
 });

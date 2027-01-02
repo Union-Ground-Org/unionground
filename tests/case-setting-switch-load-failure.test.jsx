@@ -6,7 +6,8 @@ import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 // scope and an older backend without the call still show nothing; any other
 // failed read says so and offers Try again. The privacy switch also tells a
 // failed save from a failed re-read after a confirmed save. Fictional data.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { GrievanceIdentityControl } from "../src/features/chapterAccess/GrievanceIdentityControl.jsx";
@@ -47,7 +48,7 @@ describe("a case's identity-privacy switch after a failed read", () => {
   it("says it in Spanish", async () => {
     const api = { loadIdentityVisibility: vi.fn(async () => { throw offline(); }), setIdentityPrivate: vi.fn() };
     render(wrap(<GrievanceIdentityControl api={api} caseId="case-maple-14" />, "es"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo cargar el ajuste que oculta la identidad del trabajador a otros miembros del comité.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo cargar el ajuste que oculta la identidad del trabajador al resto de miembros del comité.");
     expect(screen.getByRole("button", { name: "Intentar de nuevo" })).toBeEnabled();
   });
 
@@ -200,6 +201,189 @@ describe("the shared case switch's retry", () => {
     await act(async () => { slow.release(); });
     await act(async () => {});
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+});
+
+// PR #14591: two mounts of one case's setting share what is read and
+// saved (src/lib/heldWrites.js), and each still has its own read.
+describe("two mounts of one case's switch", () => {
+  const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+  const saved = (on) => ({ canChange: true, private: on });
+  const forbidden = () => Object.assign(new MemberApiError("get_grievance_identity_visibility", { message: "Forbidden" }), { status: 403 });
+  // Reads answer in the order they are sent, each from the next entry.
+  function sharedSwitch(answers) {
+    const read = vi.fn(() => answers.shift()());
+    const save = vi.fn(async () => {});
+    const api = { loadIdentityVisibility: read, setIdentityPrivate: save };
+    const mount = () => {
+      const { container } = render(wrap(<GrievanceIdentityControl api={api} caseId="case-maple-14" />));
+      return Object.assign(within(container), { container });
+    };
+    return { read, save, mount };
+  }
+
+  // A refused mount showed nothing until the other mount's read was accepted,
+  // and then showed the switch the server had just refused it.
+  it("keeps a mount whose read was refused hidden through the other's reads and saves, until a read of its own is let through", async () => {
+    const older = deferred();
+    const answers = [() => older.promise, () => Promise.reject(forbidden())];
+    const { read, save, mount } = sharedSwitch(answers);
+    const one = mount();
+    const two = mount();
+    const second = two.container;
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(second).toBeEmptyDOMElement();
+
+    // The first mount's read was sent before the refusal and answers after it.
+    await act(async () => older.resolve(saved(true)));
+    const box = await one.findByRole("checkbox");
+    expect(box).toBeChecked();
+    expect(second).toBeEmptyDOMElement();
+
+    // Its save, pending and then confirmed, shows nothing there either.
+    answers.push(() => Promise.resolve(saved(false)));
+    fireEvent.click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
+    await waitFor(() => expect(box).not.toHaveAttribute("aria-busy"));
+    expect(save).toHaveBeenCalledExactlyOnceWith("case-maple-14", false);
+    expect(second).toBeEmptyDOMElement();
+
+    // A save whose own read fails has every mount read the setting once
+    // more. The first mount's read fails; the refused mount's is let through,
+    // so it shows the switch, and the first mount learns the setting from it.
+    save.mockImplementationOnce(async () => { throw new Error("lost"); });
+    answers.push(() => Promise.reject(offline()), () => Promise.reject(offline()), () => Promise.resolve(saved(true)));
+    fireEvent.click(box);
+    const shown = await two.findByRole("checkbox");
+    expect(shown).toBeChecked();
+    await waitFor(() => expect(box).toBeChecked());
+    expect(box).not.toBePartiallyChecked();
+    expect(read).toHaveBeenCalledTimes(6);
+
+    // From then on it follows the setting again.
+    answers.push(() => Promise.resolve(saved(false)));
+    fireEvent.click(box);
+    await waitFor(() => expect(shown).not.toBeChecked());
+    expect(box).not.toBeChecked();
+    expect(two.queryByRole("alert")).toBeNull();
+  });
+
+  // The save's value reached the mount under a load error, which stayed:
+  // the retry that would have ended it was sent before the save and dropped.
+  it("ends a mount's load error when the other's save is confirmed, and drops the retry it had out", async () => {
+    const retried = deferred();
+    const answers = [() => Promise.resolve(saved(false)), () => Promise.reject(offline()), () => retried.promise, () => Promise.resolve(saved(true))];
+    const { read, save, mount } = sharedSwitch(answers);
+    // The second mount opens after the first has read the setting, and its
+    // own read fails.
+    const one = mount();
+    const box = await one.findByRole("checkbox");
+    const two = mount();
+    expect(await two.findByRole("alert")).toHaveTextContent(IDENTITY_LOAD_ERROR);
+    const retry = two.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+
+    fireEvent.click(box);
+    const shown = await two.findByRole("checkbox");
+    await waitFor(() => expect(shown).toBeChecked());
+    expect(box).toBeChecked();
+    expect(save).toHaveBeenCalledExactlyOnceWith("case-maple-14", true);
+    expect(two.queryByRole("alert")).toBeNull();
+    expect(two.queryByRole("button", { name: "Try again" })).toBeNull();
+    // Try again held focus as it left, and the switch takes it.
+    expect(shown).toHaveFocus();
+
+    await act(async () => { retried.reject(offline()); await retried.promise.catch(() => {}); });
+    expect(two.getByRole("checkbox")).toBe(shown);
+    expect(shown).toBeChecked();
+    expect(two.queryByRole("alert")).toBeNull();
+    expect(two.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  // PR #14599: the other mount's accepted read moved the setting's
+  // epoch, so this mount's own answer was dropped whole, its permission too.
+  it("hides a mount whose own read is refused after the other mount's read was accepted", async () => {
+    const first = deferred();
+    const own = deferred();
+    const { read, mount } = sharedSwitch([() => first.promise, () => own.promise]);
+    const one = mount();
+    const two = mount();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => first.resolve(saved(true)));
+    expect(await two.findByRole("checkbox")).toBeChecked();
+
+    await act(async () => { own.reject(forbidden()); await own.promise.catch(() => {}); });
+    expect(two.container).toBeEmptyDOMElement();
+    expect(one.getByRole("checkbox")).toBeChecked();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a refused mount again when its own read is let through after the other mount's read was accepted", async () => {
+    const others = deferred();
+    const own = deferred();
+    const answers = [() => Promise.resolve(saved(false)), () => Promise.reject(forbidden())];
+    const { read, save, mount } = sharedSwitch(answers);
+    const one = mount();
+    const box = await one.findByRole("checkbox");
+    const two = mount();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(two.container).toBeEmptyDOMElement();
+
+    // A save whose own read fails has both mounts read the setting once more.
+    save.mockImplementationOnce(async () => { throw new Error("lost"); });
+    answers.push(() => Promise.reject(offline()), () => others.promise, () => own.promise, () => Promise.resolve(saved(true)));
+    fireEvent.click(box);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(5));
+    await act(async () => others.resolve(saved(true)));
+    await waitFor(() => expect(box).toBeChecked());
+    expect(two.container).toBeEmptyDOMElement();
+
+    // Its own read carries a value older than the accepted one, so the mount
+    // reads the setting once more and shows that.
+    await act(async () => own.resolve(saved(false)));
+    expect(await two.findByRole("checkbox")).toBeChecked();
+    expect(box).toBeChecked();
+    expect(read).toHaveBeenCalledTimes(6);
+  });
+
+  // PR #14599: the panel that saved was closed, and the refused panel
+  // came back without the save's kept refusal.
+  it.each([false, true])("says a kept save failure once on a refused mount that regains access after the saving mount closed (StrictMode: %s)", async (strict) => {
+    const lost = deferred();
+    const answers = [() => Promise.resolve(saved(false))];
+    // With no answer queued the read is refused, however often a mount sends it.
+    const read = vi.fn(() => (answers.length ? answers.shift()() : Promise.reject(forbidden())));
+    const save = vi.fn(() => lost.promise);
+    const api = { loadIdentityVisibility: read, setIdentityPrivate: save };
+    const control = <GrievanceIdentityControl api={api} caseId="case-maple-14" />;
+    const one = render(wrap(control));
+    const box = await within(one.container).findByRole("checkbox");
+    const two = render(wrap(strict ? <StrictMode>{control}</StrictMode> : control));
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => {});
+    expect(two.container).toBeEmptyDOMElement();
+
+    fireEvent.click(box);
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    one.unmount();
+    answers.push(() => Promise.reject(offline()), () => Promise.resolve(saved(false)));
+    await act(async () => { lost.reject(new Error("lost")); await lost.promise.catch(() => {}); });
+
+    const shown = await within(two.container).findByRole("checkbox");
+    expect(shown).not.toBeChecked();
+    expect(shown).not.toBePartiallyChecked();
+    expect(within(two.container).getByRole("alert")).toHaveTextContent("The request to save your last change failed. Check the current setting before you change it again.");
+    expect(within(two.container).getAllByRole("alert")).toHaveLength(1);
+
+    // Said once: a panel opened afterwards finds nothing kept.
+    answers.push(() => Promise.resolve(saved(false)));
+    const three = render(wrap(control));
+    await within(three.container).findByRole("checkbox");
+    expect(within(three.container).queryByRole("alert")).toBeNull();
   });
 });
 

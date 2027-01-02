@@ -10,7 +10,8 @@ export function composeMemberHomeBootstrap(respond, userId, resources = MEMBER_H
   for (const resource of resources) {
     const result = respond(resource);
     if (result?.error) return { data: null, error: result.error };
-    payload[resource.slice("table:".length)] = result?.data ?? [];
+    const rows = result?.data ?? [];
+    payload[resource.slice("table:".length)] = resource === "table:member_case_updates" ? rows.toReversed() : rows;
   }
   return { data: payload, error: null };
 }

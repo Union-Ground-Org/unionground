@@ -46,13 +46,13 @@ function messagesData() {
       {
         id: "conv-1", counterpartRole: "steward", sender: "Chapter steward", initials: "CS", preview: "Second note", dateLabel: "Jul 12", unread: 0,
         messages: [
-          { id: "m-old", sender_kind: "member", sender_name: "Member", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
+          { id: "m-old", user_id: "member-1", sender_kind: "member", sender_name: "Member", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
           { id: "m-new", sender_kind: "steward", sender_name: "Chapter steward", body: "Second note", created_at: "2026-07-12T11:00:00.000Z" },
         ],
       },
       {
         id: "conv-2", counterpartRole: "steward", sender: "Other steward", initials: "OS", preview: "Other thread", dateLabel: "Jul 11", unread: 0,
-        messages: [{ id: "m-other", sender_kind: "member", sender_name: "Member", body: "Other thread", created_at: "2026-07-11T09:00:00.000Z" }],
+        messages: [{ id: "m-other", user_id: "member-1", sender_kind: "member", sender_name: "Member", body: "Other thread", created_at: "2026-07-11T09:00:00.000Z" }],
       },
     ],
     broadcasts: [],
@@ -62,10 +62,10 @@ function messagesData() {
   };
 }
 
-const ancient = { id: "m-ancient", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "Very first note", created_at: "2026-01-02T09:00:00.000Z", reactions: [], saved: false, reminder: null, resource: null };
+const ancient = { id: "m-ancient", conversation_id: "conv-1", user_id: "member-1", sender_kind: "member", sender_name: "Member", body: "Very first note", created_at: "2026-01-02T09:00:00.000Z", reactions: [], saved: false, reminder: null, resource: null };
 const coldConversation = {
   id: "conv-cold", counterpartRole: "steward", stewardUserId: null, sender: "Cold steward", initials: "CO", preview: "", dateLabel: "", unread: 0, scheduled: [],
-  messages: [{ id: "m-cold", conversation_id: "conv-cold", sender_kind: "member", sender_name: "Member", body: "Cold link note", created_at: "2026-03-02T09:00:00.000Z", reactions: [], saved: false, reminder: null, resource: null }],
+  messages: [{ id: "m-cold", conversation_id: "conv-cold", user_id: "member-1", sender_kind: "member", sender_name: "Member", body: "Cold link note", created_at: "2026-03-02T09:00:00.000Z", reactions: [], saved: false, reminder: null, resource: null }],
 };
 
 function renderMessages({ url, data = messagesData(), desktop = true, loadSourceLanding, messagingApi, ...props } = {}) {
@@ -562,9 +562,12 @@ describe("a steward link followed while the desk is already mounted", () => {
   });
 });
 
-describe("the steward desk never restores the text of a hydrated message that was removed", () => {
-  it("empties the hydrated copy along with the row on screen", async () => {
-    const redactMessage = vi.fn().mockResolvedValue({ redacted: true, message: { redacted_at: "2026-09-29T00:00:00.000Z", redaction_reason: "staff_removed" } });
+describe("the steward desk never offers removal of a member's message (#12620)", () => {
+  // Only members remove messages, and only their own; a steward's desk keeps a
+  // member's hydrated message in place with no Remove control, even when its
+  // api carries the removal call.
+  it("shows the hydrated member message with no Remove control", async () => {
+    const redactMessage = vi.fn();
     const loadSourceLanding = vi.fn().mockResolvedValue({ thread: null, message: oldMessage });
     renderDesk(stewardApi({ loadSourceLanding, loadThreadMessages: windowedPager(), redactMessage }), "/m/steward?thread=conv-1&message=m-old");
     const dialog = await screen.findByRole("dialog", { name: "Renata Cole" });
@@ -573,12 +576,8 @@ describe("the steward desk never restores the text of a hydrated message that wa
       expect(article).toHaveFocus();
       return article;
     });
-    fireEvent.click(within(older).getByRole("button", { name: "Remove" }));
-    fireEvent.click(within(older).getByRole("button", { name: "Confirm removal" }));
-    await waitFor(() => expect(redactMessage).toHaveBeenCalledWith("m-old"));
-    await waitFor(() => expect(within(dialog).queryByText("Earliest from Renata")).toBeNull());
-    await tick();
-    expect(document.body.textContent).not.toContain("Earliest from Renata");
+    expect(within(older).queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(redactMessage).not.toHaveBeenCalled();
     expect(loadSourceLanding).toHaveBeenCalledTimes(1);
   });
 });

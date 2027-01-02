@@ -1,3 +1,4 @@
+import type * as FeatureCatalog from './featureCatalog';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';
@@ -33,18 +34,29 @@ const host = vi.hoisted(() => {
   };
 });
 vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useEffect: host.useEffect, useLayoutEffect: host.useEffect }));
+vi.mock('./useSessionViewerTimeZone', async () => {
+  const { heldClock } = await import('../testing/heldClock');
+  return { useSessionViewerTimeZone: () => heldClock };
+});
+vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }));
 vi.mock('expo-router', () => ({ Redirect: 'Redirect', useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Screen: 'Screen', StateMessage: 'StateMessage' }));
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: 'PinnedHeaderScreen' }));
 vi.mock('../components/ReminderPicker', () => ({ ReminderPicker: 'ReminderPicker' }));
+// Reminders speaks a demo practice confirmation through the shared queue (#10151 class).
+vi.mock('./announce', () => ({ useAccessibilityAnnouncementQueue: () => () => () => {} }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => host.app }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => ({}) }));
 vi.mock('./connectedWorkflows', () => ({ connectedWorkflowApi: () => ({ listReminders: host.listReminders, updateReminder: vi.fn() }) }));
 vi.mock('./connectedWorkflowRoutes', () => ({ nativeWorkflowRoute: () => null }));
-vi.mock('./featureCatalog', () => ({ canOpenFeature: () => true, isFeatureKey: () => true }));
+vi.mock('./featureCatalog', async (importOriginal) => {
+  const catalog = await importOriginal<typeof FeatureCatalog>();
+  return { ...catalog, canOpenFeature: () => true, isFeatureKey: () => true };
+});
 vi.mock('../../../../src/features/messaging/remindHere.js', () => ({ listChannelHereReminders: host.channelHistory }));
 
+import { staffCaseTestSession } from '../testing/staffCaseFixtures';
 import RemindersRoute from '../../app/reminders';
 
 type Node = React.ReactElement<Record<string, unknown> & { children?: React.ReactNode }>;
@@ -76,7 +88,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   host.dispose(); host.listReminders.mockReset(); host.channelHistory.mockReset();
   host.channelHistory.mockResolvedValue([]);
-  host.app = { mode: 'authenticated', session: { user: { id: 'member-a' } }, dashboard: { member: { chapterID: 'chapter-a', language: 'en' } },
+  host.app = { mode: 'authenticated', session: staffCaseTestSession('member-a'), dashboard: { member: { chapterID: 'chapter-a', language: 'en' } },
     organizationID: 'org-a', authorizedRoles: [], chapterRoles: [], organizationRoles: [], previewHat: null };
 });
 afterEach(() => { host.dispose(); vi.useRealTimers(); });
@@ -107,6 +119,31 @@ describe('native Reminders reads (Android and iPhone)', () => {
     const recovered = draw();
     expect(titles(recovered)).toEqual([]);
     expect(textOf(recovered)).toContain('Bring the overtime log');
+  });
+
+  // #12797 (#13527): placeholder rows only while nothing
+  // real is on the page. The loading form stays mounted (its queued
+  // announcement is not cancelled) and draws no rows once channel staff
+  // reminders, or their failure and Try again, are showing.
+  const loadingForm = (tree: React.ReactNode) => elements(tree).find((node) => node.type === 'StateMessage' && node.props.loading === true);
+  it('drops the placeholder rows once channel staff reminders arrive before the main list', async () => {
+    host.listReminders.mockImplementation(never);
+    host.channelHistory.mockResolvedValue([{ id: 'staff-1', spaceName: 'stewards', authorName: 'Dana', mine: false, note: 'Check the overtime posting', deliveredAt: null }]);
+    expect(loadingForm(draw())?.props.skeletonRows).toBeUndefined();
+    await settle();
+    const tree = draw();
+    expect(textOf(tree)).toContain('Check the overtime posting');
+    expect(titles(tree)).toEqual(['Loading reminders']);
+    expect(loadingForm(tree)?.props.skeletonRows).toBe(0);
+  });
+
+  it('drops the placeholder rows above a failed channel staff read and its Try again', async () => {
+    host.listReminders.mockImplementation(never);
+    host.channelHistory.mockRejectedValue(new Error('channel read failed'));
+    draw(); await settle();
+    const tree = draw();
+    expect(textOf(tree)).toContain('Channel staff reminders could not be loaded.');
+    expect(loadingForm(tree)?.props.skeletonRows).toBe(0);
   });
 
   it('never publishes a reply that arrives after its deadline', async () => {

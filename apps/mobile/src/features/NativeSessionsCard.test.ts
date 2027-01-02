@@ -87,9 +87,17 @@ vi.mock('react', () => ({
   useState: runtime.useState,
   useRef: runtime.useRef,
 }));
-vi.mock('react-native', () => ({ View: 'View' }));
+vi.mock('../lib/useSessionViewerTimeZone', () => ({ useSessionViewerTimeZone: () => ({ viewerZone: 'America/New_York', zones: { released: false } }) }));
+vi.mock('react-native', () => ({ View: 'View', StyleSheet: { create: <T,>(value: T) => value, hairlineWidth: 0.5 } }));
+vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({ border: '#7D7668' }) }));
+vi.mock('./useCardFailureAnnouncement', () => ({
+  useCardFailureAnnouncement: () => ({ begin: startAnnouncement, cancel: () => {} }),
+}));
+const spokenFailure = vi.fn();
+const startAnnouncement = () => spokenFailure;
+vi.mock('./HomeAccountButton', () => ({ HomeAccountButton: 'Button' }));
 vi.mock('../components/ui', () => ({
-  Body: 'Body', Button: 'Button', Card: 'Card', Group: 'Group', GroupRow: 'GroupRow', Heading: 'Heading',
+  Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading',
 }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => app.value }));
 vi.mock('../services/memberSessions', () => ({
@@ -102,6 +110,8 @@ const MemberSessionsUnavailableError = sessions.Unavailable;
 const { MEMBER_SESSIONS_COPY } = await import('../lib/memberSessionInventory');
 
 type Node = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
+// One drawn session row (#12884: a plain row on the card, not a GroupRow).
+const isRow = (node: Node) => node.type === 'View' && node.props.testID === 'session-row';
 
 function nodes(root: unknown): Node[] {
   if (Array.isArray(root)) return root.flatMap(nodes);
@@ -151,6 +161,7 @@ const otherRow = {
 };
 
 beforeEach(() => {
+  spokenFailure.mockClear();
   runtime.state.slots = [];
   runtime.state.effects = [];
   app.value.mode = 'authenticated';
@@ -168,7 +179,7 @@ describe('the sessions list', () => {
     sessions.load.mockReturnValue(new Promise(() => {}));
     const tree = render();
     expect(text(tree)).toContain(MEMBER_SESSIONS_COPY.loading);
-    expect(nodes(tree).some((node) => node.type === 'GroupRow')).toBe(false);
+    expect(nodes(tree).some((node) => isRow(node))).toBe(false);
     expect(buttons(tree).map((node) => node.props.label)).not.toContain(MEMBER_SESSIONS_COPY.refresh);
   });
 
@@ -177,7 +188,7 @@ describe('the sessions list', () => {
     render();
     await Promise.resolve();
     const tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(2);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(2);
     expect(text(tree)).toContain('iPhone or iPad — this device');
     expect(text(tree)).toContain('Android phone or tablet, Chrome');
     expect(labels(tree)[0]).toContain('This device.');
@@ -186,7 +197,7 @@ describe('the sessions list', () => {
     expect([text(tree), ...labels(tree)].join(' ')).not.toContain(handleA);
   });
 
-  it('bounds 50 unsorted sessions, expands and collapses without burying sign-out', async () => {
+  it('bounds 50 unsorted sessions, expands and collapses, and keeps sign-out at the foot of a bounded list', async () => {
     const rows = Array.from({ length: 50 }, (_, index) => ({
       ...otherRow, handle: index.toString(16).padStart(64, '0'), current: index === 49,
     }));
@@ -194,24 +205,35 @@ describe('the sessions list', () => {
     render();
     await Promise.resolve();
     let tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(3);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(3);
     expect(labels(tree)[0]).toContain('This device.');
+    // #12821 (owner audit, Dec 7, 2026): the sessions come first and Sign out
+    // everywhere sits at the card's foot. The list stays bounded to three rows
+    // until the member asks for more, so the action is never buried (#4662).
+    let ordered = nodes(tree);
+    const rowsAt = ordered.map((node, index) => (isRow(node) ? index : -1)).filter((index) => index >= 0);
+    expect(rowsAt).toHaveLength(3);
+    expect(ordered.indexOf(button(tree, MEMBER_SESSIONS_COPY.signOutEverywhere))).toBeGreaterThan(rowsAt[2]!);
     (button(tree, MEMBER_SESSIONS_COPY.showMore).props.onPress as () => void)();
     tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(50);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(50);
     expect(rows[0]?.current).toBe(false); // Presentation never mutates the service answer.
-    const ordered = nodes(tree);
-    expect(ordered.indexOf(button(tree, MEMBER_SESSIONS_COPY.signOutEverywhere)))
-      .toBeLessThan(ordered.findIndex((node) => node.type === 'GroupRow'));
+    ordered = nodes(tree);
+    // Expanded, Collapse follows the last row at once, then the actions.
+    const lastRow = ordered.map(isRow).lastIndexOf(true);
+    expect(ordered.indexOf(button(tree, MEMBER_SESSIONS_COPY.collapse))).toBeGreaterThan(lastRow);
+    expect(ordered.indexOf(button(tree, MEMBER_SESSIONS_COPY.collapse)))
+      .toBeLessThan(ordered.indexOf(button(tree, MEMBER_SESSIONS_COPY.signOutEverywhere)));
+    expect(button(tree, MEMBER_SESSIONS_COPY.signOutEverywhere).props.variant).toBe('destructive');
     (button(tree, MEMBER_SESSIONS_COPY.signOutEverywhere).props.onPress as () => void)();
     tree = render();
     expect(app.value.signOut).not.toHaveBeenCalled();
     expect(nodes(tree).indexOf(button(tree, MEMBER_SESSIONS_COPY.confirmAction)))
-      .toBeLessThan(nodes(tree).findIndex((node) => node.type === 'GroupRow'));
+      .toBeGreaterThan(nodes(tree).map(isRow).lastIndexOf(true));
     (button(tree, MEMBER_SESSIONS_COPY.confirmCancel).props.onPress as () => void)();
     (button(render(), MEMBER_SESSIONS_COPY.collapse).props.onPress as () => void)();
     tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(3);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(3);
     button(tree, MEMBER_SESSIONS_COPY.showMore);
   });
 
@@ -223,16 +245,16 @@ describe('the sessions list', () => {
     render();
     await Promise.resolve();
     (button(render(), MEMBER_SESSIONS_COPY.showMore).props.onPress as () => void)();
-    expect(nodes(render()).filter((node) => node.type === 'GroupRow')).toHaveLength(50);
+    expect(nodes(render()).filter((node) => isRow(node))).toHaveLength(50);
     (button(render(), MEMBER_SESSIONS_COPY.refresh).props.onPress as () => void)();
     render();
     await Promise.resolve();
-    expect(nodes(render()).filter((node) => node.type === 'GroupRow')).toHaveLength(3);
+    expect(nodes(render()).filter((node) => isRow(node))).toHaveLength(3);
     (button(render(), MEMBER_SESSIONS_COPY.showMore).props.onPress as () => void)();
     app.value.session = { user: { id: 'fictional-worker-b' } };
     render();
     await Promise.resolve();
-    expect(nodes(render()).filter((node) => node.type === 'GroupRow')).toHaveLength(3);
+    expect(nodes(render()).filter((node) => isRow(node))).toHaveLength(3);
     (button(render(), MEMBER_SESSIONS_COPY.showMore).props.onPress as () => void)();
     let finishOldRead!: (value: typeof rows) => void;
     sessions.load.mockImplementationOnce(() => new Promise((resolve) => { finishOldRead = resolve; }));
@@ -243,11 +265,11 @@ describe('the sessions list', () => {
     render();
     await Promise.resolve();
     let tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(1);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(1);
     finishOldRead(rows);
     await Promise.resolve();
     tree = render();
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(1);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(1);
     expect(buttons(tree).map((node) => node.props.label)).not.toContain(MEMBER_SESSIONS_COPY.collapse);
   });
 
@@ -265,7 +287,7 @@ describe('the sessions list', () => {
     await Promise.resolve();
     const tree = render();
     expect(text(tree)).toContain(MEMBER_SESSIONS_COPY.emptyBody);
-    expect(nodes(tree).some((node) => node.type === 'GroupRow')).toBe(false);
+    expect(nodes(tree).some((node) => isRow(node))).toBe(false);
   });
 
   it('reports a failure as a failure, with a retry and no empty state', async () => {
@@ -278,6 +300,8 @@ describe('the sessions list', () => {
     expect(text(tree)).toContain('the service refused the request');
     expect(text(tree)).not.toContain(MEMBER_SESSIONS_COPY.emptyBody);
     expect(nodes(tree).some((node) => node.props.accessibilityRole === 'alert')).toBe(true);
+    expect(nodes(tree).some((node) => node.props.accessibilityLiveRegion === 'polite')).toBe(false);
+    expect(spokenFailure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('the service refused the request'));
     button(tree, MEMBER_SESSIONS_COPY.retry);
   });
 
@@ -426,7 +450,7 @@ describe('sign out everywhere', () => {
     const tree = render();
     expect(app.value.signOut).not.toHaveBeenCalled();
     expect(text(tree)).not.toContain(MEMBER_SESSIONS_COPY.confirmBody);
-    expect(nodes(tree).filter((node) => node.type === 'GroupRow')).toHaveLength(1);
+    expect(nodes(tree).filter((node) => isRow(node))).toHaveLength(1);
   });
 
   it('confirming revokes every session through the global scope', async () => {
@@ -441,6 +465,10 @@ describe('sign out everywhere', () => {
     const working = render();
     expect(button(working, MEMBER_SESSIONS_COPY.working).props.disabled).toBe(true);
     expect(button(working, MEMBER_SESSIONS_COPY.working).props.busy).toBe(true);
+    for (const label of [MEMBER_SESSIONS_COPY.confirmCancel, MEMBER_SESSIONS_COPY.refresh]) {
+      expect(button(working, label).props).toMatchObject({ disabled: true, disabledReason: MEMBER_SESSIONS_COPY.working });
+      expect(button(working, label).props.busy).not.toBe(true);
+    }
     await Promise.resolve();
     await Promise.resolve();
     expect(app.value.signOut).toHaveBeenCalledTimes(1);
@@ -453,6 +481,8 @@ describe('sign out everywhere', () => {
     await Promise.resolve();
     const tree = render();
     expect(text(tree)).toContain('your other devices may still be signed in');
+    expect(nodes(tree).some((node) => node.props.accessibilityLiveRegion === 'polite')).toBe(false);
+    expect(spokenFailure).not.toHaveBeenCalled();
     expect(text(tree)).not.toMatch(/signed out everywhere|all devices signed out/i);
     expect(nodes(tree).some((node) => node.props.accessibilityRole === 'alert')).toBe(true);
   });
@@ -485,3 +515,31 @@ describe('who sees the card', () => {
     expect(account).toContain('<NativeSessionsCard />');
   });
 });
+
+// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884): the sessions are
+// plain rows on the card with a line between them, not a bordered group inside
+// the card (ios-member-190, ios-advisor-138, android-admin-183,
+// android-advisor-172, android-member-202).
+describe('the sessions list on its card', () => {
+  it('draws no box inside the card and a hairline between rows only', async () => {
+    sessions.load.mockResolvedValue([currentRow, otherRow, { ...otherRow, handle: 'c'.repeat(64) }]);
+    render();
+    await Promise.resolve();
+    const tree = render();
+    const list = nodes(tree).find((node) => node.type === 'View' && node.props.testID === 'session-list');
+    expect(list).toBeDefined();
+    expect(list?.props.style).toBeUndefined();
+    const flat = (style: unknown): Record<string, unknown> => ([style].flat(Infinity) as (Record<string, unknown> | null)[])
+      .reduce<Record<string, unknown>>((merged, part) => (part ? { ...merged, ...part } : merged), {});
+    const styles = nodes(tree).filter(isRow).map((node) => flat(node.props.style));
+    expect(styles).toHaveLength(3);
+    for (const style of styles) {
+      expect(style.borderWidth ?? 0).toBe(0);
+      expect(style.borderRadius ?? 0).toBe(0);
+      expect(style.paddingHorizontal ?? 0).toBe(0);
+    }
+    expect(styles[0]?.borderTopWidth ?? 0).toBe(0);
+    for (const style of styles.slice(1)) expect(style.borderTopWidth).toBe(0.5);
+  });
+});
+

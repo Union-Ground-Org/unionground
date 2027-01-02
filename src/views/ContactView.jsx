@@ -1,3 +1,4 @@
+import { DocumentRelatedPages } from "../components/DocumentRelatedPages.jsx";
 import { PublicContactLine, PublicDocumentShell } from "../components/PublicDocumentShell.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { contactHelpFor } from "../lib/contactHelp.js";
@@ -11,6 +12,8 @@ const CONTACTS = [
   ["contact.sales.title", "contact.sales.body", "sales"],
   ["contact.support.title", "contact.support.body", "support"],
 ];
+
+const RELATED = [["/about", "about.title"], ["/operator", "operator.title"], ["/privacy", "legal.deletionRequest.links.privacy"]];
 
 // BUG-UG-CONTACT-INLINE-HELP-LINK-LINEBOX-20261020: the two
 // self-service links are their own 48 px block line under the sentence
@@ -35,7 +38,7 @@ export function ContactView() {
       title={t("contact.title")}
       intro={help.intro}
       sections={sections}
-      indexSections={[{ id: "contact-help", heading: help.title }, ...sections]}
+      indexSections={[{ id: "contact-help", heading: help.title }, ...sections, { id: "contact-related", heading: t("legal.privacy.links.title") }]}
     >
       <section id="contact-help" aria-labelledby="contact-help-title">
         <h2 id="contact-help-title">{help.title}</h2>
@@ -48,14 +51,18 @@ export function ContactView() {
         </ul>
         <p>{t("contact.intro")}</p>
       </section>
-      {sections.map((section) => (
-        <section id={section.id} key={section.id}>
-          <h2>{section.heading}</h2>
-          <PublicContactLine body={section.body} contact={section.contact} />
-          {/* WEB-PUB-05: product support asks for no worker or issue details by email. */}
-          {section.role === "support" && <p>{t("contact.support.sensitive")}</p>}
-        </section>
-      ))}
+      {/* The three routes are equal cards: what each is for, and its address. */}
+      <div className="contact-routes">
+        {sections.map((section) => (
+          <section id={section.id} key={section.id} className="contact-routes__card">
+            <h2>{section.heading}</h2>
+            <PublicContactLine body={section.body} contact={section.contact} />
+            {/* WEB-PUB-05: product support asks for no worker or issue details by email. */}
+            {section.role === "support" && <p>{t("contact.support.sensitive")}</p>}
+          </section>
+        ))}
+      </div>
+      <DocumentRelatedPages id="contact-related" links={RELATED} />
     </PublicDocumentShell>
   );
 }

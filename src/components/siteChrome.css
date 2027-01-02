@@ -28,6 +28,9 @@
 /* A link to a place on the page (a contents link, /press#video, Home's
    Chapters and Wins) stops below the sticky header, not under it. */
 .site-page :is(.legal-page section, .pilot-section, .pilot-includes-card, .site-home-section, .site-home-close, .land-live-group, .land-live-message) { scroll-margin-top: 92px; }
+/* Give the browser the same clearance when it scrolls a focused control
+   into view; the sticky header can otherwise cover an in-viewport control. */
+:is(.site-page, .sgauth-shell) :is(main, .site-foot) :focus-visible { scroll-margin-top: 92px; }
 
 .site-head,
 .site-foot {
@@ -67,12 +70,18 @@
   outline: 3px solid var(--chrome-focus);
   outline-offset: 2px;
 }
+/* Back to top focuses the title band just below the sticky header. */
+.public-document-title:focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: -3px; }
+:root[data-site-look="pine"] .public-document-title:focus-visible { outline-color: var(--sg-light-accent-on-dark); }
 
 /* The mark: on its tile on paper, with no tile on pine. */
 .site-mark { flex: none; }
 .site-mark--on-dark { display: none; }
-:root[data-site-look="pine"] :is(.site-head, .site-foot) .site-mark--tile { display: none; }
+/* The pine mark's arrow starts 6px inside its drawing; pull it to the page
+   edge so it lines up with the content below. */
 :root[data-site-look="pine"] :is(.site-head, .site-foot) .site-mark--on-dark { display: block; }
+:root[data-site-look="pine"] :is(.site-head, .site-foot) .brand-mark--official.site-mark--on-dark { margin-left: -6px; }
+:root[data-site-look="pine"] :is(.site-head, .site-foot) .site-mark--tile { display: none; }
 
 /* ---- header ---- */
 .site-head {
@@ -87,9 +96,11 @@
   gap: 16px;
   min-height: 68px;
 }
+/* A build's own name may be longer than the phone has room for: it gives way, never the sign-in link. */
 .site-head__brand {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   min-height: 48px;
@@ -97,10 +108,12 @@
   text-decoration: none;
 }
 .site-head__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--sg-font-family-display);
   font-size: 19px;
   font-weight: 800;
-  letter-spacing: -.01em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.01em);
   line-height: 1;
   white-space: nowrap;
 }
@@ -109,9 +122,11 @@
   flex: 1 1 auto;
   align-items: center;
   gap: 4px;
+  align-self: stretch;
   min-width: 0;
   margin-left: 12px;
 }
+.site-head__links { display: contents; }
 .site-head__nav a {
   display: inline-flex;
   align-items: center;
@@ -129,8 +144,10 @@
   color: var(--chrome-ink);
 }
 .site-head__nav a[aria-current="page"] {
+  /* The current page's line sits on the header's edge, as wide as its word. */
+  align-self: stretch;
   border-radius: 0;
-  box-shadow: inset 0 -2px 0 var(--chrome-accent);
+  background: linear-gradient(var(--chrome-accent), var(--chrome-accent)) 50% 100% / calc(100% - 24px) 2px no-repeat;
   color: var(--chrome-ink);
 }
 .site-head__tools {
@@ -177,8 +194,9 @@
    around a small EN | ES track. The filled half is the language on screen, a
    tint chip whose ring carries the state. */
 .site-head .land-lang { margin-left: auto; }
-.site-head .land-lang-track { border-color: var(--chrome-edge); }
-.site-head .land-lang-option { color: var(--chrome-ink-2); }
+.site-head .land-lang-track { min-height: 48px; align-items: stretch; border-color: var(--chrome-edge); }
+/* The track is as tall as Sign in beside it. */
+.site-head .land-lang-option { display: flex; align-items: center; padding-inline: 10px; color: var(--chrome-ink-2); }
 .site-head .land-lang-option[data-current="true"] {
   background: var(--sg-light-brand-tint);
   box-shadow: inset 0 0 0 1px var(--sg-light-brand);
@@ -186,15 +204,9 @@
 }
 .site-head .land-lang:hover .land-lang-option:not([data-current]) { color: var(--chrome-ink); }
 
-/* A page's own jumps (Home's Chapters and Wins) join the four site links
-   only where the row has room for them in Spanish too. */
+/* Use the same menu on every page until the full Spanish row fits, including
+   Home's Chapters and Wins. All links stay available in the open menu. */
 @media (max-width: 1279px) {
-  .site-head__nav .site-head__jump { display: none; }
-}
-/* Below 1000px the links and the language toggle fold under the menu button:
-   the Spanish row ("Material de prensa", "Iniciar sesión") needs about 830px
-   of the column. */
-@media (max-width: 999px) {
   .site-head__menu { display: inline-flex; margin-left: auto; }
   .site-head__nav {
     position: absolute;
@@ -207,21 +219,31 @@
     gap: 0;
     margin: 0;
     padding: 8px var(--ug-gutter) 16px;
+    max-block-size: calc(100dvh - 100%);
     border-bottom: 1px solid var(--chrome-line);
     background: var(--chrome-bg);
     box-shadow: var(--sg-theme-shadow-card);
   }
   .site-head__nav.is-open { display: flex; }
+  /* Keep the language control in view when the links need to scroll. */
+  .site-head__links {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
   .site-head__nav a {
+    flex: none;
     min-height: 52px;
     border-top: 1px solid var(--chrome-line);
     border-radius: 0;
     font-size: 17px;
   }
   .site-head__nav a:first-child { border-top: 0; }
-  .site-head__nav a[aria-current="page"] { box-shadow: inset 3px 0 0 var(--chrome-accent); }
-  .site-head .land-lang { align-self: flex-start; margin: 12px 0 0; }
-  .site-head__nav.is-open .site-head__jump { display: inline-flex; }
+  .site-head__nav a[aria-current="page"] { background: none; box-shadow: inset 3px 0 0 var(--chrome-accent); }
+  :is(.site-page, .sgauth-shell) .site-head__links a:focus-visible { outline-offset: -5px; }
+  .site-head .land-lang { flex: none; align-self: flex-start; margin: 12px 0 0; }
 }
 @media (max-width: 600px) {
   .site-head__name { font-size: 17px; }
@@ -249,7 +271,7 @@
 }
 .site-foot__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 3.6fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 3.7fr);
   gap: 32px 48px;
 }
 .site-foot__home {
@@ -264,7 +286,7 @@
   font-family: var(--sg-font-family-display);
   font-size: 19px;
   font-weight: 800;
-  letter-spacing: -.01em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.01em);
   line-height: 1;
 }
 .site-foot__about {
@@ -304,6 +326,25 @@
 }
 .site-foot__links a:hover,
 .site-foot__short a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* The contact addresses look like what they are (audit findings g4-012): the label on a muted line of its own, the address underlined
+   beneath it, in both looks. */
+.site-foot__links a.site-foot__contact {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+.site-foot__contact-label {
+  color: var(--chrome-muted);
+  font-size: 14px;
+  line-height: 1.3;
+}
+.site-foot__address {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.site-foot__links a.site-foot__contact:hover { text-decoration: none; }
+.site-foot__links a.site-foot__contact:hover .site-foot__address { text-decoration-thickness: 2px; }
 .site-foot__legal {
   display: flex;
   flex-wrap: wrap;
@@ -322,10 +363,13 @@
 /* The short footer of the request and sign-in pages: the brand and four
    links on one row. */
 .site-foot--short { padding-top: 32px; }
+/* No empty bands between the short footer's rows. */
 .site-foot--short .site-foot__grid {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  row-gap: 12px;
 }
+.site-foot--short .site-foot__legal { margin-top: 20px; }
 .site-foot__short {
   display: flex;
   flex-wrap: wrap;
@@ -346,8 +390,13 @@
   .site-foot__links a,
   .site-foot__short a { min-height: 48px; }
   .site-foot__links a { align-items: flex-start; padding-block: 12px; line-height: 1.35; }
-  .site-foot__group--legal { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
-  .site-foot__group--legal .site-foot__heading { grid-column: 1 / -1; }
+  .site-foot__group--legal { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; column-gap: 16px; }
+  /* The two long legal links take a row each, so none wraps or sits alone
+     beside an empty cell. */
+  .site-foot__group--legal :is(.site-foot__heading, a[href="/ai-disclosure"], a[href="#stop-updates"]) { grid-column: 1 / -1; }
+  /* The two store badges, at the stores' one height, reach both content
+     edges. */
+  .site-foot__badges .store-badges-list { flex: 1 1 100%; justify-content: space-between; }
   .site-foot--short .site-foot__grid { grid-template-columns: minmax(0, 1fr); }
 }
 /* Touch tablets: every footer link keeps a 48px target; a narrow desktop
@@ -386,6 +435,90 @@
   --pub-surface-foreground: var(--sg-light-on-primary);
 }
 
+/* The public pages share a first action. Keep the longer demonstration
+   label from outweighing it or leaving a second button stranded. */
+@media (min-width: 601px) {
+  .site-page :is(.site-home-ctas, .pilot-ctas) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: fit-content;
+    max-width: 100%;
+  }
+  .site-page :is(.site-home-btn, .pilot-btn) { padding: 8px 16px; text-wrap: balance; }
+}
+.site-page :is(.site-home-btn--secondary, .site-home-btn--on-dark, .pilot-btn--secondary, .pilot-btn--on-dark) {
+  font-weight: var(--sg-font-weight-bold);
+  font-size: var(--sg-font-size-lead);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .site-head__nav a, .site-head__menu, .site-head .land-lang-option {
+    transition: color var(--sg-motion-duration-default) var(--sg-theme-ease), background-color var(--sg-motion-duration-default) var(--sg-theme-ease);
+  }
+  .site-head__signin, .site-page :is(.site-home-btn, .pilot-btn, .public-document-action) {
+    transition: background-color var(--sg-motion-duration-default) var(--sg-theme-ease), translate var(--sg-motion-duration-base) var(--sg-theme-ease), box-shadow var(--sg-motion-duration-base) var(--sg-theme-ease);
+  }
+  @media (hover: hover) {
+    .site-head__signin:hover, .site-page :is(.site-home-btn, .pilot-btn, .public-document-action):hover {
+      translate: 0 -2px;
+      box-shadow: var(--sg-shadow-pop);
+    }
+  }
+  .site-head__signin:active, .site-page :is(.site-home-btn, .pilot-btn, .public-document-action):active { translate: 0 0; box-shadow: none; }
+}
+.site-head__menu:is(:hover, [aria-expanded="true"]) { background: var(--chrome-hover); }
+
 @media (prefers-reduced-motion: reduce) {
   .site-head__signin { transition: none; }
+  .site-head__signin:hover,
+  .site-head__signin:active,
+  .site-page :is(.site-home-btn, .pilot-btn, .public-document-action):hover,
+  .site-page :is(.site-home-btn, .pilot-btn, .public-document-action):active { translate: none; }
+}
+
+.site-demo-label {
+  display: inline-flex;
+  gap: var(--sg-space-s10);
+  align-items: center;
+  text-align: start;
+  line-height: 1.2;
+}
+.site-demo-label .site-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--sg-light-accent-soft);
+  color: var(--sg-light-on-accent);
+}
+.site-demo-label small {
+  display: block;
+  margin-top: 2px;
+  font: 500 13px/1.2 var(--sg-font-family-body);
+}
+.site-page :is(.site-home-ctas, .pilot-ctas) { align-items: stretch; }
+.site-page :is(.site-home-btn, .pilot-btn):has(.site-demo-label) { padding: var(--sg-space-s10) var(--sg-space-s12); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .site-page .site-enter {
+    animation: site-reveal var(--sg-motion-duration-rise) var(--sg-motion-ease-emphasized) backwards;
+  }
+  .site-page [data-site-reveal="mark"].site-enter { animation-name: site-mark-in; }
+  .site-page [data-site-reveal="picture"].site-enter { animation-name: site-uncover; }
+  @media (min-width: 901px) {
+    .site-page .site-enter:nth-child(2) { animation-delay: var(--sg-motion-stagger-rise); }
+    .site-page .site-enter:nth-child(3) { animation-delay: calc(2 * var(--sg-motion-stagger-rise)); }
+    .site-page .site-enter:nth-child(4) { animation-delay: calc(3 * var(--sg-motion-stagger-rise)); }
+  }
+}
+@keyframes site-reveal {
+  from { opacity: .3; translate: 0 var(--sg-motion-distance-rise); }
+}
+@keyframes site-mark-in {
+  from { opacity: .25; translate: 0 var(--sg-motion-distance-enter); scale: .9; }
+}
+@keyframes site-uncover {
+  from { opacity: .25; clip-path: inset(0 10% 15% 0); }
+  to { opacity: 1; clip-path: inset(0); }
 }

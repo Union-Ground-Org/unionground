@@ -25,18 +25,18 @@ import { VoiceView } from "../src/views/VoiceView.jsx";
 //    decorative — see the boundary self-test below.
 // 2. Rendered text is read node by node, never as one `textContent` blob.
 //    `textContent` concatenates sibling elements with no separator, so the
-//    More hub row "Preguntas de afiliados" + "pregunte al capítulo" reads as
+//    More hub row "Preguntas de los miembros" + "pregunte al capítulo" reads as
 //    "…afiliadospregunte…" and the leading `pregunte` loses its left boundary.
 //    A `textContent` scan silently missed exactly that regression.
 
 const MAIN_ES_QA_ENTRY = Object.freeze({
-  "bevoice.qaBody": "Pregunte a su capítulo. Las respuestas oficiales las publica un delegado o oficial.",
-  "morehub.qaMeta": "pregunte al capítulo",
+  "bevoice.qaBody": "Pregunte a su campaña. Las respuestas oficiales las publica el comité.",
+  "morehub.qaMeta": "pregunte al campaña",
 });
 
 const MAIN_EN_QA_ENTRY = Object.freeze({
   "bevoice.qaBody": "Ask your campaign. Official replies come from a committee member or campaign lead.",
-  "morehub.qaMeta": "ask the chapter",
+  "morehub.qaMeta": "ask the campaign",
 });
 
 // Formal imperatives and usted pronouns come from tests/i18nRegisterMarkers.js.
@@ -72,7 +72,7 @@ describe("QA entry points speak tú", () => {
     // And the boundary does not fire inside a longer word, where `\b` would.
     expect("Leí el contrato").not.toMatch(QA_ENTRY_USTED_MARKERS);
     expect(/\ble\b/i.test("Leí el contrato")).toBe(true);
-    expect("Lo que envíes por Compass").not.toMatch(QA_ENTRY_USTED_MARKERS);
+    expect("Lo que envíes por la Guía").not.toMatch(QA_ENTRY_USTED_MARKERS);
   });
 
   it("fails on Main's usted copy and stays green on the tú replacements", () => {
@@ -84,7 +84,7 @@ describe("QA entry points speak tú", () => {
     // EN must not move a byte: the record changes register on the ES side only.
     expect(catalogue.en["bevoice.qaBody"]).toBe(MAIN_EN_QA_ENTRY["bevoice.qaBody"]);
 
-    expect(catalogue.es["bevoice.qaBody"]).toBe("Pregunta a tu campaña. Las respuestas oficiales las publica un miembro del comité o el liderazgo de campaña.");
+    expect(catalogue.es["bevoice.qaBody"]).toBe("Pregunta a tu campaña. Las respuestas oficiales las publica un miembro del comité o el líder de campaña.");
     expect(catalogue.es["bevoice.qaBody"]).not.toMatch(QA_ENTRY_USTED_MARKERS);
     expect(catalogue.es["bevoice.qaBody"]).toMatch(/\btu\b/);
   });
@@ -127,7 +127,7 @@ describe("QA entry points speak tú", () => {
     const hub = renderedLines(document.body);
     expect(hub).toContain(catalogue.es["morehub.beHeardMeta"]);
     expect(hub).not.toContain(MAIN_ES_QA_ENTRY["morehub.qaMeta"]);
-    expect(screen.queryByText("Preguntas de afiliados")).toBeNull();
+    expect(screen.queryByText(catalogue.es["nav.qa"])).toBeNull();
     expect(screen.queryByText(MAIN_EN_QA_ENTRY["morehub.qaMeta"])).toBeNull();
   });
 

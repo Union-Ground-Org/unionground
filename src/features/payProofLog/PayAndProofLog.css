@@ -1,0 +1,324 @@
+.pay-proof-log {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border-radius: 14px;
+  border: 1px solid var(--sg-light-line);
+  background: var(--sg-light-card);
+  display: grid;
+  gap: 1.1rem;
+}
+
+.pay-proof-log__head h2 {
+  margin: 0 0 0.35rem;
+}
+
+.pay-proof-log__sub,
+.pay-proof-log__hint,
+.pay-proof-log__meta,
+.pay-proof-log__who-sees {
+  margin: 0.25rem 0;
+  color: var(--sg-light-ink-2);
+  font-size: 0.92rem;
+}
+
+.pay-proof-log__privacy {
+  margin: 0.5rem 0 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--sg-light-card-2);
+  border: 1px solid var(--sg-light-line);
+  font-size: 0.92rem;
+}
+
+.pay-proof-log__form {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: 12px;
+  background: var(--sg-light-card-2);
+  border: 1px solid var(--sg-light-line);
+}
+
+.pay-proof-log__form h3 {
+  margin: 0;
+}
+
+.pay-proof-log__fieldset {
+  border: 1px solid var(--sg-light-line);
+  border-radius: 10px;
+  padding: 0.85rem;
+  margin: 0;
+}
+
+.pay-proof-log__fieldset legend {
+  font-weight: 600;
+  padding: 0 0.35rem;
+}
+
+.pay-proof-log__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+}
+
+.pay-proof-log__field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.pay-proof-log__field label {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.pay-proof-log__field input,
+.pay-proof-log__field select,
+.pay-proof-log__field textarea {
+  min-height: 44px;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: inherit;
+}
+
+.pay-proof-log__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.pay-proof-log__primary,
+.pay-proof-log__secondary,
+.pay-proof-log__danger,
+.pay-proof-log__chip {
+  min-height: 44px;
+  padding: 0.5rem 0.95rem;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pay-proof-log__primary {
+  border: 1px solid var(--sg-light-brand);
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+
+.pay-proof-log__secondary,
+.pay-proof-log__chip {
+  border: 1px solid var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+}
+
+.pay-proof-log__chip[aria-pressed="true"] {
+  border-color: var(--sg-light-brand-text);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+
+.pay-proof-log__danger {
+  border: 1px solid var(--sg-light-danger);
+  background: var(--sg-light-danger);
+  color: var(--sg-light-on-primary);
+}
+
+.pay-proof-log__danger-link,
+.pay-proof-log__link-btn {
+  min-height: 44px;
+  padding: 0.4rem 0.25rem;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pay-proof-log__danger-link {
+  color: var(--sg-light-danger);
+}
+
+.pay-proof-log__link-btn {
+  color: var(--sg-light-brand-text);
+}
+
+.pay-proof-log__referral .pay-proof-log__secondary {
+  min-height: 48px;
+  overflow-wrap: anywhere;
+}
+
+.pay-proof-log__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.pay-proof-log__pack-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.pay-proof-log__list {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.pay-proof-log__card {
+  padding: 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--sg-light-line);
+  background: var(--sg-light-card);
+  display: grid;
+  gap: 0.65rem;
+}
+
+.pay-proof-log__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.pay-proof-log__kind-badge,
+.pay-proof-log__vis {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.pay-proof-log__kind-badge {
+  background: var(--sg-light-card-2);
+  color: var(--sg-light-ink);
+}
+
+.pay-proof-log__vis--private {
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink-2);
+}
+
+.pay-proof-log__vis--shared {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+
+.pay-proof-log__card-title {
+  margin: 0;
+}
+
+.pay-proof-log__structured,
+.pay-proof-log__share-box,
+.pay-proof-log__case-box,
+.pay-proof-log__files {
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--sg-light-line);
+  display: grid;
+  gap: 0.4rem;
+}
+
+.pay-proof-log__structured :is(p, div:where([data-spoken])),
+.pay-proof-log__notes,
+.pay-proof-log__case-box h4 {
+  margin: 0;
+}
+
+.pay-proof-log__notes {
+  white-space: pre-wrap;
+}
+
+.pay-proof-log__files-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pay-proof-log__file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.pay-proof-log__file-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pay-proof-log__file-actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.pay-proof-log__attach-row,
+.pay-proof-log__new-case {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.pay-proof-log__error {
+  margin: 0.25rem 0 0;
+  color: var(--sg-light-danger);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.pay-proof-log__error-box {
+  padding: 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--sg-light-danger);
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.pay-proof-log__status {
+  margin: 0.25rem 0 0;
+  color: var(--sg-light-on-brand-tint);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.pay-proof-log__checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.pay-proof-log__checkbox input {
+  margin-top: 0.2rem;
+}
+
+.pay-proof-log__pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.pay-proof-log__shared-panel,
+.pay-proof-log__case-panel {
+  margin-top: 1rem;
+}

@@ -1,0 +1,268 @@
+.sg-app[data-fern-layout] .fern-numbers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-body {
+  width: min(100%, var(--ug-wrap));
+  box-sizing: border-box;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-lead,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero > .ug-wrap {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero > .ug-wrap {
+  width: min(calc(100% - 2 * var(--fern-shell-gap)), var(--ug-wrap));
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-lead__title,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero h1 {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero :is(.ug-accent, .ug-crumbs a, .ug-crumbs [aria-current]) {
+  color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-lead__description,
+.sg-app[data-fern-layout] .fern-numbers .reports-lead .reports-empty,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-lede,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-crumbs,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-ta-muted {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-lead__copy { flex: 1 1 18rem; min-width: 0; }
+
+.sg-app[data-fern-layout] .fern-numbers .fern-numbers-figures {
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .fern-numbers-figures { margin-top: 16px; }
+.sg-app[data-fern-layout] .fern-numbers .fern-numbers-figures > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-numbers .fern-numbers-figures dt { font-size: 12px; font-weight: 700; }
+.sg-app[data-fern-layout] .fern-numbers .fern-numbers-figures dd {
+  margin: 0;
+  font: 800 clamp(20px, 2.5vw, 30px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .fern-numbers .reports-grid,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-reports {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 14px;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card,
+.sg-app[data-fern-layout] .fern-numbers .reports-detail,
+.sg-app[data-fern-layout] .fern-numbers .reports-builder,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-report {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card__edit-actions {
+  position: static;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card__head,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-report-head,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-report-head .ug-tl-tools,
+.sg-app[data-fern-layout] .fern-numbers .reports-card__big {
+  flex-wrap: wrap;
+  padding-inline-end: 0;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card__head > span {
+  font-size: 15px;
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card__head > small {
+  padding: 3px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card__big > strong {
+  font-size: clamp(24px, 3vw, 34px);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-row__val { width: auto; min-width: 2rem; }
+.sg-app[data-fern-layout] .fern-numbers .reports-builder__label,
+.sg-app[data-fern-layout] .fern-numbers .reports-detail__label,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-build-l,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-report .ug-tag {
+  width: auto;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.sg-app[data-fern-layout] .fern-numbers :is(button, .ug-crumbs a) { min-width: 48px; min-height: 48px; }
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-crumbs a { display: inline-flex; align-items: center; }
+.sg-app[data-fern-layout] .fern-numbers .reports-card__edit-actions button { width: 48px; height: 48px; }
+.sg-app[data-fern-layout] .fern-numbers .reports-lead .reports-customize,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-ta-hero-tools .ug-btn {
+  border: 1px solid var(--sg-light-on-primary);
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-lead .reports-customize.is-on,
+.sg-app[data-fern-layout] .fern-numbers .ug-ta-hero .ug-ta-hero-tools .ug-btn-dark {
+  background: transparent;
+  color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .fern-numbers :is(button, a, input, select):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .fern-numbers :is(.reports-lead, .ug-ta-hero) :is(button, a):focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .fern-numbers .reports-card:has(.reports-card__open:focus-visible) {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] {
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  overflow-wrap: anywhere;
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] > .phead {
+  min-width: 0;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .phead__title {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .phead__copy :is(.phead__sub, .pulse-note) {
+  margin-top: 6px;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+}
+
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-card,
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-detail,
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-builder,
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-filters {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  column-gap: 14px;
+}
+/* Cards share subgrid rows (pulse.css); rows of cards keep
+   the workspace layout's 14px as card margin. */
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-grid > .pulse-card { margin-bottom: 14px; }
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-eyebrow {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-card__hero {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-card__hero strong { color: var(--sg-light-brand-deep); }
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-note--alert {
+  padding: 8px 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-note--alert .pulse-link { color: inherit; }
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-saved__head {
+  padding-block: 14px 6px;
+  border-block-start: 1px solid var(--sg-light-line);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] :is(button, select, .pulse-builder input:not([type="checkbox"])) {
+  min-height: 48px;
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-chip[aria-pressed="true"] {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-builder__check {
+  min-height: 48px;
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-builder__check input {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+}
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] :is(button, a, input, select, [tabindex]):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 560px) {
+  .sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-filters {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  }
+  .sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-floor { grid-column: 1 / -1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .fern-numbers .reports-lead,
+  .sg-app[data-fern-layout] .fern-numbers .ug-ta-hero > .ug-wrap,
+  .sg-app[data-fern-layout] .pulse[data-pulse-hat] > .phead,
+  .sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-filters {
+    animation: fern-metrics-rise 220ms ease-out backwards;
+  }
+  .sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-filters { animation-delay: 35ms; }
+}
+@keyframes fern-metrics-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

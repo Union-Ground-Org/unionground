@@ -55,7 +55,7 @@ function templateRow(i) {
   return { key: `tmpl-${i}`, version: 1, label_en: `Template ${i}`, field_schema: { steps: [] } };
 }
 
-describe("form template registry walk (sol F8)", () => {
+describe("form template registry walk", () => {
   it("pages past 500 rows until a short page and serves the WHOLE registry", async () => {
     const pageOne = Array.from({ length: 500 }, (_, i) => templateRow(i));
     const pageTwo = [templateRow(500), templateRow(501)];

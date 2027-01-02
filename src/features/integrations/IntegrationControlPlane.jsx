@@ -1,14 +1,39 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useKeptAgain, useKeptForm } from "../../lib/keptDrafts.jsx";
 import { PLANE_CARD_CLASS } from "../../lib/staffPlaneStyles.js";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useGroupTimeZone } from "../../lib/groupTimeZones.js";
 import { WEBHOOK_EVENTS } from "./webhooks.js";
 import { INTEGRATION_PROVIDER_CATALOG } from "./catalog.js";
-import { FireworksConnector } from "./FireworksConnector.jsx";
 import { ScimSetup } from "./ScimSetup.jsx";
 import { RoutedTabPages, WorkspaceTabSection, useWorkspace, workspaceHref } from "../../components/WorkspacePages.jsx";
+import { WorkspaceStatusState } from "../../components/WorkspaceStatusState.jsx";
+import { usePhoneWidth } from "../../lib/usePhoneWidth.js";
+import { PageExplainer } from "../pageExplainers/PageExplainer.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { FernOperationsFigures } from "../../components/FernOperationsFigures.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import "./integrations.css";
+import { Chip } from "../../components/Chip.jsx";
+import { CoordinatorLoadingBody } from "../../components/CoordinatorLoading.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
+
+// A status is a
+// toned chip, so a failure no longer looks like a success. Connected, done,
+// sent and delivered are green; waiting and running blue; needs attention,
+// a sync with warnings and a member's own reply amber; failed, not delivered
+// and stopped retrying red; set aside or turned off neutral.
+const INTEGRATION_TONES = new Map([["requested", "due"], ["configured", "info"], ["connected", "ok"], ["degraded", "due"]]);
+const SYNC_RUN_TONES = new Map([["success", "ok"], ["warning", "due"], ["failed", "danger"]]);
+const JOB_TONES = new Map([["queued", "info"], ["running", "info"], ["success", "ok"], ["failed", "danger"], ["dead", "danger"]]);
+const PROVIDER_JOB_TONES = new Map([
+  ["queued", "info"], ["accepted", "ok"], ["scheduled", "info"], ["sending", "info"], ["sent", "ok"], ["delivered", "ok"], ["read", "ok"],
+  ["undelivered", "danger"], ["failed", "danger"], ["suppressed", "due"], ["help", "due"], ["opt_in", "ok"],
+]);
+function jobTone(job) {
+  return (job.providerStatus ? PROVIDER_JOB_TONES.get(job.providerStatus) : JOB_TONES.get(job.status)) ?? "neutral";
+}
 
 function Card({ id, title, sub, children }) {
   return (
@@ -24,15 +49,13 @@ function Card({ id, title, sub, children }) {
   );
 }
 
-// A status, job kind or provider the catalogue does not name stays readable as
-// its own token rather than printing the missing key at the staff surface.
-function orToken(t, key, token) {
+function orToken(t, key, fallback) {
   const label = t(key);
-  return label === key ? token : label;
+  return label === key ? fallback : label;
 }
 
 function statusLabel(t, status) {
-  return orToken(t, `integrations.status.${status}`, status);
+  return orToken(t, `integrations.status.${status}`, t("integrations.statusUnavailable"));
 }
 
 // The provider catalog carries the English label and setup summary as data.
@@ -45,24 +68,26 @@ function providerLabel(t, row) {
 // A job row names its service, kind and status in words (#10033, B-56 of
 // #9529): it used to read "twilio provider_health · queued".
 function jobProviderLabel(t, provider) {
-  return orToken(t, `integrations.provider.${provider}.label`, INTEGRATION_PROVIDER_CATALOG[provider]?.label || provider);
+  return orToken(t, `integrations.provider.${provider}.label`, INTEGRATION_PROVIDER_CATALOG[provider]?.label || t("integrations.jobServiceUnavailable"));
 }
 
 function jobKindLabel(t, kind) {
-  return orToken(t, `integrations.jobKind.${kind}`, kind);
+  return orToken(t, `integrations.jobKind.${kind}`, t("integrations.jobKindUnavailable"));
 }
 
 function jobStatusLabel(t, job) {
-  return job.providerStatus
-    ? orToken(t, `integrations.providerStatus.${job.providerStatus}`, job.providerStatus)
-    : orToken(t, `integrations.jobStatus.${job.status}`, job.status);
+  const key = job.providerStatus ? `integrations.providerStatus.${job.providerStatus}` : `integrations.jobStatus.${job.status}`;
+  return orToken(t, key, t("integrations.statusUnavailable"));
 }
 
 function providerSummary(t, row) {
   return orToken(t, `integrations.provider.${row.provider}.summary`, row.catalog.setupSummary);
 }
 
+const API_KEY_NAME_MAX_LENGTH = 80;
 const SMS_PURPOSES = Object.freeze(["urgent_alert", "policy_notice", "onboarding"]);
+const SMS_QUERY_MIN_LENGTH = 2;
+const SMS_BODY_MAX_LENGTH = 1600;
 
 const E164_PHONE = /^\+[1-9][0-9]{7,14}$/;
 
@@ -84,6 +109,23 @@ function offersChapterControls(row) {
   return Boolean(row.allowedChapterOverrideKeys?.length || row.catalog?.chapterOverrideKeys?.length);
 }
 
+// A webhook delivery's status reads as a word, in the history and on its
+// webhook's row: it used to print "failed" or "dead".
+function deliveryStatusLabel(t, status) {
+  return orToken(t, `integrations.deliveryStatus.${status}`, status);
+}
+
+// A delivered row reads green, one that failed or stopped reads amber, and
+// one still waiting, sending or skipped reads quiet.
+function deliveryChipTone(status) {
+  if (status === "ok") return "cwk-chip--live";
+  return ["failed", "blocked", "dead"].includes(status) ? "cwk-chip--new" : "cwk-chip--rest";
+}
+
+function webhookEventLabel(t, eventName) {
+  return orToken(t, `integrations.webhookEvent.${eventName}`, eventName);
+}
+
 // Sync-run statuses arrive as the provider tokens the table constrains
 // (success / warning / failed). A token this release does not know still has to
 // read as a word, never as a bare provider string.
@@ -100,20 +142,23 @@ function syncRunStatusLabel(t, status) {
 
 export function IntegrationControlPlane({ store, actor, notice = "", noticeRole = "status", googleActivations = null }) {
   const workspace = useWorkspace();
+  const helpLast = usePhoneWidth();
   const { lang, t } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
-  // #9936: the confirmation line stays mounted (its text changes), is
+  // The confirmation line stays mounted (its text changes), is
   // scrolled into view when it is set off screen, and clears on a tab change.
+  // Tooling ledger 892: the clear happens during render, so no commit shows the
+  // old tab's line and the scroll effect never scrolls to text about to empty.
   const actionNoticeRef = useRef(null);
   const activeTab = workspace?.page?.group === "integrations" ? workspace.page.tab : null;
-  const shownTab = useRef(activeTab);
-  useEffect(() => {
-    if (shownTab.current === activeTab) return;
-    shownTab.current = activeTab;
+  const [shownTab, setShownTab] = useState(activeTab);
+  if (shownTab !== activeTab) {
+    setShownTab(activeTab);
     setActionNotice("");
-  }, [activeTab]);
+  }
   useEffect(() => {
     const line = actionNoticeRef.current;
     if (!actionNotice || !line || typeof window === "undefined") return;
@@ -124,19 +169,45 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookEvents, setWebhookEvents] = useState([]);
   const [apiKeyName, setApiKeyName] = useState("");
+  const [apiKeyNameInvalid, setApiKeyNameInvalid] = useState(false);
+  const apiKeyNameNoticeId = useId();
   const [smsMemberId, setSmsMemberId] = useState("");
   const [smsMemberQuery, setSmsMemberQuery] = useState("");
   const [smsMemberResults, setSmsMemberResults] = useState([]);
   const [smsPurpose, setSmsPurpose] = useState("urgent_alert");
   const [smsBody, setSmsBody] = useState("");
+  const smsCountId = useId();
+  const smsQueryTooShort = smsMemberQuery.trim().length < SMS_QUERY_MIN_LENGTH;
   const [smsIdempotencyKey, setSmsIdempotencyKey] = useState(() => globalThis.crypto.randomUUID());
   const [smsNotice, setSmsNotice] = useState("");
   const [chapterFromNumberDraft, setChapterFromNumberDraft] = useState(null);
-  const [busy, setBusy] = useState(false);
+  // What is typed here stays over a menu press (lib/keptDrafts.jsx); a key or
+  // secret that was issued never does. A text message keeps its send key, so
+  // one whose answer was lost is not a second message.
+  const keptWebhook = useKeptForm("integration:webhook", {
+    read: () => (webhookUrl.trim() ? { webhookUrl, webhookEvents } : null),
+    restore: (value) => { setWebhookUrl(value.webhookUrl); setWebhookEvents(value.webhookEvents); },
+    label: () => t("leave.webhook"), reset: () => { setWebhookUrl(""); setWebhookEvents([]); },
+  });
+  const keptKeyName = useKeptForm("integration:api-key", {
+    read: () => (apiKeyName.trim() ? apiKeyName : null), restore: setApiKeyName, label: () => t("leave.apiKeyName"), reset: () => setApiKeyName(""),
+  });
+  const keptSms = useKeptForm("integration:sms", {
+    read: () => (smsBody.trim() ? { smsBody, smsPurpose, smsIdempotencyKey, member: smsMemberResults.find((row) => row.userId === smsMemberId) ?? null } : null),
+    restore: (value) => {
+      setSmsBody(value.smsBody); setSmsPurpose(value.smsPurpose); setSmsIdempotencyKey(value.smsIdempotencyKey);
+      if (value.member) { setSmsMemberResults([value.member]); setSmsMemberId(value.member.userId); }
+    },
+    label: () => t("leave.textMessage"), reset: () => setSmsBody(""),
+  });
+  const [running, setBusy] = useState(false);
+  const busy = running || keptWebhook.saving || keptKeyName.saving || keptSms.saving;
   // Every action here shares one busy state, so they share one synchronous
   // lock: a second activation is refused before React commits busy (#8435).
   const busyWriteRef = useRef(new Set());
   const exclusive = (work) => runBusyWrite(busyWriteRef, "integration", work);
+  const [again, setAgain] = useState(0);
+  useKeptAgain("integration:", () => setAgain((count) => count + 1));
   const smsMemberIdRef = useRef(smsMemberId);
   const smsMemberResultsRef = useRef(smsMemberResults);
   smsMemberIdRef.current = smsMemberId;
@@ -145,22 +216,9 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
   // Every provider timestamp on this screen is an ISO-8601 instant. Route them
   // all through the repository's single locale source so the stamps read in the
   // member's language beside the COPY labels instead of as machine UTC.
-  const stamp = (value) => formatDateTimeWithZone(value, lang);
+  const stamp = (value) => formatGroupMoment(value, lang, organizationTimeZone);
 
-  // Single sign-on is on the release calendar (#8579). Its tab, page and setup
-  // show only once the server says it is released; while it is held, or its
-  // state cannot be read, a link to the tab lands on the first tab instead
-  // (docs/contracts/staged-feature-releases.md, "Held means invisible").
-  const [ssoReleased, setSsoReleased] = useState(null);
-  useEffect(() => {
-    let active = true;
-    Promise.resolve(store.getSsoControl?.(actor))
-      .then((result) => { if (active) setSsoReleased(result?.ok === true && result.data?.released !== false); })
-      .catch(() => { if (active) setSsoReleased(false); });
-    return () => { active = false; };
-  }, [actor, store]);
-
-  // Directory sync (SCIM) is held with single sign-on (#9037): its tab, setup
+  // Directory sync (SCIM) is on the release calendar: its tab, setup
   // and Providers row show only once public.get_scim_control() answers
   // released, the same way. Try again reads it again too,
   // and a setup write that answers held hides it at once.
@@ -173,7 +231,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
       .catch(() => { if (active) setScimReleased(false); });
     return () => { active = false; };
   }, [actor, store, scimAttempt]);
-  const heldTabs = [...(ssoReleased ? [] : ["sso"]), ...(scimReleased ? [] : ["scim"])];
+  const heldTabs = ["sso", ...(scimReleased ? [] : ["scim"])];
 
   useEffect(() => {
     let active = true;
@@ -194,7 +252,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
       setError(t("integrations.unavailable"));
     });
     return () => { active = false; };
-  }, [actor, lang, store, t]);
+  }, [actor, lang, store, t, again]);
 
   async function refresh({ preserveError = false } = {}) {
     const result = await store.getSnapshot(actor);
@@ -360,13 +418,12 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
   }
 
   function searchSmsRecipients(event) {
-    event?.preventDefault?.();
-    return exclusive(() => searchSmsRecipientsNow(event));
+    event.preventDefault();
+    if (smsQueryTooShort) return;
+    return exclusive(searchSmsRecipientsNow);
   }
 
-  async function searchSmsRecipientsNow(event) {
-    event?.preventDefault?.();
-    if (smsMemberQuery.trim().length < 2) return;
+  async function searchSmsRecipientsNow() {
     setBusy(true);
     setError("");
     try {
@@ -402,19 +459,30 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
           </Card>
         ) : null}
         <Card id="integration-control" title={t("integrations.integrations")} sub={t("integrations.integrationSub")}>
-          <p className="xus-note" role="status">{error || t("integrations.loading")}</p>
+          {/* While it loads the card holds a card-shaped
+              placeholder at its final place, not one bare line. */}
+          {error ? <SpokenMessage className="xus-note">{error}</SpokenMessage> : <CoordinatorLoadingBody label={t("integrations.loading")} showMetrics={false} />}
           {error ? <BusyButton type="button" className="xus-btn" pending={busy} onClick={() => { setScimAttempt((value) => value + 1); return refresh(); }}>{t("integrations.retry")}</BusyButton> : null}
         </Card>
       </section>
     );
   }
 
+  // The single
+  // sign-on and directory sync tabs are explained only once the server says
+  // they are released (held means invisible); WorkspacePages leaves them out.
+  const heldTab = workspace?.page?.tab;
+  const heldTabHelp = heldTab === "scim" && scimReleased === true
+    ? <PageExplainer pathname={`/m/integrations/${heldTab}`} hat={workspace?.hat || "member"} view="integrations" allowDeferred /> : null;
+  const visibleProviders = snapshot.providers.filter((row) => row.catalog?.setupSurface !== "dues" && (row.provider !== "scim" || scimReleased));
+  const runningProviders = visibleProviders.filter((row) => row.effective.enabled).length;
   return (
     <section aria-label={t("integrations.plane")}>
-      <RoutedTabPages group="integrations" hidden={heldTabs} redirectHidden={ssoReleased !== null && scimReleased !== null} labels={{ title: t("integrations.integrations"), providers: t("integrations.providers"), "constant-contact": t("integrations.ccTitle"), jobs: t("integrations.jobs"), sms: t("integrations.smsSend"), webhooks: t("integrations.webhooks"), "api-keys": t("integrations.apiKeys"), scim: t("integrations.scim"), sso: t("integrations.sso") }} />
-      {notice ? <p className="xus-note" role={noticeRole}>{notice}</p> : null}
+      {!helpLast && heldTabHelp}
+      <RoutedTabPages group="integrations" hidden={heldTabs} redirectHidden={scimReleased !== null} labels={{ title: t("integrations.integrations"), providers: t("integrations.providers"), "constant-contact": t("integrations.ccTitle"), jobs: t("integrations.jobs"), sms: t("integrations.smsSend"), webhooks: t("integrations.webhooks"), "api-keys": t("integrations.apiKeys"), scim: t("integrations.scim"), sso: t("integrations.sso") }} />
+      {notice ? <SpokenMessage className="xus-note" urgent={noticeRole === "alert"}>{notice}</SpokenMessage> : null}
       {error ? <p className="xus-note xus-note--error" role="alert">{error}</p> : null}
-      <p ref={actionNoticeRef} className="xus-note xus-note--live" role="status">{actionNotice ? t(actionNotice) : ""}</p>
+      <SpokenMessage ref={actionNoticeRef} className="xus-note xus-note--live">{actionNotice ? t(actionNotice) : ""}</SpokenMessage>
       {secretOnce ? (
         <Card id="integration-secret-once" title={t("integrations.copyNow")} sub={secretOnce.custody}>
           <p className="xus-note">{secretOnce.label}</p>
@@ -428,8 +496,14 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
         title={t("integrations.providers")}
         sub={t("integrations.providersSub")}
       >
-        <ul>
-          {snapshot.providers.filter((row) => row.catalog?.setupSurface !== "dues" && (row.provider !== "scim" || scimReleased)).map((row) => (
+        {store.persistenceKind !== "unset" && (
+          <FernOperationsFigures name="integrations:providers" figures={[
+            { label: t("integrations.effectiveOn"), value: runningProviders },
+            { label: t("integrations.effectiveOff"), value: visibleProviders.length - runningProviders },
+          ]} />
+        )}
+        <ul className="integration-rows">
+          {visibleProviders.map((row) => (
             <li className="xus-erow" key={row.provider}>
               <div className="xus-etop">
                 <div className="xus-emain">
@@ -443,7 +517,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                   <BusyButton
                     type="button"
                     className="xus-btn xus-btn--go"
-                    aria-label={`${t("integrations.requestSetup")} ${row.catalog.label}`}
+                    aria-label={`${t("integrations.requestSetup")} ${providerLabel(t, row)}`}
                     pending={busy}
                     onClick={() => run(() => store.requestActivation(actor, { provider: row.provider }), "integrations.done.setupRequested")}
                   >
@@ -451,15 +525,15 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                   </BusyButton>
                 ) : (
                   <div className="xus-btnrow">
-                    <span className="xus-chip">{statusLabel(t, row.status)}</span>
+                    <Chip tone={INTEGRATION_TONES.get(row.status) ?? "neutral"} size="compact" className="xus-chip" data-status={row.status}>{statusLabel(t, row.status)}</Chip>
                     {/* Inventory A1: off, or ask again, without resending credentials or settings. */}
                     {row.status === "disabled" ? (
                       <BusyButton
                         type="button"
                         className="xus-btn"
-                        aria-label={`${t("integrations.requestAgain")} ${row.catalog.label}`}
+                        aria-label={`${t("integrations.requestAgain")} ${providerLabel(t, row)}`}
                         pending={busy}
-                        onClick={() => run(() => store.setProviderStatus(actor, { provider: row.provider, status: "requested" }))}
+                        onClick={() => run(() => store.setProviderStatus(actor, { provider: row.provider, status: "requested" }), "integrations.done.setupRequestedAgain")}
                       >
                         {t("integrations.requestAgain")}
                       </BusyButton>
@@ -467,9 +541,9 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                       <BusyButton
                         type="button"
                         className="xus-btn"
-                        aria-label={`${t("integrations.turnOff")} ${row.catalog.label}`}
+                        aria-label={`${t("integrations.turnOff")} ${providerLabel(t, row)}`}
                         pending={busy}
-                        onClick={() => run(() => store.setProviderStatus(actor, { provider: row.provider, status: "disabled" }))}
+                        onClick={() => run(() => store.setProviderStatus(actor, { provider: row.provider, status: "disabled" }), "integrations.done.providerDisabled")}
                       >
                         {t("integrations.turnOff")}
                       </BusyButton>
@@ -478,7 +552,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                 )}
               </div>
               {actor.chapterId && offersChapterControls(row) ? (
-                <div className="xus-btnrow" aria-label={`${row.catalog.label} ${t("integrations.chapterControls")}`}>
+                <div className="xus-btnrow" role="group" aria-label={`${providerLabel(t, row)} ${t("integrations.chapterControls")}`}>
                   {!row.allowChapterOverrides ? (
                     <BusyButton
                       type="button"
@@ -502,7 +576,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                     <BusyButton
                       type="button"
                       className="xus-btn"
-                      pending={busy} disabled={(row.chapterOverride?.status || "inherit") === status}
+                      pending={busy} disabled={(row.chapterOverride?.status || "inherit") === status} disabledReason={t("integrations.currentChoice")}
                       key={status}
                       onClick={() => run(() => store.setChapterOverride(actor, {
                         provider: row.provider,
@@ -558,12 +632,6 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
         </ul>
       </Card></WorkspaceTabSection>
 
-      <WorkspaceTabSection group="integrations" name="providers">
-        <Card id="integration-ai-connector" title={t("integrations.fireworksSectionTitle")} sub={t("integrations.fireworksSub")}>
-          {snapshot.organizationId === actor.selectedOrganizationId ? <FireworksConnector key={actor.selectedOrganizationId} store={store} actor={actor} connectors={snapshot.aiConnectors} onRefresh={refresh} /> : null}
-        </Card>
-      </WorkspaceTabSection>
-
       {googleActivations ? <WorkspaceTabSection group="integrations" name="providers">{googleActivations}</WorkspaceTabSection> : null}
 
       <WorkspaceTabSection group="integrations" name="constant-contact"><Card id="integration-constant-contact" title={t("integrations.ccTitle")} sub={t("integrations.ccSub")}>
@@ -587,7 +655,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
               </div>
               <div className="xus-btnrow">
                 <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy} onClick={() => run(() => store.syncConstantContact(actor, { limit: 25 }), (result) => (result?.skipped ? "integrations.done.syncNothing" : "integrations.done.syncFinished"))}>{t("integrations.ccSync")}</BusyButton>
-                <BusyButton type="button" className="xus-btn" pending={busy} onClick={() => run(() => store.disconnectConstantContact(actor))}>{t("integrations.ccDisconnect")}</BusyButton>
+                <BusyButton type="button" className="xus-btn xus-btn--destructive" pending={busy} onClick={() => run(() => store.disconnectConstantContact(actor), "integrations.done.ccDisconnected")}>{t("integrations.ccDisconnect")}</BusyButton>
               </div>
             </div>
             <p className="xus-note">
@@ -605,10 +673,10 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
 
         <h3 className="xus-etitle">{t("integrations.ccHistory")}</h3>
         {snapshot.constantContact?.syncRuns?.length ? (
-          <ol>
+          <ol className="integration-rows">
             {snapshot.constantContact.syncRuns.map((runItem) => (
               <li className="xus-row" key={runItem.id}>
-                <strong>{syncRunStatusLabel(t, runItem.status)}</strong>
+                <Chip tone={SYNC_RUN_TONES.get(runItem.status) ?? "neutral"} size="compact" data-status={runItem.status}>{syncRunStatusLabel(t, runItem.status)}</Chip>
                 <span>{runItem.processedCount} · {runItem.matchedCount} {t("integrations.ccMembers")} · {stamp(runItem.finishedAt)}</span>
               </li>
             ))}
@@ -617,7 +685,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
 
         <h3 className="xus-etitle">{t("integrations.ccAnalytics")}</h3>
         {snapshot.constantContact?.analytics?.length ? (
-          <ul>
+          <ul className="integration-rows">
             {snapshot.constantContact.analytics.map((row) => (
               <li className="xus-row" key={row.memberId}>
                 <strong>{row.memberName}</strong>
@@ -631,12 +699,12 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
       <WorkspaceTabSection group="integrations" name="jobs"><Card id="integration-jobs" title={t("integrations.jobs")} sub={t("integrations.jobsSub")}>
         <p className="xus-note">{t("integrations.queuePermission")}</p>
         {snapshot.jobs.length === 0 ? <p className="xus-note">{t("integrations.noJobs")}</p> : (
-          <ul>
+          <ul className="integration-rows">
             {snapshot.jobs.map((job) => (
               <li className="xus-row" key={job.id}>
                 <strong>{jobProviderLabel(t, job.provider)}</strong>
-                <span> {jobKindLabel(t, job.kind)} · {jobStatusLabel(t, job)}</span>
-                {job.errorCode ? <small className="xus-meta">{job.errorCode}</small> : null}
+                <span className="integration-job"> {jobKindLabel(t, job.kind)} · <Chip tone={jobTone(job)} size="compact" data-status={job.providerStatus || job.status}>{jobStatusLabel(t, job)}</Chip></span>
+                {job.errorCode ? <small className="xus-meta">{orToken(t, `integrations.jobReason.${job.errorCode}`, t("integrations.jobReason.unavailable"))}</small> : null}
                 {job.status === "failed"
                   && ["provider_health", "connection_probe"].includes(job.kind)
                   && Number(job.attemptCount || 0) < 5
@@ -663,28 +731,32 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
 
       {snapshot.providers.some((row) => row.provider === "twilio" && row.status === "connected" && row.effective.enabled) ? (
         <WorkspaceTabSection group="integrations" name="sms"><Card id="integration-sms-send" title={t("integrations.smsSend")} sub={t("integrations.smsSendSub")}>
-          {smsNotice ? <p className="xus-note" role="status">{smsNotice}</p> : null}
+          {smsNotice ? <SpokenMessage className="xus-note">{smsNotice}</SpokenMessage> : null}
           <div className="xus-form">
           <form className="xus-form" onSubmit={searchSmsRecipients}>
-            <label className="xus-field">{t("integrations.memberSearch")}<input className="xus-input" type="search" minLength="2" value={smsMemberQuery} onChange={(event) => setSmsMemberQuery(event.target.value)} autoComplete="off" /></label>
-            <BusyButton type="submit" className="xus-btn" pending={busy} disabled={smsMemberQuery.trim().length < 2}>{t("integrations.searchMembers")}</BusyButton>
+            <label className="xus-field">{t("integrations.memberSearch")}<input className="xus-input" type="search" minLength={SMS_QUERY_MIN_LENGTH} value={smsMemberQuery} onChange={(event) => setSmsMemberQuery(event.target.value)} autoComplete="off" /></label>
+            <BusyButton type="submit" className="xus-btn" pending={busy} disabled={smsQueryTooShort}
+              disabledReason={t("integrations.smsSearchMinimum", { min: SMS_QUERY_MIN_LENGTH })}>{t("integrations.searchMembers")}</BusyButton>
           </form>
           <form className="xus-form" onSubmit={(event) => {
             event.preventDefault();
+            if (keptSms.saving) return;
             exclusive(() => {
               setBusy(true);
               setError("");
               setSmsNotice("");
-              return Promise.resolve(store.sendSms(actor, {
+              return Promise.resolve(keptSms.save(() => store.sendSms(actor, {
                 memberId: smsMemberId.trim(),
                 purpose: smsPurpose,
                 body: smsBody.trim(),
                 idempotencyKey: smsIdempotencyKey,
-              })).then(async (result) => {
+              }))).then(async (result) => {
                 if (!result?.ok) setError(publicError(result?.reason, t));
                 else {
-                  setSmsBody("");
-                  setSmsIdempotencyKey(globalThis.crypto.randomUUID());
+                  keptSms.forget();
+                  // Text typed while it was sent stays, with the key it got.
+                  setSmsBody((now) => (now === smsBody ? "" : now));
+                  setSmsIdempotencyKey((now) => (now === smsIdempotencyKey ? globalThis.crypto.randomUUID() : now));
                   setSmsNotice(t("integrations.messageQueued"));
                 }
                 await refresh({ preserveError: !result?.ok });
@@ -693,27 +765,46 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
           }}>
             <label className="xus-field">{t("integrations.chooseMember")}<select className="xus-input" required value={smsMemberId} onChange={(event) => { setSmsMemberId(event.target.value); setSmsIdempotencyKey(globalThis.crypto.randomUUID()); }}><option value="">{smsMemberResults.length ? t("integrations.chooseMember") : t("integrations.noMembers")}</option>{smsMemberResults.map((member) => <option value={member.userId} key={member.userId}>{member.fullName} · ••••{member.phoneLast4}</option>)}</select></label>
             <label className="xus-field">{t("integrations.purpose")}<select className="xus-input" value={smsPurpose} onChange={(event) => { setSmsPurpose(event.target.value); setSmsIdempotencyKey(globalThis.crypto.randomUUID()); }}>{SMS_PURPOSES.map((value) => <option value={value} key={value}>{t(`integrations.smsPurpose.${value}`)}</option>)}</select></label>
-            <label className="xus-field">{t("integrations.message")}<textarea className="xus-input xus-input--area" required maxLength="1600" value={smsBody} onChange={(event) => { setSmsBody(event.target.value); setSmsIdempotencyKey(globalThis.crypto.randomUUID()); }} /></label>
+            <label className="xus-field">{t("integrations.message")}<textarea className="xus-input xus-input--area" required maxLength={SMS_BODY_MAX_LENGTH} aria-describedby={smsCountId} value={smsBody} onChange={(event) => { setSmsBody(event.target.value); setSmsIdempotencyKey(globalThis.crypto.randomUUID()); }} /></label>
+            <p id={smsCountId} className="xus-note">{t("integrations.smsCharacterCount", {
+              count: smsBody.length.toLocaleString(lang),
+              limit: SMS_BODY_MAX_LENGTH.toLocaleString(lang),
+            })}</p>
             <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy}>{t("integrations.sendMessage")}</BusyButton>
           </form>
           </div>
         </Card></WorkspaceTabSection>
-      ) : workspace ? <WorkspaceTabSection group="integrations" name="sms"><Card id="integration-sms-unavailable" title={t("integrations.smsSend")} sub={t("integrations.smsUnavailableSub")}>
-        <a className="xus-btn" href={workspaceHref("/m/integrations/providers")} onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); workspace.open("/m/integrations/providers"); }}>{t("integrations.providers")}</a>
-      </Card></WorkspaceTabSection> : null}
+      ) : workspace ? <WorkspaceTabSection group="integrations" name="sms">
+        {/* The shared state block, not one sentence
+            and a link: what is missing, why, and where to connect it. */}
+        <WorkspaceStatusState
+          title={t("integrations.smsUnavailableTitle")}
+          body={t("integrations.smsUnavailableSub")}
+          links={[{ label: t("integrations.providers"), path: "/m/integrations/providers" }]}
+        />
+      </WorkspaceTabSection> : null}
 
       <WorkspaceTabSection group="integrations" name="webhooks"><Card id="integration-webhooks" title={t("integrations.webhooks")} sub={t("integrations.webhooksSub")}>
         {snapshot.webhooks.length === 0 ? <p className="xus-note">{t("integrations.noWebhooks")}</p> : (
-          <ul>
+          <ul className="integration-rows">
             {snapshot.webhooks.map((hook) => (
               <li className="xus-erow" key={hook.id}>
                 <div className="xus-emain">
                   <strong className="xus-etitle">{hook.url}</strong>
-                  <p className="xus-eline">{hook.events.join(", ")}</p>
-                  <small className="xus-meta">{hook.active ? t("integrations.active") : t("integrations.paused")}{hook.lastDeliveryStatus ? ` · ${t("integrations.last")} ${hook.lastDeliveryStatus}${stamp(hook.lastDeliveryAt) ? ` · ${stamp(hook.lastDeliveryAt)}` : ""}` : ""}</small>
+                  <p className="xus-eline">{hook.events.map((eventName) => webhookEventLabel(t, eventName)).join(", ")}</p>
+                  <small className="xus-meta">{hook.active ? t("integrations.active") : t("integrations.paused")}{hook.lastDeliveryStatus ? ` · ${t("integrations.last")} ${deliveryStatusLabel(t, hook.lastDeliveryStatus)}${stamp(hook.lastDeliveryAt) ? ` · ${stamp(hook.lastDeliveryAt)}` : ""}` : ""}</small>
                 </div>
                 <div className="xus-btnrow">
-                  <BusyButton type="button" className="xus-btn" aria-label={`${hook.active ? t("integrations.pause") : t("integrations.resume")} ${hook.url}`} pending={busy} onClick={() => run(() => store.toggleWebhook(actor, { webhookId: hook.id, active: !hook.active }))}>
+                  <BusyButton
+                    type="button"
+                    className="xus-btn"
+                    aria-label={`${hook.active ? t("integrations.pause") : t("integrations.resume")} ${hook.url}`}
+                    pending={busy}
+                    onClick={() => run(
+                      () => store.toggleWebhook(actor, { webhookId: hook.id, active: !hook.active }),
+                      hook.active ? "integrations.done.endpointPaused" : "integrations.done.endpointResumed",
+                    )}
+                  >
                     {hook.active ? t("integrations.pause") : t("integrations.resume")}
                   </BusyButton>
                   {snapshot.capabilities?.webhookDelivery !== false ? (
@@ -726,7 +817,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                       {t("integrations.rotateWebhookSecret")}
                     </BusyButton>
                   ) : null}
-                  <BusyButton type="button" className="xus-btn" aria-label={`${t("integrations.remove")} ${hook.url}`} pending={busy} onClick={() => run(() => store.deleteWebhook(actor, { webhookId: hook.id }))}>{t("integrations.remove")}</BusyButton>
+                  <BusyButton type="button" className="xus-btn xus-btn--destructive" aria-label={`${t("integrations.remove")} ${hook.url}`} pending={busy} onClick={() => run(() => store.deleteWebhook(actor, { webhookId: hook.id }), "integrations.done.endpointRemoved")}>{t("integrations.remove")}</BusyButton>
                 </div>
               </li>
             ))}
@@ -734,11 +825,30 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
         )}
         {snapshot.deliveries.length > 0 ? (
           <>
-            <ol aria-label={t("integrations.history")}>
-              {snapshot.deliveries.map((delivery) => (
-                <li key={delivery.id}>{delivery.eventName} · {delivery.status} · {delivery.destinationHost}</li>
-              ))}
-            </ol>
+            {/* The delivery history is a table with
+                its time, a status chip and attempts, capped so it scrolls in place. */}
+            <div className="integration-history" role="region" tabIndex={0} aria-label={t("integrations.history")}>
+              <table className="integration-history__table">
+                <thead><tr>
+                  <th scope="col">{t("integrations.historyWhen")}</th>
+                  <th scope="col">{t("integrations.historyEvent")}</th>
+                  <th scope="col">{t("integrations.historyResult")}</th>
+                  <th scope="col" className="integration-history__num">{t("integrations.historyAttempts")}</th>
+                  <th scope="col">{t("integrations.historyDestination")}</th>
+                </tr></thead>
+                <tbody>
+                  {snapshot.deliveries.map((delivery) => (
+                    <tr key={delivery.id}>
+                      <td>{stamp(delivery.createdAt) || t("integrations.historyNoTime")}</td>
+                      <td>{webhookEventLabel(t, delivery.eventName)}</td>
+                      <td><span className={`cwk-chip integration-history__chip ${deliveryChipTone(delivery.status)}`}>{deliveryStatusLabel(t, delivery.status)}</span></td>
+                      <td className="integration-history__num">{Number.isInteger(delivery.attemptCount) ? delivery.attemptCount : t("integrations.historyNoAttempts")}</td>
+                      <td>{delivery.destinationHost}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             {snapshot.deliveryCursor ? (
               <BusyButton type="button" className="xus-btn" pending={busy} onClick={loadOlderDeliveries}>{t("integrations.loadOlder")}</BusyButton>
             ) : null}
@@ -749,7 +859,12 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
           // Clear each field only if it still holds what was sent.
           const sentUrl = webhookUrl;
           const sentEvents = webhookEvents;
-          run(() => store.createWebhook(actor, { url: sentUrl, events: sentEvents }), "integrations.done.endpointAdded", () => {
+          if (keptWebhook.saving) return;
+          run(async () => {
+            const result = await keptWebhook.save(() => store.createWebhook(actor, { url: sentUrl, events: sentEvents }));
+            if (result?.ok) keptWebhook.forget((value) => value.webhookUrl === sentUrl);
+            return result;
+          }, "integrations.done.endpointAdded", () => {
             setWebhookUrl((current) => (current === sentUrl ? "" : current));
             setWebhookEvents((current) => (current.length === sentEvents.length && current.every((name) => sentEvents.includes(name)) ? [] : current));
           });
@@ -771,7 +886,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                       : current.filter((item) => item !== eventName));
                   }}
                 />
-                {eventName}
+                {webhookEventLabel(t, eventName)}
               </label>
             ))}
           </fieldset>
@@ -781,7 +896,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
 
       <WorkspaceTabSection group="integrations" name="api-keys"><Card id="integration-api-keys" title={t("integrations.apiKeys")} sub={t("integrations.apiKeysSub")}>
         {snapshot.apiKeys.length === 0 ? <p className="xus-note">{t("integrations.noApiKeys")}</p> : (
-          <ul>
+          <ul className="integration-rows">
             {snapshot.apiKeys.map((key) => (
               <li className="xus-row" key={key.id}>
                 <strong>{key.name}</strong>
@@ -791,21 +906,47 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
                     {snapshot.capabilities?.apiKeyRotation !== false ? (
                       <BusyButton type="button" className="xus-btn" aria-label={`${t("integrations.rotate")} ${key.name}`} pending={busy} onClick={() => run(() => store.rotateApiKey(actor, { keyId: key.id }))}>{t("integrations.rotate")}</BusyButton>
                     ) : null}
-                    <BusyButton type="button" className="xus-btn" aria-label={`${t("integrations.revoke")} ${key.name}`} pending={busy} onClick={() => run(() => store.revokeApiKey(actor, { keyId: key.id }))}>{t("integrations.revoke")}</BusyButton>
+                    <BusyButton type="button" className="xus-btn xus-btn--destructive" aria-label={`${t("integrations.revoke")} ${key.name}`} pending={busy} onClick={() => run(() => store.revokeApiKey(actor, { keyId: key.id }), "integrations.done.apiKeyRevoked")}>{t("integrations.revoke")}</BusyButton>
                   </>
                 ) : null}
               </li>
             ))}
           </ul>
         )}
-        <form className="xus-form" onSubmit={(event) => {
+        <form className="xus-form" noValidate onSubmit={(event) => {
           event.preventDefault();
-          run(() => store.issueApiKey(actor, { name: apiKeyName }));
+          const nameLength = apiKeyName.trim().length;
+          if (nameLength === 0 || nameLength > API_KEY_NAME_MAX_LENGTH) {
+            setApiKeyNameInvalid(true);
+            event.currentTarget.elements.namedItem("apiKeyName").focus();
+            return;
+          }
+          if (keptKeyName.saving) return;
+          run(async () => {
+            const result = await keptKeyName.save(() => store.issueApiKey(actor, { name: apiKeyName }));
+            if (result?.ok) keptKeyName.forget((value) => value === apiKeyName);
+            return result;
+          });
         }}>
           <label className="setin-quiet-wide">
             {t("integrations.keyName")}
-            <input maxLength={80} value={apiKeyName} onChange={(event) => setApiKeyName(event.target.value)} placeholder={t("integrations.keyPlaceholder")} />
+            <input
+              name="apiKeyName"
+              required
+              maxLength={API_KEY_NAME_MAX_LENGTH}
+              value={apiKeyName}
+              onChange={(event) => { setApiKeyName(event.target.value); setApiKeyNameInvalid(false); }}
+              placeholder={t("integrations.keyPlaceholder")}
+              aria-invalid={apiKeyNameInvalid || undefined}
+              aria-describedby={apiKeyNameNoticeId}
+            />
           </label>
+          <p
+            key={apiKeyNameInvalid ? "error" : "hint"}
+            id={apiKeyNameNoticeId}
+            className={apiKeyNameInvalid ? "xus-note xus-note--error" : "xus-note"}
+            role={apiKeyNameInvalid ? "alert" : undefined}
+          >{t("integrations.keyNameRule", { max: API_KEY_NAME_MAX_LENGTH })}</p>
           <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy}>{t("integrations.issueKey")}</BusyButton>
         </form>
       </Card></WorkspaceTabSection>
@@ -815,6 +956,7 @@ export function IntegrationControlPlane({ store, actor, notice = "", noticeRole 
       </Card></WorkspaceTabSection> : null}
 
       {/* No single sign-on section: SSO sign-in is left out of Union Ground. */}
+      {helpLast && heldTabHelp}
     </section>
   );
 }

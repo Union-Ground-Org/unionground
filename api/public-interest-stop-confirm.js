@@ -1,5 +1,5 @@
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25): the second half of the single-use email confirmation. The
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+// the second half of the single-use email confirmation. The
 // /stop-updates page reads the token from its URL fragment and posts it here;
 // PostgreSQL sees only the SHA-256 digest. An unknown, expired or already-used
 // token gets one identical refusal, and no response depends on whether the

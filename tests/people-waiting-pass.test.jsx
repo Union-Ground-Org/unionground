@@ -82,7 +82,7 @@ describe("Pass to an organization", () => {
     expect(within(row).getByText(/Pass Alex Fixtureperson's request to Example Workers Local 12\?/)).toBeVisible();
     fireEvent.click(within(row).getByRole("button", { name: "Pass the request" }));
     await waitFor(() => expect(review).toHaveBeenCalledWith("pass", { id: ID(1), organizationId: ORG(1) }));
-    expect(await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's administrators.")).toBeVisible();
+    expect(await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's Admins.")).toBeVisible();
     expect(within(row).getByText(/Example Workers Local 12 \(Main chapter\), .*: waiting for their decision/)).toBeVisible();
     expect(within(row).getByText("Invite requests · Contacted")).toBeVisible();
     expect(within(row).queryByRole("button", { name: "Pass the request" })).toBeNull();
@@ -286,7 +286,7 @@ describe("Pass to an organization", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Find" }));
     fireEvent.click(await within(row).findByRole("radio", { name: "Example Workers Local 12" }));
     fireEvent.click(within(row).getByRole("button", { name: "Pass the request" }));
-    expect(await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's administrators.")).toBeVisible();
+    expect(await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's Admins.")).toBeVisible();
     expect(within(row).getByText(/Example Workers Local 12 \(Main chapter\), .*: waiting for their decision/)).toBeVisible();
     expect(screen.queryByText("The request could not be passed on. Try again.")).toBeNull();
     expect(review.mock.calls.filter(([action]) => action === "passes")).toHaveLength(2);

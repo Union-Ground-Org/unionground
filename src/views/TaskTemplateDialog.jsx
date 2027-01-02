@@ -9,19 +9,53 @@ import {
 } from "../lib/taskTemplates.js";
 import { useModalIsolation } from "../lib/useModalIsolation.js";
 import { BusyButton, BusyInput, BusySelect } from "../components/BusyControls.jsx";
+import { KeptClashes } from "../components/KeptClashes.jsx";
+import { SnapshotReadError } from "../components/SnapshotReadError.jsx";
 import { prepareBusyWrite, runBusyWrite } from "../lib/busyWrite.js";
+import { useKeptForm } from "../lib/keptDrafts.jsx";
+import { clashesOf, layOver, stillTaken } from "../lib/keptOver.js";
 import { returnFocusAfterModal } from "../lib/useTransitionPresence.js";
 import { UnitWorkflowChoice, useUnitWorkflow } from "../features/chapterAccess/UnitWorkflowChoice.jsx";
 import { unitSettingChoices } from "../lib/unitSettings.js";
 import { limitTaskTitle } from "../lib/taskTitle.js";
+import { taskStatusLabel } from "../lib/kanban.js";
+import { termRules, useLang } from "../lib/LanguageContext.jsx";
+import { textInLanguage } from "../lib/bilingualContent.js";
+import { DEFAULT_LANGUAGE } from "../lib/languages.js";
+import { useFocusAfterDraw } from "../lib/useFocusAfterDraw.js";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
+// The template's text in the reader's language from the shared list, else
+// the default language's (bilingualContent.js).
 function localized(value, lang) {
-  return value?.[lang] || value?.en || "";
+  return textInLanguage(lang, value?.[DEFAULT_LANGUAGE], value) || "";
+}
+
+// The built-in catalogue is stored with the word "chapter"; this edition says
+// campaign, which is also the word an organization's own term replaces.
+const EDITION_WORDS = {
+  en: [[/\bchapter\b/gu, "campaign"]],
+  es: [[/\bdel mismo capítulo\b/gu, "de la misma campaña"], [/\bdel capítulo\b/gu, "de la campaña"]],
+};
+
+// These labels come from the server's built-in task template catalogue,
+// never from a task title, field value, or other user-authored content.
+function useTaskTemplateCopy(lang) {
+  const { labelOverrides } = useLang();
+  const rules = termRules(lang, labelOverrides);
+  return (value) => rules.reduce(
+    (text, rule) => text.replace(rule.pattern, rule.replace),
+    (EDITION_WORDS[lang] ?? []).reduce((text, [pattern, word]) => text.replace(pattern, word), localized(value, lang)),
+  );
+}
+
+function templateChoiceLabel(t, key) {
+  const translated = t(key);
+  return translated === key ? t("taskTemplates.valueUnavailable") : translated;
 }
 
 function optionLabel(t, value) {
-  const translated = t(`taskTemplates.option.${value}`);
-  return translated === `taskTemplates.option.${value}` ? value.replaceAll("_", " ") : translated;
+  return templateChoiceLabel(t, `taskTemplates.option.${value}`);
 }
 
 const PRIORITY_COPY = {
@@ -33,7 +67,8 @@ const PRIORITY_COPY = {
 function TemplateFieldControl({ field, values, errors, assignees, lang, t, pending, onChange }) {
   const uid = useId();
   const label = localized(field.label, lang);
-  const help = localized(field.help, lang);
+  const templateCopy = useTaskTemplateCopy(lang);
+  const help = templateCopy(field.help);
   const describedBy = [help ? `${uid}-help` : null, errors[field.key] ? `${uid}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
     <label className="task-template-field">
@@ -91,6 +126,10 @@ export function TaskTemplateDialog({
   unitSettingsMember = null,
   workstreams = [],
   assignees = [],
+  templatesUnavailable = false,
+  reviewersUnavailable = false,
+  onRetryTemplates = null,
+  onRetryReviewers = null,
   lang = "en",
   t,
   onClose,
@@ -99,6 +138,7 @@ export function TaskTemplateDialog({
   closing = false,
   onTransitionEnd,
 }) {
+  const templateCopy = useTaskTemplateCopy(lang);
   const workflow = useUnitWorkflow(unitSettingsApi, unitSettingsScope, unitSettingsMember);
   const unitEnabled = unitSettingsApi && !workflow.context?.legacy;
   const checkingTemplates = unitEnabled && workflow.phase === "loading";
@@ -115,11 +155,21 @@ export function TaskTemplateDialog({
   const [values, setValues] = useState({});
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
+  // What is typed into a new task stays over a menu press (keptDrafts.jsx).
+  const typed = title.trim() || Object.values(values).some((value) => String(value ?? "").trim());
+  const { forget, leave, save, saving } = useKeptForm("task-new:template", {
+    read: () => (typed ? { selectedKey, title, chosenWorkstream, values } : null),
+    restore: (kept) => { setSelectedKey(kept.selectedKey); setTitle(kept.title); setWorkstream(kept.chosenWorkstream); setValues(kept.values); },
+    label: (kept) => (kept.title.trim() ? t("leave.newTask", { text: kept.title.trim() }) : t("leave.newTaskUntitled")),
+    reset: () => { setSelectedKey(null); setTitle(""); setWorkstream(""); setValues({}); setErrors({}); },
+  });
+  const busy = running || saving;
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const selected = templates.find((template) => template.key === selectedKey) || null;
+  const reviewerChoiceUnconfirmed = reviewersUnavailable && selected?.fields.some((field) => field.kind === "member" && values[field.key]);
   useModalIsolation(backdropRef, { active: true });
 
   useEffect(() => {
@@ -129,13 +179,14 @@ export function TaskTemplateDialog({
   }, [returnFocusRef]);
 
   // TasksView closes the picker with the prototype modal's 200 ms scrim fade
-  // (useModalExit, an owner decision): while `closing` it keeps
+  // (useModalExit): while `closing` it keeps
   // focus and takes no further dismissal or submission.
   function close() {
-    if (!busy && !closing) onClose?.();
+    if (!busy && !closing) leave(() => onClose?.());
   }
 
   function choose(template) {
+    if (template.key === selectedKey) return;
     setSelectedKey(template.key);
     setValues({});
     setErrors({});
@@ -152,7 +203,7 @@ export function TaskTemplateDialog({
   function submit(event) {
     return prepareBusyWrite(busyWriteRef, "create", () => {
       event.preventDefault();
-      if (!selected || closing) return undefined;
+      if (!selected || saving || closing || templatesUnavailable || reviewerChoiceUnconfirmed) return undefined;
       const validation = validateTaskTemplateValues(selected, values, templates);
       const nextErrors = { ...validation.errors };
       if (!title.trim()) nextErrors.title = t("taskTemplates.required");
@@ -167,13 +218,14 @@ export function TaskTemplateDialog({
   async function submitNow() {
     setBusy(true);
     try {
-      await onCreate?.({
+      await save(async () => onCreate?.({
         templateKey: selected.key,
         title: title.trim(),
         workstream,
         fields: templateFieldsToPayload(selected, values, templates),
         ...(unitEnabled ? { unitId: workflow.context.unitId, actorId: workflow.context.actorId, chapterId: workflow.context.chapterId, organizationId: workflow.context.organizationId } : {}),
-      });
+      }));
+      forget();
       setBusy(false);
     } catch {
       setSubmitError(t("taskTemplates.error"));
@@ -220,8 +272,10 @@ export function TaskTemplateDialog({
         {unitEnabled && <UnitWorkflowChoice workflow={workflow} pending={busy || closing} />}
         {checkingTemplates ? (
           <p className="task-template-dialog__loading" role="status">{t("taskTemplates.loading")}</p>
-        ) : unitEnabled && (workflow.phase === "error" || workflow.context?.needsChoice) ? null : templates.length === 0 ? (
-          <p className="task-template-dialog__empty" role="status">{t("taskTemplates.unavailable")}</p>
+        ) : unitEnabled && (workflow.phase === "error" || workflow.context?.needsChoice) ? null : templatesUnavailable ? (
+          <SnapshotReadError message="taskTemplates.loadFailed" onRetry={onRetryTemplates} buttonClass="task-template-button task-template-button--quiet" />
+        ) : templates.length === 0 ? (
+          <SpokenMessage className="task-template-dialog__empty">{t("taskTemplates.unavailable")}</SpokenMessage>
         ) : (
           <>
             <div className="task-template-choices" role="group" aria-label={t("taskTemplates.choose")}>
@@ -235,9 +289,9 @@ export function TaskTemplateDialog({
                   onClick={() => choose(template)}
                 >
                   <strong>{localized(template.label, lang)}</strong>
-                  <span>{localized(template.description, lang)}</span>
+                  <span>{templateCopy(template.description)}</span>
                   <span className="task-template-choice__meta">
-                    {t(`tasks.status.${template.defaultStatus}`)} · {t(PRIORITY_COPY[template.defaultPriority] || "tasks.priorityMedium")} · {t("taskTemplates.fieldCount", { count: template.fields.length })}
+                    {templateChoiceLabel(t, `tasks.status.${template.defaultStatus}`)} · {t(PRIORITY_COPY[template.defaultPriority] || "tasks.priorityMedium")} · {t("taskTemplates.fieldCount", { count: template.fields.length })}
                   </span>
                 </BusyButton>
               ))}
@@ -265,7 +319,12 @@ export function TaskTemplateDialog({
                     </BusySelect>
                     {errors.workstream && <small id={`${uid}-workstream-error`} role="alert">{errors.workstream}</small>}
                   </label>
-                  {selected.fields.map((field) => <TemplateFieldControl
+                  {selected.fields.map((field) => field.kind === "member" && reviewersUnavailable ? (
+                    <div key={field.key} className="task-template-field">
+                      <span>{localized(field.label, lang)}</span>
+                      <SnapshotReadError message="taskTemplates.reviewersLoadFailed" onRetry={onRetryReviewers} buttonClass="task-template-button task-template-button--quiet" />
+                    </div>
+                  ) : <TemplateFieldControl
                     key={field.key}
                     field={field}
                     values={values}
@@ -290,7 +349,8 @@ export function TaskTemplateDialog({
                 {submitError && <p className="task-template-form__error" role="alert">{submitError}</p>}
                 <footer className="task-template-dialog__actions">
                   <BusyButton type="button" className="task-template-button task-template-button--quiet" pending={busy} onClick={close}>{t("taskTemplates.cancel")}</BusyButton>
-                  <BusyButton type="submit" className="task-template-button task-template-button--primary" pending={busy}>
+                  <BusyButton type="submit" className="task-template-button task-template-button--primary" pending={busy}
+                    disabled={Boolean(reviewerChoiceUnconfirmed)} disabledReason={reviewerChoiceUnconfirmed ? t("taskTemplates.reviewersLoadFailed") : undefined}>
                     {busy ? t("taskTemplates.creating") : t("taskTemplates.create")}
                   </BusyButton>
                 </footer>
@@ -313,7 +373,7 @@ export function TaskTemplatePanel({
   onUpdate,
 }) {
   const [pendingStep, setPendingStep] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [editValues, setEditValues] = useState(() => taskTemplateValuesFromDetails(details));
@@ -321,19 +381,40 @@ export function TaskTemplatePanel({
   const flowTriggerRef = useRef(null);
   const flowRegionRef = useRef(null);
   const editTriggerRef = useRef(null);
+  const focusAfterDraw = useFocusAfterDraw();
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const values = useMemo(() => taskTemplateValuesFromDetails(details), [details]);
+  // The fields this person changed stay over a menu press and come back over
+  // the newest values, so somebody else's change to another field is kept.
+  const [editBase, setEditBase] = useState(values);
+  const [newer, setNewer] = useState({});
+  const [taken, setTaken] = useState([]);
+  const sentFields = useRef([]); // from here, also when the answer was lost
+  const edit = () => { sentFields.current = []; setNewer({}); setTaken([]); setEditBase(values); setEditValues(values); setEditErrors({}); setError(""); setEditing(true); };
+  const kept = useKeptForm(`task:${task.id}:template`, {
+    read: () => {
+      const changed = editing && Object.entries(editValues).some(([key, value]) => JSON.stringify(value ?? "") !== JSON.stringify(editBase[key] ?? ""));
+      return changed ? { values: editValues, over: editBase, newer, taken, sent: sentFields.current } : null;
+    },
+    restore: (value) => {
+      edit();
+      sentFields.current = value.sent;
+      const laid = layOver(value.values, value.over, values, value.sent);
+      setNewer({ ...value.newer, ...laid.newer });
+      setTaken([...new Set([...value.taken, ...laid.kept])]);
+      setEditValues(laid.form);
+    },
+    label: () => t("leave.quoted", { text: task.title }),
+    reset: () => { setEditing(false); setEditValues(values); },
+  });
+  const busy = running || kept.saving;
   const currentStep = template?.flow?.find((step) => step.key === details?.flowStep) || template?.flow?.[0];
   const nextSteps = nextTemplateSteps(template, currentStep?.key);
   const pending = template?.flow?.find((step) => step.key === pendingStep) || null;
   const recommendedStatus = pending ? recommendedStatusForStep(template, pending.key) : null;
   const needsStatusDecision = pending && recommendedStatus && recommendedStatus !== task.status;
-
-  useEffect(() => {
-    if (!editing) setEditValues(taskTemplateValuesFromDetails(details));
-  }, [details, editing]);
 
   if (!template || !details) return null;
 
@@ -358,11 +439,12 @@ export function TaskTemplatePanel({
       setError(t("taskTemplates.updateError"));
     } finally {
       setBusy(false);
-      window.setTimeout(() => {
+      // The step's own button leaves with the old step; the flow takes focus.
+      focusAfterDraw(() => {
         const trigger = flowTriggerRef.current;
         const target = succeeded && !trigger?.isConnected ? flowRegionRef.current : trigger;
         target?.focus({ preventScroll: true });
-      }, 0);
+      });
     }
   }
 
@@ -386,17 +468,19 @@ export function TaskTemplatePanel({
     flowTriggerRef.current?.focus({ preventScroll: true });
   }
 
-  function cancelEditing() {
+  const cancelEditing = () => kept.leave(stopEditing);
+  function stopEditing() {
     setEditing(false);
     setEditValues(values);
     setEditErrors({});
     setError("");
-    window.setTimeout(() => editTriggerRef.current?.focus({ preventScroll: true }), 0);
+    focusAfterDraw(() => editTriggerRef.current?.focus({ preventScroll: true }));
   }
 
   function saveFields(event) {
     return prepareBusyWrite(busyWriteRef, "template", () => {
       event.preventDefault();
+      if (busy) return undefined;
       const payload = templateFieldsToPayload(template, editValues, [template]);
       const validation = validateTaskTemplateValues(template, payload, [template]);
       setEditErrors(validation.errors);
@@ -407,19 +491,23 @@ export function TaskTemplatePanel({
   }
 
   async function saveFieldsNow(payload) {
+    sentFields.current = [...sentFields.current, editValues];
     setBusy(true);
     try {
-      await onUpdate?.({
+      await kept.save(async () => onUpdate?.({
         taskId: task.id,
         fields: payload,
         nextFlowStep: null,
         applyRecommendedStatus: false,
-      });
+      }));
+      // Nothing newer: each field is as it was sent, or as somebody else saved it meanwhile.
+      const same = (one, other) => JSON.stringify(one ?? "") === JSON.stringify(other ?? "");
+      kept.forget((value) => Object.entries(value.values).every(([key, now]) => same(now, editValues[key]) || same(now, value.over[key])));
       setEditing(false);
-      window.setTimeout(() => editTriggerRef.current?.focus({ preventScroll: true }), 0);
+      focusAfterDraw(() => editTriggerRef.current?.focus({ preventScroll: true }));
     } catch {
+      // The form stays open and Save keeps focus for another try.
       setError(t("taskTemplates.updateError"));
-      window.setTimeout(() => editTriggerRef.current?.focus({ preventScroll: true }), 0);
     } finally {
       setBusy(false);
     }
@@ -434,7 +522,7 @@ export function TaskTemplatePanel({
         </div>
         <div className="task-template-panel__actions">
           <span className="task-template-panel__locked"><ShieldCheck size={15} aria-hidden="true" /> {t("taskTemplates.typeLocked")}</span>
-          {!editing && <BusyButton ref={editTriggerRef} type="button" className="task-template-button task-template-button--quiet" pending={busy} onClick={() => { setEditValues(values); setEditErrors({}); setError(""); setEditing(true); }}>
+          {!editing && <BusyButton ref={editTriggerRef} type="button" className="task-template-button task-template-button--quiet" pending={busy} onClick={edit}>
             <Pencil size={15} aria-hidden="true" /> {t("taskTemplates.edit")}
           </BusyButton>}
         </div>
@@ -454,6 +542,8 @@ export function TaskTemplatePanel({
               onChange={changeEditField}
             />)}
           </div>
+          <KeptClashes className="tasks-error" kept={{ ...clashesOf(editValues, newer), taken: stillTaken(taken, editValues, editBase) }} label={(name) => { const field = template.fields.find(({ key }) => key === name); return field ? localized(field.label, lang) : ""; }}
+            show={(name, value) => fieldValueLabel(template.fields.find((field) => field.key === name), value, assignees, t)} />
           <div className="task-template-edit__actions">
             <BusyButton type="button" className="task-template-button task-template-button--quiet" pending={busy} onClick={cancelEditing}>{t("taskTemplates.editCancel")}</BusyButton>
             <BusyButton type="submit" className="task-template-button task-template-button--primary" pending={busy}>
@@ -489,7 +579,7 @@ export function TaskTemplatePanel({
         {nextSteps.length > 0 ? (
           <div className="task-template-flow__next">
             {nextSteps.map((step) => (
-              <BusyButton key={step.key} type="button" pending={busy} disabled={editing} onClick={(event) => chooseStep(step, event.currentTarget)}>
+              <BusyButton key={step.key} type="button" pending={busy} disabled={editing} disabledReason={t("taskTemplates.finishEditFirst")} onClick={(event) => chooseStep(step, event.currentTarget)}>
                 {t("taskTemplates.nextStep", { step: localized(step.label, lang) })}
                 <ArrowRight size={16} aria-hidden="true" />
               </BusyButton>
@@ -502,12 +592,12 @@ export function TaskTemplatePanel({
             className="task-template-flow__confirm"
             role="group"
             aria-label={t("taskTemplates.flowConfirm", {
-              from: t(`tasks.status.${task.status}`),
+              from: taskStatusLabel(t, task.status),
               to: t(`tasks.status.${recommendedStatus}`),
             })}
           >
             <p>{t("taskTemplates.flowConfirm", {
-              from: t(`tasks.status.${task.status}`),
+              from: taskStatusLabel(t, task.status),
               to: t(`tasks.status.${recommendedStatus}`),
             })}</p>
             <div>

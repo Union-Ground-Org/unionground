@@ -7,6 +7,7 @@ function requireResult(result, label) {
   if (result?.error) {
     const error = new Error(`${label}: ${result.error.message || "request failed"}`);
     error.code = result.error.code;
+    error.hint = result.error.hint;
     error.status = result.status ?? result.error.status;
     throw error;
   }
@@ -44,6 +45,11 @@ export async function switchMyChapter(client, chapterId) {
   }), "Switch chapter");
 }
 
+// The share-a-document picker offers the chapter's most recently
+// updated published documents, up to this many; the card says so when full.
+export const CHAPTER_DOCUMENT_CHOICE_LIMIT = 100;
+export const CHAPTER_HANDSHAKE_CHOICE_LIMIT = 100;
+
 export async function loadChapterLifecycleAdmin(client) {
   const { memberships, selected } = await chapterMemberships(client);
   const chapterId = selected?.chapterId ?? null;
@@ -71,13 +77,20 @@ export async function loadChapterLifecycleAdmin(client) {
       .eq("chapter_id", chapterId).order("capability"),
     client.from("chapter_handshakes")
       .select("id,title,status,data_scope,chapter_id,receiving_chapter_id,updated_at,union_orgs(name)")
-      .order("updated_at", { ascending: false }).limit(100),
+      .order("updated_at", { ascending: false }).limit(CHAPTER_HANDSHAKE_CHOICE_LIMIT),
     client.from("chapter_documents")
       .select("id,title,document_type,status,chapter_id,updated_at")
       .eq("chapter_id", chapterId).eq("status", "published")
-      .order("updated_at", { ascending: false }).limit(100),
+      .order("updated_at", { ascending: false }).limit(CHAPTER_DOCUMENT_CHOICE_LIMIT),
     client.from("chapter_handshake_events")
-      .select("id,handshake_id,transition,from_status,to_status,detail,created_at")
+      .select(`
+        id,handshake_id,transition,from_status,to_status,detail,created_at,
+        chapter_handshakes(
+          title,chapter_id,receiving_chapter_id,union_orgs(name),
+          requesting_chapter:chapters!chapter_handshakes_chapter_id_fkey(name),
+          receiving_chapter:chapters!chapter_handshakes_receiving_chapter_id_fkey(name)
+        )
+      `)
       .order("created_at", { ascending: false }).limit(100),
     client.from("chapter_handshake_documents")
       .select("handshake_id,document_id,shared_at,chapter_documents(title)")

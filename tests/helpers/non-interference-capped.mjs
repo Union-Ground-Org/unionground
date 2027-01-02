@@ -3,8 +3,8 @@
 // limit, a page or a cursor). The proof compares such an answer exactly, but
 // a cut answer depends on how many people or rows the fixture has: when a
 // cohort grows, the row that makes a pinned difference (or would show a
-// leak) is pushed past the cut and the comparison silently changes. Lane
-// C330's run 5 lost the list_channel_mention_candidates pin that way.
+// leak) is pushed past the cut and the comparison silently changes. One run lost the
+// list_channel_mention_candidates pin that way.
 //
 // Each entry names one such function and says when its answer may have been
 // cut. An entry with `every` is checked on every call (a measured run showed
@@ -35,6 +35,8 @@ export const CAPPED_ANSWERS = Object.freeze({
   list_channel_mention_candidates: { every: true, cut: (answer) => cut(10)(answer) },
   // 20261113143500: limit least(greatest(p_limit, 1), 50); the probe asks for 25.
   search_chapter_space_members: { every: true, cut: (answer) => cut(25)(answer) },
+  // #9307: the check-off candidate response is a single array capped at 500.
+  list_task_checkoff_candidates: { every: true, cut: (answer) => !Array.isArray(answer?.members) || cut(500)(answer.members) },
   // 20261001020000: lim + 1 rows by name; a further page leaves a nextCursor.
   list_member_event_organizer_candidates: { every: true, cut: (answer) => answer?.nextCursor != null },
   // 20260924230000: one page of p_page_size by name, with the full total.
@@ -43,13 +45,22 @@ export const CAPPED_ANSWERS = Object.freeze({
   list_member_qa_questions: { every: true, cut: (answer) => cut(50)(answer) },
   // 20261003030000: limit 50.
   mi1_get_automation_routing_rules: { every: true, cut: (answer) => cut(50)(answer?.rules) },
+  // #11120: limit 50 + 1 rows; hasMore when cut.
+  mi1_list_archived_automation_routing_rules: { every: true, cut: (answer) => answer?.hasMore !== false },
+  // #13905: the operator's inbox and the person's own list answer through the
+  // dispatcher in pages of 50 + 1; require the whole fixture list, released.
+  // A sending receipt, a read mark and the context carry no list.
+  dispatch_app_feedback: { every: true, cut: (answer) => Boolean(answer) && (answer.released === false
+    || (("rows" in answer || "hasOlder" in answer) && (!Array.isArray(answer.rows) || answer.hasOlder !== false))) },
+  // #12411: limit 50 + 1 rows; hasMore when cut.
+  list_archived_organization_analytics_layouts: { every: true, cut: (answer) => answer?.hasMore !== false },
   // 20261112214700: definitions limit 100, runs limit 50.
   mi1_get_automation_workspace: { every: true, cut: (answer) => cut(100)(answer?.definitions) || cut(50)(answer?.runs) },
   // 20260925610400: limit 8 trigger kinds by candidate count.
   mi1_get_automation_opportunities: { every: true, cut: (answer) => cut(8)(answer?.rows) },
   // Capped probes with no pin. Caps are the product's, with the
   // probe's own arguments (probes.json). Measured over every key first
-  // (capMeasure, Lenovo run of unit 2): no call of any function in
+  // (capMeasure): no call of any function in
   // this list was cut, so each is guarded on every call; the six above were
   // promoted from pinned calls only on the same numbers.
   // 20261104111500: p_limit (probe 20) + 1 rows; hasMore when cut.
@@ -66,6 +77,17 @@ export const CAPPED_ANSWERS = Object.freeze({
   list_chapter_seniority: { every: true, cut: (answer) => answer?.nextCursor != null },
   // 20261113115000: least(p_limit, 500) (probe 50) at an offset, with the total.
   list_chapter_bid_window_bids: { every: true, cut: (answer) => shortPage(answer, "bids") },
+  // 20261201164936 (#11243): least(p_limit, 200) (probe 50) + 1 rows; nextCursor when cut.
+  list_member_chapter_seniority: { every: true, cut: (answer) => answer?.nextCursor != null },
+  // 20261201164936 (#11243): least(p_limit, 20) rounds (probe default 10) with the total,
+  // each with at most 500 bids beside its bidCount.
+  // least(p_limit, 500) bids (probe 100) at an offset, with the total.
+  // A round whose bids are not shown yet answers no bids beside its total, so
+  // the answer is cut only when it names a further page (or lacks its shape).
+  list_member_chapter_bid_window_bids: { every: true, cut: (answer) => !answer || !Array.isArray(answer.bids)
+    || typeof answer.total !== "number" || answer.nextOffset != null },
+  list_member_chapter_bid_windows: { every: true, cut: (answer) => shortPage(answer, "windows")
+    || answer.windows.some((round) => round.bidsVisible && Array.isArray(round.bids) && round.bids.length < round.bidCount) },
   // 20261112214700: one page of p_page_size (probe 20), with the total.
   mi1_get_automation_runs: { every: true, cut: (answer) => shortPage(answer) },
   // 20260830160000: p_limit (probe 10) + 1 rows; nextCursor when cut.

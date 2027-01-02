@@ -10,15 +10,23 @@ import { MEMBER_PATH_VIEWS, STAFF_TOOL_PATH_VIEWS } from "./lib/appRoutes.js";
 // in which case the crash screens name no address.
 export const VIEW_SUPPORT_EMAIL = publicContact("support")?.email ?? "";
 
+// While the signed-out Home's first paint is on screen (public/site-look.js),
+// a wait shows no splash card: the look's colour that index.html painted stays
+// until Home arrives, and the wait is announced, not shown.
+function siteHomeBooting() {
+  return globalThis.document?.documentElement?.getAttribute("data-boot-surface") === "site-home";
+}
+
 export function AppLoadingScreen({ label }) {
+  if (siteHomeBooting()) return <main className="loading-screen"><p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{label}</p></main>;
   return <main className="loading-screen"><span className="loading-screen__brand" aria-hidden="true"><BrandMark size={48} /></span><p role="status" aria-live="polite" aria-atomic="true">{label}</p></main>;
 }
 
 export const pathViews = MEMBER_PATH_VIEWS;
 
 // Staff TOOLS resolve through their own table (lib/staffPlanes.js), not
-// pathViews: /m/tasks is not a member route any more (owner decision
-// 2026-07-27). The resolver stays role-blind — MemberApp redirects a
+// pathViews: /m/tasks is not a member route any more.
+// The resolver stays role-blind — MemberApp redirects a
 // role-less member once `data` is available, because roles are not known here.
 export const staffToolByPath = STAFF_TOOL_PATH_VIEWS;
 

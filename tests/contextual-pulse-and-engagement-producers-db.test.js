@@ -111,7 +111,7 @@ live("contextual pulse triggers and engagement event producers (live)", () => {
     world.second = await actor("second", world.chapterA, world.orgA);
     world.steward = await actor("steward", world.chapterA, world.orgA);
     await grantRole(world.steward, "steward", world.chapterA, world.orgA);
-    //  round 1: committed data gives every steward grant its migration carry-over; the analytics roster follows it.
+    // Committed data gives every steward grant its migration carry-over; the analytics roster follows it.
     await migrateLegacyStewardFixtures(client);
     world.outsider = await actor("outsider", world.chapterB, world.orgB);
     world.prompt = randomUUID();
@@ -128,6 +128,135 @@ live("contextual pulse triggers and engagement event producers (live)", () => {
     if (!client) return;
     await client.query("rollback").catch(() => {});
     await client.end();
+  });
+
+  it.each([
+    ["responded", "member", "Yes", false],
+    ["dismissed", "second", null, true],
+  ])("keeps a %s Be heard delivery when the same day is evaluated after cooldown", async (state, actorKey, answer, dismiss) => {
+    await client.query("savepoint repeat_check_in");
+    try {
+      const person = world[actorKey];
+      const contextKey = "2026-11-25";
+      const { rows: [{ id: promptId }] } = await client.query(
+        `insert into public.organization_pulse_prompts(id, organization_id, chapter_id, event_key, question, options, cooldown_hours)
+         values (gen_random_uuid(), $1, $2, 'voice.open', 'How was your shift?', '["Yes","No"]'::jsonb, 1)
+         returning id`,
+        [world.orgA, world.chapterA],
+      );
+      const open = (date = contextKey) => as(person, "select public.evaluate_contextual_pulse('voice.open', $1) as value", [date]);
+      const shown = await open();
+      expect(shown).toEqual({ value: expect.objectContaining({ eventId: expect.any(String), promptId, contextKey }) });
+      const eventId = shown.value.eventId;
+      const response = await as(person, "select public.respond_contextual_pulse($1, $2::jsonb, $3) as value",
+        [eventId, JSON.stringify(answer), dismiss]);
+      expect(response).toEqual({ value: { eventId, state } });
+
+      const { rows: [{ event: previous }] } = await client.query(
+        `update public.organization_pulse_events as delivery
+         set shown_at = now() - interval '2 hours',
+             responded_at = responded_at - interval '2 hours',
+             updated_at = now() - interval '2 hours'
+         where id = $1
+         returning to_jsonb(delivery) as event`, [eventId],
+      );
+      expect(previous).toMatchObject({ state, response_value: answer });
+
+      const repeated = await open();
+      const { rows: [{ event }] } = await client.query(
+        "select to_jsonb(delivery) as event from public.organization_pulse_events as delivery where id = $1", [eventId],
+      );
+      expect(event).toEqual(previous);
+      expect(repeated).toEqual({ value: null });
+
+      const nextDate = "2026-11-26";
+      const next = await open(nextDate);
+      expect(next).toEqual({ value: expect.objectContaining({ eventId: expect.any(String), promptId, contextKey: nextDate }) });
+      expect(next.value.eventId).not.toBe(eventId);
+    } finally {
+      await client.query("rollback to savepoint repeat_check_in");
+      await client.query("release savepoint repeat_check_in");
+    }
+  });
+
+  it.each([
+    ["an answer when a dismissal arrives later", "responded", "Yes", false, null, true],
+    ["a dismissal when an answer arrives later", "dismissed", null, true, "Yes", false],
+  ])("keeps %s", async (_case, state, answer, dismiss, lateAnswer, lateDismiss) => {
+    await client.query("savepoint terminal_check_in");
+    try {
+      const { rows: [{ id: eventId }] } = await client.query(
+        `insert into public.organization_pulse_events(organization_id, prompt_id, user_id, context_key)
+         values ($1, $2, $3, 'terminal-check-in-proof') returning id`,
+        [world.orgA, world.prompt, world.member.id],
+      );
+      const respond = (value, shouldDismiss) => as(world.member,
+        "select public.respond_contextual_pulse($1, $2::jsonb, $3) as value",
+        [eventId, JSON.stringify(value), shouldDismiss]);
+      const readDelivery = async () => (await client.query(
+        `select to_jsonb(delivery) as event, delivery.ctid::text as row_version
+         from public.organization_pulse_events as delivery where id = $1`, [eventId],
+      )).rows[0];
+
+      expect(await respond(answer, dismiss)).toEqual({ value: { eventId, state } });
+      const first = await readDelivery();
+      expect(first.event).toMatchObject({
+        state,
+        response_value: answer,
+        responded_at: dismiss ? null : expect.any(String),
+      });
+
+      expect(await respond(lateAnswer, lateDismiss)).toEqual({ code: "P0002", message: "not found" });
+      expect(await readDelivery()).toEqual(first);
+    } finally {
+      await client.query("rollback to savepoint terminal_check_in");
+      await client.query("release savepoint terminal_check_in");
+    }
+  });
+
+  it("offers a second Be heard prompt after the first was completed for the same context", async () => {
+    await client.query("savepoint second_check_in");
+    try {
+      const { rows: prompts } = await client.query(
+        `insert into public.organization_pulse_prompts(organization_id, chapter_id, event_key, question, options, cooldown_hours)
+         values ($1, $2, 'voice.open', 'How was your shift?', '["Yes","No"]'::jsonb, 1),
+                ($1, null, 'voice.open', 'Do you have what you need?', '["Yes","No"]'::jsonb, 1)
+         returning id, chapter_id`,
+        [world.orgA, world.chapterA],
+      );
+      const chapterPrompt = prompts.find((prompt) => prompt.chapter_id === world.chapterA);
+      const organizationPrompt = prompts.find((prompt) => prompt.chapter_id === null);
+      const contextKey = "2026-11-25";
+      const open = () => as(world.member, "select public.evaluate_contextual_pulse('voice.open', $1) as value", [` ${contextKey} `]);
+      const completeAndAge = async (eventId, dismiss) => {
+        const response = await as(world.member, "select public.respond_contextual_pulse($1, $2::jsonb, $3) as value",
+          [eventId, '"Yes"', dismiss]);
+        expect(response).toEqual({ value: { eventId, state: dismiss ? "dismissed" : "responded" } });
+        await client.query("update public.organization_pulse_events set updated_at = now() - interval '2 hours' where id = $1", [eventId]);
+      };
+
+      const first = await open();
+      expect(first).toEqual({ value: expect.objectContaining({ promptId: chapterPrompt.id, contextKey }) });
+      await completeAndAge(first.value.eventId, false);
+
+      const second = await open();
+      expect(second).toEqual({ value: expect.objectContaining({ promptId: organizationPrompt.id, contextKey }) });
+      await completeAndAge(second.value.eventId, true);
+
+      expect(await open()).toEqual({ value: null });
+      const { rows } = await client.query(
+        "select id, state, response_value from public.organization_pulse_events where user_id = $1 and context_key = $2 order by id",
+        [world.member.id, contextKey],
+      );
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(expect.arrayContaining([
+        { id: first.value.eventId, state: "responded", response_value: "Yes" },
+        { id: second.value.eventId, state: "dismissed", response_value: null },
+      ]));
+    } finally {
+      await client.query("rollback to savepoint second_check_in");
+      await client.query("release savepoint second_check_in");
+    }
   });
 
   it("registers the six definitions with their defaults (D6 turns quick checks on) and no organization values", async () => {

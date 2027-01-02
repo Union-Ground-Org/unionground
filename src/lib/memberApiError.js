@@ -9,8 +9,26 @@ export class MemberApiError extends Error {
     this.code = error.code ?? null;
     this.details = error.details ?? null;
     this.hint = error.hint ?? null;
+    // Sent without its key (keyedInsert.js): sending it again may store it twice.
+    if (error.keyless) this.keyless = true;
   }
 }
+
+// The transaction and PostgREST refusals that prove nothing was saved. Any other
+// code can come with a lost connection (08006, 57P01, PGRST001) after the write
+// has landed.
+const REFUSAL_CODE = /^(?:2[23][\dA-Z]{3}|42501|42883|P000[1-4]|PT4\d{2}|PGRST(?:20[2-4]|30[0-3]))$/;
+/** @param {unknown} code */
+export const provesRefusal = (code) => REFUSAL_CODE.test(String(code));
+
+// Codes that say the database went away rather than refused: the write may have landed.
+const LOST_DATABASE_CODE = /^(?:08|57P|PGRST001)/;
+/** @param {unknown} code */
+export const databaseWentAway = (code) => LOST_DATABASE_CODE.test(String(code ?? ""));
+
+// Only a direct reply to a single message write can establish this. The
+// SQLSTATE alone says nothing about earlier steps or a client-side deadline.
+export class MessageWriteRefusal extends MemberApiError {}
 
 // Resolves a PostgREST call's own result, or a statement-timeout-shaped error
 // result after `ms`, so one slow additive read cannot hold a loader's

@@ -166,7 +166,11 @@ live("staff data answers on a disposable database", () => {
     expect(result.data.membership.chapters).toEqual([
       expect.objectContaining({ id: CHAPTER, label: "Riverside Hospital", memberCount: null, memberCountSuppressed: true }),
     ]);
-    expect(result.data.outcomes).toMatchObject({ openCases: 0, resolved: 0, byOutcome: {} });
+    // #13913: outcomes reads get_coordinator_kpis, whose counts are withheld
+    // under the organization's floor (zero included). #13932: so is every
+    // recorded outcome's tally, each named, and the floor is given.
+    expect(result.data.outcomes).toMatchObject({ openCases: null, resolved: null, floor: 25 });
+    expect(result.data.outcomes.byOutcome).toEqual({ upheld: null, settled: null, withdrawn: null, denied: null, other: null });
     expect(Object.keys(result.data.caseload).length).toBeGreaterThan(0);
     expect(result.data.health).toHaveProperty("chapters");
   });

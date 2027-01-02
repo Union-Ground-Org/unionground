@@ -24,6 +24,7 @@ function memberClient(messages, { failRead = false, failProbe = false, hangProbe
   const tables = {
     member_profiles: { id: "user-1", full_name: "Darnell Foster", language: "en", chapter_id: "wor" },
     member_conversations: conversations,
+    member_conversation_summaries: conversations.map(row => ({ conversation_id: row.id, unread_count: messages.filter(message => message.conversation_id === row.id && message.sender_kind === "steward" && !message.read_at && !message.redacted_at).length })),
     member_messages: messages,
   };
   const from = (table) => {

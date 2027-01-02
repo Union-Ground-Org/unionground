@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readMigrationFunctions } from "../scripts/account-case-graph-inventory.mjs";
-import { fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
+import { findMigrationName, fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
 
 const sql = readFileSync(
   resolve(process.cwd(), "supabase/migrations/20260828034122_member_engagement_completion.sql"),
@@ -166,8 +166,10 @@ describe("engagement controls and survey reminder tenant audit", () => {
     // skipped_stale or skipped_survey_closed; the audit append is unchanged.
     expect(latestDefining("queue_organization_survey_reminders").file)
       .toBe("20261117133000_engagement_delivery_skip_stale_and_closed_survey.sql");
+    // #15863 re-emits it with the right to edit the channel and the practice
+    // answer for shared demo accounts; the audit append is unchanged.
     expect(latestDefining("set_chapter_space_controls").file)
-      .toBe("20260924140400_engagement_controls_reminders_audit.sql");
+      .toMatch(/^\d{14}_channel_posts_removed_reported_and_posting_rules\.sql$/u);
   });
 
   it("keeps the staff gate, empty search_path, and not-found errcodes", () => {
@@ -574,10 +576,9 @@ describe("engagement audit event taxonomy (survey writers)", () => {
     save_organization_pulse_prompt: "pulse_prompt_saved",
   };
 
-  // SEC-UG-SURVEY-REVIEW-PRIVACY-FLOOR-20261001 re-emits the review
-  // writer once more (privacy-floor refusal); the gate, event type and actor
-  // pins below still hold for it.
+  // Later migrations retain the gate, event type and actor for these writers.
   const LATER_REEMITS = {
+    publish_organization_survey_with_operations: findMigrationName("_decision_guide_attachments.sql"),
     update_organization_survey_review: "20261002015000_survey_review_privacy_floor_and_signin_throttle.sql",
   };
 
@@ -668,7 +669,7 @@ describe("engagement audit event taxonomy (weekly-question and live-poll writers
   const LATER_WRITER_FILES = {
     save_weekly_question_selection_policy: "20261002101000_weekly_question_draw_and_live_poll_schedule.sql",
     run_weekly_question_selection: "20261002101000_weekly_question_draw_and_live_poll_schedule.sql",
-    save_organization_live_poll: "20261104110000_learning_period_events.sql",
+    save_organization_live_poll: findMigrationName("_decision_guide_attachments.sql"),
     transition_organization_live_poll: "20261104110000_learning_period_events.sql",
   };
 
@@ -703,14 +704,22 @@ describe("engagement audit event taxonomy (weekly-question and live-poll writers
   it("audits the scheduled selection under the policy author instead of a null actor", () => {
     const later = migrationFiles().filter(({ name, sql: text }) => name > "20260925170000_engagement_audit_poll_events.sql"
       && /function\s+private\.run_due_weekly_question_selections\s*\(/i.test(stripComments(text)));
-    // The weighted-draw restore is the one later re-emit; it keeps this audit.
-    expect(later.map(({ name }) => name)).toEqual(["20261002101000_weekly_question_draw_and_live_poll_schedule.sql"]);
-    const source = stripComments(fnBody(later[0].sql, "private.run_due_weekly_question_selections"));
-    expect(source).toMatch(/as \$function\$\s*begin\s+perform private\.lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\);\s+declare/);
-    expect(source).toContain("if target.updated_by is not null then");
-    expect(source).toContain("target.organization_id, 'weekly_question_selection_run', target.updated_by,");
-    expect(source).toContain("'reasonCode', 'scheduled'");
-    expect(source).not.toContain("'survey_draft_saved'");
+    // The weighted-draw restore re-emits it, and #12677 re-emits that body with
+    // its limit refusal copied ahead of the case-graph gate; both keep this audit.
+    expect(later.map(({ name }) => name)).toEqual([
+      "20261002101000_weekly_question_draw_and_live_poll_schedule.sql",
+      "20261206104020_member_staff_rpcs_and_private_helpers_refuse_before_case_graph_gate.sql",
+    ]);
+    expect(stripComments(fnBody(later[0].sql, "private.run_due_weekly_question_selections")))
+      .toMatch(/as \$function\$\s*begin\s+perform private\.lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\);\s+declare/);
+    for (const { sql: text } of later) {
+      const source = stripComments(fnBody(text, "private.run_due_weekly_question_selections"));
+      expect(source).toContain("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);");
+      expect(source).toContain("if target.updated_by is not null then");
+      expect(source).toContain("target.organization_id, 'weekly_question_selection_run', target.updated_by,");
+      expect(source).toContain("'reasonCode', 'scheduled'");
+      expect(source).not.toContain("'survey_draft_saved'");
+    }
     expect(stripComments(pollSql)).toContain(
       "revoke all on function private.run_due_weekly_question_selections(integer) from public, anon, authenticated, service_role;",
     );

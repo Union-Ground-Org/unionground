@@ -7,6 +7,6 @@
 .free-cosmetics :is(input,select,textarea) { min-height: 48px; width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--foreground); font: inherit; }
 .free-cosmetics button { min-height: 48px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: inherit; cursor: pointer; }
 .free-cosmetics button:hover:not(:disabled), .free-cosmetics button:active:not(:disabled) { background: var(--secondary); color: var(--secondary-foreground); }
-.free-cosmetics button:disabled { background: var(--muted); color: var(--muted-foreground); cursor: default; }
+.free-cosmetics button:is(:disabled, [data-blocked-reason]) { background: var(--muted); color: var(--muted-foreground); cursor: default; }
 .free-cosmetics :is(button,input,textarea,select):focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
 .free-cosmetics__badge { display: inline-block; background: var(--accent); color: var(--accent-foreground); padding: 8px 12px; border-radius: 16px; }

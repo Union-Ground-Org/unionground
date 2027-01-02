@@ -23,7 +23,17 @@ export function createChannelControlsApi(client) {
       unwrap(await client.rpc("set_channel_mute", { p_space_id: spaceId, p_muted: muted, p_muted_until: muted ? mutedUntil : null })), spaceId),
     setKeywords: async (spaceId, keywords) => normalizeChannelSetting(
       unwrap(await client.rpc("set_channel_keyword_alerts", { p_space_id: spaceId, p_keywords: keywords })), spaceId),
-    setPinned: async (threadId, pinned) => unwrap(await client.rpc("set_chapter_thread_pinned", { p_thread_id: threadId, p_pinned: pinned })),
+    setPinned: async (threadId, pinned) => {
+      const result = await client.rpc("set_chapter_thread_pinned", { p_thread_id: threadId, p_pinned: pinned });
+      if (result?.error && result.status != null && typeof result.error === "object" && result.error.status == null) {
+        if (Object.isExtensible(result.error)) throw Object.assign(result.error, { status: result.status });
+        throw Object.create(Object.getPrototypeOf(result.error), {
+          ...Object.getOwnPropertyDescriptors(result.error),
+          status: { value: result.status, enumerable: true, configurable: true, writable: true },
+        });
+      }
+      return unwrap(result);
+    },
     mentionCandidates: async (spaceId, query) => {
       const rows = unwrap(await client.rpc("list_channel_mention_candidates", { p_space_id: spaceId, p_query: query || null, p_limit: 8 }));
       return Array.isArray(rows) ? rows : [];

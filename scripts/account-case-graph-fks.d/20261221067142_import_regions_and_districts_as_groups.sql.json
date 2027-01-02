@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "migration": "20261221067142_import_regions_and_districts_as_groups.sql",
+  "migration_sha256": "7b72dfbb1e9806157ecc4848bd768fb8da397eee4a4645b1b084b92a173db966",
+  "add": [],
+  "remove": []
+}

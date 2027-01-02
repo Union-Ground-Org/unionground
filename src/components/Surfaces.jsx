@@ -19,14 +19,15 @@ export const CARD_CLASS = "m-card";
 // ignores clicks but stays focusable. A disabled element loses focus at the
 // next rendering update (the HTML focus fixup rule), which would send a
 // keyboard or screen-reader user to the top of the page mid-save.
-export function Switch({ label, checked, onChange, disabled = false, pending = false, "aria-describedby": describedBy }) {
+export function Switch({ label, checked, onChange, disabled = false, pending = false, "aria-disabled": ariaDisabled, "aria-describedby": describedBy }) {
   return (
-    <BusyButton
+    /* blocked-control: the caller’s aria-describedby points to the visible reply contact or shortcut settings note. */ <BusyButton
       type="button"
       className="sg-switch"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-disabled={ariaDisabled}
       aria-describedby={describedBy}
       disabled={disabled}
       pending={pending}

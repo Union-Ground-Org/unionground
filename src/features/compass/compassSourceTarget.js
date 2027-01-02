@@ -38,6 +38,24 @@ export function compassSourceTarget(source, articles = []) {
   };
 }
 
+// A figure read from the public union directory names the page it is
+// on (api/_lib/compassUnionFacts.js): the union's own listing, or the search
+// for the forms filed under a listing. Only these two shapes make a link.
+const DIRECTORY_KEY = /^(?:union|union-forms):(olms-[0-9]{1,9}|ug-[a-z0-9]{10})$/u;
+export function compassDirectoryPath(source) {
+  const id = String(source?.id || "");
+  const key = DIRECTORY_KEY.exec(id)?.[1];
+  const title = String(source?.title || "").trim();
+  if (source?.kind === "union_directory" && key && id.startsWith("union:")) return `/unions?${new URLSearchParams({ org: key })}`;
+  // The search takes 80 characters; a longer name opens the listing instead.
+  if (source?.kind === "union_forms" && key && id.startsWith("union-forms:")) {
+    return title.length >= 2 && title.length <= 80
+      ? `/unions/resources?${new URLSearchParams({ q: title, kind: "form", place: "all" })}`
+      : `/unions?${new URLSearchParams({ org: key })}`;
+  }
+  return null;
+}
+
 export function compassArticleForFocus(articles, focus) {
   if (!focus?.compassSource) return null;
   const id = String(focus.sourceId || focus.slug || "").trim();

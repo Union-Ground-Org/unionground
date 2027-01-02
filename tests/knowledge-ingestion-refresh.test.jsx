@@ -13,8 +13,8 @@ vi.mock("../src/features/knowledge/KnowledgeWorkspacePanel.jsx", () => ({
     <>
       <button type="button" onClick={onKnowledgeChanged}>Complete knowledge ingestion</button>
       <button type="button" onClick={() => onReviewChapterChange("chapter-b")}>Review Chapter B</button>
-      <output aria-label="Selected review chapter">{reviewChapterId || "none"}</output>
-      <output aria-label="Collection chapter">{collectionChapterId || "none"}</output>
+      <output aria-label="Selected review campaign">{reviewChapterId || "none"}</output>
+      <output aria-label="Collection campaign">{collectionChapterId || "none"}</output>
     </>
   ),
 }));
@@ -60,7 +60,7 @@ describe("knowledge ingestion refresh", () => {
     expect(onKnowledgeChanged).toHaveBeenCalledTimes(1);
   });
 
-  it("binds the canonical Library and editor to the explicitly reviewed chapter", async () => {
+  it("binds the canonical Library and editor to the explicitly reviewed campaign", async () => {
     const client = snapshotClient();
     const onSaveKnowledge = vi.fn().mockResolvedValue({});
     render(<LanguageProvider lang="en"><ProductHubView
@@ -86,7 +86,7 @@ describe("knowledge ingestion refresh", () => {
       KNOWLEDGE_ARTICLE_SNAPSHOT_RPC,
       { p_published_only: false, p_chapter_id: "chapter-b" },
     ));
-    expect(screen.getByRole("status", { name: "Collection chapter" })).toHaveTextContent("chapter-b");
+    expect(screen.getByRole("status", { name: "Collection campaign" })).toHaveTextContent("chapter-b");
 
     fireEvent.click(screen.getByRole("button", { name: "Add Guide source" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Chapter B source" } });
@@ -118,14 +118,14 @@ describe("knowledge ingestion refresh", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
     fireEvent.click(screen.getByRole("button", { name: "Review Chapter B" }));
-    expect(screen.getByRole("status", { name: "Selected review chapter" })).toHaveTextContent("chapter-b");
+    expect(screen.getByRole("status", { name: "Selected review campaign" })).toHaveTextContent("chapter-b");
 
     view.rerender(<LanguageProvider lang="en"><ProductHubView
       data={{ ...firstData, member: { ...firstData.member, id: "staff-2" } }}
       knowledgeClient={client}
     /></LanguageProvider>);
 
-    expect(screen.getByRole("status", { name: "Selected review chapter" })).toHaveTextContent("none");
+    expect(screen.getByRole("status", { name: "Selected review campaign" })).toHaveTextContent("none");
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith(
       KNOWLEDGE_ARTICLE_SNAPSHOT_RPC,
       { p_published_only: false, p_chapter_id: "chapter-a" },

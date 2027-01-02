@@ -1,0 +1,39 @@
+/* Button system B on the chapter office's panels in the Organize hub
+   (2.17; record 13528 area 9): finance, records, chapter access and office
+   roles, in every signed-in look, including the workspace layout. It lives in the panels' own sheet,
+   so the eager sheet does not grow. Their plain buttons are the green-edged
+   secondary and institutional-primary the green primary, one 10px shape; a
+   held one has the dashed disabled look. Archiving minutes, removing a
+   pre-event item and detaching a meeting (red on Main) are the red-edged
+   destructive kind. Toggles (aria-pressed) keep their looks. */
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(.institutional-refresh, .institutional-primary, .institutional-danger, .institutional-section__head > button, .institutional-card__top button, .institutional-actions button, .institutional-export button, .institutional-archive button, .institutional-archive-confirm button):where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(.institutional-refresh, .institutional-primary, .institutional-danger, .institutional-section__head > button, .institutional-card__top button, .institutional-actions button, .institutional-export button, .institutional-archive button, .institutional-archive-confirm button):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(.institutional-refresh, .institutional-primary, .institutional-danger, .institutional-section__head > button, .institutional-card__top button, .institutional-actions button, .institutional-export button, .institutional-archive button, .institutional-archive-confirm button):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(button, a).institutional-primary:where(:not([aria-pressed])) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(button, a).institutional-primary:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(button, a).institutional-primary:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(button, a).institutional-danger:where(:not([aria-pressed])) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(button, a).institutional-danger:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.institutional, .institutional-section) :is(.institutional-refresh, .institutional-primary, .institutional-danger, .institutional-section__head > button, .institutional-card__top button, .institutional-actions button, .institutional-export button, .institutional-archive button, .institutional-archive-confirm button):where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

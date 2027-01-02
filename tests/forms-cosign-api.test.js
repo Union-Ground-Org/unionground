@@ -43,7 +43,7 @@ describe("alliance co-signers api", () => {
 
   it("respondToCosign never drops an issued digest, and never retries a refusal", async () => {
     const strokes = [[{ x: 10, y: 10 }, { x: 900, y: 900 }]];
-    // Gate stage 173 (r1s2, r2s2): a PGRST202 can be a stale schema cache in
+    // A PGRST202 can be a stale schema cache in
     // front of the new function, so a retry without the digest could co-sign
     // unchecked. The accept fails instead and nothing is sent again.
     const missing = vi.fn()
@@ -76,9 +76,9 @@ describe("alliance co-signers api", () => {
   });
 
   it("cosignInvitePreview returns the summary-only payload", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: { summary: "Short issue", filerName: "A member" }, error: null });
+    const rpc = vi.fn().mockResolvedValue({ data: { summary: "Short issue", filerName: "A worker" }, error: null });
     const preview = await cosignInvitePreview({ rpc }, "form-4");
-    expect(preview).toEqual({ summary: "Short issue", filerName: "A member" });
+    expect(preview).toEqual({ summary: "Short issue", filerName: "A worker" });
     expect(rpc).toHaveBeenCalledWith("cosign_invite_preview", { p_form_id: "form-4" });
   });
 });

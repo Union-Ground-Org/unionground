@@ -1,8 +1,10 @@
+import { ReasonedPressable } from '../components/ReasonedPressable';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../components/Text';
-import { Body, Button, Card, Heading, StateMessage } from '../components/ui';
+import { Body, Card, Heading, StateMessage } from '../components/ui';
+import { HomeAccountButton as Button } from './HomeAccountButton';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
 import { useNativeUi } from '../lib/useNativeUi';
 import { loadPulseOpening, savePulseOpening, type PulseOpening, type PulseOpeningPreference } from '../services/pulseOpeningPreference';
@@ -11,6 +13,8 @@ import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 
 import { typeface } from '../theme/typeface';
+const openingChoices: readonly PulseOpening[] = ['week', 'charts'];
+
 export function usePulseOpening() {
   const { mode, session, sessionRestricted } = useApp();
   const userID = session?.user.id;
@@ -106,19 +110,24 @@ export function OpeningChoice() {
       {preference.failed ? <StateMessage title={t('Your Pulse choice could not be read or saved')} body={t('Your previous saved choice has not been replaced.')} action={<Button label={t('Retry Pulse choice')} variant="secondary" onPress={preference.retry} />} /> : null}
       {!preference.value && preference.writable && !preference.failed ? <Body muted>{t('Loading your choice…')}</Body> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={t('How should Pulse open?')} style={styles.choices}>
-        {(['week', 'charts'] as const).map((choice) => <Pressable key={choice}
+        {openingChoices.map((choice) => <ReasonedPressable key={choice}
           accessibilityRole="radio" accessibilityLabel={t(choice === 'week' ? 'This week first' : 'Charts first')}
           accessibilityState={{ checked: opening === choice, disabled: !preference.value || preference.busy }}
-          disabled={!preference.value || preference.busy}
+          disabled={!preference.value || preference.busy} disabledReason={preference.busy ? t('Saving…') : !preference.writable ? t('Sign in to save an opening choice.') : preference.failed ? t('Retry Pulse choice') : t('Loading your choice…')}
           onPress={() => { setSelected(choice); setSavedAttempt(null); }}
           style={[styles.choice, { backgroundColor: opening === choice ? theme.secondary : theme.card, borderColor: opening === choice ? theme.primary : theme.border }]}>
           <Text style={{ color: theme.foreground, ...typeface.controlStrong }}>{t(choice === 'week' ? 'This week first' : 'Charts first')}</Text>
           <Body muted>{t(choice === 'week' ? 'Your next action, then the numbered charts.' : 'The numbered charts, with This week available from a button.')}</Body>
-        </Pressable>)}
+        </ReasonedPressable>)}
       </View>
       <View style={styles.actions}>
-        <Button label={t(preference.busy ? 'Saving…' : 'Save Pulse choice')} disabled={!preference.value || preference.busy} onPress={saveChoice} />
-        <Button label={t('Close Pulse choice')} variant="secondary" onPress={toggleChoice} />
+        <View style={styles.save}>
+          <Button label={t(preference.busy ? 'Saving…' : 'Save Pulse choice')} disabled={!preference.value || preference.busy}
+            busy={preference.busy}
+            disabledReason={!preference.writable ? t('Sign in to save an opening choice.')
+              : preference.failed ? t('Retry Pulse choice') : t('Loading your choice…')} onPress={saveChoice} />
+        </View>
+        <Button label={t('Close Pulse choice')} variant="quiet" onPress={toggleChoice} />
       </View>
       {receipt ? <Body>{receipt}</Body> : null}
     </Card> : null}
@@ -130,6 +139,7 @@ const styles = StyleSheet.create({
   row: { minHeight: minimumTouchTarget, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   label: { ...typeface.controlStrong, fontSize: 16 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  save: { maxWidth: '100%', gap: spacing.xs },
   choices: { gap: spacing.sm },
   choice: { minHeight: minimumTouchTarget, padding: spacing.md, borderWidth: 1, borderRadius: radii.md, gap: spacing.xs },
 });

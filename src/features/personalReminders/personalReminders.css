@@ -2,8 +2,13 @@
 .prm { color: var(--ink); display: grid; gap: 0.75rem; margin-block: 1rem; }
 .prm__title { margin: 0; font-size: 1rem; }
 .prm__help, .prm__empty, .prm__status { margin: 0; color: var(--muted-foreground); }
-.prm__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; align-items: end; }
-.prm__field { display: grid; gap: 0.25rem; }
+/* Fields top-align, may shrink to their column, and
+   take the app's field styling. A date-time field kept its natural width and
+   ran under the Repeat select beside it, and each label sat on its own
+   baseline. */
+.prm__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; align-items: start; }
+.prm__field { display: grid; gap: 0.25rem; min-width: 0; font-weight: 700; }
+.prm__field > :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; font-weight: 400; }
 .prm__field--wide { grid-column: 1 / -1; }
 .prm__error { margin: 0; color: var(--danger); }
 .prm__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }

@@ -215,7 +215,7 @@ describe("locked-out recovery copy", () => {
 });
 
 describe("account creation stays off the sign-in form", () => {
-  // Owner ruling 2026-08-18; invitation-only since 2026-10-01: the browser
+  // Invitation-only since 2026-10-01: the browser
   // never calls signUp, and nothing on the site creates an account itself.
   it("the sign-in form never creates an account", () => {
     const client = authClient();
@@ -755,7 +755,7 @@ describe("App wiring and locale parity", () => {
     expect(app).toContain("if (mfaRequired) {");
     // The assurance-level conjunction, kept. I removed it once, on the theory
     // that scoping the predicate to TOTP had broken the literal — it had not,
-    // and an adversarial review showed the removal cost real coverage: with only
+    // and a review showed the removal cost real coverage: with only
     // the two terms pinned SEPARATELY elsewhere, rewriting them as `||` passed
     // everything while re-challenging every TOTP member forever.
     //

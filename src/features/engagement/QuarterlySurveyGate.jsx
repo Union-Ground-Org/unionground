@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
+import { PageHeader } from "../../components/PageHeader.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { engagementApi } from "./api.js";
+import { surveyPeriodLabel } from "./surveyPeriodLabel.js";
 import "./quarterlyGate.css";
 
 // REQ-UG-QUARTERLY-SURVEY-GATE-ENFORCED-20261001 (CR-002, "give to view"),
@@ -23,11 +25,6 @@ import "./quarterlyGate.css";
 // organization or account never shows the page on the previous answer while
 // the new check is still running.
 
-export function quarterLabel(periodKey) {
-  const match = /^(\d{4})-Q([1-4])$/.exec(String(periodKey ?? ""));
-  return match ? `Q${match[2]} ${match[1]}` : "";
-}
-
 export function gateLocksPage(gate) {
   return Boolean(gate && typeof gate === "object" && gate.unlocked === false && gate.surveyId);
 }
@@ -47,7 +44,7 @@ export function gateStatusFor(check, context) {
   return current ? check.status : "checking";
 }
 
-export function QuarterlySurveyGate({ client, organizationId, sessionKey = null, onTakeSurvey, children }) {
+export function QuarterlySurveyGate({ client, organizationId, sessionKey = null, onTakeSurvey, pageTitle, children }) {
   const { t } = useLang();
   const enforced = Boolean(client && organizationId);
   const [check, setCheck] = useState({ status: "checking", gate: null, client, organizationId, sessionKey });
@@ -73,15 +70,19 @@ export function QuarterlySurveyGate({ client, organizationId, sessionKey = null,
   if (status === "open") {
     return <div className="qsg-content" data-testid="quarterly-gate-content" data-quarterly-gate="open">{children}</div>;
   }
+  // Full pages need their heading while the protected content is unmounted.
+  // An in-page gate (Workload stats) keeps its parent's heading.
+  const heading = pageTitle ? <PageHeader title={pageTitle} className="qsg-page-header" /> : null;
   if (status === "checking") {
-    return <p className="qsg-checking" role="status" data-testid="quarterly-gate-checking" data-quarterly-gate="checking">{t("quarterlyGate.checking")}</p>;
+    return <>{heading}<p className="qsg-checking" role="status" data-testid="quarterly-gate-checking" data-quarterly-gate="checking">{t("quarterlyGate.checking")}</p></>;
   }
   const failed = status === "error";
-  const quarter = quarterLabel(check.gate?.periodKey);
+  const quarter = surveyPeriodLabel(check.gate?.periodKey, t);
   const title = failed
     ? t("quarterlyGate.errorTitle")
     : quarter ? t("quarterlyGate.title", { quarter }) : t("quarterlyGate.titleNoQuarter");
-  return (
+  return <>
+    {heading}
     <aside className="qsg-banner" role="status" aria-live="polite" data-testid="quarterly-survey-banner" data-quarterly-gate={failed ? "error" : "locked"}>
       <ClipboardList aria-hidden="true" />
       <div className="qsg-banner__copy">
@@ -99,5 +100,5 @@ export function QuarterlySurveyGate({ client, organizationId, sessionKey = null,
         </button>
       </div>
     </aside>
-  );
+  </>;
 }

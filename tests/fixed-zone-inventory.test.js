@@ -89,12 +89,12 @@ describe("the fixed-zone source scan", () => {
     expect(source["api/_lib/filingShaper.js"]).toBeUndefined();
     expect(source["src/data/subprocessors.json"]).toBeUndefined();
     expect(source["src/components/AuthScreen.jsx"]).toBeUndefined();
-    expect(source["src/lib/formFilingPdf.js"]).toEqual({ fixed: 2 });
+    expect(source["src/lib/formFilingPdf.js"]).toEqual({ fixed: 1 });
   });
 
   it("blanks a comment by the string's own offsets, so an emoji before it hides nothing", () => {
     const emoji = "\u{1F600}";
-    // Gate stage 527: spreading the text made one entry of an emoji, and every blank after it landed too far right.
+    // Spreading the text made one entry of an emoji, and every blank after it landed too far right.
     expect(countFixedZoneLines(`const s = "${emoji.repeat(32)}"; // ${"x".repeat(40)}\nconst zone = "America/New_York";`)).toEqual({ fixed: 1 });
     expect(countFixedZoneLines(`const s = "${emoji.repeat(3)}"; /* note */ const zone = "America/New_York";`)).toEqual({ fixed: 1 });
     const source = `const s = "${emoji}"; // a note\nconst after = 1;`;
@@ -228,7 +228,7 @@ describe("the fixed-zone migration rule", () => {
   });
 
   it("reads SQL as SQL: across a line break, past hyphens in a string, and not inside a block comment", () => {
-    // Gate stage 527: the rule read one line at a time.
+    // The rule read one line at a time.
     expect(fixedZoneMigrationLines("select private.eastern_day\n  ();")).toEqual([1]);
     expect(fixedZoneMigrationLines("select private . eastern_day (\n  p_at);")).toEqual([1]);
     expect(fixedZoneMigrationLines("select 'a -- b', 'America/New_York';")).toEqual([1]);
@@ -238,7 +238,7 @@ describe("the fixed-zone migration rule", () => {
     expect(fixedZoneMigrationLines("/* was America/New_York\n /* nested */ and private.eastern_day() */\nselect 1;")).toEqual([]);
     expect(fixedZoneMigrationLines("/* history */ select private.eastern_day(); /* America/New_York */")).toEqual([1]);
     // A dollar-quoted block that is not a routine's body is a string: its hyphens and
-    // slashes are content and hide nothing after it (final round of #9475).
+    // slashes are content and hide nothing after it (#9475).
     expect(fixedZoneMigrationLines("select $note$--$note$, (now() at time zone 'America/New_York')::date;")).toEqual([1]);
     expect(fixedZoneMigrationLines("select $$--$$, 'America/New_York';")).toEqual([1]);
     expect(fixedZoneMigrationLines("do $block$\nbegin\n  perform $text$/*$text$;\n  perform private.eastern_day();\nend $block$;")).toEqual([4]);

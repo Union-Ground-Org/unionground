@@ -1,0 +1,33 @@
+{
+  "note": "#16618: the case saves that compare what the page showed. Each new form mirrors the reviewed probe of its first form with the value the variant's case holds; an older one is refused in tests/case-saves-compare-what-was-shown-db.test.js. The new form of save_case_settlement stands with its first form in unreachable.json.",
+  "functions": {
+    "assign_member_case(p_case_id uuid, p_steward uuid, p_coordinator uuid, p_expected_steward_id uuid, p_expected_coordinator_id uuid)": {
+      "reason": "As the first form: the variant's case, which has neither a Steward nor a coordinator, and the calling coordinator.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_steward": null,
+        "p_coordinator": "$callerId",
+        "p_expected_steward_id": null,
+        "p_expected_coordinator_id": null
+      }
+    },
+    "casework_set_deadline_status(p_deadline_id uuid, p_status text, p_expected_status text, p_expected_due_at timestamp with time zone)": {
+      "reason": "As the first form, for the status and due date of the variant's deadline.",
+      "arguments": {
+        "p_deadline_id": "@casework_deadlines",
+        "p_status": "met",
+        "p_expected_status": "active",
+        "p_expected_due_at": "@casework_deadlines__due_at"
+      }
+    },
+    "casework_set_restriction(p_case_id uuid, p_restricted boolean, p_reason text, p_expected_restricted_at timestamp with time zone)": {
+      "reason": "The variant's case is not restricted, so none was shown. Generic arguments name a time, which every unrestricted case refuses.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_restricted": true,
+        "p_reason": "Fictional reason for the proof",
+        "p_expected_restricted_at": null
+      }
+    }
+  }
+}

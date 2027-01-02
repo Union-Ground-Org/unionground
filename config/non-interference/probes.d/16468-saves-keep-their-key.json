@@ -1,0 +1,94 @@
+{
+  "note": "#16468: the keyed forms of seven saves. Four probes are the unkeyed form's own reviewed probe with a key nobody has used; the report, hub document and data request had no function before, so theirs send what the forms send. Each call saves a new row; the replay under a used key is proven in tests/saves-keep-their-key-db.test.js.",
+  "functions": {
+    "add_chapter_document(p_title text, p_document_type text, p_summary text, p_body text, p_visibility text, p_status text, p_operation_id uuid)": {
+      "reason": "Chapter staff save a draft hub document of their own selected chapter, under a new key.",
+      "arguments": {
+        "p_title": "Fictional area F hub document",
+        "p_document_type": "other",
+        "p_summary": "",
+        "p_body": "Fictional area F hub document body",
+        "p_visibility": "chapter",
+        "p_status": "draft",
+        "p_operation_id": "98700000-0000-4000-8000-000000000006"
+      }
+    },
+    "create_chapter_office_document(p_chapter text, p_title text, p_body text, p_summary text, p_unit uuid, p_committee uuid, p_published boolean, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A chapter officer who may manage documents saves a draft document for their own selected chapter.",
+      "arguments": {
+        "p_chapter": "$chapterId",
+        "p_title": "Fictional area F document",
+        "p_body": "Fictional area F document body",
+        "p_summary": null,
+        "p_unit": null,
+        "p_committee": null,
+        "p_published": false,
+        "p_operation_id": "98700000-0000-4000-8000-000000000001"
+      }
+    },
+    "reply_to_member_message(p_source_kind text, p_message_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A member replies to a message in their own conversation with their steward.",
+      "arguments": {
+        "p_source_kind": "private",
+        "p_message_id": "@member_messages",
+        "p_body": "Fictional area D reply",
+        "p_operation_id": "98700000-0000-4000-8000-000000000002"
+      }
+    },
+    "save_chapter_minutes(p_record_id uuid, p_title text, p_body text, p_occurred_at timestamp with time zone, p_location text, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: Chapter staff save draft minutes of a meeting of their own selected chapter.",
+      "arguments": {
+        "p_record_id": null,
+        "p_title": "Fictional area F minutes",
+        "p_body": "Fictional area F minutes body",
+        "p_occurred_at": "2026-11-02T23:00:00+00:00",
+        "p_location": "Fictional area F hall",
+        "p_visibility": "chapter",
+        "p_action": "save",
+        "p_pinned": false,
+        "p_gap_note": null,
+        "p_expected_version": null,
+        "p_attendance": "[]",
+        "p_operation_id": "98700000-0000-4000-8000-000000000003"
+      }
+    },
+    "save_scoped_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_access_unit_id uuid, p_access_committee_id uuid, p_expected_chapter text, p_expected_organization uuid, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: Chapter staff save a draft milestone record of their own selected chapter, naming that chapter and organization as expected.",
+      "arguments": {
+        "p_record_id": null,
+        "p_record_type": "milestone",
+        "p_title": "Fictional area F milestone",
+        "p_body": "Fictional area F milestone body",
+        "p_occurred_at": "2026-11-02T23:00:00+00:00",
+        "p_visibility": "chapter",
+        "p_action": "save",
+        "p_pinned": false,
+        "p_gap_note": null,
+        "p_expected_version": null,
+        "p_attendance": "[]",
+        "p_access_unit_id": null,
+        "p_access_committee_id": null,
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId",
+        "p_operation_id": "98700000-0000-4000-8000-000000000004"
+      }
+    },
+    "send_member_intake_report(p_category text, p_title text, p_details text, p_operation_id uuid)": {
+      "reason": "A member reports a workplace issue to their own selected chapter, under a new key.",
+      "arguments": {
+        "p_category": "workplace_issue",
+        "p_title": "Fictional area F report",
+        "p_details": "Fictional area F report details",
+        "p_operation_id": "98700000-0000-4000-8000-000000000005"
+      }
+    },
+    "submit_chapter_governance_request(p_request_type text, p_details text, p_operation_id uuid)": {
+      "reason": "A member asks their own selected chapter about their data, under a new key.",
+      "arguments": {
+        "p_request_type": "correction",
+        "p_details": "Fictional area F data request",
+        "p_operation_id": "98700000-0000-4000-8000-000000000007"
+      }
+    }
+  }
+}

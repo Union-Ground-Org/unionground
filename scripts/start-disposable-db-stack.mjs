@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { isAbsolute, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EXCLUDED_SERVICES, failedOnStatementTimeout } from "../tests/helpers/sensitive-rollout-stack.mjs";
 import { replayWithCronPaused } from "./lib/disposable-db-cron.mjs";
-import { holdBackMigrations, releaseMigrations } from "./lib/public-table-grant-probe.mjs";
+import { HELD_BACK_DIRECTORY, holdBackMigrations, releaseMigrations } from "./lib/public-table-grant-probe.mjs";
 import {
   DISPOSABLE_DB_MINIMUM_REPLAY_MS,
   runWithDisposableDbStartAdmission,
@@ -13,9 +15,40 @@ import {
 
 export const GRANT_PROBE_SCRIPT = fileURLToPath(new URL("./grant-probe-step.mjs", import.meta.url));
 
-export function applyHeldBackGrantMigrations(workdir, added, { probe, migrate }) {
+// One reviewed batch, named by the fingerprint of its exact files, may be
+// applied in one run instead of file by file: rehearsing hundreds of files
+// passes the start deadline. Any other set of files, one more, one fewer or one
+// edited, is rehearsed as always. Remove the file once the batch is on main.
+export const REVIEWED_BATCH_FILE = fileURLToPath(new URL("../config/reviewed-migration-batch.json", import.meta.url));
+
+export function migrationBatchFingerprint(directory, names) {
+  const hash = createHash("sha256");
+  for (const name of [...names].sort()) {
+    const bytes = readFileSync(join(directory, name));
+    hash.update(`${name}\0${createHash("sha256").update(bytes).digest("hex")}\n`);
+  }
+  return hash.digest("hex");
+}
+
+export function readReviewedBatch(file = REVIEWED_BATCH_FILE) {
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+}
+
+function isReviewedBatch(workdir, added, batch) {
+  return Boolean(batch) && batch.files === added.length
+    && batch.sha256 === migrationBatchFingerprint(join(workdir, HELD_BACK_DIRECTORY), added);
+}
+
+export function applyHeldBackGrantMigrations(workdir, added, { probe, migrate, batch = readReviewedBatch() }) {
   const revoked = probe("revoke");
   if (revoked.status !== 0) return revoked;
+  // The reviewed batch runs in version order with the default privileges still
+  // revoked: the grant probe is the same, only the per-file rehearsal is left out.
+  if (isReviewedBatch(workdir, added, batch)) {
+    releaseMigrations(workdir, [...added].sort());
+    const applied = migrate();
+    return applied.status === 0 ? probe("restore") : applied;
+  }
   // Rehearse each file against its exact predecessor before the CLI applies
   // it. Releasing one at a time also supports dependent added migrations.
   for (const file of [...added].sort()) {

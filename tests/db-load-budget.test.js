@@ -4,15 +4,15 @@
 // real regression still fails.
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { CALIBRATION_REFERENCE_MS, CONCURRENT_CALIBRATION_REFERENCE_MS, MAX_SCALE, budgetLine, calibrationMs, concurrentCalibrationCanMatter, concurrentCalibrationMs, loadScaledBudget, scaleOf, reportSamples, samplesLine, scaledBudget } from "./helpers/db-load-budget.mjs";
+import { CALIBRATION_REFERENCE_MS, CONCURRENT_CALIBRATION_REFERENCE_MS, MAX_SCALE, budgetLine, calibrationMs, concurrentCalibrationCanMatter, concurrentCalibrationMs, loadScaledBudget, scaleOf, reportSamples, samplesLine, scaledBudget, waveCount } from "./helpers/db-load-budget.mjs";
 
 const LOCAL = {};
 const CI_STANDARD = { RUNNER_ENVIRONMENT: "github-hosted" };
 
 // The calibration helpers time their queries with
 // performance.now(). Their stub queries wait on setTimeout, so on real timers
-// a loaded machine stretched a 10 ms stub past the bound (44 ms against 40 on
-// the DGX Spark). On a fake clock that both share, each stub takes exactly its
+// a loaded machine stretched a 10 ms stub past the bound (44 ms against
+// 40). On a fake clock that both share, each stub takes exactly its
 // delay and the median is asserted exactly, whatever the machine's load.
 const onFakeClock = async (work) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -42,7 +42,7 @@ describe("load-scaled database budgets", () => {
   });
 
   it("keeps the steward desk read bound at 4,000 ms in CI, as on Main, by passing no runner environment", () => {
-    // The read site passes env: {} (the review of, P1): the CI runner's
+    // The read site passes env: {}: the CI runner's
     // multiplier would make its bound 12,000 ms, past the 8 s statement timeout.
     expect(scaledBudget(4_000, CALIBRATION_REFERENCE_MS, { env: {} })).toBe(4_000);
     expect(scaledBudget(4_000, CALIBRATION_REFERENCE_MS, { env: CI_STANDARD })).toBe(12_000);
@@ -100,14 +100,13 @@ describe("the best of several runs, each judged beside its own calibration", () 
     expect(judged.best.ms).toBeGreaterThan(1_000);
   });
 
-  // The review of, P3-2.
   it("still fails a read that is slow on every run when its paired calibration is over 90 ms", async () => {
     const judged = await judge(2_300, [2_350, 2_400], Array(9).fill(130), { baseMs: 1_000, budget: 1_000 });
     expect(judged.runs.map((run) => Math.round(run.bound))).toEqual([2_097, 2_097, 2_097]);
     expect(judged.passed).toBe(false);
   });
 
-  // The review of, P3-1: the median of three.
+  // The median of three.
   it("does not let one noisy calibration lift a run's bound, while two slow readings of three still do", async () => {
     const spike = await judge(1_300, [1_350, 1_320], [62, 200, 63, 61, 190, 62, 62, 63, 180], { baseMs: 1_000, budget: 1_000 });
     expect(spike.runs.map((run) => run.bound)).toEqual([1_000, 1_000, 1_000]);
@@ -128,8 +127,7 @@ describe("the best of several runs, each judged beside its own calibration", () 
     expect(budget).toBe(3_000);
     const judged = await judge(400, [380, 390], [60, 61, 62, 150, 186, 160, 61, 62, 60], { baseMs: 1_000, budget });
     expect(judged.runs.map((run) => run.bound)).toEqual([3_000, 3_000, 3_000]);
-    // The edge (the review of, P3-1): a median
-    // of exactly 186 ms gives 3 x 1,000 = the floor itself; just above it the
+    // A median of exactly 186 ms gives 3 x 1,000 = the floor itself; just above it the
     // paired scale takes over.
     const edge = await judge(400, [380, 390], [186, 186, 186, 186, 187, 186, 187, 187, 187], { baseMs: 1_000, budget });
     expect(edge.runs.map((run) => Math.round(run.bound))).toEqual([3_000, 3_000, 3_016]);
@@ -157,11 +155,12 @@ describe("the best of several runs, each judged beside its own calibration", () 
     const sites = {
       "./member-forms-shared-drafts-once-db.test.js": 1,
       "./shared-member-drafts-scale-db.test.js": 2,
-      "./staff-desk-overview-scale-db.test.js": 1,
+      // The second site is the 600 overdue cases read (#15823).
+      "./staff-desk-overview-scale-db.test.js": 2,
     };
     for (const [file, count] of Object.entries(sites)) {
       const source = readFileSync(new URL(file, import.meta.url), "utf8");
-      expect(source.match(/await pairedFastest\(db, result\.ms, /g), file).toHaveLength(count);
+      expect(source.match(/await pairedFastest\(db, \w+\.ms, /g), file).toHaveLength(count);
       expect(source.match(/toBeLessThan\(judged\.best\.bound\)/g), file).toHaveLength(count);
       expect(source, file).not.toContain("fastestMs");
     }
@@ -175,15 +174,13 @@ describe("the first, cold sample (ledgers 271 and 278)", () => {
     expect(source).toContain("const firstBound = Math.min(budget, 7_000);");
     expect(source).toContain(site);
     expect(source.split(site)).toHaveLength(2);
-    // The fixed 7,000 ms bound is gone with its helper (the review of,
-    // P2-1): a cold first call of 4,500 ms beside two warm runs of 100 ms
-    // passes the fastest-of-three check and now fails, as on Main before .
+    // The fixed 7,000 ms bound is gone with its helper: a cold first call of 4,500 ms beside two warm runs of 100 ms
+    // passes the fastest-of-three check and now fails, as on Main before.
     expect(source).not.toContain("firstSampleBound");
     const budget = scaledBudget(4_000, CALIBRATION_REFERENCE_MS, { env: {} });
     expect(Math.min(4_500, 100, 100)).toBeLessThan(budget);
     expect(4_500).not.toBeLessThan(Math.min(budget, 7_000));
-    // The review of, P2-1: from a calibration
-    // of 157.5 ms the scaled budget passes 7,000, but a first sample of 7,000
+    // From a calibration of 157.5 ms the scaled budget passes 7,000, but a first sample of 7,000
     // to 8,000 ms still fails, as it did on Main.
     const loaded = scaledBudget(4_000, 160, { env: {} });
     expect(loaded).toBeGreaterThan(7_000);
@@ -206,8 +203,7 @@ describe("the budget line in the CI job log (ledger 271 addendum)", () => {
     expect(budgetLine("staff desk overview", 2_000, 180, { budget: 4_000 })).toBe("DB LOAD BUDGET staff desk overview: calibration 180 ms (reference 90 ms), scale 2.00, written 2000 ms, enforced 4000 ms\n");
   });
 
-  // The review of, P3-1: print the bound the
-  // site enforces, so "scale 1.00" never stands beside an unexplained budget.
+  // Print the bound the site enforces, so "scale 1.00" never stands beside an unexplained budget.
   it("names the runner floor that lifts a budget in CI", async () => {
     const lines = [];
     const client = { query: async () => {} };
@@ -223,10 +219,15 @@ describe("the budget line in the CI job log (ledger 271 addendum)", () => {
     expect(result).toMatchObject({ budget: 12_000, enforced: 7_000 });
     expect(lines[0]).toMatch(/scale 1\.00, written 4000 ms, runner floor 12000 ms, scaled budget 12000 ms, enforced 7000 ms\n$/);
     const source = readFileSync(new URL("./steward-desk-scale-latency-db.test.js", import.meta.url), "utf8");
-    expect(source).toContain('label: "steward desk concurrent waves",\n      cap: 7_000,\n      concurrent: concurrentSkipped\n        ? undefined\n        : { createClient: () => new pg.Client({ connectionString: waveUrl, ssl: false }), peers: fanOut * rpcCalls.length },\n      concurrentSkipped,');
+    expect(source).toContain('label: "steward desk concurrent waves",\n      cap: 7_000,\n      concurrent: concurrentSkipped\n        ? undefined\n        : { createClient: () => new pg.Client({ connectionString: waveUrl, ssl: false }), peers: mostWaves * rpcCalls.length },\n      concurrentSkipped,');
     expect(source).toContain("const concurrentSkipped = concurrentSkipReason(4_000, 7_000);");
-    //: two waves under CI, where four timed out on 2-vCPU runners; eight locally.
-    expect(source).toContain("const fanOut = process.env.CI ? 2 : 8;");
+    // #8988: two waves under CI, where four timed out on 2-vCPU runners; eight locally.
+    // One on a CI machine slower than the reference (#17053, January 1, 2027).
+    expect(source).toContain("const mostWaves = waveCount(0);");
+    expect(source).toContain("const fanOut = waveCount(calibrationMs);\n    try {\n      const batches = await Promise.all(Array.from({ length: fanOut }, ");
+    expect([0, 58, CALIBRATION_REFERENCE_MS].map((ms) => waveCount(ms, { CI: "true" }))).toEqual([2, 2, 2]);
+    expect([91, 109, 122].map((ms) => waveCount(ms, { CI: "true" }))).toEqual([1, 1, 1]);
+    expect([58, 122].map((ms) => waveCount(ms, {}))).toEqual([8, 8]);
     expect(source).toContain("toBeLessThan(enforced);");
     expect(source).not.toContain("toBeLessThan(Math.min(budget, 7_000))");
   });
@@ -251,7 +252,7 @@ describe("the budget line in the CI job log (ledger 271 addendum)", () => {
       "./steward-desk-scale-latency-db.test.js": ["steward desk profiled reads", "steward desk concurrent waves"],
       "./member-forms-shared-drafts-once-db.test.js": ["member forms shared drafts"],
       "./shared-member-drafts-scale-db.test.js": ["shared member drafts"],
-      "./staff-desk-overview-scale-db.test.js": ["staff desk overview"],
+      "./staff-desk-overview-scale-db.test.js": ["staff desk overview", "600 overdue cases"],
     };
     for (const [file, labels] of Object.entries(sites)) {
       const source = readFileSync(new URL(file, import.meta.url), "utf8");
@@ -273,7 +274,7 @@ describe("the concurrent calibration (ledger 254, waves under load)", () => {
     expect(scaleOf(62, { concurrent: 5_000 })).toBe(MAX_SCALE);
   });
 
-  // Measured on the DGX Spark (Nov 15, 2026, the 40 connections of local waves).
+  // Measured on the reference machine (Nov 15, 2026, the 40 connections of local waves).
   it.each([
     ["idle", 62, 206, 743, 4_000],
     ["20 busy loops, where the one-connection rule failed the waves", 106, 898, 6_188, 7_000],
@@ -284,7 +285,6 @@ describe("the concurrent calibration (ledger 254, waves under load)", () => {
     expect(slowestWave).toBeLessThan(local);
   });
 
-  // The review of, P3-1.
   it("runs the concurrent calibration only where it can change the waves' bound: not on CI's standard runners", async () => {
     expect(concurrentCalibrationCanMatter(4_000, 7_000, LOCAL)).toBe(true);
     expect(concurrentCalibrationCanMatter(4_000, 7_000, CI_STANDARD)).toBe(false);
@@ -300,7 +300,6 @@ describe("the concurrent calibration (ledger 254, waves under load)", () => {
     expect(lines[0]).not.toContain("concurrent calibration");
   });
 
-  // The review of, P3-1.
   it("says on the budget line when the concurrent calibration is skipped, and why", async () => {
     const { concurrentSkipReason } = await import("./helpers/db-load-budget.mjs");
     expect(concurrentSkipReason(4_000, 7_000, LOCAL)).toBeUndefined();

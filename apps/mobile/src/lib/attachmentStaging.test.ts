@@ -4,6 +4,7 @@ import {
   ATTACHMENT_FILENAME_LIMIT,
   ATTACHMENT_LIMIT_NOTICE,
   ATTACHMENT_UPLOAD_CEILING_BYTES,
+  STAGED_CLEANUP_PENDING_MESSAGE,
   STAGED_CONVERTED_NOTE,
   STAGED_DOCUMENT_PREVIEW_NOTE,
   STAGED_FORMAT_EXTENSIONS,
@@ -11,6 +12,8 @@ import {
   STAGED_TEXT_PREVIEW_BYTES,
   STAGED_TEXT_PREVIEW_CHARACTERS,
   STAGED_TEXT_PREVIEW_LINES,
+  STAGED_TEXT_PREVIEW_TRUNCATED_NOTE,
+  STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE,
   boundedTextPreview,
   formatAttachmentBytes,
   splitStagedFilename,
@@ -20,14 +23,19 @@ import {
   stagedPreviewKind,
   stagedSummary,
 } from './attachmentStaging';
+import { nativeCatalogLabel } from './nativeUiCopy';
 
 const encoder = new TextEncoder();
 
 describe('what the worker is told before the picker opens', () => {
   it('states the exact ceiling and the exact format list', () => {
     expect(ATTACHMENT_UPLOAD_CEILING_BYTES).toBe(10485760);
-    expect(ATTACHMENT_LIMIT_NOTICE).toContain('up to 10 MiB');
-    expect(ATTACHMENT_LIMIT_NOTICE).toContain('10,485,760 bytes');
+    // #12812: megabytes people read, never a byte count or MiB.
+    expect(ATTACHMENT_LIMIT_NOTICE).toContain('up to 10 MB.');
+    expect(ATTACHMENT_LIMIT_NOTICE).not.toMatch(/bytes|MiB/);
+    // The size the notice prints never overstates the ceiling.
+    const printed = Number(/up to (\d+(?:\.\d+)?) MB/.exec(ATTACHMENT_LIMIT_NOTICE)?.[1]);
+    expect(printed * 1_000_000).toBeLessThanOrEqual(ATTACHMENT_UPLOAD_CEILING_BYTES);
     for (const extension of STAGED_FORMAT_EXTENSIONS) {
       expect(ATTACHMENT_LIMIT_NOTICE).toContain(extension);
     }
@@ -36,7 +44,7 @@ describe('what the worker is told before the picker opens', () => {
   });
 
   it('names HEIC only as a conversion input, never as an uploadable format', () => {
-    expect(ATTACHMENT_LIMIT_NOTICE).toContain('converted to JPG on this device');
+    expect(ATTACHMENT_LIMIT_NOTICE).toContain('HEIC and HEIF photos become JPG first');
     expect(STAGED_FORMAT_EXTENSIONS).not.toContain('HEIC');
     expect(STAGED_FORMAT_MIME_TYPES).not.toContain('image/heic');
     expect(STAGED_FORMAT_MIME_TYPES).not.toContain('image/heif');
@@ -55,7 +63,7 @@ describe('renaming a staged file', () => {
 
     // Casing survives the round trip, so a rename cannot turn .JPG into .jpg.
     const parts = splitStagedFilename('Scan_final.JPG');
-    expect(stagedFilename('Grievance packet', parts.extension)).toBe('Grievance packet.JPG');
+    expect(stagedFilename('Issue packet', parts.extension)).toBe('Issue packet.JPG');
     expect(stagedFilename('  padded  ', 'pdf')).toBe('padded.pdf');
     expect(stagedFilename('nothing', '')).toBe('nothing');
     expect(stagedFilename('report\u202egnp', 'pdf')).toBe('reportgnp.pdf');
@@ -63,7 +71,7 @@ describe('renaming a staged file', () => {
   });
 
   it('refuses a name the upload validator would reject, before any upload starts', () => {
-    expect(stagedNameProblem('grievance packet', 'pdf')).toBeNull();
+    expect(stagedNameProblem('issue packet', 'pdf')).toBeNull();
     expect(stagedNameProblem('notes.2026', 'csv')).toBeNull();
     expect(stagedNameProblem('', 'pdf')).toMatch(/Enter a name/);
     expect(stagedNameProblem('   ', 'pdf')).toMatch(/Enter a name/);
@@ -97,16 +105,38 @@ describe('what the staged card can honestly show', () => {
   it('summarises every uploadable type with its kind and its size', () => {
     for (const mimeType of STAGED_FORMAT_MIME_TYPES) {
       const summary = stagedSummary(mimeType, 2048);
-      expect(summary).toContain('2 KiB');
+      expect(summary).toContain('3 KB');
       expect(summary).not.toContain('File ·');
     }
-    expect(stagedSummary('application/pdf', 1_572_864)).toBe('PDF document · 1.5 MiB');
+    expect(stagedSummary('application/pdf', 1_572_864)).toBe('PDF document · 1.6 MB');
     expect(stagedSummary('image/jpeg', 900)).toBe('JPG image · 900 B');
+    expect(stagedSummary('application/pdf', 1_572_864, 'es')).toBe('Documento PDF · 1.6 MB');
+    expect(stagedSummary('image/jpeg', 900, 'es')).toBe('Imagen JPG · 900 B');
+    expect(stagedFormatLabel('image/heic', 'es')).toBe('Archivo');
     expect(formatAttachmentBytes(0)).toBe('0 B');
-    expect(formatAttachmentBytes(1023)).toBe('1023 B');
-    expect(formatAttachmentBytes(1024)).toBe('1 KiB');
-    expect(formatAttachmentBytes(ATTACHMENT_UPLOAD_CEILING_BYTES)).toBe('10.0 MiB');
+    expect(formatAttachmentBytes(999)).toBe('999 B');
+    expect(formatAttachmentBytes(1000)).toBe('1 KB');
+    // The card's notice says MB, so its sizes never switch to KiB or MiB.
+    expect(formatAttachmentBytes(ATTACHMENT_UPLOAD_CEILING_BYTES)).toBe('10.5 MB');
     expect(formatAttachmentBytes(Number.NaN)).toBe('0 B');
+  });
+
+  it('translates every staged preview, cleanup and validation note into Spanish', () => {
+    const messages = [
+      STAGED_DOCUMENT_PREVIEW_NOTE,
+      STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE,
+      STAGED_TEXT_PREVIEW_TRUNCATED_NOTE,
+      STAGED_CONVERTED_NOTE,
+      STAGED_CLEANUP_PENDING_MESSAGE,
+      stagedNameProblem('', 'pdf')!,
+      stagedNameProblem('a'.repeat(ATTACHMENT_FILENAME_LIMIT), 'pdf')!,
+      stagedNameProblem('folder/child', 'pdf')!,
+    ];
+    for (const message of messages) {
+      const spanish = nativeCatalogLabel('es', message);
+      expect(spanish, message).not.toBe(message);
+      expect(spanish, message).not.toMatch(/\busted(?:es)?\b/i);
+    }
   });
 });
 

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { primeDemoData } from "../src/data/demoData.js";
-import { NAV_ITEMS, STAFF_WORK_RAIL_ITEM } from "../src/components/BottomNav.jsx";
+import { STAFF_WORK_RAIL_ITEM } from "../src/lib/railItems.js";
+import { MEMBER_WORK_ITEMS } from "../src/lib/mobileNav.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { STAFF_TOOL_ROLES, STAFF_VIEWS } from "../src/lib/staffPlanes.js";
 import { TasksView } from "../src/views/TasksView.jsx";
@@ -47,7 +48,7 @@ afterEach(() => {
 
 describe("the shared tables", () => {
   it("keeps tasks out of the member nav and inside the staff views", () => {
-    expect(NAV_ITEMS.some((item) => item.key === "tasks")).toBe(false);
+    expect(MEMBER_WORK_ITEMS.some((item) => item.key === "tasks")).toBe(false);
     expect(STAFF_VIEWS).toContain("tasks");
     // Any of the five roles may open a staff tool.
     expect([...STAFF_TOOL_ROLES].sort()).toEqual(["admin", "advisor", "coordinator", "steward", "vp"]);
@@ -64,7 +65,7 @@ describe("a real coordinator", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
-    expect(screen.queryByText("Move the work together")).toBeNull();
+    expect(document.querySelector(".tasks-screen")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Switch role" })).toBeNull();
     expect(document.querySelector(".staff-switcher")).toBeNull();
   });
@@ -167,17 +168,22 @@ describe("a real steward", () => {
     // the staff Campaign work shortcut still never appears in Member chrome.
     expect(screen.getByRole("link", { name: "Work" })).toHaveAttribute("href", "/m/work");
     expect(screen.queryByRole("link", { name: "Campaign work" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Work" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tasks" })).toBeNull();
     expect(document.querySelector(".app-column--coordination")).toBeNull();
     const labels = [...document.querySelectorAll(".desktop-rail__grouplabel")].map((node) => node.textContent);
-    expect(labels).toEqual(["Desks", "Me", "Campaign", "Account"]);
-    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "Committee" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Committee desk" })).toBeInTheDocument();
+    expect(labels).toEqual(["Me", "Campaign", "Account"]);
+    // REQ-UG-RAIL-ONE-DESK-AT-A-TIME-20261205: the line under the
+    // name switches desks; it lists only the desks the account holds.
+    fireEvent.click(screen.getByRole("button", { name: "Working as Worker" }));
+    const desks = screen.getByRole("menu", { name: "Desks" });
+    expect(within(desks).getAllByRole("menuitemradio").map((node) => node.textContent)).toEqual(["Worker", "Committee"]);
+    fireEvent.click(within(desks).getByRole("menuitemradio", { name: "Committee" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Committee desk" }, { timeout: 10000 })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/m/steward");
     expect(document.querySelector(".desktop-rail__hat-switcher")).toBeNull();
-    // The staff rail keeps Worker as the way back, still without a switcher.
-    fireEvent.click(screen.getByRole("link", { name: "Worker" }));
+    // The staff rail keeps Worker as the way back, still without a hat switcher.
+    fireEvent.click(screen.getByRole("button", { name: "Working as Committee" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Desks" })).getByRole("menuitemradio", { name: "Worker" }));
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
     expect(await screen.findByRole("heading", { name: "Welcome back, Darnell" })).toBeInTheDocument();
   });
@@ -223,9 +229,8 @@ describe("a two-role account", () => {
     stubMatchMedia(true);
     const { unmount } = render(<App />);
     const rail = document.querySelector(".desktop-rail");
-    expect(within(rail).getByRole("link", { name: "Committee" })).toBeInTheDocument();
-    expect(within(rail).getByRole("link", { name: "Admin" })).toBeInTheDocument();
-    expect(within(rail).queryByRole("link", { name: "Campaign lead" })).toBeNull();
+    fireEvent.click(within(rail).getByRole("button", { name: "Working as Worker" }));
+    expect(within(rail).getAllByRole("menuitemradio").map((node) => node.textContent)).toEqual(["Worker", "Committee", "Admin"]);
     expect(document.querySelector(".desktop-rail__hat-switcher")).toBeNull();
     unmount();
     stubMatchMedia(false);

@@ -7,46 +7,74 @@
 import { useEffect, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { Icon } from "./icons.jsx";
-import { formatShortDay } from "./format.js";
-import { DAY, RECORD_COLOR, RECORD_TYPES, dayKey, itemsInLastDays, timelineDaysFor } from "./recordIndex.js";
+import { formatShortDay, usableZone } from "./format.js";
+import { DAY, RECORD_COLOR, RECORD_TYPES, civilDayKey, dayKey, itemsInLastDays, timelineDaysFor, zoneDayKey } from "./recordIndex.js";
 import "./styles/timeline.css";
 
 const ROW_ICON = { update: "megaphone", event: "calendar", vote: "ballot", case: "briefcase" };
 const RANGES = [30, 60, 90];
 
-function axisMarks(days, now, lang, width) {
-  const end = dayKey(now);
+// The days of the timeline. With the reader's group zone, every day
+// key, group, position and label comes from one civil date (the UTC midnight
+// of that day on the group clock; a date-only event keeps its own date), so
+// an axis mark and the records drawn at it always name the same day. Without
+// a usable zone, the device's days exactly as before.
+function dayScale(items, days, now, timeZone) {
+  const zone = usableZone(timeZone);
+  if (!zone) {
+    const end = dayKey(now);
+    return {
+      end,
+      recent: itemsInLastDays(items, days, now),
+      keyOf: (item) => dayKey(item.at),
+      monthStart: (day) => new Date(day).getDate() === 1,
+      label: (day, lang) => formatShortDay(new Date(day), lang),
+    };
+  }
+  const end = zoneDayKey(now, zone);
+  const from = end - (days - 1) * DAY;
+  return {
+    end,
+    recent: items.filter((item) => { const key = civilDayKey(item, zone); return key >= from && key <= end; }),
+    keyOf: (item) => civilDayKey(item, zone),
+    monthStart: (day) => new Date(day).getUTCDate() === 1,
+    label: (day, lang) => formatShortDay(new Date(day), lang, "UTC"),
+  };
+}
+
+function axisMarks(scale, days, lang, width) {
+  const { end } = scale;
   const from = end - (days - 1) * DAY;
   const span = days * DAY;
   const gap = width < 760 ? 34 : width < 1080 ? 18 : 10;
-  const marks = [{ p: 0, label: formatShortDay(new Date(from), lang) }];
+  const marks = [{ p: 0, label: scale.label(from, lang) }];
   for (let day = from + DAY; day < end; day += DAY) {
-    const date = new Date(day);
-    if (date.getDate() !== 1) continue;
+    if (!scale.monthStart(day)) continue;
     const p = ((day - from) / span) * 100;
-    if (p - marks[marks.length - 1].p >= gap && p <= 100 - gap) marks.push({ p, label: formatShortDay(date, lang) });
+    if (p - marks[marks.length - 1].p >= gap && p <= 100 - gap) marks.push({ p, label: scale.label(day, lang) });
   }
   marks.push({ p: 100, label: null });
   return { from, span, marks };
 }
 
-// Records of one row grouped by their local day, oldest first.
-function groupByDay(rows) {
+// Records of one row grouped by their day, oldest first.
+function groupByDay(rows, keyOf) {
   const groups = new Map();
   for (const item of rows) {
-    const key = dayKey(item.at);
-    if (!groups.has(key)) groups.set(key, { key, at: item.at, items: [] });
+    const key = keyOf(item);
+    if (!groups.has(key)) groups.set(key, { key, items: [] });
     groups.get(key).items.push(item);
   }
   return [...groups.values()];
 }
 
-export default function AltTimeline({ items, now = new Date(), width = typeof window === "undefined" ? 1280 : window.innerWidth, onOpenItem = null, onOpenType = null }) {
+export default function AltTimeline({ items, now = new Date(), width = typeof window === "undefined" ? 1280 : window.innerWidth, onOpenItem = null, onOpenType = null, timeZone = undefined }) {
   const { t, lang } = useLang();
   const [days, setDays] = useState(() => timelineDaysFor(width));
   const [openDay, setOpenDay] = useState(null);
-  const recent = itemsInLastDays(items, days, now);
-  const { from, span, marks } = axisMarks(days, now, lang, width);
+  const scale = dayScale(items, days, now, timeZone);
+  const { recent } = scale;
+  const { from, span, marks } = axisMarks(scale, days, lang, width);
   // An open day list closes on a press anywhere else, as the prototype's
   // flyouts do (core.js: the chapter rail's pointerdown and focusout).
   useEffect(() => {
@@ -57,7 +85,7 @@ export default function AltTimeline({ items, now = new Date(), width = typeof wi
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [openDay]);
-  const position = (date) => Math.max(0.6, Math.min(99.4, ((dayKey(date) - from + DAY / 2) / span) * 100));
+  const position = (key) => Math.max(0.6, Math.min(99.4, ((key - from + DAY / 2) / span) * 100));
 
   return (
     <div className="ug-wrap">
@@ -92,13 +120,13 @@ export default function AltTimeline({ items, now = new Date(), width = typeof wi
                   {/* The dated marks retain the chart. Equivalent named day
                       controls below it stay large enough even for dense dates. */}
                   <div className="ug-tl-marks" aria-hidden="true">
-                    {groupByDay(rows).map(({ key, at }) => <span key={key} className="ug-tick" style={{ left: `${position(at).toFixed(2)}%`, background: RECORD_COLOR[type] }} />)}
+                    {groupByDay(rows, scale.keyOf).map(({ key }) => <span key={key} className="ug-tick" style={{ left: `${position(key).toFixed(2)}%`, background: RECORD_COLOR[type] }} />)}
                   </div>
                   <div className="ug-tl-record-controls">
                   {/* One tick per day: records that share a day share a slot, so
                       a busy day is one control that lists every record on it. */}
-                  {groupByDay(rows).map(({ key, at, items: dayItems }) => {
-                    const day = formatShortDay(at, lang);
+                  {groupByDay(rows, scale.keyOf).map(({ key, items: dayItems }) => {
+                    const day = scale.label(key, lang);
                     if (dayItems.length === 1) {
                       const item = dayItems[0];
                       return (

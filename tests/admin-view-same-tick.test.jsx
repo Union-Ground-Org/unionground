@@ -1,3 +1,4 @@
+import { confirmButton } from "./helpers/confirmChange.js";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, it, vi } from "vitest";
 import { AdminView } from "../src/views/AdminView.jsx";

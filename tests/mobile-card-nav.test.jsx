@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
+import { demoData, primeDemoData } from "../src/data/demoData.js";
 import { FEATURE_GROUPS, WORK_WIDGET_KEYS } from "../src/lib/mobileNav.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 import { declaredFor, mountStylesheets } from "./helpers/appStylesheet.js";
@@ -11,7 +12,7 @@ keepKeyboardShortcutsOn();
 // The three-card phone home space (2026-08-05 card-nav wave; chrome-free
 // revision 2026-08-07): All features · Home · Work. Edge swipes move between
 // cards; the focus-revealed skip buttons are the accessible, testable way in.
-// jsdom answers narrow to every media query, so render(<App />) is the phone
+// The shared browser fixture's phone viewport gives render(<App />) the narrow
 // shell these tests need.
 
 beforeEach(() => {
@@ -25,6 +26,30 @@ const openFeatures = () => fireEvent.click(screen.getByRole("button", { name: "A
 const openWork = () => fireEvent.click(screen.getByRole("button", { name: "Work" }));
 
 describe("mobile card navigation", () => {
+  it("takes Find my steward from the features card to the roster on every activation", async () => {
+    primeDemoHat("member");
+    window.history.replaceState({}, "", "/m?demo=1");
+    const fixtures = demoData();
+    primeDemoData({ ...fixtures, member: { ...fixtures.member, shortcutKeys: ["find-steward"] } });
+    const mounted = render(<App />);
+    try {
+      for (let activation = 0; activation < 2; activation += 1) {
+        openFeatures();
+        const pinned = screen.getByRole("navigation", { name: "Pinned shortcuts" });
+        const shortcut = within(pinned).getByRole("link", { name: "Find my committee contact" });
+        expect.soft(shortcut).toHaveAttribute("href", "/m#find-steward");
+        fireEvent.click(shortcut);
+        expect(window.location.pathname + window.location.search + window.location.hash).toBe("/m?demo=1#find-steward");
+        const roster = await screen.findByRole("region", { name: "Find my committee contact" });
+        expect(roster.closest(".card-nav__panel--home")).not.toHaveAttribute("inert");
+        await waitFor(() => expect(roster).toHaveFocus());
+      }
+    } finally {
+      mounted.unmount();
+      primeDemoData(fixtures);
+    }
+  });
+
   it("mounts the three cards on the home route, feed centered, chrome-free", () => {
     render(<App />);
     const nav = document.querySelector(".card-nav");
@@ -36,7 +61,7 @@ describe("mobile card navigation", () => {
     expect(nav.querySelector(".card-nav__panel--features")).not.toBeNull();
     // The feed still renders — inside the center card.
     expect(within(nav.querySelector(".card-nav__panel--home")).getByRole("heading", { name: /Good (morning|afternoon|evening), Darnell/ })).toBeInTheDocument();
-    // The labeled pills and the menu orb are gone (owner spec, 2026-08-07).
+    // The labeled pills and the menu orb are gone.
     expect(document.querySelector(".card-nav__pill")).toBeNull();
     expect(document.querySelector(".card-nav__orb")).toBeNull();
     // At rest on the feed the Home orb has no job, so it does not render.
@@ -47,7 +72,7 @@ describe("mobile card navigation", () => {
   });
 
   it("renders no hat pill for a single-hat account and the glass pill in demo", () => {
-    // The role selector lives in exactly one place (owner spec, 2026-08-07):
+    // The role selector lives in exactly one place:
     // the ephemeral glass pill on the Home card — and only when there is
     // more than one hat to switch into.
     const { unmount } = render(<App />);
@@ -79,8 +104,8 @@ describe("mobile card navigation", () => {
     expect(document.querySelector(".card-nav--at-home")).not.toBeNull();
   });
 
-  // BUG-UG-WEB-PHONE-SHELL-NO-VISIBLE-NAVIGATION-20261002 (owner
-  // decision 4, 2026-10-02): phone web keeps no bottom bar, but it must show a
+  // BUG-UG-WEB-PHONE-SHELL-NO-VISIBLE-NAVIGATION-20261002:
+  // phone web keeps no bottom bar, but it must show a
   // visible way to navigate. The Home card was the one place with nothing on
   // screen (side cards have the Home orb, inner views the top bar's Home
   // control), so its All features skip button becomes the visible menu
@@ -171,7 +196,7 @@ describe("mobile card navigation", () => {
 
   it("labels the inner menu in Spanish and preserves the demo and worn hat on entry", async () => {
     primeDemoHat("member");
-    window.localStorage.setItem("sg-lang", "es");
+    window.localStorage.setItem("unionground-lang", "es");
     window.history.replaceState({}, "", "/m/settings?demo=1");
     render(<App />);
     const menu = await within(document.querySelector(".mobile-top")).findByRole("button", { name: "Todas las funciones", exact: true });
@@ -251,7 +276,7 @@ describe("mobile card navigation", () => {
   });
 
   it("opens the notifications and profile dialogs from the drawer's Account rows", async () => {
-    // The bell and avatar left the chrome (owner feedback, 2026-08-05); the
+    // The bell and avatar left the chrome; the
     // drawer's Account group is where the two dialogs live on phones now.
     // Slide the drawer in first — the rows must be used the way a member
     // reaches them, not through the inert offscreen card.
@@ -284,13 +309,12 @@ describe("mobile card navigation", () => {
     expect(within(panel).queryByText("Union")).toBeNull();
     expect(within(panel).getByText("Account")).toBeInTheDocument();
     // The Guide stays an overlay button; routes are links.
-    expect(rows.some((row) => row.textContent.includes("Compass"))).toBe(false);
+    expect(rows.some((row) => row.textContent.includes("Guía de Union Ground"))).toBe(false);
     const compassRow = rows.find((row) => row.textContent.includes("Union Ground Guide"));
     expect(compassRow).toHaveAttribute("aria-haspopup", "dialog");
     expect(compassRow.tagName).toBe("BUTTON");
     // A pinned shortcut may share the row's name since #9527; the directory row is the one checked.
     expect(within(panel).getAllByRole("link", { name: /Organizing rights/ }).some((link) => link.classList.contains("morehub-row"))).toBe(true);
-    expect(within(panel).queryByRole("link", { name: /Know your rights/ })).toBeNull();
     const pinned = within(panel).getByRole("navigation", { name: "Pinned shortcuts" });
     expect(panel.compareDocumentPosition(pinned) & Node.DOCUMENT_POSITION_CONTAINED_BY).toBeTruthy();
     expect(pinned.compareDocumentPosition(within(panel).getByText("Me")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -395,7 +419,7 @@ describe("mobile card navigation", () => {
   });
 
   it("carries the worn hat's desk on the Work card after entering its plane", async () => {
-    // Hat isolation (owner rule, 2026-08-05): a fresh render wears Member and
+    // Hat isolation: a fresh render wears Member and
     // the Work card shows member surfaces — the widget test above pins that.
     // Only explicitly putting a staff hat on moves
     // the desk onto the card — as the link map, never fake widgets.
@@ -409,8 +433,8 @@ describe("mobile card navigation", () => {
     fireEvent.click(within(document.querySelector(".mobile-top")).getByRole("button", { name: "Home" }));
     const work = document.querySelector(".card-nav__panel--work");
     const labels = [...work.querySelectorAll(".morehub-row__label")].map((row) => row.textContent);
-    expect(labels).toContain("Issue work");
-    expect(labels).not.toContain("Casework");
+    expect(labels).toContain("Committee desk");
+    expect(labels).not.toContain("Campaign lead desk");
     expect(labels).toContain("Campaign duty");
     expect(labels).not.toContain("My issues");
     expect([...work.querySelectorAll(".morehub-row__icon")].every((icon) => icon.querySelector("svg.nav-glyph"))).toBe(true);

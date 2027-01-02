@@ -1,0 +1,22 @@
+/* One line at rest, about five at most (MessageBox.jsx sets the height), and
+   never so much of a short window that Send leaves it (200% zoom). */
+.inbox-composer textarea[name="message"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  max-height: min(calc(5 * 1.4em + 24px), 25dvh);
+  margin: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--ink);
+  font: 16px/1.4 var(--sg-font-family-body);
+}
+
+/* The lines a person writes with Shift and Enter are the lines everyone reads. */
+.inbox-msg .inbox-msg__copy { white-space: pre-wrap; overflow-wrap: anywhere; }

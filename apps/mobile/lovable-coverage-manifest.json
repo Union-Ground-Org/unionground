@@ -51,15 +51,18 @@
     "+native-intent.tsx",
     "_layout.tsx",
     "auth/callback.tsx",
+    "catch-up.tsx",
     "channel/[id].tsx",
     "conversation/[id].tsx",
     "feature/[key].tsx",
     "index.tsx",
     "issue/[id].tsx",
+    "later.tsx",
     "legal/[page].tsx",
     "mentions.tsx",
     "messages.tsx",
     "mfa-challenge.tsx",
+    "notification-channel.tsx",
     "notifications.tsx",
     "officer-contact.tsx",
     "offline.tsx",
@@ -70,10 +73,14 @@
     "pulse.tsx",
     "recognition.tsx",
     "reminders.tsx",
+    "reported-posts.tsx",
     "share-intake.tsx",
     "sign-in.tsx",
     "swipe.tsx",
-    "task-conversation/[id].tsx"
+    "task-conversation/[id].tsx",
+    "task/[id].tsx",
+    "threads.tsx",
+    "workplace-issue/[id].tsx"
   ],
   "surfaceGroups": [
     {
@@ -155,14 +162,21 @@
       "id": "protected-detail-and-activity",
       "modules": [
         "issue/[id].tsx",
+        "catch-up.tsx",
         "channel/[id].tsx",
         "conversation/[id].tsx",
+        "later.tsx",
         "mentions.tsx",
+        "notification-channel.tsx",
         "notifications.tsx",
         "officer-contact.tsx",
         "peer-conversation/[id].tsx",
         "reminders.tsx",
-        "task-conversation/[id].tsx"
+        "reported-posts.tsx",
+        "task-conversation/[id].tsx",
+        "task/[id].tsx",
+        "threads.tsx",
+        "workplace-issue/[id].tsx"
       ],
       "applicableStates": [
         "loading",
@@ -257,6 +271,9 @@
     "steward-requests",
     "steward-forms",
     "steward-broadcasts",
+    "steward-workload",
+    "steward-email-intake",
+    "steward-workplace-issues",
     "chapter-notices",
     "chapter-invitations",
     "rights",
@@ -268,6 +285,8 @@
     "organizer",
     "steward",
     "coordinator",
+    "coordinator-people",
+    "coordinator-cases",
     "advisor",
     "admin",
     "vp",
@@ -281,6 +300,7 @@
     "pay",
     "integrations",
     "operations",
+    "organization-groups",
     "analytics",
     "organization-map",
     "actions",
@@ -354,7 +374,22 @@
     {
       "id": "admin-only",
       "keys": [
-        "operations"
+        "operations",
+        "organization-groups"
+      ]
+    },
+    {
+      "id": "chapter-admin-or-president",
+      "keys": [
+        "chapter-notices",
+        "chapter-invitations"
+      ]
+    },
+    {
+      "id": "exact-coordinator-hat",
+      "keys": [
+        "coordinator-people",
+        "coordinator-cases"
       ]
     },
     {
@@ -364,14 +399,10 @@
         "steward-caseload",
         "steward-requests",
         "steward-forms",
-        "steward-broadcasts"
-      ]
-    },
-    {
-      "id": "chapter-admin-or-president",
-      "keys": [
-        "chapter-notices",
-        "chapter-invitations"
+        "steward-broadcasts",
+        "steward-workload",
+        "steward-email-intake",
+        "steward-workplace-issues"
       ]
     }
   ],
@@ -390,6 +421,7 @@
         "pay",
         "integrations",
         "operations",
+        "organization-groups",
         "actions",
         "qa"
       ],
@@ -437,6 +469,8 @@
         "organizer",
         "steward",
         "coordinator",
+        "coordinator-people",
+        "coordinator-cases",
         "advisor",
         "admin",
         "vp",
@@ -445,6 +479,9 @@
         "steward-requests",
         "steward-forms",
         "steward-broadcasts",
+        "steward-workload",
+        "steward-email-intake",
+        "steward-workplace-issues",
         "chapter-notices",
         "chapter-invitations"
       ],

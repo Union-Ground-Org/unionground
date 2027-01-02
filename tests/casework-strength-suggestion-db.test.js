@@ -137,7 +137,7 @@ live("strength suggestion on a disposable database", () => {
     await clause(ID.org, "13", "Retired discipline article", ["warning", "written", "cause"], "Written warning without just cause.", "retired");
     await clause(ID.otherOrg, "1", "Other organization", ["warning", "written", "cause", "without"], "Written warning without just cause.");
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -189,6 +189,23 @@ live("strength suggestion on a disposable database", () => {
     expect(await suggest(ID.steward)).toMatchObject({ daysRemaining: 3, deadlineWarning: "soon" });
     await db.query("update public.casework_deadlines set due_at = now() - interval '2 days' where id = $1", [deadline]);
     expect(await suggest(ID.steward)).toMatchObject({ daysRemaining: 0, deadlineWarning: "passed" });
+    // #15633 (#14385): the statutory agency and court windows Union
+    // Ground adds to a case never stand in for the grievance's own deadline,
+    // earlier, later or passed. A staff-made row with the same words still counts.
+    await db.query("update public.casework_deadlines set due_at = now() + interval '3 days' where id = $1", [deadline]);
+    await db.query("savepoint statutory_windows");
+    await db.query(
+      `insert into public.casework_deadlines(case_id, organization_id, chapter_id, kind, label, due_at, created_by)
+       values ($1, $2, $3, 'filing', 'IA filing window: Labor retaliation', now() - interval '20 days', $4),
+              ($1, $2, $3, 'filing', 'Federal filing window: Fair employment', now() + interval '1 day', $4)`,
+      [ID.case, ID.org, CHAPTER, ID.member],
+    );
+    expect(await suggest(ID.steward)).toMatchObject({ daysRemaining: 3, deadlineWarning: "soon" });
+    await db.query("update public.casework_deadlines set status = 'met' where id = $1", [deadline]);
+    expect(await suggest(ID.steward)).toMatchObject({ daysRemaining: 10, deadlineWarning: null });
+    await db.query("update public.casework_deadlines set created_by = $2 where case_id = $1 and label like 'Federal filing window: %'", [ID.case, ID.steward]);
+    expect(await suggest(ID.steward)).toMatchObject({ daysRemaining: 1, deadlineWarning: "soon" });
+    await db.query("rollback to savepoint statutory_windows");
     // #7198: a procedure clock due at the end of an Eastern day counts that
     // day, not the UTC date four or five hours later.
     await db.query(

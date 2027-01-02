@@ -12,7 +12,7 @@
 }
 .lc-button--quiet { background: transparent; color: var(--sg-color-green-text); border-color: var(--sg-color-border-strong); }
 .lc-button--danger { background: var(--sg-color-card); color: var(--sg-color-danger); border-color: var(--sg-color-danger); }
-.lc-button:disabled { cursor: not-allowed; background: var(--sg-color-card-2); color: var(--sg-color-sec); border-color: var(--sg-color-border); }
+.lc-button:is(:disabled, [data-blocked-reason]) { cursor: not-allowed; background: var(--sg-color-card-2); color: var(--sg-color-sec); border-color: var(--sg-color-border); }
 .lc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .lc-status, .lc-hint, .lc-error, .lc-notice { margin: 0; font-size: var(--sg-font-size-small); line-height: 1.5; }

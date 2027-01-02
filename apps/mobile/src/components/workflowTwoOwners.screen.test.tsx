@@ -19,12 +19,13 @@ type ConnectedWorkflowModule = typeof import('../lib/connectedWorkflows');
 
 const port = vi.hoisted(() => ({ context: vi.fn(), recipients: vi.fn(), send: vi.fn(), createTask: vi.fn(), organizerCandidates: vi.fn(), sequence: 0 }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => null }));
 vi.mock('./EventDiscussionReader', () => ({ EventDiscussionReader: () => null }));
 vi.mock('./ConnectedTaskEditor', () => ({ ConnectedTaskEditor: () => null }));
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
 vi.mock('./ReminderPicker', () => ({ ReminderPicker: () => null }));
 vi.mock('../lib/connectedWorkflows', async (original) => {

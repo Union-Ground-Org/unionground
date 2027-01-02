@@ -6,6 +6,7 @@
 // which stays the page's one heading for assistive technology: the hero draws
 // the title large for sight only (aria-hidden), and styles/pages.css keeps the
 // production h1 for screen readers while the hero shows it.
+import { FernHeadingText } from "../components/FernChrome.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { Icon } from "./icons.jsx";
 
@@ -36,7 +37,7 @@ export default function AltPageHero({ title, view, onOpenHome = null }) {
           {onOpenHome ? <a href="/m" onClick={(event) => { if (!plainClick(event)) return; event.preventDefault(); onOpenHome(); }}>{t("altShell.now")}</a> : <span>{t("altShell.now")}</span>}
           <Icon name="right" /><span aria-current="page">{title}</span>
         </nav>
-        <p className="ug-alt-hero-title" aria-hidden="true">{title}</p>
+        <p className="ug-alt-hero-title" aria-hidden="true"><FernHeadingText>{title}</FernHeadingText></p>
         {ledeKey ? <p className="ug-lede">{t(ledeKey)}</p> : null}
       </div>
     </section>

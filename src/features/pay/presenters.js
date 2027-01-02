@@ -1,4 +1,4 @@
-import { formatUsdFromCents } from "./money.js";
+import { formatMoneyFromCents } from "./money.js";
 
 export const PAY_VIEW_STATES = Object.freeze([
   "empty",
@@ -42,7 +42,8 @@ export function presentRetry(title) {
   };
 }
 
-export function presentCalculation(result) {
+export function presentCalculation(result, { currency = "USD", locale = undefined } = {}) {
+  const money = (cents) => formatMoneyFromCents(cents, currency, locale);
   if (!result?.ok) {
     return {
       state: failureState(result ?? { reason: "invalid_input" }),
@@ -59,8 +60,8 @@ export function presentCalculation(result) {
     .map((row) => ({
       kind: row.kind,
       hours: row.hours,
-      rate: formatUsdFromCents(row.rateCents),
-      amount: formatUsdFromCents(row.amountCents),
+      rate: money(row.rateCents),
+      amount: money(row.amountCents),
     }));
 
   return {
@@ -71,32 +72,33 @@ export function presentCalculation(result) {
       grade: result.rate.grade,
       stepNumber: result.rate.stepNumber,
       effectiveOn: result.rate.effectiveOn,
-      hourly: formatUsdFromCents(result.rate.hourlyRateCents),
+      hourly: money(result.rate.hourlyRateCents),
       annual: result.rate.annualSalaryCents == null
         ? null
-        : formatUsdFromCents(result.rate.annualSalaryCents),
+        : money(result.rate.annualSalaryCents),
     },
     cards,
-    grossOwed: formatUsdFromCents(result.grossOwedCents),
-    amountPaid: result.amountPaidCents == null ? null : formatUsdFromCents(result.amountPaidCents),
-    underpayment: formatUsdFromCents(result.underpaymentCents),
+    grossOwed: money(result.grossOwedCents),
+    amountPaid: result.amountPaidCents == null ? null : money(result.amountPaidCents),
+    underpayment: money(result.underpaymentCents),
     raise: result.raise
       ? {
         percent: result.raise.percent,
-        nowAnnual: formatUsdFromCents(result.raise.currentAnnualSalaryCents),
-        newAnnual: formatUsdFromCents(result.raise.newAnnualSalaryCents),
-        annualDelta: formatUsdFromCents(result.raise.annualDeltaCents),
-        perCheckDelta: formatUsdFromCents(result.raise.perCheckDeltaCents),
-        retro: formatUsdFromCents(result.raise.retroCents),
+        nowAnnual: money(result.raise.currentAnnualSalaryCents),
+        newAnnual: money(result.raise.newAnnualSalaryCents),
+        annualDelta: money(result.raise.annualDeltaCents),
+        perCheckDelta: money(result.raise.perCheckDeltaCents),
+        retro: money(result.raise.retroCents),
         unpaidPayPeriods: result.raise.unpaidPayPeriods,
       }
       : null,
-    backPay: formatUsdFromCents(result.backPayCents),
+    backPay: money(result.backPayCents),
     disclaimer: DISCLAIMER,
   };
 }
 
-export function presentComparison(result) {
+export function presentComparison(result, { currency = "USD", locale = undefined } = {}) {
+  const money = (cents) => formatMoneyFromCents(cents, currency, locale);
   if (!result?.ok) {
     return {
       state: failureState(result ?? { reason: "invalid_input" }),
@@ -115,25 +117,26 @@ export function presentComparison(result) {
       grade: result.left.grade,
       stepNumber: result.left.stepNumber,
       effectiveOn: result.left.effectiveOn,
-      hourly: formatUsdFromCents(result.left.hourlyRateCents),
-      annual: formatUsdFromCents(result.left.annualSalaryCents),
+      hourly: money(result.left.hourlyRateCents),
+      annual: money(result.left.annualSalaryCents),
     },
     right: {
       grade: result.right.grade,
       stepNumber: result.right.stepNumber,
       effectiveOn: result.right.effectiveOn,
-      hourly: formatUsdFromCents(result.right.hourlyRateCents),
-      annual: formatUsdFromCents(result.right.annualSalaryCents),
+      hourly: money(result.right.hourlyRateCents),
+      annual: money(result.right.annualSalaryCents),
     },
-    hourlyDelta: formatUsdFromCents(result.hourlyDeltaCents),
-    annualDelta: formatUsdFromCents(result.annualDeltaCents),
-    perCheckDelta: formatUsdFromCents(result.perCheckDeltaCents),
+    hourlyDelta: money(result.hourlyDeltaCents),
+    annualDelta: money(result.annualDeltaCents),
+    perCheckDelta: money(result.perCheckDeltaCents),
     percentChange: result.percentChange,
     disclaimer: DISCLAIMER,
   };
 }
 
-export function presentCatalog(result) {
+export function presentCatalog(result, { currency = "USD", locale = undefined } = {}) {
+  const money = (cents) => formatMoneyFromCents(cents, currency, locale);
   if (!result?.ok) {
     return {
       state: failureState(result ?? { reason: "invalid_input" }),
@@ -161,8 +164,8 @@ export function presentCatalog(result) {
       grade: step.grade,
       stepNumber: step.stepNumber,
       effectiveOn: step.effectiveOn,
-      hourly: formatUsdFromCents(step.hourlyRateCents),
-      annual: step.annualSalaryCents == null ? null : formatUsdFromCents(step.annualSalaryCents),
+      hourly: money(step.hourlyRateCents),
+      annual: step.annualSalaryCents == null ? null : money(step.annualSalaryCents),
     })),
     grades: result.grades,
     disclaimer: DISCLAIMER,

@@ -1,0 +1,215 @@
+{
+  "note": "#8359 area B (cases, casework and grievances): reviewed arguments that reach each function's body.",
+  "functions": {
+    "add_field_note_evidence(p_source_title text, p_source_type text, p_provenance text, p_issue_key text, p_body text, p_annotation text)": {
+      "reason": "An organization administrator files a field note against its own organization; no object id.",
+      "arguments": {
+        "p_source_title": "Fictional field note source",
+        "p_source_type": "interview",
+        "p_provenance": "Fictional provenance",
+        "p_issue_key": "ni-8359-area-b",
+        "p_body": "Fictional field note body"
+      }
+    },
+    "add_my_case_update(p_case_id uuid, p_body text, p_occurred_on date)": {
+      "reason": "The member adds an update to their own case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_body": "Fictional member case update"
+      }
+    },
+    "casework_add_bargaining_event(p_workspace_id uuid, p_event_type text, p_body text, p_pulse text)": {
+      "reason": "Chapter staff add a note to the variant's bargaining workspace.",
+      "arguments": {
+        "p_workspace_id": "@casework_bargaining_workspaces",
+        "p_event_type": "note",
+        "p_body": "Fictional bargaining note"
+      }
+    },
+    "casework_add_bargaining_proposal(p_workspace_id uuid, p_side text, p_title text, p_body text, p_response_due_at timestamp with time zone)": {
+      "reason": "Chapter staff add a proposal to the variant's bargaining workspace.",
+      "arguments": {
+        "p_workspace_id": "@casework_bargaining_workspaces",
+        "p_side": "union",
+        "p_title": "Fictional proposal",
+        "p_body": "Fictional proposal body"
+      }
+    },
+    "casework_add_case_note(p_case_id uuid, p_body text, p_mention_ids uuid[])": {
+      "reason": "A coordinator notes the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_body": "Fictional casework note"
+      }
+    },
+    "casework_advance_step(p_case_id uuid, p_expected_step text, p_next_step text, p_outcome text, p_idempotency_key uuid)": {
+      "reason": "Case staff advance the variant's case from its default step.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_step": "Intake",
+        "p_next_step": "Investigation",
+        "p_outcome": "Fictional outcome",
+        "p_idempotency_key": "83590b00-0000-4000-8000-000000000001"
+      }
+    },
+    "casework_create_alert(p_case_id uuid, p_kind text, p_severity text, p_message text, p_escalation_due_at timestamp with time zone)": {
+      "reason": "Case staff raise an alert on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_kind": "custom",
+        "p_severity": "info",
+        "p_message": "Fictional alert"
+      }
+    },
+    "casework_create_bargaining_workspace(p_chapter_id text, p_title text, p_starts_at timestamp with time zone)": {
+      "reason": "Chapter staff open a workspace in the variant's chapter.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_title": "Fictional bargaining workspace",
+        "p_starts_at": "2026-12-10T15:00:00+00:00"
+      }
+    },
+    "casework_create_checklist_template(p_chapter_id text, p_case_type text, p_step text, p_title text, p_items jsonb)": {
+      "reason": "Chapter staff add a checklist template in the variant's chapter.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_case_type": "other",
+        "p_step": "Intake",
+        "p_title": "Fictional checklist",
+        "p_items": "[{\"label\": \"Fictional checklist item\"}]"
+      }
+    },
+    "casework_create_deadline(p_case_id uuid, p_kind text, p_label text, p_due_at timestamp with time zone, p_reminder_at timestamp with time zone)": {
+      "reason": "Case staff add a deadline to the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_kind": "filing",
+        "p_label": "Fictional deadline",
+        "p_due_at": "2026-12-20T17:00:00+00:00"
+      }
+    },
+    "casework_link_cases(p_source_case_id uuid, p_target_case_id uuid, p_relationship text, p_note text)": {
+      "reason": "Case staff link the variant's case to its assigned case.",
+      "arguments": {
+        "p_source_case_id": "@member_cases",
+        "p_target_case_id": "@member_cases__assigned",
+        "p_relationship": "related matter",
+        "p_note": "Fictional link"
+      }
+    },
+    "casework_log_management_behavior(p_case_id uuid, p_display_name text, p_title text, p_workplace text, p_occurred_at timestamp with time zone, p_category text, p_summary text)": {
+      "reason": "Case staff log a management behavior on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_display_name": "Fictional Manager",
+        "p_title": "Supervisor",
+        "p_workplace": "Fictional site",
+        "p_occurred_at": "2026-11-20T15:00:00+00:00",
+        "p_category": "Other",
+        "p_summary": "Fictional behavior"
+      }
+    },
+    "casework_record_case_export(p_case_ids uuid[], p_scope text, p_filter_keys text[])": {
+      "reason": "Case staff record a selection export of the variant's case.",
+      "arguments": {
+        "p_case_ids": "@member_cases",
+        "p_scope": "selection"
+      }
+    },
+    "casework_save_procedure(p_procedure_id uuid, p_chapter_id text, p_case_type text, p_name text, p_steps jsonb, p_expected_version integer)": {
+      "reason": "An administrator saves a new procedure for the variant's chapter.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_case_type": "Other",
+        "p_name": "Fictional procedure",
+        "p_steps": "[{\"key\": \"Intake\", \"label\": \"Intake\", \"deadline_rule\": {\"kind\": \"none\", \"count\": 0, \"from\": \"step_entry\"}}, {\"key\": \"Investigation\", \"label\": \"Investigation\", \"deadline_rule\": {\"kind\": \"none\", \"count\": 0, \"from\": \"step_entry\"}, \"terminal\": true}]"
+      }
+    },
+    "coordinator_add_case_note(p_case_id uuid, p_body text)": {
+      "reason": "A coordinator notes the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_body": "Fictional coordinator note"
+      }
+    },
+    "coordinator_log_case_contact(p_case_id uuid, p_contact_type text, p_direction text, p_summary text, p_contacted_at timestamp with time zone)": {
+      "reason": "A coordinator logs a contact on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_contact_type": "phone",
+        "p_direction": "outbound",
+        "p_summary": "Fictional contact",
+        "p_contacted_at": "2026-11-20T15:00:00+00:00"
+      }
+    },
+    "create_member_case(p_title text, p_deadline date, p_case_type text, p_articles text)": {
+      "reason": "The member opens their own case; no object id.",
+      "arguments": {
+        "p_title": "Fictional member case",
+        "p_deadline": "2026-12-31",
+        "p_case_type": "Other"
+      }
+    },
+    "create_my_case_reminder(p_case_id uuid, p_title text, p_remind_at timestamp with time zone, p_recurrence text)": {
+      "reason": "A case reader sets a reminder on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_title": "Fictional case reminder",
+        "p_remind_at": "2026-12-15T14:00:00+00:00"
+      }
+    },
+    "initiate_member_handoff(p_member_user_id uuid, p_to_steward_id uuid, p_note text, p_idempotency_key uuid)": {
+      "reason": "Staff hand a chapter member with no pending handoff to the chapter Steward persona (#15783: never to themself); person ids only.",
+      "arguments": {
+        "p_member_user_id": "c0000000-0000-4000-8000-0000000000a7",
+        "p_to_steward_id": "c0000000-0000-4000-8000-0000000000a3",
+        "p_note": "Fictional handoff",
+        "p_idempotency_key": "83590b00-0000-4000-8000-000000000003"
+      }
+    },
+    "open_member_case(p_member_id uuid, p_title text, p_case_type text, p_articles text, p_deadline date, p_description text, p_incident_date date, p_remedy_sought text, p_filing_status text, p_assign_self boolean, p_expected_chapter_id text, p_acting_role text)": {
+      "reason": "Staff open a case for the fresh member; person id only.",
+      "arguments": {
+        "p_member_id": "c0000000-0000-4000-8000-0000000000a2",
+        "p_title": "Fictional staff-opened case",
+        "p_case_type": "Other",
+        "p_assign_self": false
+      }
+    },
+    "prepare_steward_library_upload(p_file_name text, p_byte_size bigint, p_content_sha256 text, p_title text, p_summary text, p_category text, p_idempotency_key uuid, p_chapter_id text)": {
+      "reason": "Staff prepare a library upload in the variant's chapter.",
+      "arguments": {
+        "p_file_name": "fictional-guide.pdf",
+        "p_byte_size": 1024,
+        "p_content_sha256": "abababababababababababababababababababababababababababababababab",
+        "p_title": "Fictional guide",
+        "p_summary": "Fictional summary",
+        "p_idempotency_key": "83590b00-0000-4000-8000-000000000004",
+        "p_chapter_id": "$chapterId"
+      }
+    },
+    "start_member_steward_conversation(p_steward_user_id uuid, p_body text)": {
+      "reason": "The member starts a conversation with the fresh steward; person id only.",
+      "arguments": {
+        "p_steward_user_id": "c0000000-0000-4000-8000-0000000000a3",
+        "p_body": "Fictional first message"
+      }
+    },
+    "steward_add_case_note(p_case_id uuid, p_body text, p_occurred_on date)": {
+      "reason": "The assigned steward notes the variant's assigned case.",
+      "arguments": {
+        "p_case_id": "@member_cases__assigned",
+        "p_body": "Fictional steward note",
+        "p_occurred_on": "2026-11-20"
+      }
+    },
+    "steward_save_private_reminder(p_title text, p_remind_on date, p_case_id uuid)": {
+      "reason": "Chapter staff keep a private reminder on the variant's case.",
+      "arguments": {
+        "p_title": "Fictional private reminder",
+        "p_remind_on": "2026-12-15",
+        "p_case_id": "@member_cases"
+      }
+    }
+  }
+}

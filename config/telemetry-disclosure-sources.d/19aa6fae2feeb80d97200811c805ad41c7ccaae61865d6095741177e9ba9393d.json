@@ -1,0 +1,7 @@
+{
+  "key": "browserWrites/src/lib/payMark.js",
+  "value": [
+    "store.setItem(key, value)",
+    "store.setItem(key, value)"
+  ]
+}

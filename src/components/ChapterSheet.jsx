@@ -4,7 +4,7 @@ import { staffItemHref } from "../lib/staffNavigation.js";
 import { NavGlyph } from "./NavGlyphs.jsx";
 import { Dialog } from "./Dialog.jsx";
 
-// The chapter context sheet (owner voice spec, 2026-08-05): on phones the
+// The chapter context sheet: on phones the
 // Work card's chapter chip opens this sheet instead of a desktop-style side
 // rail. It names the chapter the account belongs to and lists the
 // chapter-scoped surfaces that exist today. Rides the shared Dialog so it

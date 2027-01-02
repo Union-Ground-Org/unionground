@@ -26,6 +26,8 @@ export const COORDINATION_RPCS = Object.freeze({
   export: "run_organization_coordination_export",
   exportPayload: "get_organization_coordination_export_payload",
   outreach: "record_organization_coordination_outreach",
+  chapterlessOutreachOptions: "get_chapterless_coordination_outreach_options",
+  searchMembers: "search_organization_coordination_members",
   profile: "upsert_organization_network_profile",
   permission: "set_organization_network_permission",
   inviteOrganization: "invite_organization_coordination_participant",
@@ -74,6 +76,8 @@ export const COORDINATION_STAFF_HATS = Object.freeze([
   "admin",
   "vp",
 ]);
+
+export const COORDINATION_MEMBER_QUERY_LIMIT = 100;
 
 // The hats each role-gated RPC admits, copied from the last migration definition
 // of that function. canManageCoordination admits every staff hat, so a control

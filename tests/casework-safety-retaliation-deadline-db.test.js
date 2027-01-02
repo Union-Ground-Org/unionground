@@ -60,7 +60,7 @@ describe("safety retaliation deadline migration (static)", () => {
     expect(body).toContain("and f.protected_activity_category is not distinct from v_category");
     expect(code).toContain("revoke all on function public.casework_flag_retaliation_incident(uuid, date, text, text) from public, anon, authenticated, service_role;");
     expect(code).toContain("grant execute on function public.casework_flag_retaliation_incident(uuid, date, text, text) to authenticated;");
-    expect(latestFnBody("public.casework_flag_retaliation_incident")).toContain("case when v_category = 'safety_health' then p_incident_on + 30 end");
+    expect(latestFnBody("public.casework_flag_retaliation_incident")).toContain("p_incident_on + v_safety_period_days");
   });
 
   it("routes by sector and jurisdiction, naming both routes when it cannot tell", () => {
@@ -92,7 +92,7 @@ describe("safety retaliation deadline migration (static)", () => {
       expect(summary).toContain(`'${key}', `);
     }
     // A case without a safety flag gets an empty object appended: its row is unchanged.
-    expect(summary).toMatch(/\|\| case when s\.enabled and s\.safety_deadline is not null[\s\S]*?else '\{\}'::jsonb end/);
+    expect(summary).toMatch(/\|\| case when s\.enabled and s\.safety_flagged[\s\S]*?else '\{\}'::jsonb end/);
   });
 
   it("is pinned in the database contract and the required proof lane", () => {
@@ -210,7 +210,7 @@ live("safety retaliation deadline on a disposable database", () => {
       );
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -256,6 +256,7 @@ live("safety retaliation deadline on a disposable database", () => {
   });
 
   it("stores the safety category with a 30-day deadline next to the 180-day ULP deadline, audited", async () => {
+    await setSetting("limits.casework.employer_sector", "private");
     const incident = await daysFromToday(-4);
     const [{ flag }] = await rpc(ID.steward,
       "select public.casework_flag_retaliation_incident($1, $2::date, null, 'safety_health') flag", [ID.safetyCase, incident]);
@@ -276,6 +277,62 @@ live("safety retaliation deadline on a disposable database", () => {
       "select protected_activity_category, (safety_deadline - incident_on)::int span from public.casework_retaliation_flags where id = $1", [flag.id],
     )).rows[0];
     expect(stored).toEqual({ protected_activity_category: "safety_health", span: 30 });
+    await clearSetting("limits.casework.employer_sector");
+  });
+
+  it("uses a different sourced period for a new flag and leaves earlier dates as filed", async () => {
+    await db.query("savepoint changed_period");
+    try {
+      const before = (await summaryRow(ID.safetyCase)).safetyDeadline;
+      await setSetting("limits.casework.employer_sector", "private");
+      await db.query("update private.reference_safety_retaliation_periods set period_days = 45 where filing_route = 'osha_11c'");
+      const [{ flag }] = await rpc(ID.steward,
+        "select public.casework_flag_retaliation_incident($1, $2::date, null, 'safety_health') flag", [ID.plainCase, await daysFromToday(-5)]);
+      expect(flag).toMatchObject({ safetyDeadline: await daysFromToday(40), safetyDaysLeft: 40, ulpDeadline: await daysFromToday(175) });
+      expect((await summaryRow(ID.safetyCase)).safetyDeadline).toBe(before);
+      await expect(rpc(ID.member, "select * from private.reference_safety_retaliation_periods")).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await db.query("rollback to savepoint changed_period");
+      await db.query("release savepoint changed_period");
+    }
+  });
+
+  it("keeps an unsupported safety flag with no date and an explicit unknown route", async () => {
+    await db.query("savepoint unsupported_period");
+    try {
+      await db.query("update public.organizations set country = 'CA' where id = $1", [ID.org]);
+      await setSetting("limits.casework.employer_sector", "private");
+      const [{ flag }] = await rpc(ID.steward,
+        "select public.casework_flag_retaliation_incident($1, $2::date, null, 'safety_health') flag", [ID.plainCase, await daysFromToday(-6)]);
+      expect(flag).toMatchObject({ protectedActivityCategory: "safety_health", safetyDeadline: null, safetyDaysLeft: null });
+      expect(await summaryRow(ID.plainCase)).toMatchObject({ safetyDeadline: null, safetyRoute: "unknown", retaliationFlagged: true });
+    } finally {
+      await db.query("rollback to savepoint unsupported_period");
+      await db.query("release savepoint unsupported_period");
+    }
+  });
+
+  it("keeps the dated route and signals a separate undated safety incident on the same case", async () => {
+    await db.query("savepoint mixed_safety");
+    try {
+      await clearSetting("limits.casework.employer_sector");
+      const [{ flag }] = await rpc(ID.steward,
+        "select public.casework_flag_retaliation_incident($1, $2::date, null, 'safety_health') flag", [ID.safetyCase, await daysFromToday(-7)]);
+      expect(flag).toMatchObject({ protectedActivityCategory: "safety_health", safetyDeadline: null });
+      await setSetting("limits.casework.employer_sector", "private");
+      expect(await summaryRow(ID.safetyCase)).toMatchObject({
+        safetyDeadline: await daysFromToday(26), safetyRoute: "osha_11c", safetyReferralNeeded: true,
+      });
+      await setSetting("features.casework.ulp_deadline", false);
+      expect(await summaryRow(ID.safetyCase)).not.toHaveProperty("safetyReferralNeeded");
+      await setSetting("features.casework.ulp_deadline", true);
+      await rpc(ID.steward,
+        "select public.casework_review_retaliation_flag($1, 'dismissed', 'Outside the case scope')", [flag.id]);
+      expect(await summaryRow(ID.safetyCase)).not.toHaveProperty("safetyReferralNeeded");
+    } finally {
+      await db.query("rollback to savepoint mixed_safety");
+      await db.query("release savepoint mixed_safety");
+    }
   });
 
   it("keeps other and uncategorized flags on the ULP deadline alone and refuses an unknown category", async () => {
@@ -292,10 +349,8 @@ live("safety retaliation deadline on a disposable database", () => {
   });
 
   it.each([
-    ["a safety deadline that is not the incident date plus 30", "'safety_health'", "(now() at time zone 'America/New_York')::date + 31"],
+    ["a safety deadline on the incident date", "'safety_health'", "(now() at time zone 'America/New_York')::date"],
     ["a safety deadline on another category", "'other'", "(now() at time zone 'America/New_York')::date + 30"],
-    // Round-1 review: SQL NULL on either side of the shape.
-    ["the safety category without a deadline", "'safety_health'", "null"],
     ["a safety deadline on a flag with no category", "null", "(now() at time zone 'America/New_York')::date + 30"],
   ])("refuses %s", async (_label, category, deadline) => {
     await db.query("savepoint shape");
@@ -318,7 +373,7 @@ live("safety retaliation deadline on a disposable database", () => {
     expect(Object.keys(plain).sort()).toEqual(["caseId", "retaliationFlagged", "stewardNotified", "ulpCriticalDays", "ulpDeadline", "ulpSource", "ulpWarningDays"]);
   });
 
-  it("routes private employers to OSHA 11(c), Massachusetts public employers to DLS, and anything else to both", async () => {
+  it("routes US private employers to OSHA 11(c), Massachusetts public employers to DLS, and else to unknown", async () => {
     expect((await caseFlags(ID.safetyCase)).safetyRoute).toBe("unknown");
     await setSetting("limits.casework.employer_sector", "private");
     expect((await caseFlags(ID.safetyCase)).safetyRoute).toBe("osha_11c");
@@ -330,6 +385,24 @@ live("safety retaliation deadline on a disposable database", () => {
     expect((await summaryRow(ID.safetyCase)).safetyRoute).toBe("ma_dls");
     await clearSetting("limits.casework.ulp_jurisdiction");
     await clearSetting("limits.casework.employer_sector");
+  });
+
+  it("does not return a US filing route for a non-US organization", async () => {
+    await db.query("savepoint non_us_route");
+    try {
+      await db.query("update public.organizations set country = 'CA' where id = $1", [ID.org]);
+      await setSetting("limits.casework.ulp_jurisdiction", "MA");
+      for (const sector of ["private", "public"]) {
+        await setSetting("limits.casework.employer_sector", sector);
+        expect((await caseFlags(ID.safetyCase)).safetyRoute).toBe("unknown");
+        expect((await summaryRow(ID.safetyCase)).safetyRoute).toBe("unknown");
+        const [{ rows }] = await rpc(ID.steward, "select public.casework_list_ulp_deadlines(50) rows");
+        expect(rows.find((row) => row.caseId === ID.safetyCase)?.safetyRoute).toBe("unknown");
+      }
+    } finally {
+      await db.query("rollback to savepoint non_us_route");
+      await db.query("release savepoint non_us_route");
+    }
   });
 
   it("orders the staff deadline view by a safety deadline still ahead and withholds it while tracking is off", async () => {

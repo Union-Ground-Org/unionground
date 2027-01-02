@@ -5,8 +5,9 @@
 //   node scripts/type-coverage-ratchet.mjs --report     # print, do not enforce
 //   node scripts/type-coverage-ratchet.mjs --update     # move the baseline up
 //   node scripts/type-coverage-ratchet.mjs --baseline P # read/record P instead
+//   node scripts/type-coverage-ratchet.mjs --measurement P # also write the full measurement to P
 //
-// `--baseline` is a diagnostic and test-only override. CI never passes it: the
+// `--baseline` and `--measurement` are diagnostic and test-only. CI never passes them: the
 // `type-coverage` npm script is the bare invocation above, and
 // `typeCoverageRatchet.test.ts` pins both that script and its place inside
 // `npm run check`, so the committed baseline is the one the lane enforces.
@@ -28,7 +29,7 @@
 // generated Expo declarations and ambient third-party typings, which the
 // application does not author and cannot fix.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -38,7 +39,8 @@ import ts from "typescript";
 import { baselineHistoryFailures, readBaselineHistory } from "../../../scripts/type-coverage-history.mjs";
 import { appendCoveragePin, loadCoveragePins } from "../../../scripts/lib/type-coverage-pins.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const HERE = dirname(SCRIPT_PATH);
 export const MOBILE_ROOT = resolve(HERE, "..");
 export const BASELINE_PATH = join(MOBILE_ROOT, "type-coverage-baseline.json");
 
@@ -82,7 +84,8 @@ export const SUPPRESSION_KINDS = Object.freeze([
   "doubleAssertion",
 ]);
 
-function loadProgram(projectRoot) {
+/** Returns a function that builds the program, from the previous one when given it. */
+function programLoader(projectRoot) {
   const configPath = ts.findConfigFile(projectRoot, ts.sys.fileExists, "tsconfig.json");
   if (!configPath) throw new Error("TYPE_COVERAGE_FAIL: apps/mobile has no tsconfig.json");
   const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -92,7 +95,14 @@ function loadProgram(projectRoot) {
   const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, dirname(configPath), undefined, configPath);
   const host = ts.createCompilerHost(parsed.options);
   host.getCurrentDirectory = () => resolve(projectRoot);
-  return ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options, host });
+  // A rebuilt program must get the same parsed files back, not second copies.
+  const readSourceFile = host.getSourceFile;
+  const parsedFiles = new Map();
+  host.getSourceFile = (fileName, ...options) => {
+    if (!parsedFiles.has(fileName)) parsedFiles.set(fileName, readSourceFile(fileName, ...options));
+    return parsedFiles.get(fileName);
+  };
+  return (oldProgram) => ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options, host, oldProgram });
 }
 
 function countSuppressions(sourceFile) {
@@ -130,21 +140,54 @@ function countSuppressions(sourceFile) {
 }
 
 /**
- * Measure the maintained Expo program.
- * @param {{ projectRoot?: string }} [options]
+ * A type checker keeps every type it resolves. One checker for the whole app
+ * grew to more than twice the memory of the parsed source and came within
+ * 300 MB of the heap limit; a fresh one every this many files holds the same
+ * parsed source and gives the same answers.
  */
-export function measure({ projectRoot = MOBILE_ROOT, roots = MEASURED_ROOTS } = {}) {
-  const program = loadProgram(projectRoot);
-  const checker = program.getTypeChecker();
+const FILES_PER_CHECKER = 180;
+
+/**
+ * Measure the maintained Expo program.
+ * @param {{ projectRoot?: string, roots?: readonly string[], filesPerChecker?: number }} [options]
+ */
+export function measure({ projectRoot = MOBILE_ROOT, roots = MEASURED_ROOTS, filesPerChecker = FILES_PER_CHECKER } = {}) {
+  const buildProgram = programLoader(projectRoot);
+  let program = buildProgram();
+  const pathOf = (sourceFile) => relative(projectRoot, sourceFile.fileName).replace(/\\/g, "/");
+  const sourceFiles = program.getSourceFiles().filter((sourceFile) => isMeasured(pathOf(sourceFile), roots));
+  // Only these two calls touch a checker or the program that owns it. A value
+  // used in the loop itself would stay on its stack and outlive the collection.
+  const measureBatch = (start) => measureFiles(program.getTypeChecker(), sourceFiles.slice(start, start + filesPerChecker), pathOf);
+  const replaceChecker = () => { program = buildProgram(program); };
   const files = [];
-  let totalIdentifiers = 0;
-  let anyIdentifiers = 0;
-  const suppressions = Object.fromEntries(SUPPRESSION_KINDS.map((kind) => [kind, 0]));
+  for (let start = 0; start < sourceFiles.length; start += filesPerChecker) {
+    if (start > 0) {
+      replaceChecker();
+      // measureInChild exposes gc, so the previous checker is gone before the next one grows.
+      globalThis.gc?.();
+    }
+    files.push(...measureBatch(start));
+  }
 
-  for (const sourceFile of program.getSourceFiles()) {
-    const relativePath = relative(projectRoot, sourceFile.fileName).replace(/\\/g, "/");
-    if (!isMeasured(relativePath, roots)) continue;
+  const suppressions = Object.fromEntries(SUPPRESSION_KINDS.map((kind) => [
+    kind, files.reduce((sum, file) => sum + file.suppressions[kind], 0),
+  ]));
+  const totalIdentifiers = files.reduce((sum, file) => sum + file.identifiers, 0);
+  const anyIdentifiers = files.reduce((sum, file) => sum + file.any, 0);
+  files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  return {
+    fileCount: files.length,
+    totalIdentifiers,
+    anyIdentifiers,
+    coveragePercent: totalIdentifiers === 0 ? 100 : round((totalIdentifiers - anyIdentifiers) / totalIdentifiers * 100),
+    suppressions,
+    files,
+  };
+}
 
+function measureFiles(checker, sourceFiles, pathOf) {
+  return sourceFiles.map((sourceFile) => {
     let fileTotal = 0;
     let fileAny = 0;
     const visit = (node) => {
@@ -168,33 +211,60 @@ export function measure({ projectRoot = MOBILE_ROOT, roots = MEASURED_ROOTS } = 
     };
     visit(sourceFile);
 
-    const fileSuppressions = countSuppressions(sourceFile);
-    for (const kind of SUPPRESSION_KINDS) suppressions[kind] += fileSuppressions[kind];
-
-    totalIdentifiers += fileTotal;
-    anyIdentifiers += fileAny;
-    files.push({
-      path: relativePath,
+    return {
+      path: pathOf(sourceFile),
       identifiers: fileTotal,
       any: fileAny,
       coveragePercent: fileTotal === 0 ? 100 : round((fileTotal - fileAny) / fileTotal * 100),
-      suppressions: fileSuppressions,
-    });
-  }
-
-  files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  return {
-    fileCount: files.length,
-    totalIdentifiers,
-    anyIdentifiers,
-    coveragePercent: totalIdentifiers === 0 ? 100 : round((totalIdentifiers - anyIdentifiers) / totalIdentifiers * 100),
-    suppressions,
-    files,
-  };
+      suppressions: countSuppressions(sourceFile),
+    };
+  });
 }
 
 function round(value) {
   return Math.floor(value * 100) / 100;
+}
+
+/** Internal first argument: measure one program, print its report and exit. */
+const MEASURE_PROGRAM_FLAG = "--measure-program";
+
+/** The measuring process ended without a report: killed, out of memory, or never started. */
+class MeasurementStopped extends Error {}
+
+/**
+ * `measure`, in a short-lived process of its own. A TypeScript program of the
+ * whole app holds gigabytes that Node does not hand back while the process
+ * lives, and an enforcing run needs two of them (this tree and the comparison
+ * base). One process each, one after the other, keeps the peak at one program.
+ *
+ * An error the measurement itself raised is raised here with its own message.
+ * @param {{ projectRoot?: string, roots?: readonly string[] }} [options]
+ */
+export function measureInChild({ projectRoot = MOBILE_ROOT, roots = MEASURED_ROOTS } = {}) {
+  // Only the heap limits carry over: execArgv can also hold `-e` and its code.
+  const heapOptions = process.execArgv.filter((option) => /^--max[-_]/.test(option));
+  const child = spawnSync(
+    process.execPath,
+    [...heapOptions, "--expose-gc", SCRIPT_PATH, MEASURE_PROGRAM_FLAG, JSON.stringify({ projectRoot, roots })],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  if (child.error || child.status !== 0) {
+    const reason = child.error?.message ?? (child.signal ? `signal ${child.signal}` : `exit code ${child.status}`);
+    throw new MeasurementStopped(`TYPE_COVERAGE_FAIL: the process measuring ${projectRoot} stopped before it reported (${reason})`);
+  }
+  const report = JSON.parse(child.stdout);
+  if (report.error !== undefined) throw new Error(report.error);
+  return report.measurement;
+}
+
+function printMeasurementReport(options) {
+  let report;
+  try {
+    report = { measurement: measure(JSON.parse(options)) };
+  } catch (error) {
+    report = { error: error.message };
+  }
+  process.stdout.write(JSON.stringify(report));
 }
 
 export function loadBaseline(path = BASELINE_PATH) {
@@ -244,8 +314,8 @@ export function validateBaseline(baseline) {
  *
  * The aggregate floor is the comparison base's own measured coverage when the
  * run could measure it (`aggregateFloor`), and the committed
- * `minimum_coverage_percent` only when it could not. Owner ruling of October
- * 28, 2026, 6:49 PM ET (pipeline loosening, wave 5): a committed aggregate
+ * `minimum_coverage_percent` only when it could not. A committed
+ * aggregate
  * that every update raised failed queued branches whenever main's coverage
  * moved, while the question that matters is whether this change lowered the
  * coverage of the commit it starts from. The committed number stays as a
@@ -326,7 +396,13 @@ export function evaluate(measurement, baseline, options = {}) {
  * src/ is one: the phone app re-exports src/lib/shared-core, and a tree
  * without it would measure those imports as any, below the working tree.
  */
-export const BASE_TREE_PATHS = Object.freeze(["apps/mobile", "api", "packages", "src", "scripts", "tests/fixtures", "tests/helpers"]);
+// Every folder outside apps/mobile that a measured phone file imports from. A
+// folder left out resolves to nothing in the extracted tree, so its imports
+// measure as `any` there and the commit reads lower than the same commit in
+// a checkout: config/ was missing once src/lib/functionMap.ts read
+// config/function-map.json (95236c3f5ac). typeCoverageRatchet.test.ts checks
+// every outside import lands inside one of these.
+export const BASE_TREE_PATHS = Object.freeze(["apps/mobile", "api", "config", "content/explainer-content", "content/legal", "data/reference/labor-rights", "packages", "src", "scripts", "tests/fixtures", "tests/helpers"]);
 
 /**
  * The commit whose measured coverage is the aggregate floor, or null when this
@@ -354,10 +430,23 @@ export function aggregateBaseCommit({ repositoryRoot = resolve(MOBILE_ROOT, "../
 }
 
 /**
+ * Write `paths` as they stood at `commit` into `destination`. git feeds tar
+ * directly, so the archive (about 100 MB) never enters this process; pipefail
+ * makes a failure on either side of the pipe throw.
+ */
+export function extractCommitPaths(commit, paths, destination, { repositoryRoot = resolve(MOBILE_ROOT, "../.."), env = process.env } = {}) {
+  execFileSync("bash", [
+    "-o", "pipefail", "-c", 'git archive --format=tar "$1" -- "${@:3}" | tar -x -C "$2"',
+    "extract-commit-paths", commit, destination, ...paths,
+  ], { cwd: repositoryRoot, env, stdio: "ignore" });
+}
+
+/**
  * Measure the mobile program as it stood at `commit`, from a temporary export
  * of the paths it loads with this checkout's installed dependencies. Returns
  * null when the commit's source is not available locally; the caller then uses
- * the committed backstop and says so.
+ * the committed backstop and says so. A measurement that was killed or ran out
+ * of memory throws instead: that is no reason to judge by the lower backstop.
  */
 export function measureAtCommit(commit, { repositoryRoot = resolve(MOBILE_ROOT, "../..") } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "type-coverage-base-"));
@@ -367,14 +456,12 @@ export function measureAtCommit(commit, { repositoryRoot = resolve(MOBILE_ROOT, 
       cwd: repositoryRoot, encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"],
     }).split("\n").filter(Boolean);
     if (!present.includes("apps/mobile")) return null;
-    const archive = execFileSync("git", ["archive", "--format=tar", commit, "--", ...present], {
-      cwd: repositoryRoot, env, maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
-    });
-    execFileSync("tar", ["-x", "-C", scratch], { input: archive, stdio: ["pipe", "ignore", "ignore"] });
+    extractCommitPaths(commit, present, scratch, { repositoryRoot, env });
     symlinkSync(join(repositoryRoot, "node_modules"), join(scratch, "node_modules"), "junction");
     symlinkSync(join(MOBILE_ROOT, "node_modules"), join(scratch, "apps/mobile/node_modules"), "junction");
-    return measure({ projectRoot: join(scratch, "apps/mobile") });
-  } catch {
+    return measureInChild({ projectRoot: join(scratch, "apps/mobile") });
+  } catch (error) {
+    if (error instanceof MeasurementStopped) throw error;
     return null;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -398,27 +485,35 @@ function aggregateFloorForRun() {
  * run reads (and, under `--update`, records into). It exists so a regression
  * test can drive the real CLI against a doctored baseline without mutating the
  * working tree; the enforced rule set is identical either way.
+ *
+ * `--measurement <path>` also writes what the run measured, file by file, so
+ * the regression suite can check the rules against the very measurement the
+ * command enforced instead of measuring the whole application a second time.
  */
 export function parseArguments(args) {
-  const index = args.indexOf("--baseline");
-  if (index !== -1) {
+  const pathAfter = (option) => {
+    const index = args.indexOf(option);
+    if (index === -1) return null;
     const value = args[index + 1];
     if (value === undefined || value.startsWith("--")) {
-      throw new Error("TYPE_COVERAGE_FAIL: --baseline needs a path");
+      throw new Error(`TYPE_COVERAGE_FAIL: ${option} needs a path`);
     }
-  }
+    return resolve(value);
+  };
   return {
     report: args.includes("--report"),
     update: args.includes("--update"),
     acceptRegression: args.includes("--accept-regression"),
-    baselinePath: index === -1 ? BASELINE_PATH : resolve(args[index + 1]),
+    baselinePath: pathAfter("--baseline") ?? BASELINE_PATH,
+    measurementPath: pathAfter("--measurement"),
   };
 }
 
 function main() {
-  const { report, update, acceptRegression, baselinePath } = parseArguments(process.argv.slice(2));
+  const { report, update, acceptRegression, baselinePath, measurementPath } = parseArguments(process.argv.slice(2));
 
-  const measurement = measure();
+  const measurement = measureInChild();
+  if (measurementPath) writeFileSync(measurementPath, JSON.stringify(measurement));
   console.log(
     `type coverage: ${measurement.coveragePercent}% over ${measurement.fileCount} maintained files `
       + `(${measurement.anyIdentifiers} of ${measurement.totalIdentifiers} identifiers are any); `
@@ -533,9 +628,10 @@ function main() {
     + `${aggregateFloor ? "aggregate measured at the comparison base" : "baseline"}.`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && resolve(process.argv[1]) === resolve(SCRIPT_PATH)) {
   try {
-    main();
+    if (process.argv[2] === MEASURE_PROGRAM_FLAG) printMeasurementReport(process.argv[3]);
+    else main();
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

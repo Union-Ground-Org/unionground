@@ -24,10 +24,10 @@ describe("organization analytics snapshot feeds the insight and attendance engin
   });
 
   it("keeps the session-derived organization, MFA and staff-role gates and the audit write", () => {
-    expect(body).toContain("org uuid := private.mi1_require_selected_organization()");
+    expect(body).toContain("org uuid := private.mi1_require_staff_organization()"); // #9687 unit 2: the same organization on the staff resolver
     expect(body).toContain("if not private.mfa_satisfied() then raise exception 'mfa required'");
     expect(body).toContain(
-      "private.has_organization_role(org, array['steward', 'coordinator', 'advisor', 'admin', 'vp'])",
+      "private.has_organization_role(org, array['steward', 'coordinator', 'regional_rep', 'advisor', 'admin', 'vp'])",
     );
     expect(body).toContain("privacy_threshold integer := private.organization_limit(org, 'limits.analytics.anonymity_floor')");
     expect(body).toContain("'analytics_snapshot_read'");

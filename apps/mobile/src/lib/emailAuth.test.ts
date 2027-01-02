@@ -12,12 +12,6 @@ const invite = 'A'.repeat(43);
 const ticket = `t1.${'A'.repeat(16)}.${'B'.repeat(64)}`;
 
 describe('native email callback dispatch', () => {
-  it('refuses emailed links from a sibling product', () => {
-    for (const host of ['sibling-saas.example', 'sibling-product.example']) {
-      expect(redirectSystemPath({ path: `https://${host}/app/invite#invite=${invite}`, initial: true })).toBe('/');
-      expect(parseAppRoute(`https://${host}/app/invite#invite=${invite}`)).toBeNull();
-    }
-  });
 
   it.each(['app.unionground.example'])('handles cold and warm invitation and reset links for %s', (host) => {
     for (const initial of [true, false]) {
@@ -28,6 +22,12 @@ describe('native email callback dispatch', () => {
     }
     expect(parseAppRoute(`https://${host}/app/invite#invite=${invite}`))
       .toEqual({ kind: 'emailAuth', action: 'invitation', token: invite });
+  });
+  it('refuses emailed links from a sibling product', () => {
+    for (const host of ['sibling-saas.example', 'sibling-product.example']) {
+      expect(redirectSystemPath({ path: `https://${host}/app/invite#invite=${invite}`, initial: true })).toBe('/');
+      expect(parseAppRoute(`https://${host}/app/invite#invite=${invite}`)).toBeNull();
+    }
   });
 
   it('keeps malformed email payloads out of the callback', () => {

@@ -11,7 +11,7 @@
 // a future server field — or a hostile response — cannot become a row the
 // screen renders, and no value reaches the UI without passing its own check.
 
-import { easternDateTime } from './evidenceTimestamp';
+import { zoneDateTime } from './evidenceTimestamp';
 import { nativeCatalogLabel, nativeUiText, type NativeLanguage } from './nativeUiCopy';
 
 /** A session row the Sessions screen may render. */
@@ -108,9 +108,9 @@ export function normalizeMemberSessionRows(payload: unknown): MemberSessionRow[]
 
 // Every visible and spoken line takes the member's saved language (#8303);
 // English is the default, so the server-facing rules above are unchanged.
-function activity(row: MemberSessionRow, language: NativeLanguage): string {
+function activity(row: MemberSessionRow, timeZone: string, language: NativeLanguage): string {
   const t = nativeUiText(language);
-  const stamp = easternDateTime(row.lastActiveAt, language === 'es' ? 'es-US' : 'en-US');
+  const stamp = zoneDateTime(row.lastActiveAt, timeZone, language === 'es' ? 'es-US' : 'en-US');
   return stamp ? t('Last used {date}', { date: stamp }) : t('Last use unavailable');
 }
 
@@ -123,10 +123,10 @@ export function memberSessionTitle(row: MemberSessionRow, language: NativeLangua
 }
 
 /** The visible second line. */
-export function memberSessionDetail(row: MemberSessionRow, language: NativeLanguage = 'en'): string {
+export function memberSessionDetail(row: MemberSessionRow, timeZone: string, language: NativeLanguage = 'en'): string {
   return row.current
-    ? `${browser(row, language)}. ${activity(row, language)}.`
-    : `${activity(row, language)}.`;
+    ? `${browser(row, language)}. ${activity(row, timeZone, language)}.`
+    : `${activity(row, timeZone, language)}.`;
 }
 
 /**
@@ -134,9 +134,9 @@ export function memberSessionDetail(row: MemberSessionRow, language: NativeLangu
  * item, so the device, the browser, whether it is this device and the last use
  * all belong in the label; the handle never does.
  */
-export function memberSessionAccessibilityLabel(row: MemberSessionRow, language: NativeLanguage = 'en'): string {
+export function memberSessionAccessibilityLabel(row: MemberSessionRow, timeZone: string, language: NativeLanguage = 'en'): string {
   const here = row.current ? `${nativeUiText(language)('This device.')} ` : '';
-  return `${here}${device(row, language)}, ${browser(row, language)}. ${activity(row, language)}.`;
+  return `${here}${device(row, language)}, ${browser(row, language)}. ${activity(row, timeZone, language)}.`;
 }
 
 export const MEMBER_SESSIONS_COPY = Object.freeze({
@@ -179,7 +179,7 @@ function memberSessionsFailureEnglish(kind: 'transport' | 'service' | 'denied'):
     return 'Your sessions could not be loaded because this session is no longer accepted. Sign in again to see where you are signed in.';
   }
   if (kind === 'service') {
-    return 'Your sessions could not be loaded because the service refused the request, not because of your connection. Try again shortly, and tell your campaign administrator if it keeps happening.';
+    return 'Your sessions could not be loaded because the service refused the request, not because of your connection. Try again shortly, and tell your campaign Admin if it keeps happening.';
   }
   return 'Your sessions could not be loaded because the request did not reach Union Ground. Reconnect and try again.';
 }

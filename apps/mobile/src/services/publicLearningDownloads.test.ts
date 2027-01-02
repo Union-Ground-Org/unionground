@@ -36,8 +36,7 @@ beforeEach(async () => {
 });
 
 describe('public offline learning library', () => {
-  // PHASE-2-WEB-PARITY: the web phase publishes these bytes under public/learning.
-  it.skip('ships exactly the reviewed catalog bytes at each public URL', () => {
+  it('ships exactly the reviewed catalog bytes at each public URL', () => {
     for (const item of PUBLIC_LEARNING_GUIDES) {
       const published: unknown = JSON.parse(readFileSync(new URL(`../../../../public/learning/${item.id}.json`, import.meta.url), 'utf8'));
       expect(published).toEqual(item);
@@ -78,6 +77,32 @@ describe('public offline learning library', () => {
     expect(stored).toEqual({ ...current, downloadedAt });
     expect(fetch).not.toHaveBeenCalled();
     expect((await readPublicLearningLibrary()).downloads).toEqual(library.downloads);
+  });
+
+  // #13731: Getting started took the new function names (My work,
+  // Settings); a copy saved before keeps working offline, with its expiry.
+  it('upgrades the saved revision-2 Getting started guide offline without renewing its expiry', async () => {
+    await setPublicLearningEnabled(true);
+    const current = PUBLIC_LEARNING_GUIDES.find((item) => item.id === 'getting-started')!;
+    expect(current.revision).toBe('3');
+    const downloadedAt = Date.now() - 12 * 24 * 60 * 60 * 1000;
+    const savedPath = `file:///documents/public-learning-v1/${current.id}.json`;
+    harness.files.set(savedPath, JSON.stringify({ ...current, revision: '2', reviewedAt: '2026-10-13',
+      body: current.body.replace('or My work to see', 'or Work to see').replace('Settings holds', 'Account holds'), downloadedAt }));
+    vi.mocked(fetch).mockRejectedValue(new Error('offline'));
+    const library = await readPublicLearningLibrary();
+    expect(library.downloads).toEqual([expect.objectContaining({ id: current.id, downloadedAt })]);
+    expect(JSON.parse(harness.files.get(savedPath)!)).toEqual({ ...current, downloadedAt });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not upgrade a saved guide whose wording did not change', async () => {
+    await setPublicLearningEnabled(true);
+    const current = PUBLIC_LEARNING_GUIDES.find((item) => item.id === 'prepare-for-a-conversation')!;
+    const savedPath = `file:///documents/public-learning-v1/${current.id}.json`;
+    harness.files.set(savedPath, JSON.stringify({ ...current, revision: '0', downloadedAt: Date.now() }));
+    expect((await readPublicLearningLibrary()).downloads).toEqual([]);
+    expect(harness.files.has(savedPath)).toBe(false);
   });
 
   it('does not upgrade expired, future-dated or unrecognized saved revisions', async () => {

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/lib/demoAnalyticsGate.js", () => ({ demoAnalyticsReleased: async () => true }));
 import { demoSurveyReleaseFiles } from "./helpers/demo-survey-release.js";
 import { PORTAL_HOST, PORTAL_ORIGIN, SAMPLE_HOST, SAMPLE_ORIGIN } from "./helpers/fictional-provider.js";
 
 // OPS-UG-POSTHOG-FLAGS-EXPERIMENTS-SURVEYS-HEATMAPS-20261027 (#6248):
-// member feature flags and the experiment exposure on unionground.net,
+// member feature flags and the experiment exposure on unionground.org,
 // heatmaps on its public pages only, and the one public-demo survey. The SDK
 // is a stub; every capture is run through the before_send the module
 // installed, so these tests see exactly what would leave the page.
@@ -63,7 +65,7 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
 
   async function start(hostname = PORTAL_HOST) {
     observability = await import("../src/lib/observability.js");
-    observability.initObservability({ hostname, location, history: { state: null, replaceState: vi.fn() }, storage: window.localStorage, automated: false });
+    await observability.initObservability({ hostname, location, history: { state: null, replaceState: vi.fn() }, storage: window.localStorage, automated: false });
   }
 
   beforeEach(() => {
@@ -79,7 +81,7 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
       ? { ok: true, json: async () => legal.files.deployment } : served("test"));
     vi.stubGlobal("fetch", fetchMock);
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "phc_fixture");
-    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.net");
+    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.example.org");
     vi.stubEnv("VITE_SENTRY_DSN", "");
     Object.defineProperty(navigator, "doNotTrack", { configurable: true, value: null });
     Object.defineProperty(navigator, "globalPrivacyControl", { configurable: true, value: undefined });
@@ -101,7 +103,7 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
       expect(observability.memberFeatureFlag("member-coach-mark")).toBe("test");
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0];
-      expect(url).toBe("https://e.unionground.net/flags/?v=2");
+      expect(url).toBe("https://e.example.org/flags/?v=2");
       expect(init).toMatchObject({ method: "POST", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
       expect(JSON.parse(init.body)).toEqual({ token: "phc_fixture", distinct_id: HASH[USER], geoip_disable: true, flag_keys_to_evaluate: ["member-coach-mark", "member-default-view"], groups: { organization: HASH[ORG] } });
       expect(init.body).not.toMatch(new RegExp(`${USER}|${ORG}`));
@@ -221,16 +223,16 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
 
   describe("public-page heatmaps", () => {
     const heatmapsSet = () => posthog.default.set_config.mock.calls.filter(([config]) => "capture_heatmaps" in config).map(([config]) => config.capture_heatmaps);
-    // The server switch (MAIN 121 ruling): on for these cases unless a case turns it off.
-    beforeEach(() => { globalThis.__UNION_GROUND_RUNTIME_CONFIG__ = { schema: 1, surface: "saas", configured: true, publicHeatmaps: true }; });
-    afterEach(() => { delete globalThis.__UNION_GROUND_RUNTIME_CONFIG__; });
+    // The server switch: on for these cases unless a case turns it off.
+    beforeEach(() => { globalThis.__UNIONGROUND_RUNTIME_CONFIG__ = { schema: 1, surface: "saas", configured: true, publicHeatmaps: true }; });
+    afterEach(() => { delete globalThis.__UNIONGROUND_RUNTIME_CONFIG__; });
 
     it("stay off, and drop any heatmap event, until the server switch is on", async () => {
       for (const config of [undefined, { schema: 1, surface: "saas", configured: true }, { schema: 1, surface: "demo", configured: true, publicHeatmaps: true }]) {
         vi.resetModules();
         posthog.default.set_config.mockClear();
         posthog.default.init.mockClear();
-        if (config) globalThis.__UNION_GROUND_RUNTIME_CONFIG__ = config; else delete globalThis.__UNION_GROUND_RUNTIME_CONFIG__;
+        if (config) globalThis.__UNIONGROUND_RUNTIME_CONFIG__ = config; else delete globalThis.__UNIONGROUND_RUNTIME_CONFIG__;
         await start();
         observability.syncObservabilityContext({ userId: null, view: "landing" });
         location.pathname = "/pricing";
@@ -279,7 +281,7 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
 
     it("never run on the demo or for an automated browser", async () => {
       location = { href: `${SAMPLE_ORIGIN}/`, origin: SAMPLE_ORIGIN, pathname: "/" };
-      await start(SAMPLE_HOST);
+      await start("unionground.invalid");
       observability.syncObservabilityContext({ userId: null, view: "landing" });
       expect(productOptions()).toMatchObject({ capture_heatmaps: false });
       expect(posthog.default.set_config.mock.calls.some(([config]) => config.capture_heatmaps === true)).toBe(false);
@@ -301,7 +303,7 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
     async function demo() {
       document.body.innerHTML = '<main id="main-content" tabindex="-1"><article>Demo content</article></main>';
       location = { href: `${SAMPLE_ORIGIN}/`, origin: SAMPLE_ORIGIN, pathname: "/" };
-      await start(SAMPLE_HOST);
+      await start("unionground.invalid");
       return productOptions();
     }
 
@@ -339,6 +341,19 @@ describe("PostHog flags, heatmaps and the demo survey", () => {
       expect(slot.hidden).toBe(false);
       expect(slot).toHaveTextContent("rating in progress");
       expect(posthog.default.displaySurvey).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a compact contact path when the demo has no eligible survey", async () => {
+      posthog.default.getSurveys.mockImplementation((callback) => callback([
+        survey([{ id: "q-open", type: "open", question: "Anything else?" }]),
+      ]));
+      await demo();
+      for (const view of ["cases", "tasks", "today"]) visit(view);
+      await waitForState(() => expect(document.querySelector(".demo-survey-slot a")).not.toBeNull());
+      const link = document.querySelector(".demo-survey-slot a");
+      expect(link).toHaveAttribute("href", "/contact#contact-help");
+      expect(document.querySelector(".demo-survey-slot")).toHaveTextContent("Tell us what helped or got in the way.");
+      expect(posthog.default.displaySurvey).not.toHaveBeenCalled();
     });
 
     it("refuses a survey with an open question, an open choice or an out-of-range scale", async () => {

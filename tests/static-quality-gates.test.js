@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,9 @@ import {
   historicalBaselineFailures,
   findUnusedDependencies,
   findUnusedExports,
+  findUnusedServerModules,
   loadBaseline,
+  SERVER_MODULE_EXEMPTION,
   staleEntries,
   updateBlockers,
   validateBaseline,
@@ -188,6 +190,44 @@ describe("unused-code detection", () => {
     expect(findUnusedExports({ modules, edges })).toEqual([]);
   });
 
+  it("counts the phone app's imports of shared src exports as uses, and nothing else (#14566)", () => {
+    const root = mkdtempSync(join(tmpdir(), "static-quality-phone-usage-"));
+    try {
+      mkdirSync(join(root, "src"));
+      mkdirSync(join(root, "api", "_lib"), { recursive: true });
+      mkdirSync(join(root, "apps", "mobile", "src"), { recursive: true });
+      writeFileSync(join(root, "package.json"), JSON.stringify({ dependencies: { "phone-only": "1" } }));
+      writeFileSync(join(root, "src", "shared.js"), "export const shared = 1;\nexport const orphan = 2;\n");
+      writeFileSync(join(root, "api", "_lib", "helper.js"), "export const helper = 1;\n");
+      writeFileSync(join(root, "apps", "mobile", "src", "Screen.tsx"), [
+        'import phone from "phone-only";',
+        'import { shared } from "../../../src/shared.js";',
+        'import { helper } from "../../../api/_lib/helper.js";',
+        "export const Screen = () => [phone, shared, helper];",
+        "",
+      ].join("\n"));
+
+      expect(ANALYSIS.exportUsageRoots).toEqual(["apps/mobile/src"]);
+      const result = analyse({ root });
+      // The phone import credits `shared` but not its unimported neighbour.
+      expect(result.unusedExports).toEqual(["src/shared.js#orphan"]);
+      // A root dependency only the phone app imports is still unused here,
+      // and a phone import does not make a server module deployed.
+      expect(result.unusedDependencies).toEqual(["phone-only"]);
+      expect(result.unusedServerModules).toEqual(["api/_lib/helper.js"]);
+      // Cycle detection keeps its own roots.
+      expect(result.moduleCount).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sees the phone app's import of boardGroup (#14566)", () => {
+    expect(readFileSync(new URL("../apps/mobile/src/features/SavedPulseCharts.tsx", import.meta.url), "utf8"))
+      .toMatch(/import \{[^}]*\bboardGroup\b[^}]*\} from '\.\.\/\.\.\/\.\.\/\.\.\/src\/features\/pulse\/pulseBoard\.js'/);
+    expect(repositoryAnalysis.unusedExports).not.toContain("src/features/pulse/pulseBoard.js#boardGroup");
+  });
+
   it("reports a declared dependency nothing imports", () => {
     const modules = new Map([
       ["src/a.js", { bareSpecifiers: ["react", "@supabase/supabase-js/dist"], relativeSpecifiers: [], namedImports: [], namedExports: [], hasDefaultExport: false }],
@@ -200,6 +240,35 @@ describe("unused-code detection", () => {
 
   it("finds no unused declared dependency in the repository at this revision", () => {
     expect(repositoryAnalysis.unusedDependencies).toEqual([]);
+  });
+
+  it("reports an api/_ module only tests import, never a function or worker entry", () => {
+    const edges = new Map(Object.entries({
+      "api/route.js": ["api/_lib/used.js"], "api/public/form.js": [], "scripts/tool.mjs": ["api/_lib/script.js"],
+      "tests/a.test.js": ["api/_lib/testOnly.js", "api/_lib/used.js"], "e2e/b.spec.js": ["api/_lib/e2eOnly.js"],
+      "api/_lib/orphan.js": [], [ANALYSIS.serverWorkerEntryPoints[0]]: [],
+    }));
+    const modules = new Map([...new Set([...edges.keys(), ...[...edges.values()].flat()])].map((path) => [path, {}]));
+    expect(findUnusedServerModules({ modules, edges })).toEqual(["api/_lib/e2eOnly.js", "api/_lib/orphan.js", "api/_lib/testOnly.js"]);
+  });
+
+  it("starts every listed worker entry point from a server module", () => {
+    const api = [...buildGraph({ root: repositoryRoot, directories: ["api"] }).modules.keys()];
+    for (const worker of ANALYSIS.serverWorkerEntryPoints) {
+      const start = `new URL("./${worker.split("/").pop()}", import.meta.url)`;
+      expect(api.some((path) => readFileSync(join(repositoryRoot, path), "utf8").includes(start)), worker).toBe(true);
+    }
+  });
+
+  it("finds none in the repository and fails the gate on one, with no baseline", () => {
+    expect(repositoryAnalysis.unusedServerModules).toEqual([]);
+    expect(compare({ cycles: [], unusedServerModules: ["api/_lib/dead.js"], unusedExports: [], unusedDependencies: [] }, loadBaseline()))
+      .toEqual([`server module only tests import: api/_lib/dead.js${SERVER_MODULE_EXEMPTION}`]);
+  });
+
+  it("names the exemption list and its file in the failure message", () => {
+    expect(SERVER_MODULE_EXEMPTION).toMatch(/dynamic load or a route convention/);
+    expect(SERVER_MODULE_EXEMPTION).toContain("ANALYSIS.serverWorkerEntryPoints in scripts/verify-static-quality.mjs");
   });
 });
 

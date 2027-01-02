@@ -15,22 +15,23 @@ import {
 
 // #9099 part 1: the phone's meeting form sends what create_member_event_model
 // accepts (src/lib/memberApi.js createAdminEvent is the website's twin).
-const now = new Date(2026, 10, 18, 11, 0, 0);
+const now = new Date('2026-11-18T16:00:00Z');
 
 describe('campaign meeting draft', () => {
-  it('starts tomorrow at 6:00 PM on the phone clock, one hour long, with a check-in code', () => {
+  it('starts tomorrow at 6:00 PM on the campaign clock, one hour long, with a check-in code', () => {
     const draft = emptyMeetingDraft(now);
-    expect(draft.startsAt).toEqual(new Date(2026, 10, 19, 18, 0, 0));
+    expect(draft.startsAt.toISOString()).toBe('2026-11-19T23:00:00.000Z');
     expect(draft.lengthMinutes).toBe(60);
     expect(draft.checkIn).toBe(true);
-    expect(defaultMeetingStart(new Date(2026, 11, 31, 23, 30))).toEqual(new Date(2027, 0, 1, 18, 0, 0));
+    expect(defaultMeetingStart(new Date('2027-01-01T04:30:00Z')).toISOString()).toBe('2027-01-01T23:00:00.000Z');
   });
 
   it('steps the day, the start in 15 minutes and the length within 15 minutes to 12 hours', () => {
-    const start = new Date(2026, 10, 19, 18, 0, 0);
-    expect(stepMeetingDay(start, -1)).toEqual(new Date(2026, 10, 18, 18, 0, 0));
-    expect(stepMeetingTime(start, 1)).toEqual(new Date(2026, 10, 19, 18, 15, 0));
-    expect(stepMeetingTime(start, -2)).toEqual(new Date(2026, 10, 19, 17, 30, 0));
+    const start = new Date('2026-11-01T22:00:00Z');
+    expect(stepMeetingDay(start, -1).toISOString()).toBe('2026-10-31T21:00:00.000Z');
+    expect(stepMeetingTime(start, 1).toISOString()).toBe('2026-11-01T22:15:00.000Z');
+    expect(stepMeetingTime(start, -2).toISOString()).toBe('2026-11-01T21:30:00.000Z');
+    expect(stepMeetingTime(new Date('2027-03-14T07:00:00Z'), -1).toISOString()).toBe('2027-03-14T06:45:00.000Z');
     expect(stepMeetingLength(60, 1)).toBe(75);
     expect(stepMeetingLength(MEETING_MIN_LENGTH, -1)).toBe(MEETING_MIN_LENGTH);
     expect(stepMeetingLength(MEETING_MAX_LENGTH, 1)).toBe(MEETING_MAX_LENGTH);
@@ -43,6 +44,10 @@ describe('campaign meeting draft', () => {
     expect(meetingDraftProblem({ ...ready, title: 'x'.repeat(121) }, now)).toBe('title');
     expect(meetingDraftProblem({ ...ready, title: 'Line\nbreak' }, now)).toBe('title');
     expect(meetingDraftProblem({ ...ready, startsAt: new Date(now.getTime() - 60_000) }, now)).toBe('past');
+    for (const count of ['', '0', '53', '1.5', '1e1']) {
+      expect(meetingDraftProblem({ ...ready, occurrences: count }, now)).toBe('occurrences');
+    }
+    expect(meetingDraftProblem({ ...ready, occurrences: '52' }, now)).toBeNull();
     expect(meetingDraftProblem({ ...ready, location: '   ' }, now)).toBe('location');
     expect(meetingDraftProblem({ ...ready, summary: '' }, now)).toBe('summary');
     expect(meetingDraftProblem({ ...ready, summary: 'x'.repeat(501) }, now)).toBe('summary');
@@ -59,7 +64,7 @@ describe('campaign meeting draft', () => {
     const bytes = Uint8Array.from([0, 1, 31, 32, 255, 200, 7, 8]);
     expect(meetingCheckInCode(bytes)).toBe('SG-AB9A9J');
     expect(meetingCheckInCode(bytes)).toMatch(/^SG-[0-9A-Z]{3,12}$/);
-    const id = meetingEventId(new Date(2026, 10, 19, 18, 0, 0), bytes);
+    const id = meetingEventId(new Date('2026-11-20T02:00:00Z'), bytes);
     expect(id).toBe('meeting-20261119-00011f20ffc80708');
     expect(id).toMatch(/^[a-z0-9][a-z0-9-]{2,63}$/);
   });

@@ -21,9 +21,9 @@ function failedResult(error) {
   };
 }
 
-async function readOnce(client, retry) {
+async function readOnce(read, retry) {
   try {
-    return await (retry ? retry() : client.rpc("get_chapter_standing"));
+    return await (retry ? retry() : read());
   } catch (error) {
     // This RPC is additive. A transport rejection must degrade like the
     // PostgREST-shaped failures returned by supabase-js, not reject the entire
@@ -42,8 +42,17 @@ export function shouldRetryChapterStanding(result) {
   return /(?:upstream|gateway).*(?:timeout|unavailable|error)|temporar(?:y|ily) unavailable|connection (?:reset|terminated)|failed to fetch|networkerror(?: when attempting to fetch resource)?|load failed/i.test(message);
 }
 
-export async function loadChapterStandingWithRetry(client, { wait = waitMs } = {}) {
-  const first = await readOnce(client);
+export function loadChapterStandingWithRetry(client, options) {
+  return readSoftRpcWithRetry(() => client.rpc("get_chapter_standing"), options);
+}
+
+// The same single retry for another additive Home read, given as a function
+// that makes the call (the name stays a literal at the call site, for the
+// read-RPC drift guard). The Find my steward roster is one: read once,
+// a passing failure left the card saying no steward is listed for the whole
+// session, because the session registry keeps a settled failure.
+export async function readSoftRpcWithRetry(read, { wait = waitMs } = {}) {
+  const first = await readOnce(read);
   if (!shouldRetryChapterStanding(first)) return first;
 
   // Exactly one delayed retry absorbs a short PostgREST/Supavisor burst. It is
@@ -54,5 +63,5 @@ export async function loadChapterStandingWithRetry(client, { wait = waitMs } = {
   // A session registry caches settled failures. Its scoped retry bypasses that
   // one failed request while enforcing the same single-retry budget across
   // projections; direct clients continue to issue the RPC normally.
-  return readOnce(client, typeof first.retry === "function" ? () => first.retry() : undefined);
+  return readOnce(read, typeof first.retry === "function" ? () => first.retry() : undefined);
 }

@@ -61,12 +61,14 @@ describe("Compass in-house mesh migration (static)", () => {
     // Every privileged role held in the quota organization needs a configured
     // limit, and an unroled member needs exactly one 'member' row; otherwise
     // the reservation is refused rather than taking a looser cap.
-    expect(reserve).toContain("select pg_catalog.count(*)::integer into assigned_role_count from public.organization_role_grants r where r.user_id = p_user_id and r.organization_id = quota_organization and r.role in ('steward', 'coordinator', 'advisor', 'admin', 'vp');");
+    expect(reserve).toContain("select pg_catalog.count(*)::integer into assigned_role_count from public.organization_role_grants r where r.user_id = p_user_id and r.organization_id = quota_organization and (r.role in ('steward', 'coordinator', 'advisor', 'admin', 'vp') or (r.role = 'regional_rep' and not exists (select 1 from public.organization_role_grants other where other.user_id = r.user_id and other.organization_id = r.organization_id and other.role in ('steward', 'coordinator', 'advisor', 'admin', 'vp'))));");
     expect(reserve).toContain("where l.role = 'member'; configured_role_count := case when found then 1 else 0 end; if configured_role_count <> 1 then return pg_catalog.jsonb_build_object('id', null, 'cause', 'role_unconfigured');");
     expect(reserve).toContain("if configured_role_count <> assigned_role_count then return pg_catalog.jsonb_build_object('id', null, 'cause', 'role_unconfigured');");
-    // The strictest role wins by the lowest configured hourly limit; the 1..5
-    // tiebreak names every privileged role so equal limits resolve the same way.
-    expect(reserve).toContain("order by l.hourly_limit asc, case l.role when 'steward' then 1 when 'coordinator' then 2 when 'advisor' then 3 when 'admin' then 4 else 5 end limit 1;");
+    // The strictest role wins by the lowest configured hourly limit; the 1..6
+    // tiebreak names every privileged role so equal limits resolve the same way
+    // (the Regional rep since #14987, counted only when it is the person's
+    // only staff role, so another role's limit and name are kept).
+    expect(reserve).toContain("order by l.hourly_limit asc, case l.role when 'steward' then 1 when 'coordinator' then 2 when 'regional_rep' then 3 when 'advisor' then 4 when 'admin' then 5 else 6 end limit 1;");
     // The reward bonus may raise the platform allowance, never past 200 or the
     // organization cap (SEC-UG-COMPASS-ORG-POLICY-ENFORCEMENT-20261002).
     expect(reserve).toContain("effective_limit := least( 200, effective_limit + private.compass_ai_reward_quota_bonus(p_user_id), organization_cap );");
@@ -207,13 +209,17 @@ live("Compass in-house mesh migration (disposable database)", () => {
     });
   });
 
-  it("refuses tenant Fireworks activation now that platform operators own failover", async () => {
+  it("offers no tenant Fireworks activation now that platform operators own failover", async () => {
+    // enable_organization_ai_connector only ever refused ("managed centrally by
+    // Union Ground"); #12749 dropped it.
     await inTransaction(async () => {
-      await seedOrganization(); await seedIntegrationAdmin(); await asMember();
-      await client.query("savepoint activation");
-      await expect(client.query("select public.enable_organization_ai_connector('ai_connector_fireworks','accounts/fireworks/models/muse-spark-open',$1)", [PROOF_CONNECTOR_SECRET])).rejects.toThrow(/managed centrally/);
-      await client.query("rollback to savepoint activation"); await asOwner();
+      expect((await client.query("select pg_catalog.to_regprocedure('public.enable_organization_ai_connector(text,text,text)') as r")).rows[0].r).toBeNull();
+      await seedOrganization(); await asOwner();
       expect(await connectorSecrets()).toEqual([]);
+      // Ledger 1226: an owner's call to the dropped signature fails as an undefined
+      // function, so no tenant path can store a connector key. Last: it aborts the transaction.
+      await expect(client.query("select public.enable_organization_ai_connector('fireworks','accounts/fireworks/models/x','key')"))
+        .rejects.toMatchObject({ code: "42883" });
     });
   });
 
@@ -371,7 +377,7 @@ describe("Compass Fireworks connector migration (static)", () => {
   });
 
   it("retains historical migration rules while the live platform contract supersedes tenant routing", () => {
-    expect(stripComments(latestFnBody("enable_organization_ai_connector"))).toContain("managed centrally by Union Ground");
+    expect(() => latestFnBody("enable_organization_ai_connector")).toThrow(/dropped without recreation/);
     const permitted = stripComments(latestFnBody("private.compass_ai_provider_permitted"));
     expect(permitted).toContain("p_gateway = 'union-ground-mesh'");
     expect(permitted).not.toContain("organization_integrations");

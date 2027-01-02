@@ -44,15 +44,9 @@ describe("Kanban SOL deferral migration", () => {
   });
 
   it("pins the dependency trigger's exact prosrc, not selected needles only", () => {
-    // The live body is the newest definition: 20261113114200 (#8523)
-    // re-emits it with the case-graph acquisition block the later case-linked
-    // notification entry wrapped around it, before any declaration
-    // initializer, and refuses another chapter's endpoint as a missing one.
-    const dependencySql = loadMigrationSql("chapter_task_link_refusals_same_for_other_chapters");
-    const start = dependencySql.indexOf("CREATE OR REPLACE FUNCTION private.prepare_chapter_task_dependency()");
-    const bodyStart = dependencySql.indexOf("AS $function$", start) + "AS $function$".length;
-    const bodyEnd = dependencySql.indexOf("$function$;", bodyStart);
-    const body = dependencySql.slice(bodyStart, bodyEnd);
+    // Restore takes the same graph lock and validates only live edges.
+    const dependencySql = loadMigrationSql("archive_chapter_task_cards");
+    const body = /create or replace function private\.prepare_chapter_task_dependency\(\)[\s\S]*?as \$function\$([\s\S]*?)\$function\$;/i.exec(dependencySql)?.[1];
     expect(body.startsWith("\nbegin\n  perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);\n")).toBe(true);
     const md5 = createHash("md5").update(body).digest("hex");
     const entry = contract.functions.find((item) => item.sig === "private.prepare_chapter_task_dependency()");

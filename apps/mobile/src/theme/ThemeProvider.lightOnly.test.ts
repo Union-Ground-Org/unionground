@@ -16,6 +16,7 @@ const harness = vi.hoisted(() => ({
   background: vi.fn((_color: string) => Promise.resolve()),
 }));
 
+vi.mock('../../../../src/lib/useFreeCosmetics', () => ({ useFreeCosmetics: () => ({ workspace: null }) }));
 vi.mock('react', async (importOriginal) => ({
   ...await importOriginal<Record<string, unknown>>(),
   // Server rendering skips effects; run each where it is declared.

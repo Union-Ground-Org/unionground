@@ -1,0 +1,247 @@
+.fern-cases {
+  --fern-case-border: var(--sg-color-border);
+  color: var(--sg-light-ink);
+}
+
+/* In this theme the case
+   cards take the theme's light card line. */
+.sg-app[data-workspace-theme="union-ground"] .fern-cases {
+  --fern-case-border: var(--sg-light-line);
+}
+.fern-cases .mcases-ph { flex-wrap: wrap; }
+.fern-cases .mcases-ph__new {
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+  border-radius: 999px;
+  background: var(--fern-primary);
+}
+.fern-cases .mcases-ph__new:hover { background: var(--fern-primary-hover); }
+.fern-cases :is(.fern-cases__stats, .fern-cases__cards, .fern-cases__closed ul, .fern-case__people, .fern-case__stages) {
+  display: grid;
+  padding: 0;
+  margin: 0;
+}
+.fern-cases__stats, .fern-cases__cards { gap: 14px; }
+.fern-cases__overview { margin-block: 8px 18px; }
+.fern-cases__stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+}
+.fern-case, .fern-cases__stat {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 20px);
+  border: 1px solid var(--fern-case-border);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+.fern-cases__stat dt { font-size: 13px; font-weight: 700; color: var(--sg-light-ink-2); }
+.fern-cases__stat dd { margin: 4px 0 0; font-size: clamp(24px, 4vw, 34px); line-height: 1.1; font-weight: 750; letter-spacing: var(--ug-fern-tight-tracking, -.04em); }
+.fern-cases__stat--hero { background: var(--sg-light-brand-deep); color: var(--sg-light-on-primary); }
+.fern-cases__stat--hero dt { color: var(--sg-light-brand-tint-2); }
+/* The one dark
+   tile is the page's hero figure, so its number is the largest in the row
+   (from --sg-type-size-title on phones to --sg-type-size-hero on wide screens),
+   reading as the headline rather than a selection. */
+.fern-cases__stat--hero dd { font-size: clamp(var(--sg-type-size-title), 5vw, var(--sg-type-size-hero)); }
+.fern-cases__stat .fern-cases__stat-ref { font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--sg-light-ink-2); }
+.fern-cases__cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr));
+}
+.fern-case {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fern-case :is(h2, p), .fern-cases__closed h2 { margin: 0; }
+.fern-case__meta, .fern-case__footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fern-case__meta { justify-content: space-between; }
+.fern-case__ref { font-family: var(--sg-font-family-mono), monospace; font-size: 12px; color: var(--sg-light-ink-2); }
+.fern-case__step, .fern-case__deadline {
+  border-radius: 999px;
+  padding: 5px 10px;
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font-size: 12px;
+  font-weight: 700;
+}
+.fern-case :is(.fern-case__title, .fern-case__open), .fern-cases__closed button {
+  min-height: 48px;
+  max-width: 100%;
+  cursor: pointer;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.fern-case .fern-case__title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.fern-case__title:hover { text-decoration: underline; }
+section.mcases-next { margin-bottom: 12px; padding: 12px; border: 1px solid var(--sg-light-line-strong); border-radius: var(--sg-radius-sm); background: var(--sg-light-fill); color: var(--sg-light-ink); }
+h3.mcases-next__heading { margin: 0 0 6px; font-size: 1rem; }
+dl.mcases-next__facts { display: grid; gap: 4px; margin: 0; font-size: .875rem; }
+div.mcases-next__fact { display: flex; flex-wrap: wrap; gap: 0 8px; }
+dt.mcases-next__label { font-weight: 700; }
+dd.mcases-next__value { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+p.mcases-next__note { margin: 6px 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+/* The member's case window:
+   who can see the case, one line on who can open its documents with the full
+   notice folded under it, then four tabs that wrap on a narrow phone. The tabs
+   take the routed tabs' look. */
+div.mcases-access { margin: 0 0 12px; font-size: .875rem; line-height: 1.5; }
+p.mcases-access__summary { margin: 0; }
+p.mcases-packet-alert { margin: 0 0 12px; }
+details.mcases-access__details > summary { box-sizing: border-box; min-height: 48px; padding: 13px 0; color: var(--primary); font-weight: 600; cursor: pointer; }
+details.mcases-access__details > p { margin: 0 0 8px; }
+div.mcases-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--control-border); }
+button.mcases-tabs__tab { box-sizing: border-box; min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--sec); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+button.mcases-tabs__tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--primary); }
+button.mcases-tabs__tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+div.mcases-tabs__panel { min-width: 0; }
+div.mcases-tabs__panel[hidden] { display: none; }
+/* The stages keep one row. With five stages in a narrow card
+   the auto-fit columns dropped "Resolution" under "Intake" and the card grew;
+   when the strip is narrow, only the current stage keeps its label and the
+   others show their dot. Their names are hidden the visually-hidden way, so
+   screen readers still read them (never font-size: 0; tests/density-floor). */
+.fern-case__stages {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  list-style: none;
+  container-type: inline-size;
+}
+@container (max-width: 22rem) {
+  .fern-case__stages li:not(.fern-case__stage-current) .fern-case__stage-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.fern-case__stages li {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--sg-light-ink-2);
+}
+.fern-case__stages li::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+}
+.fern-case__stages .fern-case__stage-current { color: var(--sg-light-ink); font-weight: 750; overflow-wrap: anywhere; }
+.fern-case__stages .fern-case__stage-current::before {
+  background: radial-gradient(circle, var(--sg-light-on-primary) 0 3px, var(--sg-light-brand) 3px 100%);
+  border-color: var(--sg-light-brand);
+  box-shadow: 0 0 0 3px var(--sg-light-brand-tint);
+}
+.fern-case__note {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+}
+.fern-case__note-label, .fern-case__note time { font-size: 12px; }
+.fern-case__note-label { font-weight: 750; }
+.fern-case__footer { margin-top: auto; border-top: 1px solid var(--fern-case-border); padding-top: 10px; }
+.fern-case__footer .fern-case__people { flex: 1 0 min(100%, 170px); gap: 6px; list-style: none; }
+.fern-case__people li, .fern-cases__closed button { display: flex; align-items: center; gap: 8px; }
+.fern-case__people li { font-size: 12px; color: var(--sg-light-ink-2); }
+.fern-case__initials {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  min-height: 30px;
+  border-radius: 50%;
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font-size: 12px;
+  font-weight: 750;
+}
+.fern-case .fern-case__deadline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink-2);
+}
+.fern-case__deadline svg { flex: none; }
+.fern-case .fern-case__deadline[data-due="upcoming"] { background: var(--sg-light-due-soft); color: var(--sg-light-due); }
+.fern-case .fern-case__deadline[data-due="overdue"] { background: var(--sg-light-danger-soft); color: var(--sg-light-danger); }
+.fern-case .fern-case__open { border-radius: 999px; padding: 6px 12px; background: var(--sg-light-fill); font-size: 13px; font-weight: 700; }
+.fern-case .fern-case__open:hover, .fern-cases__closed button:hover { background: var(--sg-light-fill-2); }
+.fern-cases__closed { margin-top: 16px; }
+.fern-cases__closed h2 { font-size: 18px; }
+.fern-cases .fern-cases__closed ul { margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); list-style: none; gap: 6px; }
+.fern-cases__closed button { width: 100%; padding: 6px; border-radius: var(--sg-radius-sm); background: transparent; }
+.fern-cases__closed small { display: block; font-size: 12px; color: var(--sg-light-ink-2); }
+.fern-cases :is(.fern-case button, .fern-cases__closed button, .mcases-ph__new):focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .fern-case, .fern-cases__stat { animation: fern-case-rise 700ms var(--sg-motion-ease-emphasized) both; }
+  .fern-case:nth-child(even), .fern-cases__stat:nth-child(even) { animation-delay: 70ms; }
+}
+@keyframes fern-case-rise {
+  from { transform: translateY(16px) scale(.985); }
+  to { transform: translateY(0) scale(1); }
+}
+
+/* A
+   case's stages are a stepper joined by a line. Earlier stages stay unfilled:
+   the record holds only the current stage. The workspace layout draws the ordered list above; this theme draws the desk
+   strip in CasesView, which loads this sheet too. Each line runs from 4px past
+   one dot to 4px before the next (dots are 22px; the workspace layout's gap is 9px). */
+.fern-case__stages li { position: relative; }
+.fern-case__stages li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: calc(50% + 15px);
+  right: calc(6px - 50%);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--sg-light-line-strong);
+}
+.mcases-desk__strip > .mcases-desk__node { position: relative; }
+.mcases-desk__strip--center-current::after { content: ""; flex: 1; min-width: 0; }
+.mcases-desk__strip > .mcases-desk__node + .mcases-desk__node::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: calc(15px - 50%);
+  right: calc(50% + 15px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--control-border);
+}
+/* The Full case
+   button on each open case card is a System B secondary in the workspace layout and in this theme:
+   10px corners, a 1.5px green edge, white. */
+.fern-case .fern-case__open { border: var(--sg-button-edge) solid var(--sg-button-secondary-edge); border-radius: var(--sg-corner-control); background: var(--sg-button-secondary-fill); color: var(--sg-button-secondary-label); }
+.fern-case .fern-case__open:hover { background: var(--sg-button-secondary-hover); }

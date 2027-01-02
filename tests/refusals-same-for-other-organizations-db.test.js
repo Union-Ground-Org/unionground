@@ -164,7 +164,7 @@ describe("refusals for objects of other organizations (static)", () => {
   });
 });
 
-live("partners and snapshot tokens follow what the caller can see (gate round 1)", () => {
+live("partners and snapshot tokens follow what the caller can see", () => {
   it("lets an accepted coalition participant create a campaign under the coalition, with the owner inferred as partner", () => withClient(async (c) => {
     const host = await verifiedOrg(c);
     const guest = await verifiedOrg(c);
@@ -269,7 +269,7 @@ live("partners and snapshot tokens follow what the caller can see (gate round 1)
     const before = await snapshot();
     expect(before.rows).toContain(shown.chapter);
     for (const chapter of [hidden.chapter, expired.chapter, unseen.chapter]) expect(before.rows).not.toContain(chapter);
-    const edit = (chapter) => c.query("update private.chapter_connection_profiles set location_metro = 'Worcester' where chapter_id = $1", [chapter]);
+    const edit = (chapter) => c.query("update private.chapter_connection_profiles set location_metro = 'Harborview' where chapter_id = $1", [chapter]);
     // A hidden profile, an expired one and an invisible chapter's incoming
     // hide change nothing the viewer can observe.
     await edit(hidden.chapter);

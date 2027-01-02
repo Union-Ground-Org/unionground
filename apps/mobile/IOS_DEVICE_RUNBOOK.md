@@ -52,7 +52,7 @@ another computer, set `IOS_BUILD_HOST` to the Mac's SSH host or alias.
   `unstable-native-tabs`): each `NativeTabs.Trigger` accepts
   `accessibilityLabel` and maps it to `UITabBarItem.accessibilityLabel`
   (pinned as `"Home, 1 of 4"`, `"Messages, 2 of 4"`, `"Pulse, 3 of 4"` and
-  `"Work, 4 of 4"`). It does **not** accept an accessibility role or value.
+  `"My work, 4 of 4"`). It does **not** accept an accessibility role or value.
   The Trigger `role` prop is
   `UITabBarItem.SystemItem` (bookmarks, contacts, …), not a VoiceOver trait.
   `react-native-screens` 4.26.0 only forwards `tabBarItemAccessibilityLabel`
@@ -577,18 +577,24 @@ continues to simplify its automatic userspace-tunnel behavior.
 ### Screen capture protection is expected
 
 Authenticated Union Ground sessions intentionally enable native screen-capture
-protection. A CoreDevice screenshot, XCUITest screenshot attachment, QuickTime
-mirror, or browser display stream may therefore show a black or privacy-covered
-application surface. The 2026-08-21 authenticated physical proof reproduced
-that behavior. It is evidence that the privacy control is working, not a
-capture-tool failure.
+protection. The demo is one of them: `Explore the demo` and the SAMPLE build
+sign a fictional persona in through `/api/demo-session`, so demo screens are
+protected too. A CoreDevice screenshot, XCUITest screenshot attachment,
+QuickTime mirror, or browser display stream of a physical phone may therefore
+show a black or privacy-covered application surface. The 2026-08-21
+authenticated physical proof reproduced that behavior. It is evidence that the
+privacy control is working, not a capture-tool failure.
 
-Do not disable `expo-screen-capture`, weaken the iOS privacy overlay, switch to
-fictional preview mode, or expose protected values merely to obtain a prettier
-screenshot. Use the appropriate evidence channel:
+Do not disable `expo-screen-capture`, weaken the iOS privacy overlay, or
+expose protected values merely to obtain a prettier screenshot. The offline
+fictional preview that used to stay capturable was retired on November 13,
+2026. Use the appropriate evidence channel:
 
-- For visual layout evidence, capture the signed-out or fictional preview
-  surface, or use the iOS Simulator where capture is intentionally supported.
+- For visual layout evidence, capture the signed-out surface, or use the iOS
+  Simulator. On December 1, 2026, an iOS 27.0 simulator signed in to the
+  SAMPLE demo as a member captured Home in full through both the T3 Device
+  panel and `agent-device screenshot`. An Android emulator does not help here:
+  `FLAG_SECURE` blanks its captures as it does on a phone.
 - For authenticated physical behavior, use XCUITest element existence,
   enabled/hittable state, post-action headings, bounded counts, sanitized
   activity logs, and direct observation of the connected phone.

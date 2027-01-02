@@ -128,6 +128,45 @@ live('governed learning content on an owned disposable database', () => {
     const unicode='😀';
     expect((await save({kind:'mini_lesson',title:unicode.repeat(100),body:unicode.repeat(2000),attribution:unicode.repeat(200),source:unicode.repeat(1000),rights_note:unicode.repeat(1000),review_note:unicode.repeat(1000),bullets:Array(5).fill(unicode.repeat(200)),direction:unicode.repeat(1000),topics:Array(5).fill(unicode.repeat(80)),tone:unicode.repeat(100),learning_outcome:unicode.repeat(500)})).code).toBe('');
   });
+  // REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520,
+  // 20261206104200): the payload's locale is checked against the language
+  // registry by a trigger, because the IMMUTABLE CHECK function cannot read it.
+  // An unlisted locale is refused the same way through the editor and on a
+  // direct write; a stub registry row (rolled back with the test) makes it valid.
+  it('takes the content locale from the language registry',async()=>{
+    expect((await save({locale:'fr'})).code).toBe('22023');
+    expect((await db.query("select private.learning_payload_valid($1::jsonb) valid",[{...item({locale:'fr'}),attribution:'',bullets:[],direction:'',topics:[],audience:'all',tone:'',learning_outcome:'',factual_claims:false,priority:0,is_default:false}])).rows[0].valid).toBe(true);
+    const english=await save();expect(english,english.message).toMatchObject({code:''});
+    await db.query('savepoint direct_write');
+    const direct=await db.query("update private.learning_content set payload=jsonb_set(payload,'{locale}','\"fr\"') where id=$1",[english.data.id]).then(r=>`updated ${r.rowCount}`,e=>e.code);
+    await db.query('rollback to savepoint direct_write');
+    expect(direct).toBe('22023');
+    await db.query("insert into private.languages (code, position) values ('fr', 3)");
+    expect((await save({locale:'fr'})).code).toBe('');
+  });
+  // #9520 (gate on #13092): the registry check runs when the row is written,
+  // after save_learning_content's revision and availability checks. So an edit
+  // with an unlisted locale and a stale revision answers PT409, not 22023.
+  // Nothing is written either way.
+  it('checks an edited locale against the registry after the revision check',async()=>{
+    const row=await save();expect(row,row.message).toMatchObject({code:''});
+    expect((await save({id:row.data.id,locale:'xx'},'chapter',chapter,row.data.revision+1)).code).toBe('PT409');
+    expect((await save({id:row.data.id,locale:'xx'},'chapter',chapter,row.data.revision)).code).toBe('22023');
+    expect((await db.query('select payload->>\'locale\' locale from private.learning_content where id=$1',[row.data.id])).rows[0].locale).toBe('en');
+  });
+  // #9520 (20261206104260): a language that learning content still names cannot
+  // leave the registry or change its code (23503, as the locale foreign keys
+  // answer); once no content names it, it can.
+  it('keeps a language in the registry while learning content names it',async()=>{
+    await db.query("insert into private.languages (code, position) values ('de', 4)");
+    const german=await save({locale:'de'});expect(german,german.message).toMatchObject({code:''});
+    const attempt=async(statement)=>{await db.query('savepoint registry_change');try{const r=await db.query(statement);await db.query('release savepoint registry_change');return `changed ${r.rowCount}`;}catch(e){await db.query('rollback to savepoint registry_change');await db.query('release savepoint registry_change');return e.code;}};
+    expect(await attempt("delete from private.languages where code='de'")).toBe('23503');
+    expect(await attempt("update private.languages set code='dx' where code='de'")).toBe('23503');
+    expect(await attempt("update private.languages set position=5 where code='de'")).toBe('changed 1');
+    await db.query("update private.learning_content set payload=jsonb_set(payload,'{locale}','\"en\"') where id=$1",[german.data.id]);
+    expect(await attempt("delete from private.languages where code='de'")).toBe('changed 1');
+  });
   it('keeps reviewed Spanish explicit and never uses English as Spanish',async()=>{
     await policy();await published();expect((await list('es')).data.items).toEqual([]);
     const spanish=await published({locale:'es',title:'Escuchar',body:'Escucha antes de responder.'});expect((await list('es')).data.items.map(x=>x.id)).toEqual([spanish.id]);expect((await list('en')).data.items).toHaveLength(1);

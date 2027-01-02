@@ -122,7 +122,13 @@ describe("db-contract records the coverage backstop after batch 3", () => {
       "get_public_chapter_microsite",
       // Union catalog read RPCs (20260925950000): public-record rows only, bounded, intentionally anonymous.
       "get_union_catalog_status", "search_union_catalog", "get_union_catalog_profile",
-      //: the same bounded public-record readers with explicit locale filters.
+      // #15122: the same public release, projected to bounded map pins and location counts.
+      "get_union_catalog_map",
+      // #15382: the same public release's document listings, links for members only.
+      "search_union_catalog_documents",
+      // #15482: one blank public-record form's state, and one catalog union's forms; a visitor's page needs the released public period.
+      "get_catalog_fillable_form", "list_catalog_fillable_forms",
+      // #8511: the same bounded public-record readers with explicit locale filters.
       "search_union_catalog_by_country", "get_union_catalog_profile_by_country",
       // Organization landing read (20260930040000): verification state and catalog placement only.
       "get_organization_public_verification",
@@ -138,8 +144,8 @@ describe("db-contract records the coverage backstop after batch 3", () => {
       // REQ-UG-PUBLIC-PAGE-SECTION-SWITCHES-AND-SIGN-IN-DESIGNS-2-TO-4-20261117: the signed-out
       // pages' section release read. Names of released features.public_pages.* sections only; no member content.
       "get_public_section_release_state",
-      // Ordinary-member, non-sensitive cosmetic selection: every selection and earned-item check is scoped to auth.uid() and the confirmed active organization, under the case-graph lock. Members need no enrolled MFA factor to choose or remove their own earned theme, badge or icon; private.free_cosmetic_context still enforces the existing session/MFA policy where applicable. No administrative grant or other member's selection is exposed.
-      "set_free_cosmetic",
+      // set_free_cosmetic left this list in #13167 (20261211054500): private.free_cosmetic_context, which
+      // it opens with, is now a guarded delegate (it raises unless private.mfa_satisfied() holds).
       "get_mfa_recovery_code_status",
       "get_my_mfa_requirement",
       "claim_mfa_recovery_code",
@@ -149,6 +155,13 @@ describe("db-contract records the coverage backstop after batch 3", () => {
       //  (20261102005607) guards staff_can_see_user with the MFA term, so
       // it leaves this list.
       "form_is_owned_by_caller", "form_owner_in_steward_scope",
+      // #12625 part 4a (20261206095000): first-party error reports must work for a one-factor session too (the failures
+      // they describe include sign-in and step-up). No account id is stored and nothing is read back.
+      "record_client_error",
+      // #12624 (20261208113010): the PostgREST pre-request hook runs before every request of every role, aal1
+      // included, so it cannot demand step-up. It returns nothing; ordinary tokens leave at its first statement,
+      // and a demo person's token is refused outside an act-as session granted on the admin's aal2 session.
+      "demo_request_audit",
     ];
     expect(exempt.sort()).toEqual(expected.sort());
   });
@@ -186,7 +199,10 @@ const TYPED_SIGNATURE_FILE = "20261113120500_forms_typed_signature.sql";
 // checked under the form lock, and cosign_invite_preview to return that digest;
 // the guards, the case-graph entry and the notice stay.
 const COSIGN_REVIEW_FILE = "20261113122700_cosign_preview_review_digest.sql";
-//  re-emits it again with an optional base, the answers the client last
+// #12411: re-emits respond_to_cosign and cosign_invite_preview in
+// pg_get_functiondef form, each body unchanged but for an archived-draft refusal.
+const ARCHIVE_DRAFTS_FILE = "20261206093700_archive_member_form_drafts.sql";
+// #8719 re-emits it again with an optional base, the answers the client last
 // knew to be stored; the guard, signature reset and notice stay.
 const BASE_ANSWERS_FILE = "20261113134400_save_form_draft_base_answers.sql";
 const cooldownSql = loadMigrationSql("cosign_decline_cooldown");
@@ -194,7 +210,7 @@ const sweepSql = loadMigrationSql("notification_copy_sweep");
 const REEMITTED = ["invite_cosigner", "respond_to_cosign", "withdraw_cosign", "save_form_draft"];
 const FINAL_EMITTER = {
   invite_cosigner: FORM_CONCURRENCY_FILE,
-  respond_to_cosign: COSIGN_REVIEW_FILE,
+  respond_to_cosign: ARCHIVE_DRAFTS_FILE,
   withdraw_cosign: FORM_CONCURRENCY_FILE,
   save_form_draft: BASE_ANSWERS_FILE,
 };
@@ -208,7 +224,7 @@ const FINAL_EMITTER = {
 // include that block; the lock inventory verifies each original source hash.
 const FINAL_BODY_MD5 = {
   invite_cosigner: "ee80002205578c6a7000db00fe1ce719",
-  respond_to_cosign: "e3eefd7920ed0ac179b5595f8d910a9d",
+  respond_to_cosign: "ffcff1b601d415e92b15c8b9d8789c9c",
   withdraw_cosign: "75c7da0d3f4b58291e7d68ebf555044e",
   save_form_draft: "676990840ef522a137d96c250523c5cc",
 };
@@ -327,26 +343,30 @@ describe("respond_to_cosign's final emission keeps the typed signature (#8701) u
     const chain = emittersOf("respond_to_cosign");
     expect(chain.indexOf(TYPED_SIGNATURE_FILE)).toBeGreaterThan(-1);
     expect(chain.indexOf(TYPED_SIGNATURE_FILE)).toBe(chain.indexOf(COSIGN_REVIEW_FILE) - 1);
+    expect(chain.indexOf(COSIGN_REVIEW_FILE)).toBe(chain.indexOf(ARCHIVE_DRAFTS_FILE) - 1);
     const body = stripComments(fnBody(finalSqlFor("respond_to_cosign"), "respond_to_cosign"));
-    expect(body).toContain("p_typed_name text default null, p_expected_digest text default null");
+    expect(body).toContain("p_typed_name text DEFAULT NULL::text, p_expected_digest text DEFAULT NULL::text");
+    expect(body).toContain("and f.status <> 'archived'");
     expect(body).toContain("signed_name := private.normalize_form_typed_signature(p_typed_name);");
     expect(body).toContain("private.form_signature_digest(current_digest, inv.id, material)");
   });
 });
 
 describe("cosign_invite_preview's final emission keeps its guards and only adds the review digest (#8703)", () => {
-  const body = stripComments(fnBody(loadMigrationSql("cosign_preview_review_digest"), "public.cosign_invite_preview"));
+  const body = stripComments(fnBody(loadMigrationSql("archive_member_form_drafts"), "public.cosign_invite_preview"));
   const contract = JSON.parse(readFileSync(resolve(process.cwd(), "scripts/db-contract.json"), "utf8"));
 
   it("is the last migration that declares it, and the contract pins that definition", () => {
     const chain = emittersOf("cosign_invite_preview");
-    expect(chain[chain.length - 1]).toBe(COSIGN_REVIEW_FILE);
+    expect(chain[chain.length - 2]).toBe(COSIGN_REVIEW_FILE);
+    expect(chain[chain.length - 1]).toBe(ARCHIVE_DRAFTS_FILE);
     const entry = contract.functions.find((f) => f.sig === "public.cosign_invite_preview(p_form_id uuid)");
     // The pin is this edition's final definition as the live replay hashed it
     // (its comments differ from upstream's, so upstream's md5 cannot match);
     // verify-db-contract compares it with the database.
     expect(entry.bodyMd5).toMatch(/^[0-9a-f]{32}$/);
-    expect(entry.bodyMd5).not.toBe("df5817600f9a9c5bcf6771e87e71aab6");
+    expect(entry.bodyMd5).not.toBe("d2372cf16a4b53f5706d87072caacf64");
+    expect(body).toContain("and not exists (select 1 from public.member_forms f where f.id = p_form_id and f.status = 'archived')");
   });
 
   it("guards before every read and discloses only the summary, the filer's name and the keyed digest", () => {

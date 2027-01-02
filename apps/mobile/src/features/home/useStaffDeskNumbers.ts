@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { LiveStaffRole } from '../../lib/hatFunctions';
-import { staffDeskNumbers, staffDeskNumbersRead, type StaffDeskNumber } from '../../lib/staffDeskNumbers';
+import { staffDeskNumberLabels, staffDeskNumbers, staffDeskNumbersRead, type StaffDeskNumber } from '../../lib/staffDeskNumbers';
 import { createCapturedSessionRpcClient } from '../../services/supabase';
 import { useApp } from '../../state/AppProvider';
 
@@ -12,7 +12,10 @@ import { useApp } from '../../state/AppProvider';
 // status says whether a missing value is still loading or could not be read.
 export type StaffDeskNumbersState = { numbers: StaffDeskNumber[]; status: 'loading' | 'ready' | 'failed' };
 
-export function useStaffDeskNumbers(role: LiveStaffRole | null): StaffDeskNumbersState | null {
+// Null for a desk with no figures (the Regional rep's, #14790): there is
+// nothing to read, so nothing can fail to load.
+export function useStaffDeskNumbers(deskRole: LiveStaffRole | null): StaffDeskNumbersState | null {
+  const role = deskRole && staffDeskNumberLabels(deskRole).length ? deskRole : null;
   const { session, refreshing } = useApp();
   const [read, setRead] = useState<{ key: string; result: { data: unknown; error: unknown } } | null>(null);
   const key = role && session ? `${role}:${session.user.id}` : null;

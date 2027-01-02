@@ -13,6 +13,9 @@ import {
   snippetSegments,
 } from "../src/lib/searchIndex.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
+import { notificationBody, notificationPresentation } from "../src/lib/notificationBody.js";
+
+const notices = { notificationBody, notificationPresentation };
 import { t } from "../src/lib/i18n.js";
 
 const tEn = (key, vars) => t("en", key, vars);
@@ -26,7 +29,7 @@ describe("normalizeText", () => {
 });
 
 describe("buildSearchIndex", () => {
-  const index = buildSearchIndex(fallbackData);
+  const index = buildSearchIndex(fallbackData, undefined, { notices });
 
   it("excludes hydrated sealed answers while ordinary form answers remain searchable", () => {
     const entries = buildSearchIndex({ forms: [
@@ -48,8 +51,25 @@ describe("buildSearchIndex", () => {
     }
   });
 
+  // #14628: notice wording loads with the Search page or when the palette
+  // opens. Until a caller passes it, no notice is indexed, so none can show in
+  // its stored wording.
+  it("indexes notices only with the notice presenters", () => {
+    expect(fallbackData.notifications.length).toBeGreaterThan(0);
+    expect(buildSearchIndex(fallbackData).some((entry) => entry.type === "notification")).toBe(false);
+    const shown = index.filter((entry) => entry.type === "notification");
+    expect(shown).toHaveLength(fallbackData.notifications.length);
+  });
+
   it("returns an empty index without data", () => {
     expect(buildSearchIndex(null)).toEqual([]);
+  });
+
+  it("finds appointments by the localized group date and time shown in the result", () => {
+    const appointments = [{ id: "late", type: "onboarding", startsAt: "2026-11-20T05:30:00Z", timeZone: "America/Los_Angeles" }];
+    const entries = buildSearchIndex({ appointments }, tEs, { lang: "es" });
+    const results = searchEntries(entries, "19 nov 2026 PST").flatMap((group) => group.items);
+    expect(results).toContainEqual(expect.objectContaining({ id: "appointment:late", snippet: expect.stringMatching(/19 nov 2026, 9:30.*PST$/) }));
   });
 
   it("finds member pages by their displayed names without listing hidden or staff pages", () => {
@@ -60,8 +80,8 @@ describe("buildSearchIndex", () => {
     }));
     expect(entries.filter((item) => item.type === "page").some((item) => ["siteGuide", "admin", "steward", "tasks"].includes(item.focus.view))).toBe(false);
     expect(searchEntries(buildSearchIndex(data, tEs), tEs("nav.knowRights")).flatMap((group) => group.items)).toContainEqual(expect.objectContaining({ type: "page", focus: { view: "rights", path: "/m/rights" } }));
-    // Union Ground has no contract clauses page (owner decision,
-    // 2026-10-13): search never offers one, by name or by path.
+    // Union Ground has no contract clauses page:
+    // search never offers one, by name or by path.
     const pages = entries.filter((item) => item.type === "page");
     expect(pages.some((item) => item.focus.view === "clauses" || item.focus.path === "/m/clauses")).toBe(false);
     expect(searchEntries(entries, "contract clauses").flatMap((group) => group.items).some((item) => item.type === "page" && item.focus.view === "clauses")).toBe(false);
@@ -103,7 +123,7 @@ describe("buildSearchIndex", () => {
       { id: "st-2", name: null, roleLabel: "steward", contact: { conversation: true } },
     ];
     const people = buildSearchIndex({ member, chapterStewards }, tEn).filter((item) => item.type === "person");
-    expect(people).toEqual([expect.objectContaining({ title: "Rosa Diaz", snippet: "Committee member · Harborview Care United", focus: { view: "today", path: "/m" } })]);
+    expect(people).toEqual([expect.objectContaining({ title: "Rosa Diaz", snippet: "Committee member · Harborview Care United", focus: { view: "today", path: "/m#find-steward" } })]);
     expect(JSON.stringify(people)).not.toMatch(/rosa@example|555-0100/);
     expect(searchEntries(people, "rosa")).toHaveLength(1);
     expect(searchEntries(people, "rosa@example.org")).toHaveLength(0);
@@ -116,7 +136,7 @@ describe("buildSearchIndex", () => {
     expect(chart).toContainEqual(expect.objectContaining({ type: "person", focus: expect.objectContaining({ view: "orgStructure", nodeId: "un-3" }) }));
     // With the roster loaded the same person appears once, as the steward.
     const both = buildSearchIndex(fallbackData, tEn).filter((item) => item.type === "person" && item.title === "Sam Okafor");
-    expect(both).toEqual([expect.objectContaining({ focus: { view: "today", path: "/m" } })]);
+    expect(both).toEqual([expect.objectContaining({ focus: { view: "today", path: "/m#find-steward" } })]);
     // Another chapter's snapshot is still refused.
     const other = { ...withoutRoster, member: { ...fallbackData.member, chapterId: "spr" } };
     expect(buildSearchIndex(other, tEn).filter((item) => item.type === "person")).toEqual([]);
@@ -202,6 +222,94 @@ describe("buildSearchIndex", () => {
     expect(groups.some((group) => group.type === "reward")).toBe(true);
   });
 
+  it("never shows a form or template's internal key or stored status word", () => {
+    const data = {
+      formTemplates: [{ key: "staff_only_intake", version: 1, source: "db", titleKey: "", blurbKey: "" }],
+      formTemplateVersions: [],
+      forms: [
+        { id: "orphan", templateKey: "fmla_self_retired", templateVersion: 2, status: "escalated_hold", answers: {} },
+        { id: "known", templateKey: "staff_only_intake", templateVersion: 1, status: "returned", answers: {} },
+      ],
+    };
+    for (const [translate, lang] of [[tEn, "en"], [tEs, "es"]]) {
+      const entries = buildSearchIndex(data, translate, { lang });
+      const orphan = entries.find((item) => item.id === "form:orphan");
+      expect(orphan.title).toBe(translate("forms.nameUnavailable"));
+      expect(orphan.meta).toBe(translate("forms.statusUnavailable"));
+      expect(`${orphan.title} ${orphan.meta}`).not.toMatch(/fmla|retired|escalated|_/i);
+      expect(entries.find((item) => item.id === "form:known").meta).toBe(translate("forms.statusReturned"));
+      const template = entries.find((item) => item.id === "template:staff_only_intake");
+      expect(template.title).toBe(translate("forms.nameUnavailable"));
+      // The key stays searchable even though it is no longer displayed.
+      const hits = searchEntries(entries, "fmla self retired").flatMap((group) => group.items);
+      expect(hits.some((item) => item.id === "form:orphan")).toBe(true);
+    }
+    expect(tEs("forms.statusUnavailable")).not.toBe(tEn("forms.statusUnavailable"));
+  });
+
+  it("names a form that carries its template scope only after that exact template", () => {
+    const own = { key: "intake", version: 1, scope: "org-a", source: "db", titleKey: "Our intake", blurbKey: "" };
+    const row = { templateKey: "intake", templateVersion: 1, status: "draft", answers: {} };
+    const entries = buildSearchIndex({
+      formTemplates: [own], formTemplateVersions: [own],
+      forms: [{ ...row, id: "mine", templateScope: "org-a" }, { ...row, id: "theirs", templateScope: "org-b" }, { ...row, id: "older", templateVersion: 9 }],
+    }, tEn);
+    const title = (id) => entries.find((item) => item.id === `form:${id}`).title;
+    expect([title("mine"), title("theirs"), title("older")]).toEqual(["Our intake", tEn("forms.nameUnavailable"), "Our intake"]);
+  });
+
+  it("keeps the built-in name of a form on a shared default when its row was not read (#15765)", () => {
+    const row = { templateKey: "grievance", templateVersion: 1, status: "draft", answers: {} };
+    for (const words of [tEn, tEs]) {
+      const entries = buildSearchIndex({ formTemplates: [], formTemplateVersions: [],
+        forms: [{ ...row, id: "shared", templateScope: "platform" }, { ...row, id: "own", templateScope: "org-a" }] }, words);
+      const title = (id) => entries.find((item) => item.id === `form:${id}`).title;
+      expect([title("shared"), title("own")]).toEqual([words("forms.tpl.grievance"), words("forms.nameUnavailable")]);
+    }
+  });
+
+  it("keeps an unnamed form's key ranking like a title, ahead of review-note matches at the cap", () => {
+    // Five named forms whose review notes mention the key word, then the
+    // unnamed form last, so a tie would push it past the five-result cap.
+    const named = Array.from({ length: 5 }, (_, index) => ({
+      id: `named-${index}`, templateKey: "grievance", templateVersion: 1, status: "returned",
+      reviewNote: `Attach the fmla certificate (${index}).`, answers: {},
+    }));
+    const data = {
+      formTemplates: [{ key: "grievance", version: 1, source: "db", titleKey: "Grievance report", blurbKey: "" }],
+      formTemplateVersions: [],
+      forms: [...named, { id: "orphan", templateKey: "fmla_self_retired", templateVersion: 2, status: "draft", answers: {} }],
+    };
+    const entries = buildSearchIndex(data, tEn);
+    const forms = searchEntries(entries, "fmla").find((group) => group.type === "form").items;
+    expect(forms).toHaveLength(5);
+    expect(forms[0]).toMatchObject({ id: "form:orphan", title: tEn("forms.nameUnavailable") });
+    expect(forms.map((item) => item.title).join(" ")).not.toMatch(/retired|_/);
+  });
+
+  it("finds an untitled template by its literal underscored key as well as the spaced one", () => {
+    const data = {
+      formTemplates: [
+        { key: "staff_only_intake", version: 1, source: "db", titleKey: "", blurbKey: "" },
+        { key: "named_intake", version: 1, source: "db", titleKey: "Report", blurbKey: "" },
+      ],
+      formTemplateVersions: [],
+      forms: [],
+    };
+    const entries = buildSearchIndex(data, tEs);
+    for (const query of ["staff_only_intake", "staff only intake"]) {
+      const templates = searchEntries(entries, query).find((group) => group.type === "template")?.items || [];
+      expect(templates.map((item) => item.id), query).toContain("template:staff_only_intake");
+      expect(templates[0].title).toBe(tEs("forms.nameUnavailable"));
+    }
+    // A named template keeps matching as it did before: by its title and its
+    // spaced key, never by the literal underscored key.
+    const ids = (query) => (searchEntries(entries, query).find((group) => group.type === "template")?.items || []).map((item) => item.id);
+    expect(ids("named_intake")).not.toContain("template:named_intake");
+    expect(ids("named intake")).toContain("template:named_intake");
+    expect(ids("report")).toContain("template:named_intake");
+  });
+
   it("finds an event by its displayed location", () => {
     const groups = searchEntries(index, "library");
     expect(groups.flatMap((group) => group.items).some((item) => item.type === "event")).toBe(true);
@@ -270,6 +378,22 @@ describe("searchEntries", () => {
     const groups = searchEntries(mergeServerCaseEntries(local, server), "filing");
     expect(groups[0].items.map((item) => item.id)).toEqual(["case:server-1", "case:local"]);
     expect(groups[0].items[0].pinned).toBe(true);
+  });
+});
+
+describe("the text under a result", () => {
+  const found = (snippet, query) => searchEntries([{ id: "a", type: "kb", title: "Notice", snippet, meta: "", focus: {}, haystack: normalizeText(`Notice ${snippet}`) }], query, { highlightLocal: true })[0].items[0];
+
+  it.each(["poll", "details"])("a text that fits is shown whole, wherever the match stands (%s)", (query) => {
+    const text = "A poll you created closed with little participation. Open the app to see the details.";
+    const { snippet, snippetSegments: segments } = found(text, query);
+    expect(snippet).toBe(text);
+    expect(segments.filter((segment) => segment.highlight).map((segment) => segment.text.toLowerCase())).toEqual([expect.stringContaining(query)]);
+  });
+
+  it("a longer text is still cut around the match", () => {
+    const { snippet } = found(`${"Plain words before it. ".repeat(12)}Arbitration follows.`, "arbitration");
+    expect(snippet).toMatch(/^….*Arbitration follows\.$/);
   });
 });
 

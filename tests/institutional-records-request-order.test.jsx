@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InstitutionalRecordsPanel } from "../src/features/institutionalRecords/InstitutionalRecordsPanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -35,7 +35,7 @@ function clientFor(read, { notices = { enabled: true, notices: [] }, meetings = 
 }
 
 function panel(client) {
-  return <LanguageProvider lang="en"><InstitutionalRecordsPanel client={client} canStaff /></LanguageProvider>;
+  return <LanguageProvider lang="en"><InstitutionalRecordsPanel timeZone="America/New_York" client={client} canStaff /></LanguageProvider>;
 }
 
 describe("institutional records request ordering", () => {
@@ -100,6 +100,25 @@ describe("institutional records request ordering", () => {
     expect(screen.queryByText(t("en", "records.meeting", { event: "Retired meeting" }))).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["get_minutes_pre_event_notices", "records.meetingNoticesLoadFailed"], ["get_admin_events", "records.meetingsForMinutesLoadFailed"],
+  ])("keeps the minutes and says so when %s fails, and stays quiet when the role may not read it", async (name, message) => {
+    const failing = (error) => {
+      const client = clientFor(workspace("Current minutes", true));
+      const read = client.rpc.getMockImplementation();
+      client.rpc.mockImplementation((called) => (called === name ? Promise.resolve({ data: null, error }) : read(called)));
+      return client;
+    };
+    const view = render(panel(failing({ code: "57014", message: "canceling statement" })));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("en", message));
+    expect(screen.getByText("Current minutes")).toBeInTheDocument();
+    view.unmount();
+    render(panel(failing({ code: "42501", message: "not allowed" })));
+    await screen.findByText("Current minutes");
+    await waitFor(() => expect(screen.queryByText(t("en", "records.loading"))).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("stops the pending read chain when the panel unmounts", async () => {
     const read = deferred();
     const client = clientFor(read.promise);
@@ -109,16 +128,12 @@ describe("institutional records request ordering", () => {
     expect(client.rpc.mock.calls).toEqual([["get_institutional_records_workspace"]]);
   });
 
-  it("reports current workspace errors and still tolerates optional-read failures", async () => {
+  it("reports failure of the current workspace read", async () => {
     const failed = deferred();
     const view = render(panel(clientFor(failed.promise)));
     await act(async () => { failed.reject(new Error("current request offline")); });
     expect(screen.getByRole("alert")).toHaveTextContent(t("en", "records.loadFailed"));
-    const client = clientFor(workspace("Current minutes", true));
-    client.rpc.mockImplementation((name) => name === "get_institutional_records_workspace"
-      ? Promise.resolve({ data: workspace("Current minutes", true), error: null })
-      : Promise.reject(new Error("optional read unavailable")));
-    view.rerender(panel(client));
+    view.rerender(panel(clientFor(workspace())));
     await screen.findByText("Current minutes");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

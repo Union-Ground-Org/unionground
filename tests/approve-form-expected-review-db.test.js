@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROOF_FILES, assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { findMigrationName, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { findMigrationName, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 import { sealFormAnswers } from "../api/_lib/sensitiveContent.js";
 import { sensitiveKeyring } from "../api/_lib/sensitiveDataCrypto.js";
@@ -60,7 +60,8 @@ describe("approve_form compares what the steward reviewed (static)", () => {
     for (const sig of ["public.approve_form(p_form_id uuid, p_note text, p_expected jsonb)", "public.approve_and_open_case(p_form_id uuid, p_note text, p_expected jsonb)"]) {
       const entry = contract.functions.find((row) => row.sig === sig);
       expect(entry?.exec, sig).toBe("authenticated,service_role");
-      for (const needle of entry.bodyContains) expect(migration, needle).toContain(needle);
+      const currentBody = latestFnBody(sig.split("(")[0]);
+      for (const needle of entry.bodyContains) expect(currentBody, needle).toContain(needle);
     }
     for (const sig of ["public.approve_form(p_form_id uuid, p_note text)", "public.approve_and_open_case(p_form_id uuid, p_note text)"]) {
       expect(contract.functions.some((row) => row.sig === sig)).toBe(false);

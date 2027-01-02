@@ -6,6 +6,9 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { CommandPalette, REMOTE_DEBOUNCE_MS } from "../src/components/CommandPalette.jsx";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 keepKeyboardShortcutsOn();
 
 // The 48px option row is a stylesheet contract, not a class name: jsdom never
@@ -17,7 +20,7 @@ const OPTION_RULE = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8
 
 const commands = [
   { id: "today", label: "Home", iconName: "home", onSelect: vi.fn() },
-  { id: "cases", label: "My cases", iconName: "cases", onSelect: vi.fn() },
+  { id: "cases", label: "My issues", iconName: "cases", onSelect: vi.fn() },
 ];
 
 // The palette fades its scrim for 200 ms before it unmounts, as the
@@ -99,15 +102,15 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Home/ })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /My cases/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /My issues/ })).toBeInTheDocument();
   });
 
   it("filters, moves with arrows, and activates the selected real command", async () => {
     const onSelect = vi.fn();
-    renderPalette({ commands: [{ id: "cases", label: "My cases", onSelect }] });
+    renderPalette({ commands: [{ id: "cases", label: "My issues", onSelect }] });
     screen.getByRole("button", { name: "Before" }).focus();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "cases" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "issues" } });
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
     expect(onSelect).toHaveBeenCalledOnce();
@@ -166,35 +169,35 @@ describe("CommandPalette", () => {
     const onSelect = vi.fn();
     const resolveRemoteResults = vi.fn(async () => [{
       id: "result:case:server-1",
-      label: "SG-9 · Assigned overtime case",
+      label: "SG-9 · Assigned overtime issue",
       onSelect,
     }]);
     renderPalette({ resolveRemoteResults });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "overtime" } });
     expect(resolveRemoteResults).not.toHaveBeenCalled();
-    expect(await screen.findByRole("status")).toHaveTextContent("Searching issues…");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Searching issues…");
     await waitFor(() => expect(resolveRemoteResults).toHaveBeenCalledWith(
       "overtime",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ), { timeout: REMOTE_DEBOUNCE_MS + 500 });
-    const option = await screen.findByRole("option", { name: /Assigned overtime case/ });
+    const option = await screen.findByRole("option", { name: /Assigned overtime issue/ });
     fireEvent.click(option);
     expect(onSelect).toHaveBeenCalledOnce();
   });
 
   it("keeps one row when the server returns a result the local index also found", async () => {
-    const resolveRemoteResults = vi.fn(async () => [{ id: "result:case:1", label: "Server overtime case", onSelect: vi.fn() }]);
+    const resolveRemoteResults = vi.fn(async () => [{ id: "result:case:1", label: "Server overtime issue", onSelect: vi.fn() }]);
     const resolveSearchResults = () => [
-      { id: "result:case:1", label: "Local overtime case", onSelect: vi.fn() },
-      { id: "result:case:2", label: "Local only case", onSelect: vi.fn() },
+      { id: "result:case:1", label: "Local overtime issue", onSelect: vi.fn() },
+      { id: "result:case:2", label: "Local only issue", onSelect: vi.fn() },
     ];
     renderPalette({ commands: [], resolveRemoteResults, resolveSearchResults });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "overtime" } });
-    await screen.findByRole("option", { name: "Server overtime case" }, { timeout: REMOTE_DEBOUNCE_MS + 500 });
-    expect(screen.queryByRole("option", { name: "Local overtime case" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Server overtime case", "Local only case"]);
+    await screen.findByRole("option", { name: "Server overtime issue" }, { timeout: REMOTE_DEBOUNCE_MS + 500 });
+    expect(screen.queryByRole("option", { name: "Local overtime issue" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Server overtime issue", "Local only issue"]);
   });
 
   it("closes on a backdrop press but not on a press inside the palette", async () => {
@@ -218,7 +221,7 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "overtime" } });
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Searching issues…");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Searching issues…");
     expect(screen.queryByText("No results.")).not.toBeInTheDocument();
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
 
@@ -234,7 +237,7 @@ describe("CommandPalette", () => {
     const empty = await screen.findByText("No results.");
     // The verdict is announced in the same polite region that read out the
     // search, and that region stays outside the listbox.
-    expect(screen.getByRole("status")).toBe(empty);
+    expect(screen.getByText(SPOKEN)).toBe(empty);
     const settledList = document.getElementById("command-palette-list");
     expect(settledList?.contains(empty) ?? false).toBe(false);
     for (const child of settledList?.children ?? []) {
@@ -249,13 +252,13 @@ describe("CommandPalette", () => {
     renderPalette({ commands: [], onOpen });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Loading search results…");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Loading search results…");
     expect(screen.queryByText("No results.")).not.toBeInTheDocument();
     expect(document.getElementById("command-palette-list")?.querySelector("p")).toBeNull();
 
     finish();
     const empty = await screen.findByText("No results.");
-    expect(screen.getByRole("status")).toBe(empty);
+    expect(screen.getByText(SPOKEN)).toBe(empty);
     expect(document.getElementById("command-palette-list")?.contains(empty) ?? false).toBe(false);
   });
 
@@ -263,10 +266,12 @@ describe("CommandPalette", () => {
     const resolveRemoteResults = vi.fn(async () => { throw new Error("search unavailable"); });
     renderPalette({ resolveRemoteResults });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "cases" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "issues" } });
     await waitFor(() => expect(resolveRemoteResults).toHaveBeenCalled(), { timeout: REMOTE_DEBOUNCE_MS + 500 });
-    expect(screen.getByRole("option", { name: /My cases/ })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /My issues/ })).toBeInTheDocument();
+    // Tooling ledger 713: the local match stays, and the list does not pass
+    // for complete: the failed case search is said beside it.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Issue search could not be reached. Commands still work.");
   });
 
   it("A11Y-UG-COMMAND-PALETTE-ACTIVE-OPTION-OFFSCREEN-20260920 keeps the keyboard-active option inside the list viewport", async () => {
@@ -354,16 +359,15 @@ describe("CommandPalette", () => {
       for (const [lang, empty] of [["en", "No results."], ["es", "No hay resultados."]]) {
         const { unmount } = renderPalette({}, lang);
         fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-        const status = screen.getByRole("status");
-        expect(status).toHaveAttribute("aria-live", "polite");
-        expect(status).toHaveTextContent("");
+        const status = document.querySelector('[aria-live="polite"][aria-atomic="true"]');
+        expect(status).toBeEmptyDOMElement();
         const input = screen.getByRole("combobox");
         fireEvent.change(input, { target: { value: "zzz" } });
-        expect(screen.getByRole("status")).toBe(status);
+        expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(status);
         expect(status).toHaveTextContent(empty);
         expect(screen.getByRole("listbox").contains(status)).toBe(false);
         fireEvent.change(input, { target: { value: "" } });
-        expect(screen.getByRole("status")).toBe(status);
+        expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(status);
         expect(status).toHaveTextContent("");
         unmount();
       }
@@ -374,7 +378,7 @@ describe("CommandPalette", () => {
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
       await screen.findByRole("alert");
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "zzz" } });
-      expect(screen.getByRole("status")).toHaveTextContent("");
+      expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
       expect(screen.queryByText("No results.")).not.toBeInTheDocument();
       expect(screen.getByRole("alert")).toHaveTextContent("Search results could not refresh.");
     });
@@ -427,13 +431,13 @@ describe("CommandPalette", () => {
         const onOpen = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
         const { unmount } = renderPalette({ commands: [], onOpen }, lang);
         fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-        const status = screen.getByRole("status");
+        const status = screen.getByText(SPOKEN);
         if (loading) expect(status).toHaveTextContent(loading);
         else expect(status.textContent).not.toBe("");
         await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
         finish();
         await waitFor(() => expect(status).toHaveTextContent(empty));
-        expect(screen.getByRole("status")).toBe(status);
+        expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(status);
         expect(status).toHaveAttribute("aria-live", "polite");
         unmount();
       }

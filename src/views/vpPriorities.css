@@ -1,0 +1,18 @@
+/* A priority row is a fixed kind column and the title, so every title starts
+   on one left edge whatever its chip says ("Vote", "Pulse", "Organization
+   survey"). The rows were inline flex rows, so each title started right after
+   its own chip. One column under 480px. Kept in the view's own stylesheet:
+   the full sheet stays as it is. */
+.vp-priority-row { display: grid; grid-template-columns: 10rem minmax(0, 1fr) auto; align-items: center; column-gap: 10px; row-gap: 6px; }
+.vp-priority-row > .reward-chip { justify-self: start; max-width: 100%; }
+.vp-priority-row__title { font-family: var(--display); font-size: 13px; }
+/* The closing
+   date sits at the row's right edge, in the muted tone; under 480px it drops
+   below the title. */
+.vp-priority-row__closes { justify-self: end; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+@media (max-width: 480px) { .vp-priority-row { grid-template-columns: minmax(0, 1fr); } .vp-priority-row__closes { justify-self: start; white-space: normal; } }
+/* A kind chip names a type, so "Vote" no longer wears the warning gold. */
+.vp-priority-row > .reward-chip--points { border-color: var(--sg-light-info-soft); background: var(--sg-light-info-soft); color: var(--sg-light-info); }
+
+/* part b: the period figures under the join-year chart on the Membership trend page. */
+.vp-period-trends { display: grid; gap: 12px; margin-top: 28px; }

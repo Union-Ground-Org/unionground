@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
 import { applyDeviceParityState } from "../src/lib/deviceParity.js";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { KanbanCalendar } from "../src/views/KanbanCalendar.jsx";
 import { expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
@@ -110,6 +111,22 @@ describe("Green desktop Calendar geometry", () => {
     expect(screen.getByText("July 2026")).toBeInTheDocument();
   });
 
+  it("uses the organization's first weekday in Fern and preserves its priority indicator", () => {
+    const formats = { country: "GB", dateOrder: "DMY", clock: "h23", weekStart: 7, weekendDays: [6, 7] };
+    render(
+      <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+        <LanguageProvider lang="en" regionalFormats={formats}>
+          <Harness tasks={TASKS} chapterId="wor" desktopWork onOpenTask={vi.fn()} />
+        </LanguageProvider>
+      </WorkspaceThemeContext.Provider>,
+    );
+
+    const calendar = screen.getByRole("region", { name: "Calendar" });
+    expect(calendar.querySelector(".kan-cal__dow span")).toHaveTextContent("Sun");
+    expect(calendar.querySelector(".kan-cal__week")).toHaveAttribute("data-week-start", "2026-07-26");
+    expect(calendar.querySelector('.kan-chip[data-task-id="span"] [data-fern-priority="high"]')).toBeInTheDocument();
+  });
+
   it("composes batched week navigation from the latest synchronized anchor", () => {
     renderCalendar();
     fireEvent.click(within(screen.getByRole("group", { name: "Calendar scale" })).getByRole("button", { name: "Week" }));
@@ -193,7 +210,7 @@ describe("Green desktop Calendar geometry", () => {
 
   it("renders one lane-packed segment per touched Monday-first week and clips its edges", () => {
     renderCalendar();
-    const chips = screen.getAllByRole("button", { name: /Prepare bargaining calendar, WOR-201/ });
+    const chips = screen.getAllByRole("button", { name: /^Prepare bargaining calendar, .*WOR-201/ });
     expect(chips).toHaveLength(3);
     expect(chips[0].closest(".kan-cal__week")).toHaveAttribute("data-week-start", "2026-07-27");
     expect(chips[0]).toHaveClass("kan-chip--clip-r");
@@ -216,7 +233,7 @@ describe("Green desktop Calendar geometry", () => {
 
   it("opens real tasks without writing and shifts valid half-dated tasks through one canonical patch", async () => {
     const { props } = renderCalendar();
-    const chip = screen.getByRole("button", { name: /Due-only records request, WOR-203/ });
+    const chip = screen.getByRole("button", { name: /^Due-only records request, .*WOR-203/ });
     fireEvent.click(chip);
     expect(props.onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "half" }));
     expect(props.onUpdate).not.toHaveBeenCalled();
@@ -234,15 +251,52 @@ describe("Green desktop Calendar geometry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Calendar view settings" }));
     const settings = screen.getByRole("dialog", { name: "Calendar view settings" });
     fireEvent.click(within(settings).getByRole("button", { name: "Milestones only" }));
-    expect(screen.getByRole("button", { name: /Ratification milestone, WOR-202/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Prepare bargaining calendar, WOR-201/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Ratification milestone, .*WOR-202/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Prepare bargaining calendar, .*WOR-201/ })).not.toBeInTheDocument();
     const details = within(settings).getByRole("button", { name: "Show meeting details" });
     fireEvent.click(details);
-    expect(screen.getByRole("button", { name: /Ratification milestone, WOR-202/ })).toHaveClass("kan-chip--compact");
+    expect(screen.getByRole("button", { name: /^Ratification milestone, .*WOR-202/ })).toHaveClass("kan-chip--compact");
   });
 });
 
 describe("Green desktop Calendar creation boundary", () => {
+  it.each([
+    ["en", "Add calendar item on August 6, 2026", "Calendar item title", "Up to 160 characters.", "Some text did not fit.", "Cancel"],
+    ["es", "Agregar elemento del calendario el 6 de agosto de 2026", "Título del elemento del calendario", "Hasta 160 caracteres.", "Parte del texto no cabía.", "Cancelar"],
+  ])("explains the calendar title limit and reports a shortened edit (%s)", (lang, day, label, limit, shortened, cancel) => {
+    const { props } = renderCalendar({}, lang);
+    const open = () => {
+      fireEvent.click(screen.getByRole("button", { name: day }));
+      return within(screen.getByRole("dialog", { name: day }));
+    };
+    const composer = open();
+    const field = composer.getByRole("textbox", { name: label });
+    expect(composer.getByText(limit)).toBeVisible();
+    expect(field).toHaveAccessibleDescription(limit);
+
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(139)}  ` } });
+    expect(field).toHaveAccessibleDescription(limit);
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(140)}  ` } });
+    expect(field).toHaveAccessibleDescription("140 / 160");
+
+    const fits = "🌱".repeat(160);
+    fireEvent.change(field, { target: { value: `${fits}x` } });
+    expect(field).toHaveValue(fits);
+    expect(field).toHaveAccessibleDescription(`160 / 160 ${shortened}`);
+    expect(composer.getByText(shortened)).toHaveAttribute("aria-live", "polite");
+
+    fireEvent.change(field, { target: { value: "🌱".repeat(159) } });
+    expect(field).toHaveAccessibleDescription("159 / 160");
+    expect(composer.queryByText(shortened)).toBeNull();
+    fireEvent.change(field, { target: { value: `${fits}x` } });
+    fireEvent.click(composer.getByRole("button", { name: cancel }));
+    const reopened = open();
+    expect(reopened.getByRole("textbox", { name: label })).toHaveValue("");
+    expect(reopened.getByRole("textbox", { name: label })).toHaveAccessibleDescription(limit);
+    expect(reopened.queryByText(shortened)).toBeNull();
+    expect(props.onCreateDate).not.toHaveBeenCalled();
+  });
+
   it("opens the authoritative created task exactly once after successful creation", async () => {
     const { props } = renderCalendar();
     const composer = openComposer();

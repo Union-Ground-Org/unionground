@@ -1,0 +1,63 @@
+export type TrailKind = "screen" | "press" | "submit" | "request-failed" | "error";
+export type TrailEntry = {
+  kind: TrailKind;
+  page: string;
+  t?: number;
+  control?: string;
+  endpoint?: string;
+  status?: number;
+  ms?: number;
+  request?: string;
+  error?: string;
+};
+export type TrailInput = Partial<Omit<TrailEntry, "error">> & { kind: TrailKind; error?: string };
+export type ActionTrail = {
+  readonly session: string | null;
+  readonly page: string | null;
+  notePage(id: string | null | undefined): void;
+  add(entry: TrailInput): boolean;
+  readonly generation: number;
+  reset(): void;
+  snapshot(): TrailEntry[];
+};
+export type ErrorReport = {
+  session: string;
+  platform: "web" | "ios" | "android";
+  version: string;
+  page: string;
+  error: string;
+  trail: TrailEntry[];
+  message?: string;
+  request?: string;
+  status?: number;
+  endpoint?: string;
+};
+export type ReportDetails = {
+  kind?: TrailKind;
+  page?: string;
+  error?: unknown;
+  message?: string;
+  request?: string;
+  status?: number;
+  endpoint?: string;
+  ms?: number;
+};
+export declare const TRAIL_MAX_AGE_MS: number;
+export declare function isPageId(value: unknown): value is string;
+export declare function errorClassOf(error: unknown): string;
+export declare function endpointName(url: unknown): string | undefined;
+export declare function cleanTrailEntry(entry: unknown, seconds: number): TrailEntry | null;
+export declare function createActionTrail(options?: { now?: () => number; randomUUID?: () => string }): ActionTrail;
+export declare function scrubMessage(value: unknown): string | undefined;
+export declare function buildErrorReport(details: ReportDetails & { trail: ActionTrail; platform: string; version: string; page: string }): ErrorReport | null;
+export declare function createErrorReporter(options: {
+  trail: ActionTrail;
+  platform: "web" | "ios" | "android";
+  version: string | (() => string);
+  enabled?: () => boolean;
+  send?: ((report: ErrorReport) => unknown) | null;
+  now?: () => number;
+}): { trail: ActionTrail; report(details?: ReportDetails): boolean };
+export type TrailScope = { login: string; facts: readonly (string | boolean | null)[]; id: number };
+export declare function nextTrailScope(held: TrailScope | null, login: string, facts: readonly (string | boolean | null)[]): TrailScope;
+export declare function knownOrganization(id: string | null, answered: boolean): string | null;

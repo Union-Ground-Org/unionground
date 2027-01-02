@@ -28,6 +28,7 @@ const ACTORS = [
   ["follower", "orgA", []],
   ["herald", "orgA", []],
   ["outsider", "orgB", []],
+  ["routeReader", "orgA", []],
 ];
 
 live("restored chapter channel controls (live)", () => {
@@ -197,6 +198,26 @@ live("restored chapter channel controls (live)", () => {
     await setSwitch("orgA", "limits.messaging.keyword_alerts_per_member", 10);
   });
 
+  it("limits the existing thread to the open chapter for staff and authors (#15989)", async () => {
+    // Evaluate USING on its own: SELECT visibility and the check on the new
+    // row would otherwise mask a missing chapter check on the original row.
+    const [{ predicate }] = await asPostgres(`
+      select pg_get_expr(polqual, polrelid) as predicate from pg_policy
+      where polrelid = 'public.chapter_threads'::regclass
+        and polname = 'chapter_threads_update_owner_staff' and polcmd = 'w'`);
+    const eligible = async (name) => {
+      await as(name);
+      const { rows } = await client.query(`
+        select chapter_id from (values ($1::text, $3::uuid), ($2::text, $3::uuid))
+          as chapter_threads(chapter_id, created_by) where ${predicate}`,
+      [chapter.orgA, chapter.orgB, ids.author]);
+      return rows.map((row) => row.chapter_id);
+    };
+    expect(await eligible("steward")).toEqual([chapter.orgA]);
+    expect(await eligible("author")).toEqual([chapter.orgA]);
+    expect(await eligible("watcher")).toEqual([]);
+  });
+
   it("lets only chapter staff pin, through the RPC, while the switch is on", async () => {
     await as("author");
     expect(await attempt("select public.set_chapter_thread_pinned($1, true)", [ids.thread])).toMatchObject({ ok: false, code: "42501" });
@@ -215,12 +236,12 @@ live("restored chapter channel controls (live)", () => {
   it("keeps only readable mentions and notifies each mentioned person once", async () => {
     const created = await post("author", ids.thread, "Can you take the overtime list?", [ids.mentioned, ids.outsider, ids.author, ids.mentioned]);
     expect(created.mentioned_user_ids).toEqual([ids.mentioned]);
-    expect(await notices("mentioned")).toEqual([{ title: "Proof author mentioned you in a chapter channel", kind: "messages" }]);
+    expect(await notices("mentioned")).toEqual([{ title: "Proof author mentioned you in a campaign channel", kind: "messages" }]);
     expect(await notices("outsider")).toEqual([]);
     // The keyword watcher hears it once, as a keyword alert.
-    expect(await notices("watcher")).toEqual([{ title: "A chapter channel post matched one of your keywords", kind: "messages" }]);
+    expect(await notices("watcher")).toEqual([{ title: "A campaign channel post matched one of your keywords", kind: "messages" }]);
     // Level 'all' follower hears every post.
-    expect(await notices("follower")).toEqual([{ title: "Proof author posted in a chapter channel you follow", kind: "messages" }]);
+    expect(await notices("follower")).toEqual([{ title: "Proof author posted in a campaign channel you follow", kind: "messages" }]);
     // Whole words only.
     await post("author", ids.thread, "Overtimes are posted.");
     expect(await notices("watcher")).toHaveLength(1);
@@ -240,7 +261,7 @@ live("restored chapter channel controls (live)", () => {
     );
     const before = (await notices("mentioned")).length;
     await post("herald", ids.thread, "@here meeting in the break room");
-    expect(await notices("online")).toEqual([{ title: "Proof herald pinged everyone online in a chapter channel", kind: "messages" }]);
+    expect(await notices("online")).toEqual([{ title: "Proof herald pinged everyone online in a campaign channel", kind: "messages" }]);
     expect(await notices("mentioned")).toHaveLength(before);
     expect(await notices("outsider")).toEqual([]);
     await post("herald", ids.thread, "@here again");
@@ -341,4 +362,45 @@ live("restored chapter channel controls (live)", () => {
     expect(issues.n).toBe(0);
     // The full lifecycle trigger review takes about 11 s on a migrated stack.
   }, 120_000);
+
+  it("resolves a push to its exact thread only for the recipient with current chapter access", async () => {
+    await asPostgres("update public.member_profiles set language = 'es' where id = $1", [ids.routeReader]);
+    await post("author", ids.thread, "Open this delivery's exact channel.", [ids.routeReader]);
+    const [notice] = await asPostgres(
+      `select id, notice_channel_thread_id, title from public.member_notifications
+       where user_id = $1 and kind = 'messages' and copy_key = 'channel.mention'`,
+      [ids.routeReader],
+    );
+    expect(notice).toMatchObject({
+      notice_channel_thread_id: ids.thread,
+      title: "Proof author te mencionó en un canal de la campaña",
+    });
+    await asPostgres(
+      `insert into public.member_notification_deliveries (user_id, notification_id, channel)
+       values ($1, $2, 'push'), ($1, $2, 'email') on conflict (notification_id, channel) do nothing`,
+      [ids.routeReader, notice.id],
+    );
+    const deliveries = await asPostgres(
+      "select id, channel from public.member_notification_deliveries where notification_id = $1",
+      [notice.id],
+    );
+    const { push, email } = Object.fromEntries(deliveries.map(({ id, channel }) => [channel, id]));
+    const resolve = async (id, selectedChapter = chapter.orgA) =>
+      (await client.query("select public.resolve_chapter_channel_push($1, $2) as target", [id, selectedChapter])).rows[0].target;
+    await as("routeReader");
+    expect(await resolve(push)).toBe(ids.thread);
+    expect(await resolve(push, chapter.orgB)).toBeNull();
+    expect(await resolve(email)).toBeNull();
+    await as("author");
+    expect(await resolve(push)).toBeNull();
+    await as("outsider");
+    expect(await resolve(push)).toBeNull();
+    await asPostgres("update public.member_notifications set notice_channel_thread_id = null where id = $1", [notice.id]);
+    await as("routeReader");
+    expect(await resolve(push)).toBeNull();
+    await asPostgres("update public.member_notifications set notice_channel_thread_id = $1 where id = $2", [ids.thread, notice.id]);
+    await asPostgres("update public.chapter_spaces set archived_at = now() where id = $1", [ids.space]);
+    await as("routeReader");
+    expect(await resolve(push)).toBeNull();
+  });
 });

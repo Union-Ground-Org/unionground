@@ -647,6 +647,20 @@
       ]
     },
     {
+      "id": "pay-mark",
+      "storage": "localStorage",
+      "keys": [
+        "ug-pay-mark:v1:{user}:{organization}"
+      ],
+      "purpose": {
+        "en": "The grade and step you mark as your pay in Pay tools, so it shows first next time. It stays in this browser, is never sent to the operator or your organization, and is removed when you take the mark off or sign out. The public demo never stores it. The iPhone and Android apps keep the same mark in the phone’s secure storage and remove it at the same times.",
+        "es": "El grado y el escalón que marcas como tu pago en Herramientas de pago, para que aparezcan primero la próxima vez. Se quedan en este navegador, nunca se envían al operador ni a tu organización y se borran cuando quitas la marca o cierras sesión. La demo pública nunca los guarda. Las aplicaciones para iPhone y Android guardan la misma marca en el almacenamiento seguro del teléfono y la borran en los mismos casos."
+      },
+      "sources": [
+        "src/lib/payMark.js"
+      ]
+    },
+    {
       "id": "offline",
       "storage": "IndexedDB",
       "keys": [
@@ -745,6 +759,24 @@
       "purpose": {
         "en": "Only if demo analytics were configured, which it is not: SDK cookie-domain capability probe, immediately removed, with a three-second expiry.",
         "es": "Solo si se configurara la analítica de la demo, y no lo está: prueba del SDK del dominio de cookies, eliminada de inmediato, con caducidad de tres segundos."
+      }
+    },
+    {
+      "key": "org_calendar_oauth_binding",
+      "source": "api/google-activations.js",
+      "maxAgeSeconds": 600,
+      "purpose": {
+        "en": "Strictly necessary security cookie (Secure, HttpOnly, SameSite=Lax): ties an administrator's organization calendar connection to the browser that started it. It is cleared when the administrator approves the connection at Google and returns to this browser; otherwise it expires after 10 minutes.",
+        "es": "Cookie de seguridad estrictamente necesaria (Secure, HttpOnly, SameSite=Lax): vincula la conexión del calendario de la organización al navegador del administrador que la inició. Se elimina cuando el administrador aprueba la conexión en Google y vuelve a este navegador; si no, caduca a los 10 minutos."
+      }
+    },
+    {
+      "key": "google_drive_oauth_binding",
+      "source": "api/google-drive.js",
+      "maxAgeSeconds": 600,
+      "purpose": {
+        "en": "Strictly necessary security cookie (Secure, HttpOnly, SameSite=Lax): ties an administrator's Google Drive connection to the browser that started it. It is cleared when the administrator approves the connection at Google and returns to this browser; otherwise it expires after 10 minutes.",
+        "es": "Cookie de seguridad estrictamente necesaria (Secure, HttpOnly, SameSite=Lax): vincula la conexión de Google Drive al navegador del administrador que la inició. Se elimina cuando el administrador aprueba la conexión en Google y vuelve a este navegador; si no, caduca a los 10 minutos."
       }
     }
   ]

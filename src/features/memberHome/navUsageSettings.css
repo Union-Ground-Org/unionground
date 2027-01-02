@@ -5,6 +5,11 @@
 .nav-pins__group { display: grid; gap: 6px; }
 .nav-pins__group-title { margin: 0; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); }
 .nav-pins__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* On a wide card the pin list runs in columns of at most
+   about 26rem, so each Pin sits beside its label instead of 1,000px away,
+   and rows carry a divider. */
+.nav-pins__list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 26rem)); column-gap: 32px; }
+.nav-pins__list > .nav-pins__row { padding-block: 4px; border-bottom: 1px solid var(--border); }
 .nav-pins__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .nav-pins__label { min-width: 0; overflow-wrap: anywhere; color: var(--foreground); }
 .nav-pins__toggle {

@@ -189,7 +189,7 @@ describe("deletion re-authentication for a member without two-step sign-in", () 
     expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't confirm it's you. Enter your password and try again.");
   });
 
-  // Union Ground signs in with email and password only (Codex P2 on #12),
+  // Union Ground signs in with email and password only (#12),
   // so no deletion message sends a worker to a provider or passkey sign-in.
   it("names only the password flow in both languages", () => {
     expect(t("es", "hub.lifecycle.deleteNotPermittedPassword")).toBe("No pudimos confirmar que eres tú. Escribe tu contraseña e inténtalo de nuevo.");

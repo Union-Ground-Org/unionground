@@ -1,0 +1,12 @@
+{
+  "note": "#13406 (20261209111141): the member Vitals surveys ring's read of the caller's own survey participation over a range.",
+  "functions": {
+    "get_member_survey_participation(p_from timestamp with time zone, p_to timestamp with time zone)": {
+      "reason": "Returns the caller's own count of surveys offered and submitted in a range of at most 400 days. Generic arguments pass no range, which the body refuses. The probe asks for 399 days around the database clock at run time, so the own and neighbour variants always count the persona's surveys and compare them.",
+      "arguments": {
+        "p_from": "$now-200d",
+        "p_to": "$now+199d"
+      }
+    }
+  }
+}

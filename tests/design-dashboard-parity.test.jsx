@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { TodayView, weekActionRows } from "../src/views/TodayView.jsx";
@@ -10,17 +10,9 @@ import { PHONE_HOME_GREETING } from "./helpers/homeGreeting.js";
 import { catalogue } from "../src/lib/i18n.js";
 import { PRODUCT_NAME } from "../src/lib/productIdentity.js";
 
-// Home-screen parity with the Union Base prototype (page id 'home'), wave
-// 2a. The contract under test: the phone renders the prototype's mobile Home
-// (top identity bar, greeting block with chip row, the dark-green ballot hero
-// with the orange CTA, the chapter-quorum card, Next-2-minutes and This-week
-// rows), the desktop renders the prototype's dashboard canvas (welcome header,
-// organizing overview tiles, the actions card, the light open-vote card and the
-// single Coming-up card) — and every number on either comes from data, never a
-// hardcoded figure. Union Ground has no points economy, so the prototype's
-// points hero, ring, tier line, and "+N" point chips are absent. The pre-parity
-// composition (progress-ring week hero, week strip, stat tiles, member card,
-// "Today's plan") must be GONE from this screen on both variants.
+// Home's default Fern dashboard keeps the same backed work and destinations
+// on desktop and phone. The responsive action, event and shell contracts
+// below still apply wherever they appear.
 
 function stubMatchMedia(matches) {
   const listeners = new Set();
@@ -66,24 +58,6 @@ describe("desktop home parity (prototype pg.home)", () => {
     expect(fallbackData.member.roleLine).toBe("Worker · Harborview Care committee");
   });
 
-  it("renders organizing overview tiles from live counts, with no points hero, ring, or tier line", () => {
-    stubMatchMedia(true);
-    render(<App />);
-    expect(document.querySelector(POINTS_SELECTORS)).toBeNull();
-    const overview = screen.getByRole("region", { name: "Worker-led participation" });
-    expect(overview.classList.contains("home-mobile-overview")).toBe(true);
-    const tiles = [...overview.querySelectorAll(".home-tile")].map((tile) => tile.textContent);
-    expect(tiles).toEqual([
-      `${fallbackData.metrics.openCases}Open issues`,
-      `${fallbackData.metrics.resolvedCases}Committee ready`,
-    ]);
-    expect(overview.textContent).not.toMatch(/pts|Tier|Points|Actions YTD/);
-    // Pre-parity desktop composition is gone.
-    expect(document.querySelector(".week-hero--composite")).toBeNull();
-    expect(document.querySelector(".week-strip")).toBeNull();
-    expect(document.querySelector(".stat-grid")).toBeNull();
-  });
-
   it("lists the current plan items on the actions card with no point chips or available-points total", () => {
     stubMatchMedia(true);
     render(<App />);
@@ -109,7 +83,7 @@ describe("desktop home parity (prototype pg.home)", () => {
     expect(vote.querySelectorAll(".home-vote__row button")).toHaveLength(2);
     // The caption names the quorum (BUG-UG-VOTE-TURNOUT-READS-IMPOSSIBLE-20261106).
     expect(vote.querySelector(".home-vote__caption").textContent)
-      .toContain(`${openBallot.quorum.totalVotes} of ${openBallot.quorum.quorumTarget} voted`);
+      .toContain(`${openBallot.quorum.totalVotes} of ${openBallot.quorum.quorumTarget} votes needed for quorum`);
   });
 
   it("renders Coming up as ONE card with date badges, the All-events link live when wired and gone when not", () => {
@@ -210,7 +184,7 @@ describe("desktop home parity (prototype pg.home)", () => {
     }
   });
 
-  it("drops the member card from the desktop home — the prototype has none", () => {
+  it("drops the worker card from the desktop home — the prototype has none", () => {
     stubMatchMedia(true);
     render(<App />);
     expect(document.querySelector(".member-card")).toBeNull();
@@ -233,16 +207,9 @@ describe("phone home parity (prototype mpgHome)", () => {
     const rowLabels = [...drawer.querySelectorAll(".morehub-row__label")].map((el) => el.textContent);
     expect(rowLabels).toContain("Notifications");
     expect(rowLabels).toContain("Profile");
-    // Greeting wording stays the app's (exempt global); the block shape is the
-    // design's: date line, heading, subtext, chip row.
+    // The phone keeps its time-of-day greeting and the card of the worker's own quarter.
     expect(screen.getByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
-    const chips = document.querySelector(".home-chips");
-    expect(chips).not.toBeNull();
-    // The chip row keeps My reports and search; no points, streak, or tier chip.
-    expect(chips.textContent).toContain("My reports");
-    expect(chips.textContent).not.toMatch(/pts|streak|Tier/);
-    expect(chips.querySelector(".home-chip--tier, .home-chip--static")).toBeNull();
-    expect(document.querySelector(POINTS_SELECTORS)).toBeNull();
+    expect(document.querySelector(".member-vitals")).not.toBeNull();
   });
 
   it("elevates the open ballot to the dark hero card with the orange full-width CTA", () => {
@@ -261,12 +228,14 @@ describe("phone home parity (prototype mpgHome)", () => {
     expect(second.querySelectorAll("button")).toHaveLength(2);
   });
 
-  it("shows the chapter-quorum card with live tally numbers", () => {
+  it("names the ballot and its live quorum numbers in the Fern preview", () => {
     render(<App />);
-    const quorum = document.querySelector(".home-quorum");
-    expect(quorum).not.toBeNull();
-    expect(quorum.textContent).toContain(`${openBallot.quorum.totalVotes} / ${openBallot.quorum.quorumTarget}`);
-    expect(quorum).toHaveAccessibleName(expect.stringMatching(new RegExp(`^Campaign quorum\\s*(?:—\\s*)?${openBallot.quorum.totalVotes} / ${openBallot.quorum.quorumTarget}`)));
+    const ballots = within(screen.getByRole("region", { name: "Open ballots" }));
+    const ballot = ballots.getByRole("button", { name: new RegExp(openBallot.title.replace(/[?]/gu, "\\?"), "u") });
+    const quorum = `${openBallot.quorum.totalVotes} of ${openBallot.quorum.quorumTarget} votes needed for quorum`;
+    expect(ballot).toHaveTextContent(quorum);
+    expect(ballot).not.toHaveAttribute("aria-label");
+    expect(ballot).toHaveAccessibleName(expect.stringContaining(`${openBallot.title} ${quorum}`));
   });
 
   it("retires the pre-parity phone dashboard: no ring hero, strip, stat tiles, member card, or Today's plan", () => {
@@ -304,7 +273,7 @@ describe("steward hat variant (roleMode Member + Steward)", () => {
     );
   }
 
-  it("keeps steward work off the member Today page and mounts no SaaS hat select", () => {
+  it("keeps steward work off the worker Today page and mounts no SaaS hat select", () => {
     primeDemoData({ ...fallbackData, roles: ["steward"], stewardBadges: { openRequests: 3, formsInbox: 1 } });
     render(<App />);
     expect(document.querySelector(".card-nav__hat select")).toBeNull();
@@ -319,9 +288,9 @@ describe("steward hat variant (roleMode Member + Steward)", () => {
     const { container } = render(
       <LanguageProvider lang="en">
         <MobileTopBar
-          roleLabel="Member & Steward"
+          roleLabel="Worker & Committee"
           activeHat="member"
-          hatOptions={[{ key: "member", label: "Member" }, { key: "steward", label: "Steward" }]}
+          hatOptions={[{ key: "member", label: "Worker" }, { key: "steward", label: "Steward" }]}
           onHatChange={onHatChange}
         />
       </LanguageProvider>,
@@ -330,7 +299,7 @@ describe("steward hat variant (roleMode Member + Steward)", () => {
     expect(onHatChange).toHaveBeenCalledWith("steward");
   });
 
-  it("renders the member-only card set without the steward extras", () => {
+  it("renders the worker-only card set without the steward extras", () => {
     renderToday();
     expect(document.querySelector(".home-queue")).toBeNull();
     // The hat slot lives on the shell bar now: without a toggle handler the

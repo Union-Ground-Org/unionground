@@ -1,0 +1,28 @@
+{
+  "record": 9276,
+  "reason": "Strict producer route: real authenticated own controls, exact replay packets and foreign-row snapshots. Fresh replies compare witnessed newly generated identifiers by first-appearance ordinal and exactly two reviewed clock_timestamp fields via Main's named-path mask (countersign requester_signed_at, request requested_at); every other field and every error stays exact. Required by both the class DB suite and complete catalog proof. Global public slugs and verified domains remain excluded under the maintainers 7.",
+  "functions": {
+    "alert_member_emergency_steward": "alert_member_emergency_steward(p_scenario text, p_completed_steps integer[], p_notes text, p_idempotency_key uuid)",
+    "clear_organization_catalog_placement": "clear_organization_catalog_placement(p_selected_hat text, p_expected_organization_id uuid, p_idempotency_key uuid)",
+    "close_chapter_handshake": "close_chapter_handshake(p_handshake_id uuid, p_idempotency_key uuid)",
+    "countersign_chapter_handshake": "countersign_chapter_handshake(p_handshake_id uuid, p_idempotency_key uuid)",
+    "create_chapter_handshake_offer": "create_chapter_handshake_offer(p_selected_hat text, p_chapter_id text, p_union_org_id text, p_title text, p_purpose text, p_data_scope text, p_idempotency_key uuid)",
+    "create_member_accommodation_request": "create_member_accommodation_request(p_request_type text, p_description text, p_idempotency_key uuid)",
+    "create_member_mentorship_pair": "create_member_mentorship_pair(p_mentor_user_id uuid, p_mentee_user_id uuid, p_started_on date, p_idempotency_key uuid)",
+    "create_my_organization": "create_my_organization(p_name text, p_idempotency_key uuid)",
+    "create_organization_coordination_record": "create_organization_coordination_record(p_kind text, p_title text, p_summary text, p_visibility text, p_partner_organization_id uuid, p_parent_id uuid, p_chapter_id text, p_config jsonb, p_idempotency_key uuid)",
+    "record_member_hr_contact": "record_member_hr_contact(p_member_user_id uuid, p_channel text, p_purpose text, p_disposition text, p_note text, p_occurred_at timestamp with time zone, p_follow_up_on date, p_idempotency_key uuid)",
+    "request_chapter_handshake": "request_chapter_handshake(p_partner_org_id text, p_title text, p_purpose text, p_data_scope text, p_idempotency_key uuid)",
+    "request_partner_founder_invitation": "request_partner_founder_invitation(p_selected_hat text, p_chapter_id text, p_union_org_id text, p_offer_id uuid, p_contact_name text, p_contact_email text, p_locale text, p_idempotency_key uuid)",
+    "respond_chapter_handshake": "respond_chapter_handshake(p_handshake_id uuid, p_decision text, p_idempotency_key uuid)",
+    "save_member_mentorship_goal": "save_member_mentorship_goal(p_pair_id uuid, p_goal_id uuid, p_title text, p_completed boolean, p_idempotency_key uuid)",
+    "save_organization_analytics_layout": "save_organization_analytics_layout(p_layout_id uuid, p_name text, p_scope text, p_chapter_id text, p_spec jsonb, p_idempotency_key uuid)",
+    "save_organization_onboarding_step": "save_organization_onboarding_step(p_step_id uuid, p_title text, p_description text, p_position integer, p_active boolean, p_idempotency_key uuid, p_expected jsonb)",
+    "send_connected_workflow_message": "send_connected_workflow_message(p_kind text, p_id text, p_recipient_ids uuid[], p_body text, p_request_id uuid, p_chapter_id text, p_organization_id uuid)",
+    "set_organization_catalog_placement": "set_organization_catalog_placement(p_selected_hat text, p_expected_organization_id uuid, p_parent_catalog_key text, p_unlisted_parent_name text, p_unlisted_parent_state text, p_identity_unlisted boolean, p_idempotency_key uuid)",
+    "share_chapter_handshake_document": "share_chapter_handshake_document(p_handshake_id uuid, p_document_id uuid, p_idempotency_key uuid)",
+    "transition_organization_coordination_record": "transition_organization_coordination_record(p_record_id uuid, p_transition text, p_config jsonb, p_points integer, p_idempotency_key uuid)",
+    "vote_organization_coalition_decision": "vote_organization_coalition_decision(p_decision_id uuid, p_vote text, p_comment text, p_idempotency_key uuid)",
+    "vouch_for_organization_claims": "vouch_for_organization_claims(p_selected_hat text, p_expected_organization_id uuid, p_claim_ids uuid[], p_idempotency_key uuid)"
+  }
+}

@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { stripSqlComments } from './lib/sql-text.mjs';
+import {
+  normalizeForeignKeyRow,
+  readAccountCaseGraphFks,
+  verifyAccountCaseGraphFkPins as verifyFkPinsWithClassifier,
+} from './lib/account-case-graph-fks.mjs';
 
 // Count top-level arguments, including defaults containing nested expressions.
 function argumentCount(sql, start) {
@@ -223,7 +228,7 @@ function topLevelSql(sql, { declarations = false, procedural = false, strictExec
     // In DO, LANGUAGE takes exactly one argument, a name or a literal; any
     // other literal is the code (#5710 6332873056: DO LANGUAGE 'plpgsql' $$...$$).
     // LANGUAGE is not reserved, so in DO LANGUAGE language $$...$$ the second
-    // word is the argument and the literal is the code (#5823 round 1, Sol).
+    // word is the argument and the literal is the code (#5823).
     const doLanguage = () => {
       if (statementKeyword !== 'do') return false;
       const masked = (chunks.join('') + sql.slice(retained, index)).slice(statementStart);
@@ -426,10 +431,28 @@ export const reviewedGraph = JSON.parse(readFileSync(new URL('./account-case-gra
 export const reviewedReadAdmission = JSON.parse(readFileSync(new URL('./lifecycle-read-admission-review.json', import.meta.url), 'utf8'));
 // These bounded read/audit paths use the same global gates in shared mode.
 // A new or changed body cannot inherit this exception by calling the helper.
+// An overloaded name binds each reviewed digest to its overload: source_sha256
+// is then an object keyed by argument count, so one overload's digest never
+// admits another overload's body (#12895).
+function reviewedReadDigest(review, fn) {
+  const pinned = review?.source_sha256;
+  if (Array.isArray(pinned)) return undefined;
+  return pinned && typeof pinned === 'object' ? pinned[String(fn.arity)] : pinned;
+}
 export function sharedReadEntry(fn) {
   const review = reviewedReadAdmission[fn?.name];
-  return Boolean(review?.reason?.trim() && typeof fn.source === 'string'
-    && createHash('sha256').update(fn.source).digest('hex') === review.source_sha256);
+  const digest = reviewedReadDigest(review, fn);
+  return Boolean(review?.reason?.trim() && typeof fn.source === 'string' && typeof digest === 'string'
+    && digest === createHash('sha256').update(fn.source).digest('hex'));
+}
+// The definitions a review names: every reviewed overload, or the latest
+// definition of a name reviewed with one digest.
+export function reviewedReadDefinitions(functions, name) {
+  const pinned = reviewedReadAdmission[name]?.source_sha256;
+  if (pinned && typeof pinned === 'object' && !Array.isArray(pinned)) {
+    return Object.keys(pinned).map(arity => functions.find(f => f.name === name && String(f.arity) === arity));
+  }
+  return [functions.filter(f => f.name === name).at(-1)];
 }
 // A reviewed writer that only reads before its first graph gate. The exact
 // installed source is pinned, so any edit fails closed.
@@ -438,7 +461,7 @@ export function reviewedPreGateRead(fn) {
   return Boolean(review?.reason?.trim() && typeof fn.source === 'string'
     && createHash('sha256').update(fn.source).digest('hex') === review.source_sha256);
 }
-export const reviewedForeignKeys = JSON.parse(readFileSync(new URL('./account-case-graph-fks.json', import.meta.url), 'utf8'));
+export const reviewedForeignKeys = readAccountCaseGraphFks();
 export const authBookkeepingExemptions = reviewedGraph.auth_bookkeeping_exemptions;
 export const authBookkeepingChildTables = authBookkeepingExemptions.child_tables.map(entry => entry.table);
 export const authUserCoveredColumns = authBookkeepingExemptions.covered_user_columns;
@@ -597,12 +620,10 @@ export const foreignKeyCatalogueSql = `select distinct ns.nspname||'.'||t.relnam
  join pg_namespace ns on ns.nspname=rc.constraint_schema join pg_constraint c on c.connamespace=ns.oid and c.conname=rc.constraint_name and c.contype='f'
  join pg_class t on t.oid=c.conrelid join pg_class pt on pt.oid=c.confrelid join pg_namespace pn on pn.oid=pt.relnamespace
  order by child,name,parent`;
-const pgArrayElement = value => (value === '' || /^null$/i.test(value) || /[{}",\\\s]/.test(value)
-  ? `"${value.replace(/["\\]/g, '\\$&')}"` : value);
-export function normalizeForeignKeyRow(row) {
-  const text = value => Array.isArray(value) ? `{${value.map(v => pgArrayElement(String(v))).join(',')}}` : value;
-  return { ...row, columns: text(row.columns), parent_columns: text(row.parent_columns) };
+export function verifyAccountCaseGraphFkPins(directory, options = {}) {
+  return verifyFkPinsWithClassifier(directory, { ...options, foreignKeyRelevance });
 }
+export { normalizeForeignKeyRow, readAccountCaseGraphFks };
 export function referenceColumns(foreignKeys, table, parent) {
   return [...new Set(foreignKeys.filter(f => f.child === table && f.parent === parent)
     .flatMap(f => f.columns).concat(table === parent ? ['id'] : []))].sort().join(',');
@@ -676,6 +697,49 @@ function withoutReviewedPureInitializer(source) {
     '$1;');
 }
 
+// #12677: a writer may refuse a call before its graph gate when the refusal
+// needs no table, so a refused call never queues behind (509, 700) or holds it.
+// Admitted: `if <condition> then raise ...; end if;` or `... then return ...;
+// end if;`, where the condition and the action read no table, write nothing,
+// assign nothing and call only auth.uid(), auth.jwt(), auth.role() or a listed
+// pure pg_catalog built-in. Anything else before the gate still fails closed.
+const refusalBuiltins = new Set(['coalesce', 'nullif', 'greatest', 'least', 'char_length', 'length', 'octet_length',
+  'btrim', 'lower', 'upper', 'strpos', 'jsonb_build_object', 'jsonb_typeof', 'jsonb_array_length', 'array_length', 'cardinality']);
+const refusalKeywords = new Set(['in', 'any', 'all', 'array', 'and', 'or', 'not', 'is', 'between']);
+// A double quote could hide a call (`private."f"(...)`), so quoted names fail.
+const refusalForbidden = /\b(?:select|from|table|values|with|into|insert|update|delete|merge|perform|execute|call|lock|for|loop|while|case|exists|declare|begin|end|if|elsif|else|query|next)\b|:=|;|"/;
+// Takes text whose string literals are already blanked.
+function refusalOnly(text) {
+  const plain = text.replace(/\(\s*select\s+(auth\.(?:uid|jwt|role))\s*\(\s*\)\s*\)/g, '$1()')
+    .replace(/\bis\s+(?:not\s+)?distinct\s+from\b/g, ' <> ');
+  if (refusalForbidden.test(plain)) return false;
+  for (const [, name] of plain.matchAll(/((?:[a-z_][\w$]*\.)?[a-z_][\w$]*)\s*\(/g)) {
+    if (/^auth\.(?:uid|jwt|role)$/.test(name) || refusalKeywords.has(name)) continue;
+    if (!refusalBuiltins.has(name.replace(/^pg_catalog\./, ''))) return false;
+  }
+  return true;
+}
+// Length of the leading run of table-free refusals in a lower-cased body.
+export function refusalPrefixLength(code) {
+  // Blank each literal's contents (same length), so a ';' or keyword inside a
+  // message cannot end or hide a statement.
+  const masked = code.replace(/'(?:[^']|'')*'/g, literal => `'${' '.repeat(literal.length - 2)}'`);
+  const block = /^\s*if\b([\s\S]*?)\bthen\s+((?:raise|return)\b[^;]*);\s*end\s+if\s*;/;
+  // The mask knows only '...' literals with '' escapes. A dollar-quoted string
+  // or an E'...' string (backslash escapes) can put it out of step with the
+  // real literal boundaries and blank real code (LEDGER-1235 (b)). The mask is
+  // exact up to the first such string, so its opening $tag$ or e' prefix is
+  // still outside any blanked literal; a block that shows one, or any other $
+  // or backslash outside a literal, is never a refusal and the gate must come
+  // first. A $ inside a plain literal (a regular expression) is blanked.
+  const otherQuoting = /\$|\\|(?<![\w$])e'/i;
+  let length = 0;
+  for (let match; (match = block.exec(masked.slice(length)))
+      && !otherQuoting.test(match[0])
+      && refusalOnly(`${match[1]} ${match[2]}`);) length += match[0].length;
+  return length;
+}
+
 export function helperFirst(source) {
   let code = codeOnly(withoutReviewedPureInitializer(source));
   // Body assignments before a nested BEGIN are not declaration initializers.
@@ -684,7 +748,10 @@ export function helperFirst(source) {
   if (declarations && !/(?::=|\bdefault\b)/.test(declarations[1])) {
     code = 'begin' + code.slice(declarations[0].length);
   }
-  return /^\s*(?:#[^\n]+\n\s*)?begin\s+perform\s+private\.lock_case_graph\(/i.test(code);
+  const entry = /^\s*(?:#[^\n]+\n\s*)?begin\b/.exec(code);
+  if (!entry) return false;
+  const body = code.slice(entry[0].length);
+  return /^\s+perform\s+private\.lock_case_graph\(/i.test(body.slice(refusalPrefixLength(body)));
 }
 
 export function inventoryIssues(functions, wrapperSql, exceptions, foreignKeys = reviewedForeignKeys.foreign_keys, sourceTransformations = []) {
@@ -719,7 +786,7 @@ export function inventoryIssues(functions, wrapperSql, exceptions, foreignKeys =
   }
   const latest = new Map(functions.map(f => [f.name, f]));
   for (const name of Object.keys(reviewedReadAdmission)) {
-    if (!sharedReadEntry(latest.get(name))) issues.push(`shared read admission changed: ${name}`);
+    if (!reviewedReadDefinitions(functions, name).every(sharedReadEntry)) issues.push(`shared read admission changed: ${name}`);
   }
   const scope = [...latest.values()].filter(f => /casework|account_lifecycle_manifest|account_deletion_finalization|20260826151000|civic_privacy_export_deletion/.test(f.file)
     // A reviewed exception stays pinned to its latest definition wherever it is re-emitted.
@@ -792,7 +859,7 @@ export async function proveCaseGraphInventory(client) {
   const foreignKeys = (await client.query(foreignKeyCatalogueSql)).rows.map(normalizeForeignKeyRow);
   if (JSON.stringify(foreignKeys) !== JSON.stringify(reviewedForeignKeys.foreign_keys)) throw new Error('Implicit FK acquisition catalogue changed');
   if (JSON.stringify(deriveRelations(foreignKeys)) !== JSON.stringify(reviewedGraph.tables)) throw new Error('Implicit FK relation closure changed');
-  const functions = (await client.query(`select n.nspname || '.' || p.proname name, p.prosrc source,
+  const functions = (await client.query(`select n.nspname || '.' || p.proname name, p.prosrc source, p.pronargs::int arity,
     pg_catalog.encode(extensions.digest(pg_catalog.convert_to(p.prosrc, 'UTF8'), 'sha256'), 'hex') source_sha256
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ('public','private') and p.prokind='f'
@@ -800,7 +867,7 @@ export async function proveCaseGraphInventory(client) {
   const authFunctionIssues = authBookkeepingFunctionIssues(functions);
   if (authFunctionIssues.length) throw new Error(authFunctionIssues.join('; '));
   for (const name of Object.keys(reviewedReadAdmission)) {
-    if (!sharedReadEntry(functions.find(fn => fn.name === name))) throw new Error(`Installed shared read admission changed: ${name}`);
+    if (!reviewedReadDefinitions(functions, name).every(sharedReadEntry)) throw new Error(`Installed shared read admission changed: ${name}`);
   }
   for (const review of Object.values(authBookkeepingExemptions.reviewed_gated_auth_functions)) {
     if (!review.reason?.trim()) throw new Error('Gated Auth bookkeeping function reason is empty');

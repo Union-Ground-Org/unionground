@@ -92,7 +92,7 @@ describe("actions YTD — the live definition", () => {
 describe("case assignees", () => {
   const body = fnBody(assignSql, "assign_member_case");
 
-  it("clears assignments when a staff account is deleted, never the case", () => {
+  it("clears assignments when a staff account is deleted, never the issue", () => {
     expect(assignSql).toContain("steward_user_id uuid references auth.users(id) on delete set null");
     expect(assignSql).toContain("coordinator_user_id uuid references auth.users(id) on delete set null");
   });

@@ -18,8 +18,9 @@ export function withoutTimeZoneColumn(columns: string): string {
 }
 
 // A read's answer. A column list built at run time leaves the rows untyped,
-// so callers name their row type where they already did.
-export type ReadResult = { data: unknown; error: unknown };
+// so callers name their row type where they already did. The reply's HTTP
+// status rides along when the read had one.
+export type ReadResult = { data: unknown; error: unknown; status?: number };
 
 // One read, and the same read without time_zone when the column is not there yet.
 export async function readWithTimeZoneFallback(columns: string, read: (columns: string) => PromiseLike<ReadResult>): Promise<ReadResult> {

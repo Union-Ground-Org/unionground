@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProfileDialog } from "../src/components/Dialogs.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { isShippedLanguage } from "../src/lib/languages.js";
 import { updateMemberSettings } from "../src/lib/memberApi.js";
 
 const member = { firstName: "Sample", fullName: "Sample Staff", initials: "SS", roleLine: "Saved role text", sinceYear: 2026 };
@@ -31,8 +32,8 @@ function handlerFixture({ failed = false, previous = "en", sharedPersonaSession 
   const mutate = vi.fn(async (_resources, operation) => operation());
   const memberOperation = { run: (fn) => fn(), wait: (promise) => promise, assertCurrent: vi.fn() };
   const notices = [];
-  const dependencies = { memberOperation, fixtureDemo: false, sharedPersonaSession, setNotice: (message) => { notices.push(message); }, bootLang: previous, data, changeBootLanguage: (next) => { boot = next; }, setLanguageAttempt: (advance) => { attempts = advance(attempts); }, setData: (next) => { data = next(data); }, mutate, memberMutationResources: () => ["member"], updateMemberSettings, supabase: client, session: { user: { id: "same-authenticated-user" } }, tr: (key) => key };
-  // eslint-disable-next-line no-new-func -- evaluates source extracted from the module under test
+  const dependencies = { isShippedLanguage, memberOperation, fixtureDemo: false, sharedPersonaSession, setNotice: (message) => { notices.push(message); }, bootLang: previous, data, changeBootLanguage: (next) => { boot = next; }, setLanguageAttempt: (advance) => { attempts = advance(attempts); }, setData: (next) => { data = next(data); }, mutate, memberMutationResources: () => ["member"], updateMemberSettings, supabase: client, session: { user: { id: "same-authenticated-user" } }, tr: (key) => key };
+  // eslint-disable-next-line no-new-func -- the test runs the real handler cut from the source
   const onLanguage = new Function(...Object.keys(dependencies), `const sessionDataClient = supabase; ${appSource.slice(languageHandler.start, languageHandler.end)}; return handleLanguage;`)(...Object.values(dependencies));
   return { onLanguage, update, client, mutate, current: () => data, boot: () => boot, attempts: () => attempts, notices };
 }
@@ -42,6 +43,15 @@ function view(lang, props = {}) {
 afterEach(cleanup);
 
 describe("staff profile language access", () => {
+  it.each([false, true])("keeps the saved language when a caller requests an unsupported code (shared demo: %s)", async (sharedPersonaSession) => {
+    const fixture = handlerFixture({ previous: "es", sharedPersonaSession });
+    await fixture.onLanguage("xx");
+    expect(fixture.current().member.language).toBe("es");
+    expect(fixture.boot()).toBe("es");
+    expect(fixture.mutate).not.toHaveBeenCalled();
+    expect(fixture.notices).toEqual([]);
+  });
+
   it.each([["en", "es", "Language", false], ["es", "en", "Idioma", true]])("uses the saved %s state and requests %s through the language handler", async (lang, next, title, checked) => {
     const fixture = handlerFixture({ previous: lang });
     const onClose = vi.fn();

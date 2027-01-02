@@ -65,7 +65,7 @@ describe("engagement delivery API", () => {
     expect(response.out.status).toBe(401);
     for (const headers of [unauthenticatedCronTickHeaders("*/15 * * * *"), { ...request("wrong").headers, "x-vercel-cron": "1" }]) {
       const refused = responseRecorder();
-      await handler({ method: "GET", query: {}, headers: { ...headers, host: "unionground.net" } }, refused);
+      await handler({ method: "GET", query: {}, headers: { ...headers, host: "unionground.org" } }, refused);
       expect(refused.out.status).toBe(401);
     }
     expect(fetchMock).not.toHaveBeenCalled();
@@ -90,6 +90,22 @@ describe("engagement delivery API", () => {
       if (body) expect(response.out.body).toEqual(body);
       expect(String(fetchMock.mock.calls[1][0])).toContain("/rpc/authorize_engagement_staff");
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes("get_staff_engagement_snapshot"))).toBe(false);
+    }
+  });
+
+  it("answers a rejected session as signed out and an auth outage as unavailable, and checks no role", async () => {
+    const statusRequest = { method: "GET", query: { status: "1" }, headers: { authorization: "Bearer staff-token", host: "unionground.org" } };
+    for (const [reply, status, error] of [
+      [jsonResponse({ message: "invalid" }, 401), 401, "Your session expired. Sign in again."],
+      [jsonResponse({ message: "auth down" }, 503), 503, "Delivery status is unavailable right now. Try again shortly."],
+    ]) {
+      const fetchMock = vi.fn().mockResolvedValueOnce(reply);
+      vi.stubGlobal("fetch", fetchMock);
+      const response = responseRecorder();
+      await handler(statusRequest, response);
+      expect(response.out).toMatchObject({ status, body: { error } });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(String(fetchMock.mock.calls[0][0])).toContain("/auth/v1/user");
     }
   });
 
@@ -435,7 +451,7 @@ describe("engagement delivery API", () => {
     expect(JSON.parse(complete.init.body)).toMatchObject({ p_success: false, p_error_code: code });
   });
 
-  // #9050 / gate r1s2: the database ends a survey email whose survey has
+  // #9050: the database ends a survey email whose survey has
   // closed instead of scheduling a retry; the tick counts it as suppressed
   // and answers 200. An open survey's refusal is still a failed retry.
   it.each([

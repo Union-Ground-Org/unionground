@@ -1,6 +1,10 @@
-import { t } from "./i18n.js";
+import { loadLanguage, t } from "./i18n.js";
+import { SHIPPED_LANGUAGES } from "./languages.js";
+import { compassAssistantCatalogue, COMPASS_NO_SOURCE_KEYS } from "./i18n/compassAssistant.js";
 import { validDataTopics } from "../features/compass/dataTopics.js";
+import { staffFigureReply } from "./staffFigureReply.js";
 import { CASE_HELP_KEYS, COMPASS_PAGE_KEYS } from "../features/compass/pageHelp.js";
+import { questionWithheldReasons } from "../features/compass/questionWithheld.js";
 
 // Server-side refusals the Guide sheet explains in its own copy.
 const COMPASS_REFUSAL_CODES = new Set([
@@ -8,6 +12,31 @@ const COMPASS_REFUSAL_CODES = new Set([
   "role_rate_limit", "shared_rate_limit",
 ]);
 const CASE_HELP_REFUSAL_CODES = new Set(["compass_paused", "feature_disabled", "case_unavailable", "role_rate_limit", "shared_rate_limit"]);
+
+// The one fixed staff-figures reply the browser may translate. Only
+// the server's exact envelope qualifies (api/guide.js staffDataAnswer: code
+// no_figures, this English sentence, no sources, the data gate and no model
+// usage); any other text, a model's answer or a privacy reason is shown as it
+// came.
+const STAFF_NO_FIGURES_KEY = "compass.numbers.no_figures";
+function isStaffNoFiguresEnvelope(payload) {
+  return payload?.code === "no_figures"
+    && payload.answer === compassAssistantCatalogue.en[STAFF_NO_FIGURES_KEY]
+    && Array.isArray(payload.sources) && payload.sources.length === 0
+    && Boolean(payload.figures) && typeof payload.figures === "object" && Array.isArray(payload.figures.topics)
+    && payload.meta?.model === "data-gate" && payload.meta.usage === null;
+}
+
+// The refusal of a case figure, alone or after an answer about other
+// figures. Only the server's own fixed lines are put in the person's language;
+// every other line stays as it came.
+const STAFF_FIXED_LINE_KEYS = ["compass.numbers.no_case_figures", "compass.numbers.case_role_unconfirmed", STAFF_NO_FIGURES_KEY];
+function noCaseFiguresAnswer(answer, lang) {
+  return answer.split("\n").map((line) => {
+    const key = STAFF_FIXED_LINE_KEYS.find((candidate) => line === compassAssistantCatalogue.en[candidate]);
+    return key ? t(lang, key) : line;
+  }).join("\n");
+}
 
 // Saved legacy conversations are not organization-bound. Ask using the current
 // question and authorized server sources; do not forward prior workspace text.
@@ -18,9 +47,11 @@ const CASE_HELP_REFUSAL_CODES = new Set(["compass_paused", "feature_disabled", "
 export async function requestGuideReply(session, question, options = {}) {
   if (!session?.access_token) throw new Error("Your session expired. Sign in again.");
   const settings = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+  const lang = settings.lang || "en";
   const body = { question };
   if (settings.mode === "staff_data") {
     body.mode = "staff_data";
+    if (lang === "es") body.lang = "es";
     const topics = validDataTopics(settings.topics);
     if (topics.length) body.topics = topics;
   } else if (COMPASS_PAGE_KEYS.includes(settings.page)) {
@@ -39,9 +70,15 @@ export async function requestGuideReply(session, question, options = {}) {
   });
 
   const payload = await response.json().catch(() => ({}));
+  // The server says which language its answer is in, the question's.
+  // What is added to that answer here follows it, and a fixed reply is not
+  // translated again. Without it, the reader's own language is used.
+  const answerLang = SHIPPED_LANGUAGES.includes(payload.answer_language) ? payload.answer_language : null;
+  // The website fetches Spanish on demand; an English reader may ask in it.
+  if (answerLang && answerLang !== lang) await loadLanguage(answerLang);
   const scopeNotices = [...new Set(Array.isArray(payload.scope_notices) ? payload.scope_notices : [])]
-    .filter((code) => ["local_fallback", "other_organization"].includes(code))
-    .map((code) => t(settings.lang || "en", `compass.scope.${code}`));
+    .filter((code) => ["local_fallback", "other_organization", "library_unavailable"].includes(code))
+    .map((code) => t(answerLang ?? lang, `compass.scope.${code}`));
   if (!response.ok) {
     // Search-only degraded reply: the answer service was unreachable but the
     // verified sources were found. Nothing is saved (there is no answer); the
@@ -66,15 +103,53 @@ export async function requestGuideReply(session, question, options = {}) {
     }
     const error = new Error(payload.error || "Union Ground Guide is unavailable right now.");
     if (COMPASS_REFUSAL_CODES.has(payload.code)) error.code = payload.code;
+    if (payload.code === "question_withheld") {
+      const reasons = questionWithheldReasons(payload);
+      if (reasons.length) Object.assign(error, { reason: reasons[0], reasons });
+    }
     throw error;
   }
   if (!payload.answer) throw new Error("Union Ground Guide returned an empty answer.");
-  return { answer: [payload.answer, ...scopeNotices].join("\n"), sources: Array.isArray(payload.sources) ? payload.sources : [] };
+  if (settings.mode === "staff_data" && payload.code === "staff_figures") {
+    const answer = staffFigureReply(payload.staff_reply, answerLang ?? lang);
+    if (!answer) throw new Error("Invalid staff figure reply");
+    return { answer: [answer, ...scopeNotices].join("\n"), sources: [] };
+  }
+  if (settings.mode === "staff_data" && isStaffNoFiguresEnvelope(payload)) {
+    return { answer: [t(answerLang ?? lang, STAFF_NO_FIGURES_KEY), ...scopeNotices].join("\n"), sources: [] };
+  }
+  if (settings.mode === "staff_data" && payload.code === "no_case_figures") {
+    return { answer: [noCaseFiguresAnswer(String(payload.answer), answerLang ?? lang), ...scopeNotices].join("\n"), sources: [] };
+  }
+  const sources = Array.isArray(payload.sources) ? payload.sources : [];
+  // Only the fixed, shared catalogue replies can be localized here, and only
+  // when the question's words did not say its language.
+  // Other uncited answers still carry the text the answer service returned.
+  const noSourceKey = !answerLang && sources.length === 0
+    ? Object.values(COMPASS_NO_SOURCE_KEYS).find((key) => payload.answer === compassAssistantCatalogue.en[key])
+    : null;
+  const answer = noSourceKey ? t(lang, noSourceKey) : payload.answer;
+  return { answer: [answer, ...scopeNotices].join("\n"), sources };
 }
 
 // "Ask the Guide about this case" (REQ-UG-COMPASS-PAGE-AND-CASE-AWARE-HELP-20261001).
 // Only the case id and a fixed question key leave the browser; the server
-// re-reads the case through the caller's own authorization. Nothing is saved.
+// re-reads the case through the caller's own authorization. Nothing is saved., LEDGER-1694: which suggested questions the question path would
+// ground for this member (api/_lib/compassSuggestionCheck.js). Returns the
+// grounded questions; any failure throws, so the caller offers none of them.
+export async function requestSuggestionCheck(session, questions) {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+  if (!session?.access_token) throw new Error("Your session expired. Sign in again.");
+  const response = await fetch("/api/guide", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: "suggestion_check", questions }),
+  });
+  const payload = await response.json().catch(() => ({})); // swallow-ok: an unreadable body has no grounded list, so the check throws below
+  if (!response.ok || !Array.isArray(payload.grounded)) throw new Error("Compass could not check its suggested questions.");
+  return payload.grounded.filter((question) => questions.includes(question));
+}
+
 export async function requestCaseHelp(session, caseId, questionKey) {
   if (!session?.access_token) throw new Error("Your session expired. Sign in again.");
   if (!CASE_HELP_KEYS.includes(questionKey)) throw new Error("Choose one of the suggested questions.");

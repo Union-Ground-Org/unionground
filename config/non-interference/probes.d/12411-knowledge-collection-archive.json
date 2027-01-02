@@ -1,0 +1,25 @@
+{
+  "note": "#12411: Knowledge staff list and restore archived collections and removed collection links in their selected chapter.",
+  "functions": {
+    "list_archived_knowledge_collections(p_chapter_id text)": {
+      "reason": "A staff member's archive list for one chapter must stay invariant to foreign organizations, chapters and units.",
+      "arguments": {
+        "p_chapter_id": "ni-fresh-main"
+      }
+    },
+    "restore_knowledge_collection(p_collection_id uuid, p_chapter_id text)": {
+      "reason": "Restore the existing chapter collection (an active one returns the same projection, as a repeat restore does) through its scoped lookup. Chapter context stays fixed while foreign ids vary; foreign and absent collections must be not found.",
+      "arguments": {
+        "p_collection_id": "@b29__collection",
+        "p_chapter_id": "ni-fresh-main"
+      }
+    },
+    "restore_knowledge_collection_item(p_placement_id uuid, p_chapter_id text)": {
+      "reason": "Restore the existing authored-article placement (an active one returns the same projection) after the collection, chapter and article checks. Chapter stays fixed; foreign and absent placements must be not found.",
+      "arguments": {
+        "p_placement_id": "@b29__placement",
+        "p_chapter_id": "ni-fresh-main"
+      }
+    }
+  }
+}

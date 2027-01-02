@@ -37,7 +37,7 @@ describe("open_form_as_case closes the existence oracle", () => {
     expect(open, "role gate").toContain("member_has_role(array['steward'])");
     expect(open, "self-review guard").toContain("rec.user_id = caller");
     expect(open, "server-generated reference").toContain("extensions.gen_random_uuid()");
-    expect(open, "reference must not derive from the member-visible form id").not.toContain("rec.id::text");
+    expect(open, "reference must not derive from the worker-visible form id").not.toContain("rec.id::text");
     expect(open, "steward RPCs never mint points").not.toContain("member_action_log");
   });
 });

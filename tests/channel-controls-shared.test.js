@@ -42,7 +42,7 @@ describe("@here detection", () => {
 });
 
 describe("keyword matching and highlighting", () => {
-  it("matches whole words case-insensitively and keeps the member's order", () => {
+  it("matches whole words case-insensitively and keeps the worker's order", () => {
     expect(findKeywordMatches("Overtime list is up; ask about safety", ["safety", "overtime", "layoff"])).toEqual(["safety", "overtime"]);
     expect(findKeywordMatches("Overtimes are posted", ["overtime"])).toEqual([]);
     expect(findKeywordMatches("ping @jordan today", ["@jordan"])).toEqual(["@jordan"]);

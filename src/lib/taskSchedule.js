@@ -117,9 +117,9 @@ export function weekStartOnOrBefore(dateKey, weekStartDay = CALENDAR_WEEK_START_
   return addLocalDays(dateKey, -offset);
 }
 
-export function calendarMonthGrid(anchorKey) {
+export function calendarMonthGrid(anchorKey, weekStartDay) {
   const window = monthDateWindow(anchorKey);
-  const gridStart = weekStartOnOrBefore(window.startDate);
+  const gridStart = weekStartOnOrBefore(window.startDate, weekStartDay);
   const grid = [];
   for (let index = 0; index < 42; index += 1) {
     grid.push(addLocalDays(gridStart, index));
@@ -127,8 +127,8 @@ export function calendarMonthGrid(anchorKey) {
   return grid;
 }
 
-export function calendarWeekGrid(anchorKey) {
-  const start = weekStartOnOrBefore(anchorKey);
+export function calendarWeekGrid(anchorKey, weekStartDay) {
+  const start = weekStartOnOrBefore(anchorKey, weekStartDay);
   const week = [];
   for (let index = 0; index < 7; index += 1) {
     week.push(addLocalDays(start, index));

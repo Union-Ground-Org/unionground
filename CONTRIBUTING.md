@@ -8,6 +8,10 @@ request and signing the Contributor License Agreement.
 Found a security problem? Do not open an issue or pull request. Follow
 [`SECURITY.md`](SECURITY.md) instead.
 
+[`AGENTS.md`](AGENTS.md) is the short list of working rules for people and
+coding agents: the checks to run, what never to push, and where the design
+standards and the locked colors are. Read it before your first change.
+
 ## Set up
 
 You need Node.js 22 (the exact major version is in `.nvmrc`; `package.json`

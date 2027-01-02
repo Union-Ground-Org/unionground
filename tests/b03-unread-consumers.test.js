@@ -40,7 +40,7 @@ const baseProfile = {
   first_name: "Darnell",
   full_name: "Darnell Foster",
   initials: "DF",
-  role_line: "Member",
+  role_line: "Worker",
   member_since: 2023,
   language: "en",
   notification_prefs: { deadlines: true, cases: true, votes: true, events: true },
@@ -86,6 +86,10 @@ it('web loader must derive channel unread from the same server cursor as native'
 
 const nativeBackend = vi.hoisted(() => ({ client: null }));
 vi.mock('../apps/mobile/src/services/supabase', () => ({ getSupabaseClient: () => nativeBackend.client }));
+// The list a phone keeps needs its secure storage, which root CI does not install.
+vi.mock('../apps/mobile/src/services/blockedPeopleStore', () => ({
+  onBlockedPeopleUnion: () => () => {}, readBlockedPeople: async () => null, keepBlockedPeople: async () => {}, changeBlockedPerson: async () => {},
+}));
 import { liveChannelStore } from '../apps/mobile/src/data/liveChannels';
 import { UNREAD_CONFORMANCE_CASES } from '../src/features/messaging/unreadFixtures.js';
 import { markChapterSpaceRead } from '../src/lib/memberApi.js';
@@ -126,9 +130,9 @@ it('TEST-UG-SHARED-UNREAD-CONTRACT-20260904 reconciles unread state and keeps bo
  const advancedCursor='2026-09-01T12:01:00.000Z';
  const server={cursor:initialCursor};
  const client=fakeClient({tables:memberAppTables({
-  chapter_spaces:{data:[{id:'space-1',name:'General',description:'Chapter updates',visibility:'chapter'}],error:null},
+  chapter_spaces:{data:[{id:'space-1',name:'General',description:'Campaign updates',visibility:'chapter'}],error:null},
   chapter_threads:{data:[{id:'thread-1',space_id:'space-1',title:'Discussion',created_at:initialCursor}],error:null},
-  chapter_thread_posts:{data:[{id:'post-1',thread_id:'thread-1',body:'Replayed post',author_id:'user-2',author_name:'Chapter member',created_at:advancedCursor}],error:null},
+  chapter_thread_posts:{data:[{id:'post-1',thread_id:'thread-1',body:'Replayed post',author_id:'user-2',author_name:'Campaign worker',created_at:advancedCursor}],error:null},
   chapter_space_reads:()=>({data:[{space_id:'space-1',last_read_at:server.cursor}],error:null}),
  }),rpcs:memberAppRpcs});
  client.auth={getSession:async()=>({data:{session:{user:{id:'user-1'}}}})};

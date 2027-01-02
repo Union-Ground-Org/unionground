@@ -1,0 +1,18 @@
+{
+  "key": "sha256:cf7ffeaf3ae61111df0c65b584c2e0424c1a2968ab19337a56b0eeabc08962b1",
+  "value": {
+    "schema": 1,
+    "minimum_coverage_percent": 99.29,
+    "maximum_suppressions": {
+      "tsNoCheck": 0,
+      "tsIgnore": 0,
+      "tsExpectError": 0,
+      "explicitAny": 26,
+      "asAny": 6,
+      "doubleAssertion": 14
+    },
+    "files": {
+      "src/lib/storedNoticesDatabase.test.ts": 100
+    }
+  }
+}

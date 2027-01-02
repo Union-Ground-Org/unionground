@@ -5,6 +5,7 @@ import { catalogue } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { FormsView } from "../src/views/FormsView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
+import { lateReply, timersBeforeReact } from "./helpers/timersBeforeReact.js";
 
 const member = { initials: "MV" };
 
@@ -232,6 +233,20 @@ describe("alliance co-sign requests inbox", () => {
     await waitFor(() => expect(document.activeElement).toBe(pageHeading));
   });
 
+  // #15800: a withdrawn row's own button must not be the "next" control.
+  it("moves focus to the next request, not to the row that is leaving, when the list is drawn late", async () => {
+    const row = (formId, filerName) => ({ formId, status: "accepted", filerName, summary: "OT", invitedAt: "x" });
+    renderForms({ member, forms: [], cosignRequests: [row("f-4", "Jordan Mills"), row("f-5", "Amina Reed")] }, { onWithdrawCosign: vi.fn(() => lateReply({ status: "withdrawn" })) });
+    const slow = timersBeforeReact();
+    try {
+      fireEvent.click(screen.getAllByRole("button", { name: "Withdraw" })[0]);
+      await waitFor(() => expect(screen.queryByText(/You co-signed Jordan Mills/)).toBeNull());
+      await waitFor(() => expect(document.querySelector(".mforms-cosign-action")).toHaveFocus());
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it.each([
     ["en", "Review issue"],
     ["es", "Revisar asunto"],
@@ -249,7 +264,7 @@ describe("alliance co-sign requests inbox", () => {
       cosignRequests: [{ formId: grievance.id, status: "accepted", filerName: "Jordan Mills", summary: "Unsafe staffing", invitedAt: "x", grievance }],
     }, {}, lang);
     fireEvent.click(screen.getByText(reviewLabel));
-    expect(screen.getByRole("region", { name: lang === "es" ? "Detalles de la queja cofirmada" : "Co-signed grievance details" })).toHaveTextContent("Two units were left uncovered.");
+    expect(screen.getByRole("region", { name: lang === "es" ? "Detalles del asunto cofirmado" : "Co-signed issue details" })).toHaveTextContent("Two units were left uncovered.");
     expect(screen.queryByRole("button", { name: /submit|enviar/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/member email|correo electrónico del miembro/i)).not.toBeInTheDocument();
   });
@@ -268,7 +283,7 @@ describe("alliance co-sign requests inbox", () => {
     renderForms({ member, forms: [], cosignRequests: [
       { formId: "f-unavailable", status: "accepted", filerName: "Jordan Mills", summary: "Summary", grievance: null },
     ] });
-    expect(screen.getByRole("status")).toHaveTextContent("The grievance details couldn't be loaded. Try again shortly.");
+    expect(screen.getByRole("status")).toHaveTextContent("The issue details couldn't be loaded. Try again shortly.");
   });
 
   // #8703: the filer changed the grievance after this preview; nothing was
@@ -370,7 +385,7 @@ describe("alliance co-signer invite panel (filer)", () => {
     expect(screen.getByText("Co-signers")).toBeInTheDocument();
     expect(screen.getByText("ava@example.org")).toBeInTheDocument();
 
-    const input = screen.getByLabelText("Member email");
+    const input = screen.getByLabelText("Worker email");
     fireEvent.change(input, { target: { value: "  New.Ally@Example.org " } });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
     await waitFor(() => expect(onInviteCosigner).toHaveBeenCalledWith("ally-1", "new.ally@example.org"));
@@ -415,7 +430,7 @@ describe("alliance co-signer invite panel (filer)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     // The panel appears once the fresh draft has a persisted id.
-    const input = await screen.findByLabelText("Member email");
+    const input = await screen.findByLabelText("Worker email");
     fireEvent.change(input, { target: { value: "ally@example.org" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
 
@@ -435,7 +450,7 @@ describe("alliance co-signer invite panel (filer)", () => {
     // The accepted co-signer triggers the pre-edit warning; consent through it.
     fireEvent.click(screen.getByRole("button", { name: "Edit anyway" }));
 
-    fireEvent.change(screen.getByLabelText("Member email"), { target: { value: "notanemail" } });
+    fireEvent.change(screen.getByLabelText("Worker email"), { target: { value: "notanemail" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
     expect(onInviteCosigner).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid email address.");
@@ -482,7 +497,9 @@ describe("member card surface (E1 card layer)", () => {
     expect(startShell.classList.contains("mforms-shell")).toBe(true);
 
     // The submitted list is its own .m-card shell, not the start shell's.
-    const submittedCard = screen.getByText("Submitted — in review").closest(".m-card");
+    // A sent form says Submitted, as on the phones, until a reviewer moves it to
+    // In review: nobody may be assigned to read it yet (#16052).
+    const submittedCard = screen.getByText("Submitted", { exact: true }).closest(".m-card");
     expect(submittedCard).not.toBeNull();
     expect(submittedCard).not.toBe(startShell);
   });
@@ -562,7 +579,7 @@ describe("submitted form readback", () => {
     expect(screen.getByRole("region", { name: "Submitted form answers" })).toHaveTextContent("Two units were left uncovered.");
     expect(screen.queryByRole("button", { name: /submit for review/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /resume draft/i })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Member email")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Worker email")).not.toBeInTheDocument();
   });
 
   it("localizes the readback disclosure in Spanish", () => {
@@ -607,7 +624,7 @@ describe("co-signed draft pre-edit warning", () => {
     expect(screen.queryByText("Co-signers")).toBeNull();
   });
 
-  it("keeps the signatures intact when the member backs out", () => {
+  it("keeps the signatures intact when the worker backs out", () => {
     renderForms({ member, forms: [cosigned], cosignRequests: [] });
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep it as signed" }));
@@ -803,13 +820,13 @@ describe("co-sign controls keep focus while their own writes run", () => {
     };
     renderForms({ member, forms: [allianceForm], cosignRequests: [] }, { onInviteCosigner });
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
-    const input = screen.getByLabelText("Member email");
+    const input = screen.getByLabelText("Worker email");
     fireEvent.change(input, { target: { value: "new.ally@example.org" } });
     const invite = screen.getByRole("button", { name: "Send invite" });
     await expectHeldWriteFocus(onInviteCosigner, invite);
     expect(onInviteCosigner).toHaveBeenCalledWith("ally-held", "new.ally@example.org");
     await waitFor(() => expect(input).toHaveValue(""));
-    expect(invite).toBeDisabled();
+    expect(invite).toHaveAttribute("aria-disabled", "true");
     expect(input).toHaveFocus();
   });
 });

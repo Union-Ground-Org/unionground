@@ -39,7 +39,9 @@ import {
   bindQuickCaptureOrganization,
   createQuickTask,
   loadQuickNotes,
+  loadQuickNoteLists,
   loadPinnedDestinationKeys,
+  loadQuickTaskLists,
   loadQuickTasks,
   MAX_QUICK_NOTES,
   MAX_QUICK_TASKS,
@@ -47,8 +49,9 @@ import {
   purgeQuickCaptureForUser,
   QuickCaptureFullError,
   QUICK_TASK_TITLE_LIMIT,
-  removeQuickNote,
+  setQuickNoteArchived,
   saveQuickTasks,
+  setQuickTaskArchived,
 } from './quickCapture';
 
 describe('quick capture storage', () => {
@@ -123,18 +126,33 @@ describe('quick capture storage', () => {
     expect(next[0]!.voiceDurationMs).toBe(4200);
   });
 
-  it('removes a note and its stored item', async () => {
-    const [note] = await addQuickNote('preview.admin', { body: 'drop me', voiceUri: null, voiceDurationMs: null });
-    const next = await removeQuickNote('preview.admin', note!.id);
-    expect(next).toHaveLength(0);
-    const noteKeys = [...store.keys()].filter((key) => key.includes('.notes.') && !key.endsWith('.index'));
-    expect(noteKeys).toHaveLength(0);
+  it('archives and restores the original voice note only within its scope', async () => {
+    const scope = 'authenticated.user-a.chapter-a';
+    const [note] = await addQuickNote(scope, { body: 'Follow up', voiceUri: 'file:///memo-a.m4a', voiceDurationMs: 900 });
+    const archived = await setQuickNoteArchived(scope, note!.id, true);
+    expect(await loadQuickNotes(scope)).toEqual([]);
+    expect(archived.archived).toEqual([{ ...note, archivedAt: expect.any(String), archivedBy: 'user-a' }]);
+    await expect(setQuickNoteArchived('authenticated.user-a.chapter-b', note!.id, false)).rejects.toThrow('unavailable');
+    await expect(setQuickNoteArchived('authenticated.user-b.chapter-a', note!.id, false)).rejects.toThrow('unavailable');
+    expect(mockState.deletedFiles).toEqual([]);
+    expect(await setQuickNoteArchived(scope, note!.id, false)).toEqual({ active: [note], archived: [] });
   });
 
-  it('deletes the voice file when its note is removed', async () => {
-    const [note] = await addQuickNote('preview.admin', { body: '', voiceUri: 'file:///memo-a.m4a', voiceDurationMs: 900 });
-    await removeQuickNote('preview.admin', note!.id);
-    expect(mockState.deletedFiles).toContain('file:///memo-a.m4a');
+  it('preserves archived voice files until account cleanup, across multiple index pages', async () => {
+    const scope = 'authenticated.user-a.chapter-a';
+    const voiceUri = 'file:///archived-private.m4a';
+    for (let index = 0; index < 42; index += 1) {
+      const [note] = await addQuickNote(scope, {
+        body: `Note ${index}`, voiceUri: index === 0 ? voiceUri : null, voiceDurationMs: index === 0 ? 900 : null,
+      });
+      await setQuickNoteArchived(scope, note!.id, true);
+    }
+    expect(await loadQuickNotes(scope)).toEqual([]);
+    expect((await loadQuickNoteLists(scope)).archived).toHaveLength(42);
+    expect(mockState.deletedFiles).toEqual([]);
+    await purgeQuickCaptureForUser('user-a');
+    expect(mockState.deletedFiles).toEqual([voiceUri]);
+    expect(store.size).toBe(0);
   });
 
   it('never deletes a saved voice note to make room for a new one', async () => {
@@ -186,6 +204,98 @@ describe('quick capture storage', () => {
     await saveQuickTasks('preview.steward', loaded.slice(0, 1));
     const remaining = [...store.keys()].filter((key) => key.includes('.tasks.') && !key.endsWith('.index'));
     expect(remaining).toHaveLength(1);
+  });
+
+  it('archives the original task in its scope and restores it without losing concurrent additions', async () => {
+    const scope = 'authenticated.user-a.chapter-a';
+    const first = { ...createQuickTask('Saved task'), done: true };
+    const second = createQuickTask('New task');
+    await saveQuickTasks(scope, [first]);
+    const archived = await setQuickTaskArchived(scope, first.id, true);
+    expect(archived).toEqual({ active: [], archived: [{ ...first, archivedAt: expect.any(String), archivedBy: 'user-a' }] });
+    expect(await setQuickTaskArchived(scope, first.id, true)).toEqual(archived);
+    await expect(setQuickTaskArchived('authenticated.user-a.chapter-b', first.id, false)).rejects.toThrow('Saved quick task is unavailable.');
+    await expect(setQuickTaskArchived('authenticated.user-b.chapter-a', first.id, false)).rejects.toThrow('Saved quick task is unavailable.');
+    expect(await loadQuickTasks(scope)).toEqual([]);
+
+    // An earlier snapshot cannot unarchive the task. Once restored, an add
+    // queued from another surface uses the active tasks at execution time.
+    await saveQuickTasks(scope, [first]);
+    expect(await loadQuickTaskLists(scope)).toEqual(archived);
+    await Promise.all([
+      setQuickTaskArchived(scope, first.id, false),
+      saveQuickTasks(scope, (active) => [second, ...active]),
+    ]);
+    expect(await loadQuickTaskLists(scope)).toEqual({ active: [second, first], archived: [] });
+
+    await setQuickTaskArchived(scope, first.id, true);
+    await purgeQuickCaptureForUser('user-a');
+    expect(await loadQuickTaskLists(scope)).toEqual({ active: [], archived: [] });
+    expect([...store.keys()].some((key) => key.includes(scope))).toBe(false);
+  });
+
+  it('retains the archived task when storage refuses restore or the active list is full', async () => {
+    const scope = 'preview.steward';
+    const item = createQuickTask('Saved task');
+    await saveQuickTasks(scope, [item]);
+    await setQuickTaskArchived(scope, item.id, true);
+    const archive = (await loadQuickTaskLists(scope)).archived;
+    mockState.failWrites = true;
+    await expect(setQuickTaskArchived(scope, item.id, false)).rejects.toThrow('keychain unavailable');
+    mockState.failWrites = false;
+    expect(await loadQuickTaskLists(scope)).toEqual({ active: [], archived: archive });
+
+    const active = Array.from({ length: MAX_QUICK_TASKS }, (_, index) => createQuickTask(`task ${index}`));
+    await saveQuickTasks(scope, active);
+    await expect(setQuickTaskArchived(scope, item.id, false)).rejects.toMatchObject({ list: 'tasks' });
+    expect(await loadQuickTaskLists(scope)).toEqual({ active, archived: archive });
+  });
+
+  it('keeps accepting new tasks beyond one index page and purges the whole archive on sign-out', async () => {
+    const scope = 'authenticated.user-a.wor';
+    const archivedIds: string[] = [];
+    for (let index = 0; index < 85; index += 1) {
+      const item = createQuickTask(`Saved task ${index}`);
+      await saveQuickTasks(scope, [item]);
+      await setQuickTaskArchived(scope, item.id, true);
+      archivedIds.push(item.id);
+    }
+    const newTask = createQuickTask('One extra');
+    await saveQuickTasks(scope, [newTask]);
+    const saved = await loadQuickTaskLists(scope);
+    expect(saved.active).toEqual([newTask]);
+    expect(new Set(saved.archived.map((item) => item.id))).toEqual(new Set(archivedIds));
+    const pages = [...store.entries()].filter(([key]) => key.includes('.tasks.index.'));
+    expect(pages.length).toBeGreaterThan(2);
+    expect(pages.every(([, value]) => value.length < 2_000)).toBe(true);
+    const first = saved.archived.find((item) => item.id === archivedIds[0])!;
+    await setQuickTaskArchived(scope, first.id, false);
+    expect((await loadQuickTaskLists(scope)).active).toContainEqual({ id: first.id, title: first.title, done: first.done, createdAt: first.createdAt });
+
+    mockState.failDeleteSuffix = '.tasks.index.a.0';
+    await expect(purgeQuickCaptureForUser('user-a')).rejects.toThrow('delete refused');
+    mockState.failDeleteSuffix = null;
+    await purgeQuickCaptureForUser('user-a');
+    expect(store.size).toBe(0);
+  });
+
+  it('preserves the published index when a replacement page fails to write', async () => {
+    const scope = 'authenticated.user-a.wor';
+    for (let index = 0; index < 40; index += 1) {
+      const item = createQuickTask(`Saved task ${index}`);
+      await saveQuickTasks(scope, [item]);
+      await setQuickTaskArchived(scope, item.id, true);
+    }
+    const before = await loadQuickTaskLists(scope);
+    const item = createQuickTask('Retry me');
+    mockState.failWriteSuffix = '.tasks.index.a.1';
+    await expect(saveQuickTasks(scope, [item])).rejects.toThrow('index write refused');
+    expect(await loadQuickTaskLists(scope)).toEqual(before);
+    expect([...store.keys()].some((key) => key.endsWith(item.id))).toBe(false);
+
+    mockState.failWriteSuffix = null;
+    await saveQuickTasks(scope, [item]);
+    expect(await loadQuickTaskLists(scope)).toEqual({ active: [item], archived: before.archived });
   });
 
   it('propagates storage write failures so callers can surface and roll back', async () => {

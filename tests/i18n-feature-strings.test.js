@@ -67,14 +67,34 @@ describe("feature strings", () => {
 
   it("are imported, directly, by every module that names one of their keys", async () => {
     const modules = sourceModules().map((path) => [path, readFileSync(path, "utf8")]);
+    // The tracker shares its prefix with the synchronous refusal table.
+    // Any computed key still requires both; only exact refusal literals
+    // can be used without loading the tracker.
+    const refusals = await englishTable("workplaceIssueRefusals");
+    function namesPrefix(code, prefix, name) {
+      if (name === "workplaceIssues") {
+        code = code.replace(/(["'`])(workplaceIssues\.[\w.]+)\1/g, (literal, _quote, key) => Object.hasOwn(refusals, key) ? "" : literal);
+      }
+      return new RegExp(`["'\`]${prefix}\\.`).test(code);
+    }
     for (const name of featureNames) {
       const prefixes = [...new Set(Object.keys(await englishTable(name)).map((key) => key.split(".")[0]))];
-      const users = modules.filter(([, code]) => prefixes.some((prefix) => new RegExp(`["'\`]${prefix}\\.`).test(code)));
+      // #12699: a module that imports the namespace's own module (src/lib/i18n/<name>.js)
+      // names its keys too, through a helper that adds the prefix (learningContentCopy).
+      const namespaceModule = resolve(`src/lib/i18n/${name}.js`);
+      const importsNamespace = (path, code) => {
+        let specifier = relative(join(path, ".."), namespaceModule);
+        if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+        return code.includes(`from "${specifier}"`);
+      };
+      const users = modules.filter(([path, code]) => importsNamespace(path, code) || prefixes.some((prefix) => namesPrefix(code, prefix, name)));
       expect(users.length, name).toBeGreaterThan(0);
       for (const [path, code] of users) {
         let specifier = relative(join(path, ".."), join(featureDir, `${name}Strings.js`));
         if (!specifier.startsWith(".")) specifier = `./${specifier}`;
-        expect(code.includes(`import "${specifier}";`), `${relative(root, path)} names ${name} keys`).toBe(true);
+        // A static import, or (#13140) an on-demand import() of the module
+        // that words a list only a reader's press opens.
+        expect(code.includes(`import "${specifier}";`) || code.includes(`import("${specifier}")`), `${relative(root, path)} names ${name} keys`).toBe(true);
       }
     }
   });
@@ -98,6 +118,18 @@ describe("the catalogue chunk", () => {
     }
     expect(manualChunkFor("/repo/node_modules/react-dom/client.js")).toBe("vendor-react");
     expect(isCatalogueModule("/repo/src/lib/i18n.js?import")).toBe(true);
+  });
+
+  it("leaves a word list no first-paint module imports with the pages that import it (#8040)", () => {
+    for (const name of ["organizerPeople", "memberOperationsImport"]) {
+      expect(manualChunkFor(`/repo/src/lib/i18n/${name}.js`), name).toBeUndefined();
+    }
+    // Every list the catalogue itself imports is in the first file, and so is
+    // the registry the build puts between a list and its Spanish.
+    for (const [, name] of readFileSync("src/lib/i18n.js", "utf8").matchAll(/from "\.\/i18n\/([\w-]+)\.js";/g)) {
+      expect(manualChunkFor(`/repo/src/lib/i18n/${name}.js`), name).toBe("i18n-en");
+    }
+    expect(manualChunkFor("/repo/src/lib/i18n/spanishNamespaces.js")).toBe("i18n-en");
   });
 
   it("gives React the first group, so Sentry's dependency on it cannot pull it into vendor-observability", () => {

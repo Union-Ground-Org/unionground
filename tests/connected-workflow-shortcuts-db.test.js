@@ -10,6 +10,7 @@
 // concurrency proof, which needs two sessions and therefore commits its own
 // uniquely named, synthetic tenant on the disposable stack.
 import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -162,6 +163,8 @@ live("connected workflow shortcuts over a disposable database", () => {
     await q("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,97601)", [world.chapter, world.org]);
     await q("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,97602)", [world.chapter2, world.org]);
     await q("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'other',$2,97603)", [world.chapterB, world.orgB]);
+    // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+    await q(OPEN_STEWARD_READING_SQL, [[world.org, world.orgB]]);
     for (const chapter of [world.chapter, world.chapter2]) {
       await q("insert into public.chapter_workstreams(chapter_id,name) values ($1,'General')", [chapter]);
     }
@@ -267,11 +270,35 @@ live("connected workflow shortcuts over a disposable database", () => {
     expect((await context(world.steward, "event", world.event, world.chapter2)).reason).toBe("scope_changed");
     expect((await context(world.steward, "event", world.event, world.chapter)).available).toBe(true);
     expect((await context(world.steward, "event", world.event, null, randomUUID())).reason).toBe("scope_changed");
-    // A follow-up task for an event of the caller's own chapter is created generically.
+    // A follow-up task for an event of the caller's own chapter names the event (ledger 1661).
     const made = await createTask(world.steward, "event", world.event);
     expect(made).toMatchObject({ created: true });
-    expect(made.task.title).toBe("Follow up on event");
+    expect(made.task.title).toBe("Follow up: Contract rally");
     expect(made.attachment.source_kind).toBe("event");
+  });
+
+  it("keeps a single follow-up when its source link or task is archived", async () => {
+    await q("savepoint archived_follow_up");
+    try {
+      const event = "cw-archive-follow-up";
+      await newEvent(event, { order: 92 });
+      const steward = world.steward;
+      const { task, attachment } = await createTask(steward, "event", event);
+      const current = () => context(steward, "event", event);
+      await call(steward, "public.remove_chapter_task_attachment($1::uuid)", [attachment.id]);
+      expect((await current()).linkedTask).toMatchObject({ id: task.id });
+      expect((await context(steward, "task", task.id)).sourceLinks).toEqual([]);
+      expect(await createTask(steward, "event", event)).toMatchObject({ created: false, task: { id: task.id }, attachment: null });
+
+      await call(steward, "public.soft_delete_chapter_task($1::uuid)", [task.id]);
+      expect(await current()).toMatchObject({ canCreateTask: false, linkedTask: null, reasons: { task: "linked_task_deleted" } });
+      await expectRefusal(createTask(steward, "event", event), { code: "22023", detail: "cw:capability_unavailable:linked_task_deleted" });
+
+      await call(steward, "public.restore_chapter_task($1::uuid)", [task.id]);
+      expect((await current()).linkedTask).toMatchObject({ id: task.id });
+      await call(steward, "public.restore_chapter_task_part($1::uuid,'link',$2::uuid)", [task.id, attachment.id]);
+      expect((await context(steward, "task", task.id)).sourceLinks).toMatchObject([{ reference: { kind: "event", id: event } }]);
+    } finally { await q("rollback to savepoint archived_follow_up"); }
   });
 
   it("delivers task messages only through existing boundaries, with replay bound to the exact payload", async () => {
@@ -424,7 +451,7 @@ live("connected workflow shortcuts over a disposable database", () => {
     await expectRefusal(saveReminder(world.steward, "task", world.linkedTask, FUTURE(-1)), { code: "22023", detail: "cw:invalid_input:remind_at" });
   });
 
-  it("delivers due work reminders generically, isolates the legacy dispatcher, and fails closed when the source is gone", async () => {
+  it("names authorized work reminders, isolates the legacy dispatcher, and fails closed when the source is gone", async () => {
     const soon = await saveReminder(world.steward, "task", world.linkedTask, FUTURE(1), "private note");
     const gone = await saveReminder(world.steward, "event", world.event, FUTURE(1));
     await q("update public.member_message_reminders set remind_at = now() - interval '1 minute' where id = any($1::uuid[])", [[soon.reminder.id, gone.reminder.id]]);
@@ -436,12 +463,13 @@ live("connected workflow shortcuts over a disposable database", () => {
     await q("update public.member_profiles set chapter_id=$2 where id=$1", [world.steward.id, world.chapter]);
     const run = (await q("select private.dispatch_due_workflow_reminders(50) as value")).rows[0].value;
     expect(run).toMatchObject({ delivered: 2, error: false });
-    const notes = (await q("select title, body from public.member_notifications where message_reminder_id = any($1::uuid[])", [[soon.reminder.id, gone.reminder.id]])).rows;
+    const notes = (await q("select title, body, copy_key from public.member_notifications where message_reminder_id = any($1::uuid[])", [[soon.reminder.id, gone.reminder.id]])).rows;
+    const task = (await q("select title from public.chapter_tasks where id=$1", [world.linkedTask])).rows[0];
     expect(notes).toHaveLength(2);
-    for (const note of notes) {
-      expect(note.title).toBe("Reminder");
-      expect(note.body).toBe("Open your reminders to review it.");
-    }
+    expect(notes).toEqual(expect.arrayContaining([
+      { title: "Task reminder", body: `Reminder for ${task.title}. Open Reminders for details.`, copy_key: "workflow.reminder.task" },
+      { title: "Meeting reminder", body: "Reminder for Contract rally. Open Reminders for details.", copy_key: "workflow.reminder.event" },
+    ]));
     expect(JSON.stringify(notes)).not.toContain("private note");
     const delivered = await listReminders(world.steward, "delivered");
     expect(delivered.items.map((item) => item.id).sort()).toEqual([soon.reminder.id, gone.reminder.id].sort());
@@ -459,6 +487,83 @@ live("connected workflow shortcuts over a disposable database", () => {
     expect((await q("select status from public.member_message_reminders where id=$1", [soon.reminder.id])).rows[0].status).toBe("failed");
     await q("update public.chapter_tasks set deleted_at = null, deleted_by = null where id=$1", [world.linkedTask]);
     await expectRefusal(actOnReminder(world.steward, soon.reminder.id, "snooze", FUTURE(2)), { code: "22023", detail: "cw:capability_unavailable:reminder_closed" });
+  });
+
+  // Tooling ledger 1661: an event follow-up was always "Follow up on event".
+  it("titles an event follow-up with the event's name, in the creator's language and within the title limit", async () => {
+    await q("savepoint event_follow_up_title_proof");
+    try {
+      await q("update public.member_profiles set language='es' where id=$1", [world.steward.id]);
+      const spanish = `cw-title-es-${randomUUID().slice(0, 8)}`;
+      await newEvent(spanish, { order: 71 });
+      await q("update public.member_events set title=$2 where id=$1", [spanish, "  Contract   rally\n vote "]);
+      expect((await createTask(world.steward, "event", spanish)).task.title).toBe("Seguimiento: Contract rally vote");
+      await q("update public.member_profiles set language='en' where id=$1", [world.steward.id]);
+      const long = `cw-title-long-${randomUUID().slice(0, 8)}`;
+      await newEvent(long, { order: 72 });
+      await q("update public.member_events set title=$2 where id=$1", [long, `${"Organizing ".repeat(20)}end`]);
+      const longTitle = (await createTask(world.steward, "event", long)).task.title;
+      expect(longTitle.startsWith("Follow up: Organizing Organizing")).toBe(true);
+      expect(longTitle.length).toBeLessThanOrEqual(160);
+      expect(longTitle).toBe(longTitle.trim());
+      const blank = `cw-title-blank-${randomUUID().slice(0, 8)}`;
+      await newEvent(blank, { order: 73 });
+      await q("update public.member_events set title=$2 where id=$1", [blank, " \t\n "]);
+      expect((await createTask(world.steward, "event", blank)).task.title).toBe("Follow up on event");
+      // Message and channel-post follow-ups keep their generic titles.
+      expect((await createTask(world.steward, "private_message", world.aliceMessage)).task.title).toBe("Follow up on member message");
+    } finally { await q("rollback to savepoint event_follow_up_title_proof"); }
+  });
+
+  // #14083: the follow-up title now names the event, so a
+  // task's readers must be the event's readers. A profile that still names the
+  // chapter is not enough: the event check also needs an active chapter
+  // membership, an active organization membership and an active organization.
+  it("keeps an event follow-up's title from anyone the event's own check refuses", async () => {
+    await q("savepoint event_title_readers_proof");
+    try {
+      const event = `cw-title-readers-${randomUUID().slice(0, 8)}`;
+      await newEvent(event, { order: 74 });
+      const task = (await createTask(world.steward, "event", event)).task;
+      expect(task.title).toBe("Follow up: Contract rally");
+      const readsTask = (user) => asUser(user, async () =>
+        (await q("select title from public.chapter_tasks where id=$1", [task.id])).rows.map((row) => row.title));
+      // The event check takes the user explicitly and is not granted to authenticated: ask it as the fixture owner.
+      const readsEvent = async (user) =>
+        (await q("select private.member_can_access_event_scope_for_user($1,$2,false,false) as ok", [user.id, world.chapter])).rows[0].ok;
+      const chapterLapsed = await person("chapter-lapsed");
+      const organizationLapsed = await person("organization-lapsed");
+      const active = await person("active-reader");
+      for (const reader of [chapterLapsed, organizationLapsed, active]) {
+        expect(await readsEvent(reader)).toBe(true);
+        expect(await readsTask(reader)).toEqual(["Follow up: Contract rally"]);
+      }
+      // Each lapse leaves the profile's chapter in place: the event refuses, so the task must too.
+      await q("update public.member_chapter_memberships set status='revoked', revoked_at=now() where user_id=$1 and chapter_id=$2", [chapterLapsed.id, world.chapter]);
+      await q("update public.organization_memberships set status='revoked', revoked_at=now() where user_id=$1 and organization_id=$2", [organizationLapsed.id, world.org]);
+      for (const reader of [chapterLapsed, organizationLapsed]) {
+        expect((await q("select chapter_id from public.member_profiles where id=$1", [reader.id])).rows[0].chapter_id).toBe(world.chapter);
+        expect(await readsEvent(reader)).toBe(false);
+        expect(await readsTask(reader)).toEqual([]);
+      }
+      expect(await readsTask(active)).toEqual(["Follow up: Contract rally"]);
+      await q("update public.organizations set status='suspended' where id=$1", [world.org]);
+      expect(await readsEvent(active)).toBe(false);
+      expect(await readsTask(active)).toEqual([]);
+    } finally { await q("rollback to savepoint event_title_readers_proof"); }
+  });
+
+  it("uses the recipient's saved Spanish for a due event reminder", async () => {
+    await q("savepoint spanish_dispatch_proof");
+    try {
+      await q("update public.member_profiles set language='es' where id=$1", [world.alice.id]);
+      const saved = await saveReminder(world.alice, "event", world.event, FUTURE(4));
+      await q("update public.member_message_reminders set remind_at=now()-interval '1 minute' where id=$1", [saved.reminder.id]);
+      expect((await q("select private.dispatch_due_workflow_reminders(50) as value")).rows[0].value.delivered).toBe(1);
+      expect((await q("select title, body, copy_key from public.member_notifications where message_reminder_id=$1", [saved.reminder.id])).rows).toEqual([
+        { title: "Recordatorio de reunión", body: "Recordatorio para Contract rally. Abre Recordatorios para ver los detalles.", copy_key: "workflow.reminder.event" },
+      ]);
+    } finally { await q("rollback to savepoint spanish_dispatch_proof"); }
   });
 
   it("does not deliver a reminder when the event was cancelled after scheduling", async () => {
@@ -746,8 +851,12 @@ live("connected workflow shortcuts over a disposable database", () => {
 
   it("reads bodies from the canonical row: redaction removes the event-thread body and no duplicate survives", async () => {
     const messageId = world.contactMessages[world.bob.id];
-    const removed = await call(world.steward, "public.redact_member_message($1::uuid)", [messageId]);
-    expect(removed).toMatchObject({ redacted: true });
+    // #12620: the organizer wrote this as staff, so it is kept as part of the
+    // record and no one removes it; retention expiry still clears it, through
+    // the one redaction path every removal shares.
+    await expectRefusal(call(world.steward, "public.redact_member_message($1::uuid)", [messageId]), { code: "42501" });
+    const removed = (await q("select private.redact_member_message_row($1::uuid, 'retention_expired', null) as removed", [messageId])).rows[0].removed;
+    expect(removed).toBe(true);
     const canonical = (await q("select body, redacted_at, redaction_reason, body_sha256 from public.member_messages where id=$1", [messageId])).rows[0];
     expect(canonical.body).toBe("");
     expect(canonical.redacted_at).not.toBeNull();
@@ -1114,6 +1223,7 @@ live("connected workflow sends converge under concurrency", () => {
     await three.query("begin");
     await three.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [ids.org, ids.chapter]);
     await three.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,97611)", [ids.chapter, ids.org]);
+    await three.query(OPEN_STEWARD_READING_SQL, [[ids.org]]);
     await three.query("insert into public.chapter_workstreams(chapter_id,name) values ($1,'General')", [ids.chapter]);
     for (const label of ["boss", "worker"]) {
       const id = randomUUID(); const session = randomUUID();
@@ -1211,7 +1321,7 @@ live("connected workflow sends converge under concurrency", () => {
     expect(second.rows[0].value.task.id).toBe(first.rows[0].value.task.id);
     const linked = await three.query("select count(*)::int as n from public.chapter_task_attachments where chapter_id=$1 and source_kind='event' and source_id=$2", [ids.chapter, ids.event]);
     expect(linked.rows[0].n).toBe(1);
-    expect(first.rows[0].value.task.title).toBe("Follow up on event");
+    expect(first.rows[0].value.task.title).toBe("Follow up: Concurrent rally");
     expect(first.rows[0].value.task.description).toBe("");
   });
 

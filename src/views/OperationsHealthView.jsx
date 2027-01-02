@@ -1,20 +1,26 @@
-import { WorkspaceSection } from "../components/WorkspacePages.jsx";
+import { WorkspaceSection, useWorkspaceTitle } from "../components/WorkspacePages.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuditLogPanel, auditActorIds } from "../features/operations/AuditLogPanel.jsx";
+import { AuditLedgerExportCard } from "../features/operations/AuditLedgerExportCard.jsx";
 import { JobHealthPanel } from "../features/operations/JobHealthPanel.jsx";
 import { ReleaseCalendarPanel } from "../features/operations/ReleaseCalendarPanel.jsx";
+import { SignInAccountsPanel } from "../features/operations/SignInAccountsPanel.jsx";
+import { AppFeedbackPanel } from "../features/operations/AppFeedbackPanel.jsx";
 import { auditSourcesForViewer, isAuditSinkSource } from "../features/operations/index.js";
 import { useMi1ScopedActor } from "../lib/mi1FeatureWiring.js";
 import { createOperationsApi } from "../lib/mi1OperationsWiring.js";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { withoutJobsBesideHeldSwitches } from "../lib/heldSettingCompanions.js";
+import "./fern-operations-tools.css";
 
 // heldScope comes from the admin desk: the keys of its settings list (null
 // while unread) and whether the viewer is a platform operator. A job serving
 // a held switch is left off the list (heldSettingCompanions.js). A platform
-// operator also gets the release calendar on the job health page.
-export function OperationsHealthView({ session, client, embedded = false, heldScope = null }) {
+// operator also gets the release calendar, the sign-in accounts and
+// the social counts on the job health page.
+export function OperationsHealthView({ session, client, feedbackLogin, embedded = false, heldScope = null }) {
   const { t } = useLang();
+  const pageTitle = useWorkspaceTitle(null);
   const saveError = t("operations.saveError");
   const retryError = t("operations.retryError");
   const mfaError = t("operations.mfaError");
@@ -32,6 +38,14 @@ export function OperationsHealthView({ session, client, embedded = false, heldSc
   const jobsSequence = useRef(0);
   const mounted = useRef(true);
   const organizationScope = scopedSession.selectedOrganizationId || null;
+  // A change of person, hat, role, chapter, membership or two-step
+  // sign-in inside the same organization is a new access scope too, so rows
+  // read under the previous one must not stay painted while the next read runs.
+  const accessScope = JSON.stringify([
+    scopedSession.userId ?? null, organizationScope, scopedSession.chapterId ?? null, scopedSession.selectedHat ?? null,
+    scopedSession.roles ?? [], scopedSession.organizationRoles ?? [], scopedSession.chapterRoles ?? [],
+    scopedSession.membershipStatus ?? null, scopedSession.organizationStatus ?? null, scopedSession.mfaSatisfied ?? false,
+  ]);
   const auditSources = useMemo(() => auditSourcesForViewer(scopedSession), [scopedSession]);
   const listedJobs = useMemo(() => withoutJobsBesideHeldSwitches(jobs.jobs, heldScope ?? {}), [jobs.jobs, heldScope]);
 
@@ -41,7 +55,7 @@ export function OperationsHealthView({ session, client, embedded = false, heldSc
     setAudit({ state: "loading", events: [], hasOlder: false });
     setJobs({ state: "loading", jobs: [] });
     setRemediationError(null);
-  }, [organizationScope]);
+  }, [accessScope]);
 
   const loadAudit = useCallback(async (nextFilters = {}, append = false) => {
     const requestId = ++auditSequence.current;
@@ -115,8 +129,9 @@ export function OperationsHealthView({ session, client, embedded = false, heldSc
   }, [loadJobs]);
 
   return (
-    <div className={embedded ? "" : "screen"} data-mi1-surface="operations-health">
+    <div className={embedded ? "fern-operations-tool" : "screen fern-operations-tool"} data-mi1-surface="operations-health">
       <WorkspaceSection name="admin-organization-audit"><AuditLogPanel
+        pageTitle={pageTitle}
         state={audit.state === "unauthorized" && audit.reason === "mfa_required"
           ? "mfa"
           : audit.state === "unset" || audit.state === "unauthorized" ? "unavailable" : audit.state}
@@ -139,6 +154,12 @@ export function OperationsHealthView({ session, client, embedded = false, heldSc
       /></WorkspaceSection>
       {audit.olderError && (
         <p className="xus-note xus-note--error" role="alert">{t("operations.olderAuditError")}</p>
+      )}
+      {/* An organization Admin who can read the ledger can export it. */}
+      {organizationScope && !["unavailable", "unauthorized", "unset", "loading"].includes(audit.state) && (
+        <WorkspaceSection name="admin-organization-audit">
+          <AuditLedgerExportCard key={organizationScope} api={api} client={client} organizationId={organizationScope} />
+        </WorkspaceSection>
       )}
       <WorkspaceSection name="admin-job-health"><JobHealthPanel
         state={jobs.state === "unauthorized" && jobs.reason === "mfa_required"
@@ -185,6 +206,15 @@ export function OperationsHealthView({ session, client, embedded = false, heldSc
           operator; its read refuses anyone else on the server. */}
       {heldScope?.platformOperator === true && client
         ? <WorkspaceSection name="admin-job-health"><ReleaseCalendarPanel client={client} /></WorkspaceSection>
+        : null}
+      {/* The sign-in accounts (read only) mount only for a platform
+          operator too; their read refuses anyone else on the server. */}
+      {heldScope?.platformOperator === true && client
+        ? <WorkspaceSection name="admin-job-health"><SignInAccountsPanel client={client} /></WorkspaceSection>
+        : null}
+      {heldScope?.platformOperator === true && client
+        ? <WorkspaceSection name="admin-job-health"><AppFeedbackPanel key={JSON.stringify([accessScope, feedbackLogin])}
+          client={client} login={feedbackLogin} userId={scopedSession.userId} /></WorkspaceSection>
         : null}
     </div>
   );

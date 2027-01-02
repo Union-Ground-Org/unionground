@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-const trackedEnvironment = [
+const trackedEnvironment: readonly string[] = [
   'EAS_BUILD_PROFILE',
   'EAS_BUILD_PLATFORM',
   'GOOGLE_SERVICES_JSON',
@@ -22,7 +25,7 @@ const trackedEnvironment = [
   'BRAND_NAME',
   'OFFICIAL_BRANDING',
   'SOURCE_CODE_URL',
-] as const;
+];
 const originalEnvironment = Object.fromEntries(
   trackedEnvironment.map((key) => [key, process.env[key]]),
 );
@@ -72,8 +75,33 @@ async function loadConfig() {
   vi.resetModules();
   return (await import('../../app.config')).default;
 }
+function setTrackedEnvironment(key: typeof trackedEnvironment[number], value: string): void {
+  process.env[key] = value;
+}
+const firebaseDirectories: string[] = [];
+function firebaseConfigFile(value: unknown) {
+  const directory = mkdtempSync(join(tmpdir(), 'mobile-firebase-test-'));
+  firebaseDirectories.push(directory);
+  const path = join(directory, 'google-services.json');
+  writeFileSync(path, JSON.stringify(value));
+  return path;
+}
+const pinnedSampleOrigin = `https://${sampleBackend.sampleSupabaseRef}.supabase.co`;
+
 
 describe('Expo client-bundle configuration', () => {
+
+  it('refuses SAMPLE and missing credentials in an explicit Union Ground profile', async () => {
+    process.env.EAS_BUILD_PROFILE = 'unionground-development';
+    process.env.EXPO_PUBLIC_SUPABASE_URL = pinnedSampleOrigin;
+    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_qa';
+    await expect(import('../../app.config')).rejects.toThrow();
+    vi.resetModules();
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://unionground-live.supabase.co';
+    delete process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    await expect(import('../../app.config')).rejects.toThrow();
+  });
+
   it('pins the Union Ground product with the phone-only platform contract and a placeholder application identity', async () => {
     const config = await loadConfig();
 
@@ -185,13 +213,26 @@ describe('Expo client-bundle configuration', () => {
     expect((await loadConfig()).extra?.portalBaseUrl).toBe('https://unionground.invalid');
   });
 
-  it.each([
+  it('accepts initiating-process identity assertions only when they match source', async () => {
+    process.env.EAS_PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+    process.env.EXPO_OWNER = 'unionground';
+    vi.resetModules();
+
+    const config = (await import('../../app.config')).default;
+
+    expect(config.owner).toBe('unionground');
+    expect(config.extra?.eas).toEqual({
+      projectId: '11111111-1111-4111-8111-111111111111',
+    });
+  });
+
+  it.each<[string, string, RegExp]>([
     ['EAS_PROJECT_ID', 'not-a-project', /EAS_PROJECT_ID must be a lowercase EAS project UUID/i],
     ['EAS_PROJECT_ID', '123E4567-E89B-42D3-A456-426614174000', /EAS_PROJECT_ID must be a lowercase EAS project UUID/i],
     ['EXPO_OWNER', 'Owner Name', /EXPO_OWNER must be an Expo account name/i],
     ['MOBILE_APPLICATION_ID', 'Not.An.Id', /MOBILE_APPLICATION_ID must be a lowercase reverse-DNS/i],
     ['MOBILE_APPLICATION_ID', 'single', /MOBILE_APPLICATION_ID must be a lowercase reverse-DNS/i],
-  ] as const)('rejects a malformed %s (%s)', async (name, value, message) => {
+  ])('rejects a malformed %s (%s)', async (name, value, message) => {
     process.env[name] = value;
     await expect(loadConfig()).rejects.toThrow(message);
   });
@@ -319,12 +360,13 @@ describe('Expo client-bundle configuration', () => {
       appVersionSource: 'remote',
     });
     expect(Object.keys(easConfig.build).sort()).toEqual(['ci-ios-simulator', 'development', 'preview', 'production', 'staging']);
-    for (const [name, environment, distribution] of [
+    const profiles: [keyof typeof easConfig.build, string, string][] = [
       ['development', 'preview', 'internal'],
       ['preview', 'preview', 'internal'],
       ['staging', 'preview', 'store'],
       ['production', 'production', 'store'],
-    ] as const) {
+    ];
+    for (const [name, environment, distribution] of profiles) {
       expect(easConfig.build[name]).toMatchObject({
         distribution,
         environment,

@@ -1,5 +1,6 @@
 export const homeTakeoverCatalogueSpanish = {
   "homeTakeover.region": "Novedades sin leer",
+  "homeTakeover.loadFailed": "No se pudieron cargar las novedades sin leer.",
   "homeTakeover.messageEyebrow": "Mensaje de un miembro del comité",
   "homeTakeover.messageFrom": "{name} te escribió",
   "homeTakeover.messageFromSteward": "Un miembro del comité te escribió",

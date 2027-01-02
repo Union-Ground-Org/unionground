@@ -41,6 +41,18 @@ describe('native email acceptance and two-step reset', () => {
     expect(bodies[2]).not.toHaveProperty('referralCode');
   });
 
+  it.each([
+    ['attributed', 'attributed'],
+    ['declined', 'declined'],
+    ['unconfirmed', 'unconfirmed'],
+    [undefined, 'unconfirmed'],
+    ['private backend detail', 'unconfirmed'],
+  ])('carries only the safe referral outcome when acceptance replies with %s', async (wireOutcome, referralOutcome) => {
+    reply({ accepted: true, referralOutcome: wireOutcome });
+    expect(await acceptEmailInvitation('invitation', versions, 'TX', true, '1A2B-3C4D-5E6F'))
+      .toEqual({ status: 'accepted', reactivated: false, referralOutcome });
+  });
+
   it('recognizes restored membership without inventing a new password', async () => {
     reply({ accepted: true, reactivated: true });
     expect(await acceptEmailInvitation('invitation', versions, 'TX', true)).toEqual({ status: 'accepted', reactivated: true });
@@ -61,7 +73,7 @@ describe('native email acceptance and two-step reset', () => {
     config.portalBaseUrl = 'https://sibling-saas.example';
     expect(await acceptEmailInvitation('invitation', versions, 'TX', true)).toEqual({ status: 'unavailable' });
     expect(await beginEmailPasswordReset('ticket')).toEqual({ status: 'unavailable' });
-    expect(await requestEmailPasswordReset('member@example.org', 'en')).toEqual({ status: 'unavailable' });
+    expect(await requestEmailPasswordReset('worker@example.org', 'en')).toEqual({ status: 'unavailable' });
     expect(passwordResetRequestAvailable()).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -69,16 +81,16 @@ describe('native email acceptance and two-step reset', () => {
   it('requests a reset email through the existing endpoint with the trimmed address and locale', async () => {
     reply({ accepted: true });
     expect(passwordResetRequestAvailable()).toBe(true);
-    expect(await requestEmailPasswordReset('  member@example.org ', 'es')).toEqual({ status: 'sent' });
+    expect(await requestEmailPasswordReset('  worker@example.org ', 'es')).toEqual({ status: 'sent' });
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe('https://app.unionground.example/api/password-reset');
     expect(init?.headers).toEqual({ 'Content-Type': 'application/json', Origin: 'https://app.unionground.example' });
     expect(init?.credentials).toBe('omit');
     expect(init?.redirect).toBe('error');
-    expect(JSON.parse(String(init?.body))).toEqual({ action: 'request', email: 'member@example.org', locale: 'es' });
+    expect(JSON.parse(String(init?.body))).toEqual({ action: 'request', email: 'worker@example.org', locale: 'es' });
   });
 
-  it.each(['member@example.org', ' Member@Example.ORG ', 'member@gmail', 'member@', '@example.org', 'member example@test.org',
+  it.each(['worker@example.org', ' Worker@Example.ORG ', 'member@gmail', 'member@', '@example.org', 'worker example@test.org',
     'a@b.c', `${'a'.repeat(242)}@example.org`, `${'a'.repeat(243)}@example.org`, ''])(
     'accepts %j exactly when the route would mail it', async (address) => {
       expect(resetRequestEmailValid(address)).toBe(normalizeResetEmail(address) !== '');
@@ -95,19 +107,41 @@ describe('native email acceptance and two-step reset', () => {
       init?.signal?.addEventListener('abort', () => reject(new Error('private timeout detail')));
     }));
     let settled = false;
-    const pending = requestEmailPasswordReset('member@example.org', 'en').finally(() => { settled = true; });
+    const pending = requestEmailPasswordReset('worker@example.org', 'en').finally(() => { settled = true; });
     await vi.advanceTimersByTimeAsync(14_000);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(await pending).toEqual({ status: 'unavailable' });
+    expect(await pending).toEqual({ status: 'offline' });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps a malformed HTTP reply distinct from receiving no answer', async () => {
+    fetcher.mockResolvedValueOnce(new Response('<h1>Service unavailable</h1>', { status: 503 }));
+    expect(await finishEmailPasswordReset('sealed-state', '582914', 'fake-password')).toEqual({ status: 'unavailable' });
+    fetcher.mockRejectedValueOnce(new TypeError('Network request failed'));
+    expect(await acceptEmailInvitation('fictional-invitation', versions, 'TX', true)).toEqual({ status: 'unavailable' });
+  });
+
+  it('reports an unreadable HTTP 200 on a reset email request as unavailable', async () => {
+    fetcher.mockResolvedValueOnce(new Response('{'));
+    expect(await requestEmailPasswordReset('worker@example.org', 'en')).toEqual({ status: 'unavailable' });
+  });
+
+  it('reports an unreadable HTTP 200 on opening a reset link as unavailable', async () => {
+    fetcher.mockResolvedValueOnce(new Response('{'));
+    expect(await beginEmailPasswordReset('ticket')).toEqual({ status: 'unavailable' });
+  });
+
+  it.each(['{', '{}'])('keeps an HTTP 200 without a completion receipt unconfirmed (%s)', async (body) => {
+    fetcher.mockResolvedValueOnce(new Response(body));
+    expect(await finishEmailPasswordReset('sealed-state', '582914', 'fake-password')).toEqual({ status: 'reset-unconfirmed' });
   });
 
   const requestFailures: [number, EmailAuthFailure][] = [[429, 'rate-limited'], [503, 'unavailable'], [200, 'unavailable']];
   it.each(requestFailures)(
     'returns a fixed safe failure for a reset request answered with HTTP %s', async (status, expected) => {
       reply(status === 200 ? { accepted: 'yes' } : { error: 'private backend detail' }, status);
-      expect(await requestEmailPasswordReset('member@example.org', 'en')).toEqual({ status: expected });
+      expect(await requestEmailPasswordReset('worker@example.org', 'en')).toEqual({ status: expected });
     });
 
   it('keeps the recovery session server-side for both authenticator modes', async () => {
@@ -156,14 +190,18 @@ describe('native email acceptance and two-step reset', () => {
       init?.signal?.addEventListener('abort', () => reject(new Error('private timeout detail')));
     }));
     // Every call outwaits the server's link-spending chain.
-    for (const call of [() => acceptEmailInvitation('ticket', versions, 'TX', true), () => beginEmailPasswordReset('ticket'),
-      () => finishEmailPasswordReset('state', '123456', 'password')]) {
+    const cases: Array<[() => Promise<{ status: string }>, EmailAuthFailure]> = [
+      [() => acceptEmailInvitation('ticket', versions, 'TX', true), 'unavailable'],
+      [() => beginEmailPasswordReset('ticket'), 'offline'],
+      [() => finishEmailPasswordReset('state', '123456', 'password'), 'offline'],
+    ];
+    for (const [call, status] of cases) {
       let settled = false;
       const pending = call().finally(() => { settled = true; });
       await vi.advanceTimersByTimeAsync(119_000);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(await pending).toEqual({ status: 'unavailable' });
+      expect(await pending).toEqual({ status });
       expect(vi.getTimerCount()).toBe(0);
     }
   });

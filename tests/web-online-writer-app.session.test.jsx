@@ -1,6 +1,6 @@
 import { createClient, processLock } from "@supabase/supabase-js";
-// REQ-UG-PEER-ROLE-CONTACT-ACROSS-CHAPTERS-20261109 (#7666), Sol early
-// read B1: the App built the cross-chapter API before the session was restored
+// REQ-UG-PEER-ROLE-CONTACT-ACROSS-CHAPTERS-20261109, #7666:
+// the App built the cross-chapter API before the session was restored
 // and kept that signed-out guard, so Send never reached the server and said
 // nothing. The real App here mounts signed out, restores the session, opens
 // Messages → Other chapters and sends.
@@ -54,7 +54,7 @@ vi.mock("../src/lib/supabase.js", async (original) => ({
   verifyCapturedAppSession: async (session) => ({ data: { user: session.user }, error: null }),
   // #9203: a private two-person write goes through a client fixed to the
   // session that started it; the stand-in records whose session that was,
-  // and (#9229 r2s2) which clients asked for the shared client's deadline.
+  // and (#9229) which clients asked for the shared client's deadline.
   createCapturedAppSessionRpcClient: (session, options) => {
     backend.state.capturedFor.push(session?.user?.id);
     if (options?.boundedTransport === true) backend.state.boundedFor.push(session?.user?.id);
@@ -167,6 +167,21 @@ it.each(families)("mounted App %s sends with the composing person's token", asyn
   render(<App />); await screen.findByTestId("writer-probe");
   await act(async () => { await write(backend.state.controls); });
   expect(backend.state.writes).toEqual([{ name: rpc, bearer: `Bearer ${aToken}` }]);
+});
+
+// #9537: the task message composers own the draft's operation key (they keep
+// it in the page's message draft store); the App forwards it to the keyed
+// send_chapter_task_message, and a send without one keeps the unkeyed call.
+it("mounted App forwards a task message composer's operation key", async () => {
+  render(<App />); await screen.findByTestId("writer-probe");
+  const send = async (...args) => { await act(async () => { await Promise.resolve(backend.state.controls.onSendTaskMessage(RECORD, "A private draft", ...args)).catch(() => undefined); }); };
+  // The Messages view passes the key third; the App forwards it.
+  await send("4f9e2c1a-0000-4000-8000-000000000001");
+  await send();
+  const sent = backend.state.calls.filter(([name]) => name === "send_chapter_task_message").map(([, args]) => args);
+  expect(sent).toHaveLength(2);
+  expect(sent[0].p_operation_id).toBe("4f9e2c1a-0000-4000-8000-000000000001");
+  expect(sent[1]).not.toHaveProperty("p_operation_id");
 });
 
 it.each(["onSignOut", "onCleared"])("a late A recovery %s cannot sign out or clear the MFA gate of B", async (callback) => {

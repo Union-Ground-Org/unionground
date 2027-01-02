@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { buildMi1FeatureActor } from "../src/lib/mi1FeatureWiring.js";
+import { buildMi1FeatureActor, createSupabaseIntegrationStore } from "../src/lib/mi1FeatureWiring.js";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { IntegrationsView } from "../src/views/IntegrationsView.jsx";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -11,16 +12,52 @@ function wrap(node) {
 }
 
 describe("MI1 integration-control web surface", () => {
-  it("shows integrations as unset instead of a fake connected vendor", async () => {
-    wrap(<IntegrationsView actor={buildMi1FeatureActor({
+  it.each([
+    ["en", "Optional services aren’t connected until your organization finishes setting them up.", "Connections can’t be set up here right now."],
+    ["es", "Los servicios opcionales no se conectan hasta que tu organización complete la configuración.", "Por ahora no puedes configurar conexiones desde aquí."],
+  ])("explains why connections cannot be set up here in %s", async (lang, introduction, notice) => {
+    render(<LanguageProvider lang={lang}><IntegrationsView actor={buildMi1FeatureActor({
       userId: "admin-a",
       organizationId: ORG,
       roles: ["admin"],
       mfaSatisfied: true,
       selectedHat: "admin",
-    })} />);
-    expect(await screen.findByText("Integration credentials are not persisted yet. Requesting setup does not store a live vendor secret.")).toBeInTheDocument();
+    })} /></LanguageProvider>);
+    expect(await screen.findByText(introduction)).toBeVisible();
+    expect(screen.getByText(notice)).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByText(/connected successfully/i)).not.toBeInTheDocument();
+  });
+
+  it("summarizes only visible persisted connections in Fern's layout, Proxy included", async () => {
+    const actor = buildMi1FeatureActor({ userId: "admin-a", organizationId: ORG, roles: ["admin"], mfaSatisfied: true, selectedHat: "admin" });
+    const store = createSupabaseIntegrationStore({
+      async rpc(name) {
+        if (name === "get_scim_control" || name === "get_sso_control") {
+          return { data: { organizationId: ORG, released: false } };
+        }
+        if (name === "list_organization_integrations") {
+          return { data: [
+            { provider: "twilio", status: "connected" },
+            { provider: "scim", status: "connected" },
+          ] };
+        }
+        return { data: [] };
+      },
+    });
+    const desk = (theme) => <LanguageProvider lang="en"><WorkspaceThemeContext.Provider value={theme}>
+      <IntegrationsView actor={actor} store={store} />
+    </WorkspaceThemeContext.Provider></LanguageProvider>;
+    const { container, rerender } = render(desk(IDENTITY_WORKSPACE_THEME));
+
+    const active = await screen.findByText("In use", { selector: "dt" });
+    expect(active.nextElementSibling).toHaveTextContent(/^1$/);
+    expect(screen.queryByRole("link", { name: "Open SCIM setup" })).not.toBeInTheDocument();
+    // Record 12758: Proxy, the default, has Fern's layout and keeps the summary;
+    // only the plain surface, with no workspace theme, leaves it out.
+    rerender(desk(IDENTITY_WORKSPACE_THEME));
+    expect(container.querySelector(".fern-operations-figures")).not.toBeNull();
+    rerender(desk(null));
+    expect(container.querySelector(".fern-operations-figures")).toBeNull();
   });
 
   // Directory sync (SCIM) is held with single sign-on

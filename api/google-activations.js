@@ -1,7 +1,6 @@
 // Organization Google activations: the setup status an administrator sees for
 // the organization calendar connection, its OAuth round trip and its scheduled
-// copy job (REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001). There is no Google
-// Wallet pass: Union Ground has no membership card to save.
+// copy job (REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001).
 //
 //   POST ?action=status          bearer: administrator status (no secrets)
 //   POST ?action=calendar-start  bearer: begin the organization's Google OAuth
@@ -11,6 +10,8 @@ import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
 import { bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import { readGoogleDriveAccountEmail } from "./_lib/googleDrive.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
+import { scheduleMailDispatchAlert } from "./_lib/scheduledMailDispatchAlerts.js";
 import {
   buildOrganizationCalendarAuthorizationUrl,
   buildOrganizationCalendarOauthMaterial,
@@ -58,17 +59,40 @@ function refusal(error) {
   return { status: 503, error: "unavailable" };
 }
 
-async function calendarSync(response, backend) {
-  if (!backend.url || !backend.serviceRoleKey) return json(response, 503, { ok: false, error: "not-configured" });
+async function calendarSync(response, backend, scheduled = false) {
+  const alertFailure = (reason) => {
+    if (scheduled) scheduleMailDispatchAlert("google-activations", reason, backend.surface);
+  };
+  if (!backend.url || !backend.serviceRoleKey) {
+    alertFailure("backend-unavailable");
+    return json(response, 503, { ok: false, error: "not-configured" });
+  }
+  const recordTick = scheduled && process.env.VERCEL_ENV === "production" && backend.surface === "saas";
+  const settleRun = recordTick
+    ? await beginOptionalScheduledRun(backend, "record_google_activations_run", (status) => safeLog("run_record_unconfirmed", status))
+    : null;
+  const finishRun = async (failure = null) => {
+    if (failure) alertFailure(failure);
+    if (!settleRun) return;
+    const recorded = await settleRun(failure ? "failed" : "completed");
+    if (!recorded && !failure) alertFailure("sync-run-unconfirmed");
+  };
   const config = organizationCalendarConfig(backend.surface);
-  if (!config) return json(response, 200, { ok: true, skipped: "activation_unset" });
+  if (!config) {
+    await finishRun();
+    return json(response, 200, { ok: true, skipped: "activation_unset" });
+  }
+  let summary;
   try {
-    const summary = await runOrganizationCalendarPush({ service: serviceCaller(backend), config });
-    return json(response, summary.failed > 0 || summary.tokenFailures > 0 ? 207 : 200, { ok: summary.failed === 0 && summary.tokenFailures === 0, ...summary });
+    summary = await runOrganizationCalendarPush({ service: serviceCaller(backend), config });
   } catch {
     safeLog("sync_failed", "work_list_unavailable");
+    await finishRun("google-work-list-unavailable");
     return json(response, 502, { ok: false, error: "work-list-unavailable" });
   }
+  const ok = summary.failed === 0 && summary.tokenFailures === 0 && summary.runStatusFailures === 0;
+  await finishRun(ok ? null : "sync-incomplete");
+  return json(response, ok ? 200 : 207, { ok, ...summary });
 }
 
 async function calendarCallback(request, response, backend) {
@@ -135,7 +159,7 @@ export default async function handler(request, response) {
     // bearer it is refused and calls nothing.
     const cron = cronAuthorization(request);
     if (!cron.ok) return json(response, cron.status, cronRefusalBody(cron));
-    return calendarSync(response, backend);
+    return calendarSync(response, backend, true);
   }
 
   if (action === "calendar-sync") {

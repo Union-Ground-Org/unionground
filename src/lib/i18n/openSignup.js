@@ -1,10 +1,9 @@
 import { openSignupCatalogueSpanish } from "./locales/es/namespaces/openSignup.js";
 import { NEW_PASSWORD_MIN, NEW_PASSWORD_MAX, NEW_PASSWORD_RULE } from "../passwordPolicy.js";
-// Open signup and the create-your-organization first run
-// (REQ-UG-OPEN-SIGNUP-SELF-SERVE-ORGANIZATION-20260925), split out of the
+// Open signup and the create-your-organization first run, split out of the
 // src/lib/i18n.js barrel like unionCatalog.js. This file is the ONLY
 // declaration of every `signup.` and `createOrg.` key; the barrel spreads it
-// back into `catalogue`, so `t()` is unchanged for every web importer.
+// back into `catalogue`, so `t` is unchanged for every web importer.
 //
 // Copy rules: never name a real organization, never promise verification, and
 // say "unverified" wherever the new organization is described.
@@ -58,10 +57,13 @@ export const openSignupCatalogue = {
     "signup.continuing": "Your account is ready. Opening Union Ground…",
     "createOrg.eyebrow": "Welcome",
     "createOrg.title": "Create your organization",
-    "createOrg.intro": "Name the organization you're setting up. You'll be its first administrator.",
+    "createOrg.leave": "your new organization",
+    "createOrg.intro": "Name the organization you're setting up. You'll be its first Admin.",
     "createOrg.unverified": "Your organization starts unverified. It can't publish, connect with other organizations or take payments until it's verified.",
     "createOrg.name": "Organization name",
     "createOrg.submit": "Create organization",
+    "createOrg.blockedName": "Enter your organization's name to continue.",
+    "createOrg.blockedCreated": "Your organization is already created, so there is nothing more to send here.",
     "createOrg.working": "Creating…",
     "createOrg.nameLength": "Use 2 to 120 characters.",
     "createOrg.nameCharacters": "Names can't include email addresses, web links or phone numbers.",
@@ -71,10 +73,15 @@ export const openSignupCatalogue = {
     "createOrg.notPermitted": "This session can't create an organization. Sign out, sign in again and retry.",
     "createOrg.hasOrganization": "Your account already belongs to an organization. Reload the page to open it.",
     "createOrg.error": "Something went wrong. Try again.",
+    "createOrg.unanswered": "The answer didn't arrive, so we can't tell yet whether your organization was created. Press Create organization again to find out. You won't end up with two.",
+    "createOrg.existing": "Your organization already exists. Its name is “{name}”.",
+    "createOrg.existingUnused": "An earlier request had arrived, and only its answer was lost. “{name}” was not used, and no second organization was created.",
+    "createOrg.existingRename": "The app can't change an organization's name yet. To change it, write to",
+    "createOrg.existingOpen": "Go on with this organization",
     "createOrg.created": "Organization created. Next, set up two-step sign-in.",
-    "createOrg.invite": "Expected to join an existing organization? Ask its administrator for an invitation.",
+    "createOrg.invite": "Expected to join an existing organization? Ask its Admin for an invitation.",
     "createOrg.signOut": "Sign out",
-    // REQ-UG-SIGNUP-UNION-CATALOG-PICKER-20261109: pick the union and
+    // Pick the union and
     // local first, then what this organization represents. Typing a name stays.
     "createOrg.pick.title": "Find your union and local",
     "createOrg.pick.help": "Search the union directory, then choose what your organization represents. If your union isn't listed, type its name below.",
@@ -96,9 +103,10 @@ export const openSignupCatalogue = {
     "createOrg.pick.otherChapter": "Another campaign of {local} (type its name below)",
     "createOrg.pick.found": "{count} matches. Choose your local below.",
     "createOrg.pick.foundOne": "1 match. Choose your local below.",
+    "createOrg.pick.noLocalYet": "No local among the first {count} entries. Search for its number and city, for example Local 533 Kokomo.",
+    "createOrg.pick.noMoreYet": "No more locals among the first {count} entries. Show more reads on, or search for its number and city, for example Local 533 Kokomo.",
     "createOrg.pick.change": "Choose a different union",
     "createOrg.pick.prefilled": "We filled in the name from your choice. You can change it.",
-    "signup.adult": "I'm 18 or older. Union Ground is for adults.",
   },
   get es() { return openSignupCatalogueSpanish; },
 };

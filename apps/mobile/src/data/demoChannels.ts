@@ -1,8 +1,11 @@
 // Seeded organizing channels for the demo workspace (Slack-model messaging
 // from the Mobbin redesign). In-memory only: reactions, poll votes, and sent
 // messages persist for the app session and feed the Pulse poll card.
-
+// Retired offline channel store. Live messaging uses its authenticated store.
 import { MESSAGE_REACTION_GLYPHS, isMessageReactionKind } from '../lib/messagingShared';
+import { groupTimeZone } from '../../../../src/lib/zoneTime.js';
+import { mobileRegionalDeadline } from '../lib/organizationRegionalFormats';
+
 
 // BUG-UG-MESSAGE-REACTION-PARITY-20260904: the kind is the contract value
 // the database stores and toggle_member_message_reaction accepts; the emoji is
@@ -13,6 +16,12 @@ export type ChannelReaction = { kind: string; emoji: string; count: number; mine
 export type ChannelMessage = {
   id: string;
   author: string;
+  /** Live store only: the author's user id, so a Glow frame they wear rings their avatar (#13167). */
+  authorId?: string;
+  /** The channel chapter's own office mark, when supplied by the live read. */
+  writtenInOffice?: boolean | null;
+  /** The staff mark a post carries since before the office mark (#16465). */
+  writtenAsStaff?: boolean | null;
   initials: string;
   // The organizing labels the preview seeds; liveChannels.ts maps the
   // inherited server author_role values onto COMMITTEE and CAMPAIGN CHAIR.
@@ -29,10 +38,20 @@ export type ChannelMessage = {
   mine?: true;
   attachment?: { name: string; meta: string };
   poll?: boolean;
+  closedPolls?: { id: string; question: string }[];
   threadHint?: string;
   parentMessageID?: string | null;
   /** Live store only: the post's sanitized structured mentions include the signed-in member. */
   mentionsMe?: boolean;
+  /** Live store only (#15919 / #16430): when the post's words were destroyed. */
+  removedAt?: string | null;
+  /**
+   * Live store only (#15989): the reader blocked the author. The post keeps its
+   * place, and its name and words are only here, never in the fields above, so
+   * no list, preview or search can show them. `shownChannelPost` puts them back
+   * when the reader opens the post.
+   */
+  withheld?: Pick<ChannelMessage, 'author' | 'authorId' | 'initials' | 'role' | 'body' | 'bodyEs' | 'mentionsMe'>;
 };
 
 export type DemoChannel = {
@@ -41,6 +60,8 @@ export type DemoChannel = {
   nameEs?: string | null;
   locked?: boolean;
   unread: number;
+  /** The older unread count reached its limit; more unread posts exist. */
+  unreadCapped?: boolean;
   topic: string;
   topicEs?: string | null;
   members?: number;
@@ -49,10 +70,23 @@ export type DemoChannel = {
   pollUnavailable?: boolean;
   /** Live store only: the chapter_spaces id this row belongs to; the reply RPCs take the space, not the thread row id. */
   spaceID?: string;
+  /** Live store only (#15919 / #16430): chapter id of this thread/space, for the live removal topic. */
+  chapterID?: string;
+  /** Live store only: the space's name, for a card that stands for the whole space (record #13572). */
+  spaceName?: string;
+  spaceNameEs?: string | null;
   /** Live store only: the thread's status is not `open`, so the workspace refuses new posts and replies in it. */
   closed?: boolean;
   /** Live store only: when chapter staff pinned this thread (set_chapter_thread_pinned). */
   pinnedAt?: string | null;
+  /** Live store only (#15919 / #16430): when the topic's title was destroyed. */
+  titleRemovedAt?: string | null;
+  /** Live store only (#15919 / #16430): who started this topic (may remove its title with their first post). */
+  createdBy?: string | null;
+  /** Live store only (#15919 / #16430): true when this thread belongs to a case. */
+  caseThread?: boolean;
+  /** Live store only: the space's read marker (chapter_space_reads.last_read_at) that `unread` was counted against; absent when the person has never read the space. */
+  lastReadAt?: string;
 };
 
 export type ChannelPoll = {
@@ -202,6 +236,7 @@ export const channelStore = {
   },
   getVersion: () => version,
   status: () => 'ready' as const,
+  unreadHydration: (): 'pending' | 'complete' | 'failed' => 'complete',
   error: () => null,
   loadFault: () => null,
   diagnosis: () => null,
@@ -211,9 +246,11 @@ export const channelStore = {
   channel: (id: string) => channels.find((entry) => entry.id === id) ?? null,
   poll: () => poll,
   pollTotal: () => poll.options.reduce((sum, option) => sum + (option.votes ?? 0), 0),
-  markRead(id: string) {
+  markRead(id: string): boolean {
     const channel = channelStore.channel(id);
-    if (channel && channel.unread !== 0) { channel.unread = 0; emit(); }
+    if (!channel) return false;
+    if (channel.unread !== 0) { channel.unread = 0; emit(); }
+    return true;
   },
   // A message with no reactions used to return early here, so the preview app
   // reproduced the live defect: reactions were only reachable on a message that
@@ -249,11 +286,12 @@ export const channelStore = {
   send(channelID: string, body: string, author: string, initials: string) {
     const channel = channelStore.channel(channelID);
     if (!channel) return false;
+    const at = new Date();
     channel.messages.push({
       id: `sent-${version}-${channel.messages.length}`,
       author, initials,
-      time: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date()),
-      createdAt: new Date().toISOString(),
+      time: mobileRegionalDeadline(at, 'en', groupTimeZone()) ?? '',
+      createdAt: at.toISOString(),
       body,
     });
     emit();

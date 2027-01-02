@@ -1,0 +1,179 @@
+.sg-app[data-fern-layout] :is(.screen.hub2, .fern-alt-chapter) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .hub2 > .hub2-ph,
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero > .ug-wrap {
+  box-sizing: border-box;
+  align-items: start;
+  margin-bottom: 16px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .hub2-ph .hub2-ph__title,
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-ch-title > h1 {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.15vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] .hub2-ph .hub2-ph__sub,
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero :is(.ug-lede, .ug-crumbs, .ug-crumbs > a) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.sg-app[data-fern-layout] .hub2-ph .hub2-ph__assist,
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero .ug-btn {
+  flex: none;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero { padding-block: 12px 0; }
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero .ug-crumbs > a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 48px;
+  min-inline-size: 48px;
+}
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-ch-head { flex-wrap: wrap; }
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-ch-title { min-width: 0; }
+
+.sg-app[data-fern-layout] .hub2 .hub2-tabs {
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow: visible;
+  border-bottom: 0;
+  background: transparent;
+  mask-image: none;
+}
+
+.sg-app[data-fern-layout] .hub2 :is(.hub2-tab, .hub2-btn, .hub2-rowbtn) {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] .hub2 .hub2-tab {
+  border: 1px solid var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+}
+
+.sg-app[data-fern-layout] .hub2 .hub2-tab:is([aria-pressed="true"], [aria-current="page"]) {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] .hub2 .fern-hub-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px;
+  margin: 10px 0 0;
+  padding-inline: 16px;
+}
+
+.sg-app[data-fern-layout] .hub2 .fern-hub-figures > div,
+.sg-app[data-fern-layout] .hub2 :is(.hub2-panel-head, .hub2-card, .hub2-thread),
+.sg-app[data-fern-layout] .fern-alt-chapter :is(.ug-kpi, .ug-ch-card, .ug-tl, .ug-panel, .ug-panel-w) {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .hub2 .hub2-panel-head { padding: clamp(14px, 2vw, 21px); }
+/* In the workspace layout a section heading (Ongoing conversations,
+   Chapter library, Compass knowledge) is a plain heading over its cards, not
+   an empty card of its own. U09-R2-47: Archived spaces is a chip-sized
+   button, not a full-width bar. */
+.sg-app[data-fern-layout] .hub2 .hub2-panel-head {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: var(--sg-space-s4);
+}
+.hub2-panel > .hub2-btn--ghost[aria-expanded] { align-self: flex-start; width: auto; }
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-ch-card[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--sg-light-brand-deep), var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .hub2 .hub2-card--flush { overflow: visible; }
+.sg-app[data-fern-layout] .hub2 .hub2-thread--hot { border-inline-start: 3px solid var(--terra); }
+.sg-app[data-fern-layout] .hub2 .hub2-btn:disabled {
+  background: var(--sg-light-card-2);
+  color: var(--sg-light-ink-2);
+  border: 1px solid var(--sg-light-line-strong);
+  opacity: 1;
+}
+
+.sg-app[data-fern-layout] .hub2 .fern-hub-figures > div { padding: 14px 18px; }
+.sg-app[data-fern-layout] .hub2 .fern-hub-figures > div > dt { color: var(--sg-light-ink-2); font-weight: 700; font-size: 13px; }
+.sg-app[data-fern-layout] .hub2 .fern-hub-figures > div > dd {
+  margin: 3px 0 0;
+  color: var(--sg-light-brand-deep);
+  font: 800 30px/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.sg-app[data-fern-layout] .hub2 :is(.hub2-chip, .hub2-cap, .hub2-card__headmeta, .hub2-tl__type),
+.sg-app[data-fern-layout] .fern-alt-chapter :is(.ug-tag, .ug-kpi small, .ug-kpi dd) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sg-app[data-fern-layout] .hub2 :is(.hub2-tab, .hub2-btn, .hub2-rowbtn, .hub2-ph__assist):focus-visible,
+.sg-app[data-fern-layout] .fern-alt-chapter :is(.ug-rec-ch-card, .ug-rec-li-btn, .ug-rec-issue, .ug-btn, .ug-crumbs > a, .ug-tl-record-control):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .hub2-ph .hub2-ph__assist:focus-visible,
+.sg-app[data-fern-layout] .fern-alt-chapter .ug-rec-hero :is(.ug-btn, .ug-crumbs > a):focus-visible {
+  outline-color: var(--sg-light-brand-tint-2);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .hub2 :is(.hub2-card, .hub2-thread),
+  .sg-app[data-fern-layout] .fern-alt-chapter :is(.ug-kpi, .ug-ch-card) {
+    animation: fern-hub-rise 220ms ease-out backwards;
+  }
+  .sg-app[data-fern-layout] .fern-alt-chapter :is(.ug-kpi, .ug-ch-card):nth-child(2n) { animation-delay: 40ms; }
+}
+
+@keyframes fern-hub-rise {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A routed My chapter tab marks the current page with the tray's filled pill, the
+   same as a pressed tab, in this theme too (the workspace layout's theme sheet already does). */
+.hub2 .hub2-tab[aria-current="page"] { background: var(--green-fill); color: var(--primary-foreground); }
+/* In every look a space card's New thread,
+   Notifications and Edit buttons keep a set gap between them. */
+.hub2-card__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sg-space-s8); }
+/* A minutes card's Mark approved and meeting
+   buttons sit a set gap under its lines and apart from each other. */
+.institutional-card > .institutional-refresh { margin: var(--sg-space-s12) var(--sg-space-s8) 0 0; }
+@media (max-width: 680px) { .institutional-card > .institutional-refresh { margin-inline-end: 0; } }

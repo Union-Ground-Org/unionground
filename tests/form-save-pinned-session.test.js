@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { discardFormDraft, saveFormDraft } from "../src/lib/memberApi.js";
 
-// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966
-// held-commit review: a form save is bound to the member it was started for.
+// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966:
+// a form save is bound to the member it was started for.
 // The shared client reads the session again inside every request (and waits on
 // the cross-tab auth lock to do it), so a sign-in as someone else during that
 // wait must neither send the answers nor send them under the other member.
@@ -76,7 +76,7 @@ describe("a form save started for member A", () => {
     expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer token-a");
   });
 
-  // #8966 r9s1/r11s1/r12s2: member A's token was refreshed while the save
+  // #8966: member A's token was refreshed while the save
   // waited (an offline replay); it goes out with A's fresh token, never the
   // expired copy pinned when it was queued.
   it("goes out with member A's refreshed token when A's session was refreshed meanwhile", async () => {

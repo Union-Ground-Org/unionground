@@ -99,7 +99,7 @@ live("connection registry integration on an owned disposable database", () => {
     expect(result.code).toBe("22023");
   });
   it("retains reviewed empty sources in the denominator and freezes safe bands once", async () => {
-    const quarter = (await db.query("select * from private.chapter_connection_previous_quarter()" )).rows[0];
+    const quarter = (await db.query("select * from private.chapter_connection_previous_quarter($1, $2)", [ids.org, chapter])).rows[0];
     for (let i = 0; i < 50; i += 1) {
       const person = randomUUID(), response = randomUUID();
       await db.query("insert into auth.users(id,email) values ($1,$2)", [person, `${person}@example.invalid`]);

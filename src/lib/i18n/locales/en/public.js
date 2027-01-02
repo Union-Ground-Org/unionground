@@ -2,10 +2,21 @@
 // catalogue.en; add or edit a key here, never in the assembled file. See
 // src/lib/i18n/locales/README.md.
 export const publicStrings = {
+  // A Regional rep manages Civic only where its assigned region reaches.
   "civic.chapterLabel": "Chapter",
   "civic.unavailable": "Civic action isn’t available in this preview. Sign in to find your officials and write to them.",
   "publicDocument.contentsCount": "On this page · {count} sections",
   "publicDocument.contentsCountOne": "On this page · 1 section",
+  "publicDocument.backToTop": "Back to top",
+  "publicDocument.openDataRights": "Open Data rights",
+  "publicDocument.emailPrivacy": "Email privacy",
+  "publicDocument.exceptions.area": "Area",
+  "publicDocument.exceptions.status": "Status",
+  "publicDocument.exceptions.finding": "What we found",
+  "publicDocument.schedule.data": "Data",
+  "publicDocument.schedule.period": "Period or condition",
+  "publicDocument.schedule.outcome": "What happens",
+  "publicDocument.currentInstrumentLink": "{name} — current version ({version})",
   "about.title": "About Union Ground",
   "about.intro": "Union Ground is an organizing workspace for workers and committees who are forming a union.",
   "about.legalName": "Legal company",
@@ -108,12 +119,9 @@ export const publicStrings = {
   "landing.interestPreviewUnavailable": "This preview does not send update requests.",
   "landing.previewEyebrow": "The product, up front",
   "landing.previewIntro": "Switch views to explore key parts of the connected worker workspace.",
-  // Organizing-edition keys (public edition).
+  // This edition's own keys.
   "about.notPublished": "Not published yet",
   "contact.owner.body": "Questions about Union Ground and who runs it.",
   "contact.owner.title": "About Union Ground",
-  "landing.contactOwner": "Owner",
-  "rights.intro": "Pick your situation — we'll show the script, save your progress, and can alert the committee.",
-  "rights.requestSteward": "Ask the committee now",
   "rights.saveFailed": "That step could not be saved — check your connection and try again.",
 };

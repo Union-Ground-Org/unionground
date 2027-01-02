@@ -9,7 +9,7 @@ import { MessagesView } from "../src/views/MessagesView.jsx";
 import { SharedMessageActions } from "../src/components/SharedMessageActions.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MemberApiError } from "../src/lib/memberApiError.js";
-import { rpcErrorText } from "../src/lib/rpcErrorText.js";
+import { rpcRefusalKey } from "../src/lib/rpcErrorText.js";
 import { t as translate } from "../src/lib/i18n.js";
 
 const EN = "Your campaign has no committee contact assigned yet, so this message was not sent. To reach someone now, contact your campaign's leaders, such as the Campaign chair or an Admin.";
@@ -40,18 +40,18 @@ describe("a Committee contact message nobody could read", () => {
     const onStartConversation = vi.fn().mockRejectedValue(refusal());
     show({ onStartConversation });
     const box = screen.getByLabelText("First message to your committee contact");
-    fireEvent.change(box, { target: { value: "Fall goals for the chapter" } });
+    fireEvent.change(box, { target: { value: "Fall goals for the campaign" } });
     fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(EN);
-    expect(onStartConversation).toHaveBeenCalledWith("Fall goals for the chapter");
-    expect(box).toHaveValue("Fall goals for the chapter");
+    expect(onStartConversation).toHaveBeenCalledWith("Fall goals for the campaign", expect.any(String));
+    expect(box).toHaveValue("Fall goals for the campaign");
     expect(screen.queryByText(/message sent/i)).toBeNull();
   });
 
   it("says the same in Spanish", async () => {
     show({ onStartConversation: vi.fn().mockRejectedValue(refusal()), lang: "es" });
     const box = document.querySelector(".inbox-first textarea");
-    fireEvent.change(box, { target: { value: "Metas del capítulo" } });
+    fireEvent.change(box, { target: { value: "Metas de la campaña" } });
     fireEvent.submit(box.closest("form"));
     expect(await screen.findByRole("alert")).toHaveTextContent(ES);
   });
@@ -65,8 +65,8 @@ describe("a Committee contact message nobody could read", () => {
 
   it("translates a refused follow-up for the send toast instead of showing the server's English", () => {
     const followUp = new MemberApiError("Send message", { message: "no steward assigned", code: "22023", details: "no_steward_assigned" });
-    expect(rpcErrorText((key, vars) => translate("en", key, vars), followUp, "toast.saveFailed")).toBe(EN);
-    expect(rpcErrorText((key, vars) => translate("es", key, vars), followUp, "toast.saveFailed")).toBe(ES);
+    expect(translate("en", rpcRefusalKey(followUp, "toast.saveFailed"))).toBe(EN);
+    expect(translate("es", rpcRefusalKey(followUp, "toast.saveFailed"))).toBe(ES);
   });
 
   // Review round 2: a member's reply into the same conversation is refused by
@@ -86,7 +86,9 @@ describe("a Committee contact message nobody could read", () => {
     fireEvent.click(await screen.findByRole("button", { name: en("inbox.reply") }));
     fireEvent.change(screen.getByLabelText(en("inbox.replyToMessage")), { target: { value: "Anyone there?" } });
     fireEvent.click(screen.getByRole("button", { name: en("inbox.sendReply") }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(EN));
+    // Tooling ledger 710: the row's own alert says it; the page notice does not repeat it.
+    expect(await screen.findByRole("alert")).toHaveTextContent(EN);
+    expect(onNotice).not.toHaveBeenCalled();
     expect(screen.getByLabelText(en("inbox.replyToMessage"))).toHaveValue("Anyone there?");
   });
 });

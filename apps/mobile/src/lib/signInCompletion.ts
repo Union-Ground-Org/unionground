@@ -14,7 +14,7 @@ export function createSignInCompletion() {
   // the member signs out on purpose.
   let pending = false;
   // A sign-out the member chose (an MFA recovery's local clear) is running;
-  // the loss it causes is theirs, not a refusal (#7021 round 2).
+  // the loss it causes is theirs, not a refusal (#7021).
   let intentional = 0;
   return {
     begin() { pending = true; },

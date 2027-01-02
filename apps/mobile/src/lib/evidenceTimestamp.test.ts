@@ -1,31 +1,42 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { deviceCalendarDay, deviceDateTime, deviceDayRange, deviceTimeZoneLabel, easternDateTime, easternShortDay, evidenceUpdatedMeta, parseDatabaseTimestamp } from './evidenceTimestamp';
+import { writeSpanishDatesAsAnIphone } from '../testing/iphoneSpanishDates';
+import { deviceCalendarDay, deviceDayRange, deviceTimeZoneLabel, zoneDateTime, evidenceUpdatedMeta, groupMoment, parseDatabaseTimestamp, sentMeta } from './evidenceTimestamp';
 import { nativeUiText } from './nativeUiCopy';
+import { zoneLabel } from '../../../../src/lib/zoneTime.js';
 
-// BUG-UG-NATIVE-EVIDENCE-ROWS-RAW-UPDATED-TIMESTAMP-20261103.
+// The shared zone module keeps its formatters: made here, before a test replaces Intl.
+zoneLabel(new Date(), 'America/New_York');
+
+// BUG-UNIONGROUND-NATIVE-EVIDENCE-ROWS-RAW-UPDATED-TIMESTAMP-20261103.
+it('uses Spanish for unreadable evidence and sent timestamps', () => {
+  expect(evidenceUpdatedMeta(null, 'America/New_York', 'es')).toBe('Hora de actualización no disponible');
+  expect(sentMeta(null, 'America/New_York', 'es')).toBe('Hora de envío no disponible');
+  expect(sentMeta(null, 'America/New_York')).toBe('Send time unavailable');
+});
+
 describe('evidenceUpdatedMeta', () => {
   it('reads the reported Issue work value as an Eastern date and time', () => {
-    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00')).toBe('Updated Nov 3, 2026 · 2:57 AM ET');
+    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00', 'America/New_York')).toBe('Updated Nov 3, 2026 · 2:57 AM ET');
   });
 
   it('follows daylight saving time', () => {
-    expect(evidenceUpdatedMeta('2026-07-04T16:05:00Z')).toBe('Updated Jul 4, 2026 · 12:05 PM ET');
-    expect(evidenceUpdatedMeta('2026-01-15T16:05:00Z')).toBe('Updated Jan 15, 2026 · 11:05 AM ET');
+    expect(evidenceUpdatedMeta('2026-07-04T16:05:00Z', 'America/New_York')).toBe('Updated Jul 4, 2026 · 12:05 PM ET');
+    expect(evidenceUpdatedMeta('2026-01-15T16:05:00Z', 'America/New_York')).toBe('Updated Jan 15, 2026 · 11:05 AM ET');
   });
 
   it('accepts the other shapes Postgres timestamps arrive in', () => {
     const expected = 'Updated Nov 3, 2026 · 2:57 AM ET';
-    expect(evidenceUpdatedMeta('2026-11-03 07:57:41.22431+00')).toBe(expected);
-    expect(evidenceUpdatedMeta('2026-11-03T07:57:41+00:00')).toBe(expected);
-    expect(evidenceUpdatedMeta('2026-11-03T02:57:41.5-05:00')).toBe(expected);
-    expect(evidenceUpdatedMeta(' 2026-11-03T07:57:41.224319Z ')).toBe(expected);
+    expect(evidenceUpdatedMeta('2026-11-03 07:57:41.22431+00', 'America/New_York')).toBe(expected);
+    expect(evidenceUpdatedMeta('2026-11-03T07:57:41+00:00', 'America/New_York')).toBe(expected);
+    expect(evidenceUpdatedMeta('2026-11-03T02:57:41.5-05:00', 'America/New_York')).toBe(expected);
+    expect(evidenceUpdatedMeta(' 2026-11-03T07:57:41.224319Z ', 'America/New_York')).toBe(expected);
   });
 
   it('never prints a missing or unreadable value', () => {
     for (const value of [null, undefined, '', 'yesterday', '2026-11-03', '2026-13-40T99:99:00Z', 42, {}]) {
-      expect(evidenceUpdatedMeta(value)).toBe('Update time unavailable');
+      expect(evidenceUpdatedMeta(value, 'America/New_York')).toBe('Update time unavailable');
     }
   });
 });
@@ -42,19 +53,19 @@ describe('evidenceUpdatedMeta on engines with other Intl data', () => {
 
   it('falls back to the unavailable line when the Eastern formatter throws', () => {
     vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { throw new RangeError('Invalid time zone specified: America/New_York'); });
-    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00')).toBe('Update time unavailable');
+    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00', 'America/New_York')).toBe('Update time unavailable');
   });
 
   it('falls back when formatting itself throws', () => {
     vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { return formatterReturning(() => { throw new RangeError('format'); }); });
-    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00')).toBe('Update time unavailable');
+    expect(evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00', 'America/New_York')).toBe('Update time unavailable');
   });
 
   it('prints plain spaces where ICU emits a narrow or regular no-break space', () => {
     const outputs = ['Nov\u00A03, 2026', '2:57\u202FAM'];
     vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { return formatterReturning(() => outputs.shift() ?? ''); });
-    const meta = evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00');
-    expect(meta).toBe('Updated Nov 3, 2026 · 2:57 AM ET');
+    const meta = evidenceUpdatedMeta('2026-11-03T07:57:41.22431+00:00', 'America/New_York');
+    expect(meta).toBe('Updated Nov 3, 2026 · 2:57 AM EST');
     expect(meta).not.toMatch(/[\u202F\u00A0]/);
   });
 });
@@ -70,107 +81,67 @@ describe('parseDatabaseTimestamp', () => {
   });
 });
 
-// BUG-UG-NATIVE-CHAPTER-RECORD-DATE-WITHOUT-TIME-ZONE-20261103.
-describe('easternDateTime', () => {
+// BUG-UNIONGROUND-NATIVE-CHAPTER-RECORD-DATE-WITHOUT-TIME-ZONE-20261103.
+describe('zoneDateTime', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
   it('reads the reported campaign record as an Eastern date and time without seconds', () => {
-    expect(easternDateTime('2026-11-02 22:00:00+00')).toBe('Nov 2, 2026 · 5:00 PM ET');
-    expect(easternDateTime('2026-11-02T22:00:00.123456+00:00')).toBe('Nov 2, 2026 · 5:00 PM ET');
+    expect(zoneDateTime('2026-11-02 22:00:00+00', 'America/New_York')).toBe('Nov 2, 2026 · 5:00 PM ET');
+    expect(zoneDateTime('2026-11-02T22:00:00.123456+00:00', 'America/New_York')).toBe('Nov 2, 2026 · 5:00 PM ET');
   });
 
   it('prints the same words whatever zone the phone is set to', () => {
     for (const zone of ['America/Los_Angeles', 'Asia/Tokyo', 'UTC']) {
       vi.stubEnv('TZ', zone);
       expect(new Date('2026-11-02T22:00:00Z').getTimezoneOffset()).not.toBe(300);
-      expect(easternDateTime('2026-11-02T22:00:00Z')).toBe('Nov 2, 2026 · 5:00 PM ET');
+      expect(zoneDateTime('2026-11-02T22:00:00Z', 'America/New_York')).toBe('Nov 2, 2026 · 5:00 PM ET');
     }
   });
 
   it('names the Spanish month and day period for Spanish readers', () => {
-    expect(easternDateTime('2026-11-02T22:00:00Z', 'es-US')).toBe('2 nov 2026 · 5:00 p.m. ET');
+    expect(zoneDateTime('2026-11-02T22:00:00Z', 'America/New_York', 'es-US')).toBe('2 nov 2026 · 5:00 p. m. ET');
   });
 
   it('returns null for a missing or unreadable value so callers show their fallback', () => {
     for (const value of [null, undefined, '', 'Invalid Date', 'yesterday', '2026-11-02', 42]) {
-      expect(easternDateTime(value)).toBeNull();
+      expect(zoneDateTime(value, 'America/New_York')).toBeNull();
     }
   });
 
   it('returns null when the Eastern formatter is unavailable', () => {
     vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { throw new RangeError('Invalid time zone specified: America/New_York'); });
-    expect(easternDateTime('2026-11-02T22:00:00Z')).toBeNull();
+    expect(zoneDateTime('2026-11-02T22:00:00Z', 'America/New_York')).toBeNull();
   });
 });
 
-// Gate round 2 on #6934 (r2g1): My chapter's briefing archive and the Home
-// unread-broadcast card date the same published_at, so both take the Eastern day.
-describe('easternShortDay', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+// #9446: an iPhone's engine can answer a bare "GMT" for a zone that is nine hours away.
+it('labels a zone with its offset when the engine answers a bare GMT', () => {
+  const real = Intl.DateTimeFormat.prototype.formatToParts;
+  const parts = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(function bare(this: Intl.DateTimeFormat, at) {
+    return real.call(this, at).map((part) => (part.type === 'timeZoneName' ? { ...part, value: 'GMT' } : part));
   });
-  // 11:30 PM ET Nov 2 (8:30 PM on a Pacific phone, Nov 3 in UTC and Tokyo) and
-  // 12:30 AM ET Nov 3 (still Nov 2, 9:30 PM, on a Pacific phone).
-  const lateEvening = '2026-11-03 04:30:00.123456+00';
-  const afterMidnight = '2026-11-03T05:30:00Z';
-  const phoneDay = (value: string) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(value));
-
-  it('shows a briefing published at 11:30 PM ET on the same day on both screens on a Pacific phone', () => {
-    vi.stubEnv('TZ', 'America/Los_Angeles');
-    expect(new Date('2026-11-03T04:30:00Z').getTimezoneOffset()).toBe(480);
-    expect(easternShortDay(lateEvening)).toBe('Nov 2');
-    expect(easternDateTime(lateEvening)).toBe('Nov 2, 2026 · 11:30 PM ET');
-  });
-
-  it('keeps the Eastern day where the phone calendar day used to differ', () => {
-    vi.stubEnv('TZ', 'America/Los_Angeles');
-    expect(phoneDay(afterMidnight)).toBe('Nov 2');
-    expect(easternShortDay(afterMidnight)).toBe('Nov 3');
-    expect(easternDateTime(afterMidnight)).toBe('Nov 3, 2026 · 12:30 AM ET');
-    vi.stubEnv('TZ', 'Asia/Tokyo');
-    expect(phoneDay('2026-11-03T04:30:00Z')).toBe('Nov 3');
-    expect(easternShortDay(lateEvening)).toBe('Nov 2');
-  });
-
-  it('agrees with the My campaign day for every phone zone', () => {
-    for (const zone of ['America/New_York', 'America/Los_Angeles', 'Pacific/Honolulu', 'UTC', 'Asia/Tokyo']) {
-      vi.stubEnv('TZ', zone);
-      for (const value of [lateEvening, afterMidnight, '2026-07-04T03:59:00Z', '2026-07-04T04:00:00Z']) {
-        expect(easternDateTime(value)?.startsWith(`${easternShortDay(value)}, 2026 · `)).toBe(true);
-      }
-    }
-  });
-
-  it('names the Spanish month for Spanish readers', () => {
-    expect(easternShortDay(lateEvening, 'es-US')).toBe('2 nov');
-  });
-
-  it('returns null for a missing or unreadable value or missing Eastern zone data', () => {
-    for (const value of [null, undefined, '', 'Invalid Date', 'yesterday', '2026-11-02', 42]) {
-      expect(easternShortDay(value)).toBeNull();
-    }
-    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { throw new RangeError('Invalid time zone specified: America/New_York'); });
-    expect(easternShortDay(lateEvening)).toBeNull();
-  });
+  try {
+    expect(deviceTimeZoneLabel(new Date('2026-11-18T14:00:00Z'), 'Asia/Tokyo')).toBe('GMT+9');
+    expect(deviceTimeZoneLabel(new Date('2026-11-18T14:00:00Z'), 'Europe/London')).toBe('GMT');
+  } finally { parts.mockRestore(); }
 });
 
-describe('deviceDateTime', () => {
+describe('groupMoment', () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it('shows the local instant at minute precision with the reader’s language and zone', () => {
-    vi.stubEnv('TZ', 'America/Los_Angeles');
+  it('shows the instant on the clock it is given, not the phone’s, in the reader’s language', () => {
+    vi.stubEnv('TZ', 'Asia/Tokyo');
     const value = '2026-11-02 22:00:00.123456+00';
-    expect(deviceDateTime(value, 'en-US')).toBe('Nov 2, 2026, 2:00 PM PST');
-    expect(deviceDateTime(value, 'es-US')).toMatch(/^2 nov 2026, 2:00 (?:p\.?\s?m\.?) (?:PST|GMT-8)$/i);
+    expect(groupMoment(value, 'America/Los_Angeles', 'en-US')).toBe('Nov 2, 2026, 2:00 PM PST');
+    expect(groupMoment(value, 'America/Los_Angeles', 'es-US')).toBe('2 nov 2026, 2:00 p. m. PST');
   });
 
   it('returns null instead of the raw value or Invalid Date', () => {
     for (const value of [null, undefined, '', 'Invalid Date', 'yesterday', 42]) {
-      expect(deviceDateTime(value)).toBeNull();
+      expect(groupMoment(value, 'America/New_York')).toBeNull();
     }
   });
 
@@ -198,11 +169,54 @@ describe('deviceDateTime', () => {
   });
 });
 
+// Record 15626: on an iPhone es-US writes the month first ("ago 3, 2026").
+describe('Spanish stamps on an iPhone', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York');
+    writeSpanishDatesAsAnIphone();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const value = '2026-08-03T16:31:00.123456+00:00';
+
+  it('stands in for an iPhone, whose es-US writes the month first', () => {
+    const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+    expect(new Intl.DateTimeFormat('es-US', options).format(new Date(value))).toBe('ago 3, 2026');
+    expect(new Date(value).toLocaleDateString('es-US', options)).toBe('ago 3, 2026');
+  });
+
+  it('writes every shared stamp day first', () => {
+    expect(groupMoment(value, 'America/New_York', 'es-US')).toBe('3 ago 2026, 12:31 p. m. EDT');
+    expect(zoneDateTime(value, 'America/New_York', 'es-US')).toBe('3 ago 2026 · 12:31 p. m. ET');
+    expect(evidenceUpdatedMeta(value, 'America/New_York', 'es')).toBe('Actualizado: 3 ago 2026 · 12:31 p. m. ET');
+    expect(sentMeta(value, 'America/New_York', 'es')).toContain('3 ago 2026 · 12:31 p. m. ET');
+    expect(deviceCalendarDay('2026-08-03', 'es-US')).toBe('3 ago 2026');
+    expect(deviceCalendarDay('2026-08-03', 'es-US', { dateOnly: true })).toBe('3 ago 2026');
+    expect(deviceDayRange(['2026-08-03', '2026-08-10'], 'es-US')).toBe('3 ago 2026 – 10 ago 2026');
+  });
+
+  it('leaves English as it was', () => {
+    expect(groupMoment(value, 'America/New_York', 'en-US')).toBe('Aug 3, 2026, 12:31 PM EDT');
+    expect(zoneDateTime(value, 'America/New_York', 'en-US')).toBe('Aug 3, 2026 · 12:31 PM ET');
+    expect(deviceCalendarDay('2026-08-03', 'en-US')).toBe('Aug 3, 2026');
+    expect(deviceDayRange(['2026-08-03', '2026-08-10'], 'en-US')).toBe('Aug 3, 2026 – Aug 10, 2026');
+  });
+
+  it("keeps the organization's own clock and date order in Spanish", () => {
+    expect(groupMoment(value, 'America/New_York', 'es-ES', { country: 'ES', dateOrder: 'DMY', clock: 'h23', weekStart: 1, weekendDays: [6, 7] })).toBe('3 ago 2026, 12:31 EDT');
+    expect(groupMoment('2026-08-03T22:31:00Z', 'America/New_York', 'es-ES', { country: 'ES', dateOrder: 'DMY', clock: 'h23', weekStart: 1, weekendDays: [6, 7] })).toBe('3 ago 2026, 18:31 EDT');
+  });
+});
+
 describe('Worker record copy', () => {
   it('preserves the issue of time labels and meeting response acronyms', () => {
     const source = readFileSync(new URL('../features/LiveLivedInScreens.tsx', import.meta.url), 'utf8');
-    expect(source).toContain('status={chapterDate(item.occurredAt, locale, t)} preserveStatusCase');
-    expect(source).toContain("preserveStatusCase || status === 'No RSVP'");
+    // Record 12808 (ios-member-300, ios-advisor-307): a record's date is the grey meta line, as written.
+    expect(source).toContain('<Body muted>{chapterDate(item.occurredAt, viewerZone, locale, t, regionalFormats)}</Body>');
+    // Record 12808: the event pill also names its tone; the supplied case is kept.
+    expect(source).toContain("<MetaRow label={t('EVENT')} status={status} preserveStatusCase tone={");
     expect(source).toContain("pillSuppliedCase: { textTransform: 'none' }");
   });
 
@@ -264,50 +278,62 @@ describe('deviceDayRange', () => {
 
   it('heads the Workplace log history, the Reports cards and the Meetings summary', () => {
     const source = readFileSync(new URL('../features/LiveLivedInScreens.tsx', import.meta.url), 'utf8');
-    expect(source).toContain('<Heading level={3}>{deviceDayRange(data.logs.map((item) => item.loggedOn), locale)}</Heading>');
+    // #12813: the history range sits under its History heading, with the log count beside it.
+    expect(source).toContain('<MetaRow label={deviceDayRange(data.logs.map((item) => item.loggedOn), locale)} status={workloadLogCount(data.logs.length, t)} preserveStatusCase />');
     expect(source).toContain('<Body muted>{deviceDayRange(workload.logs.map((item) => item.loggedOn), locale)}</Body>');
-    expect(source).toContain('deviceDayRange(events?.map((item) => item.eventDate ? `${item.eventDate}T12:00:00` : item.startsAt) ?? [], locale)');
+    // #9446: the Events summary is on the reader's group clock.
+    expect(source).toContain('groupZoneDayRange(events?.map((item) => item.eventDate || item.startsAt) ?? [], locale, viewerZone)');
     expect(source).not.toMatch(/function dateRange\(/);
   });
 });
 
-// Gate round 1 on #6934: Eastern only where the record put it, so no screen
-// mixes zones; every other listed surface keeps the phone clock, null-safe.
+// #6934, #9446 since: every listed surface reads the group clock, so no screen
+// mixes zones, null-safe.
 describe('native date displays', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  const deviceClockSurfaces = [
+  const momentSurfaces = [
     '../features/FeatureScreen.tsx',
-    '../components/MessageReplies.tsx',
-    '../components/EventDiscussionReader.tsx',
     '../components/ChapterLeadershipCard.tsx',
+  ];
+  // #9530: conversation and reply times moved from the phone clock to the
+  // reader's delivered group clock, with the zone named.
+  const groupClockSurfaces = [
+    '../components/MessageReplies.tsx',
     '../../app/task-conversation/[id].tsx',
     '../../app/peer-conversation/[id].tsx',
   ];
 
-  it.each(deviceClockSurfaces)('%s keeps the phone clock and never prints an unreadable value', (path) => {
+  it.each(groupClockSurfaces)('%s reads the group clock and never prints an unreadable value', (path) => {
     const source = read(path);
-    expect(source).toMatch(/deviceDateTime\(/);
-    expect(source).not.toMatch(/easternDateTime/);
+    expect(source).toContain('useSessionViewerTimeZone()');
+    expect(source).toMatch(/formatZoneInstant\(parseDatabaseTimestamp\([^)]*\), language, viewerZone, regionalFormats\) \?\? t\('[Tt]ime unavailable'\)/);
+    expect(source).not.toMatch(/groupMoment|zoneDateTime/);
+  });
+
+  it.each(momentSurfaces)('%s reads the group clock through the shared stamp and never prints an unreadable value', (path) => {
+    const source = read(path);
+    expect(source).toContain('useSessionViewerTimeZone()');
+    expect(source).toMatch(/groupMoment\(/);
+    expect(source).not.toMatch(/zoneDateTime/);
     expect(source).not.toMatch(/new Date\([^)]*\)\.toLocaleString\(/);
   });
 
-  it('My campaign and the Updated lines read Eastern, rewards use the phone clock, and booked ranges use their own formatter', () => {
-    const source = read('../features/LiveLivedInScreens.tsx');
-    expect(source).toContain("const scheduleLabel = appointmentRangeLabel(appointment.startsAt, appointment.endsAt, locale) ?? t('Time unavailable');");
-    expect(source).toContain("return easternDateTime(value, locale) ?? t('Time unavailable');");
-    expect(source).toContain('status={chapterDate(item.occurredAt, locale, t)} preserveStatusCase />');
-    expect(source).toContain('{chapterDate(broadcast.publishedAt, locale, t)}');
-    expect(source).toContain('{evidenceUpdatedMeta(document.updatedAt)}');
-    // Contributions has no points ledger here; its acknowledgements carry a phone-clock day.
-    expect(source).toContain('dateLabel: formatDay(event.occurredAt)');
-    expect(source).toContain('{scheduleLabel}{appointment.place ?');
-    expect(source).not.toContain('Updated {formatDate(');
+  // #9530: event discussion times moved to the reader's delivered group clock.
+  it('reads meeting discussion times on the group clock', () => {
+    const source = read('../components/EventDiscussionReader.tsx');
+    expect(source).toContain('useSessionViewerTimeZone()');
+    expect(source).toContain('formatZoneInstant(parseDatabaseTimestamp(message.createdAt), language, viewerZone, regionalFormats) ?? copy.timeUnavailable');
+    expect(source).not.toMatch(/groupMoment|zoneDateTime/);
   });
 
-  it('the Home unread-broadcast card dates a broadcast by the same Eastern day as My campaign', () => {
-    const source = read('../features/home/HomeTakeoverCards.tsx');
-    expect(source).toContain('easternShortDay(broadcast.publishedAt)');
-    expect(source).not.toMatch(/shortDate\(broadcast\./);
-    expect(read('../features/LiveLivedInScreens.tsx')).toContain('{chapterDate(broadcast.publishedAt, locale, t)}');
+  it('reads campaign records, Updated lines and one-on-ones on the group clock, and their own formatters on briefings, rewards, and one-on-ones', () => {
+    const source = read('../features/LiveLivedInScreens.tsx');
+    expect(source).toContain("const scheduleLabel = appointmentRangeLabel(appointment.startsAt, appointment.endsAt, zone, locale, regionalFormats) ?? t('Time unavailable');");
+    expect(source).toContain("return zoneDateTime(value, timeZone, locale, formats) ?? t('Time unavailable');");
+    expect(source).toContain('<Body muted>{chapterDate(item.occurredAt, viewerZone, locale, t, regionalFormats)}</Body>');
+    expect(source).toContain('{briefingTime(broadcast.publishedAt)}');
+    expect(source).toContain('{evidenceUpdatedMeta(document.updatedAt, viewerZone, language)}');
+    expect(source).toContain('{wrapMeta(scheduleLabel)}{appointment.place ?');
+    expect(source).not.toContain('Updated {formatDate(');
   });
 });

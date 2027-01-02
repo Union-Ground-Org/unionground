@@ -1,4 +1,35 @@
+import { compareCodeUnits } from './compareText';
 import type { MobileHealthChapter, MobileHealthDrivers } from '../services/supabase';
+import { businessRpcProvenance } from '../services/businessWriters';
+import { replyReadsAsNoAnswer } from './fetchNoAnswer';
+import type { NativeUiText } from './nativeUiCopy';
+
+export function chapterHealthReadMessage(error: unknown): string {
+  const provenance = businessRpcProvenance(error);
+  const status = provenance?.httpStatus;
+  const reply = error as { code?: string; message?: string } | null;
+  // A fetch that threw (Expo's "fetch failed: …" included, #13635) reaches
+  // here with no status; a server code means the server answered. The client
+  // puts one at status 0, a certificate refusal among them, so the words
+  // decide there too (ledger 1516).
+  if ((status === 0 || error instanceof Error) && replyReadsAsNoAnswer(status, reply?.code, reply?.message)) {
+    return 'The connection was lost while refreshing campaign health. Try again.';
+  }
+  if (status === 401 || (status === undefined && ['PGRST301', 'PGRST302', 'PGRST303'].includes(reply?.code ?? ''))) {
+    return 'Sign in again to refresh campaign health.';
+  }
+  if (status === 429) return 'Too many campaign health requests. Wait a moment and try again.';
+  if (status !== undefined && status >= 500) return 'The service couldn’t refresh campaign health. Try again in a moment.';
+  const canUseRefusalDetails = provenance === null || (status === 403 && provenance.postgrestShape);
+  if (canUseRefusalDetails && reply?.code === '42501' && reply.message === 'step-up required') {
+    return 'Sign in with your password to refresh campaign health.';
+  }
+  if (status === 403 || (status === undefined && reply?.code === '42501')) {
+    return 'The service refused access to campaign health.';
+  }
+  if (error instanceof Error && error.message === 'Campaign health dates could not be verified.') return error.message;
+  return 'Campaign health could not be refreshed.';
+}
 
 export function utcHealthDate(date = new Date()): string {
   return date.toISOString().slice(0, 10);
@@ -24,7 +55,7 @@ export function mergePreviewHealthSnapshot(
   const trend = chapter.cohortProtected ? [] : [
     ...chapter.trend.filter((point) => point.measuredOn !== measuredOn),
     { measuredOn, score },
-  ].sort((left, right) => left.measuredOn.localeCompare(right.measuredOn)).slice(-12);
+  ].sort((left, right) => compareCodeUnits(left.measuredOn, right.measuredOn)).slice(-12);
 
   if (!becomesLatest) return { ...chapter, trend };
   return {
@@ -60,7 +91,7 @@ export function healthDriverRows(
   });
 }
 
-// #7001 gate round 1 (r1s1, r1g1): record_chapter_health_snapshot upserts on
+// #7001: record_chapter_health_snapshot upserts on
 // (chapter_id, measured_on), so any save whose date already holds a snapshot
 // replaces measures other staff read, whichever form opened it. A known date
 // (the latest snapshot or a point on the trend) is a replacement. A back-dated
@@ -74,8 +105,8 @@ export function healthSnapshotOverwrite(chapter: Pick<MobileHealthChapter, 'meas
   return snapshotDate === chapter.databaseDate ? null : 'may_replace';
 }
 
-export function healthSnapshotOverwriteMessage(overwrite: Exclude<HealthSnapshotOverwrite, null>, snapshotDate: string): string {
+export function healthSnapshotOverwriteMessage(overwrite: Exclude<HealthSnapshotOverwrite, null>, date: string, t: NativeUiText): string {
   return overwrite === 'replaces'
-    ? `This replaces the ${snapshotDate} snapshot for this campaign. Everyone who reads campaign health sees the new measures, recorded under your name.`
-    : `If this campaign already has a ${snapshotDate} snapshot, this replaces it. Everyone who reads campaign health sees the new measures, recorded under your name.`;
+    ? t('This replaces the {date} measurement for this campaign. Everyone who can view campaign health will see the new scores and who recorded them.', { date })
+    : t('If this campaign already has a measurement for {date}, saving replaces it. Everyone who can view campaign health will see the new scores and who recorded them.', { date });
 }

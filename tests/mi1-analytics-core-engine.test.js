@@ -318,6 +318,47 @@ describe("heatmaps and engagement", () => {
     expect(engagement.chapters).toContainEqual(expect.objectContaining({ id: "chapter-a", score: 40 }));
     expect(Object.values(engagement.histogram)).toContainEqual({ value: 1, suppressed: false });
   });
+
+  // #15809: 40 people who checked in once are not a chapter with full marks.
+  it("takes each chapter's score from the mean the database computed, never from headcounts", () => {
+    const engagement = buildEngagementScoring({
+      membership: { organizationId: ORG, active: 90 },
+      chapters: ["a", "b", "c"].map((key) => ({ id: key, organizationId: ORG, label: `Chapter ${key}`, memberCount: 30 })),
+      series: [
+        { organizationId: ORG, chapterId: "a", engagementMean: 39.5 },
+        { organizationId: ORG, chapterId: "b", engagementMean: 12 },
+        { organizationId: ORG, chapterId: "c", engagementMean: null },
+      ],
+      engagementCounts: [{ organizationId: ORG, chapterId: "a", eventType: "meeting_check_in", count: 30 }],
+    }, viewer());
+    expect(engagement.chapters.map((row) => [row.id, row.score])).toEqual([["a", 39.5], ["b", 12]]);
+    expect(engagement.histogram["20-39"].value).toBe(1);
+    expect(engagement.histogram["0-19"].value).toBe(1);
+    expect(engagement).toMatchObject({ withoutScore: 1, minCohort: 25 });
+  });
+
+  it.each([30, null])("keeps the browser's omissions even when no scores can show (total: %s)", (active) => {
+    const engagement = buildEngagementScoring({
+      privacyThreshold: 10,
+      membership: { organizationId: ORG, active },
+      chapters: ["a", "b"].map((id) => ({ id, organizationId: ORG, memberCount: 15 })),
+      series: ["a", "b"].map((chapterId) => ({ chapterId, organizationId: ORG, engagementMean: 42 })),
+    }, viewer());
+    expect(engagement).toMatchObject({
+      enoughData: false, withoutScore: 2, minCohort: 25, chapters: [], histogram: null, mean: null,
+      reason: active === null ? "anonymity_floor" : "no_chapter_score",
+    });
+  });
+
+  it("gives no score, and says why, when every chapter is too small for one", () => {
+    const engagement = buildEngagementScoring({
+      membership: { organizationId: ORG, active: 90 },
+      chapters: [{ id: "a", organizationId: ORG, label: "Chapter a", memberCount: null }, { id: "b", organizationId: ORG, label: "Chapter b", memberCount: null }],
+      series: ["a", "b"].map((chapterId) => ({ organizationId: ORG, chapterId, engagementMean: null })),
+      engagementCounts: [{ organizationId: ORG, chapterId: "a", eventType: "meeting_check_in", count: 40 }],
+    }, viewer());
+    expect(engagement).toMatchObject({ enoughData: false, reason: "no_chapter_score", withoutScore: 2, minCohort: 25, histogram: null, mean: null });
+  });
 });
 
 describe("attendance and export", () => {

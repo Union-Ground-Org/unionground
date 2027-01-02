@@ -13,14 +13,16 @@ const invitations = () => Array.from({ length: 200 }, (_, index) => ({
   status: index < 190 ? (index % 2 ? "accepted" : "revoked") : ["pending", "delivery_failed", "expired"][index % 3],
 }));
 
-beforeEach(() => { window.history.replaceState({}, "", "/m/vp"); });
+// The full list and its pager live on the invitations page; the overview shows
+// a summary since December 10, 2026 (#12882).
+beforeEach(() => { window.history.replaceState({}, "", "/m/vp/invitations"); });
 afterEach(() => { cleanup(); window.history.replaceState({}, "", "/"); });
 
 async function start({ lang = "en", items = invitations(), workspace = true } = {}) {
   const api = { load: vi.fn().mockResolvedValue({ chapters, items }), resendInvitation: vi.fn().mockResolvedValue({}), revokeInvitation: vi.fn().mockResolvedValue({}) };
   const card = <PresidentInvitations api={api} />;
   render(<LanguageProvider lang={lang}>{workspace
-    ? <WorkspacePages view="vp" hat="vp" location="/m/vp" navigate={vi.fn()} menu={false}>{card}</WorkspacePages>
+    ? <WorkspacePages view="vp" hat="vp" location="/m/vp/invitations" navigate={vi.fn()} menu={false}>{card}</WorkspacePages>
     : card}</LanguageProvider>);
   const region = await screen.findByRole("region", { name: lang === "en" ? "Invite a worker" : "Invitar a un trabajador" });
   return { api, region, items };
@@ -31,7 +33,7 @@ it("bounds one chapter's 200 invitations to six rows, puts actions first and rea
   expect(region.querySelectorAll(".xus-row")).toHaveLength(6);
   expect(within(region).getByText("Invitee 190")).toBeVisible();
   expect(within(region).queryByText("Invitee 0")).not.toBeInTheDocument();
-  expect(within(region).getAllByRole("button", { name: "Resend" })).toHaveLength(6);
+  expect(within(region).getAllByRole("button", { name: /^(?:Resend|Send a new invitation to Invitee \d+)$/u })).toHaveLength(6);
   expect(items[0].id).toBe("invitation-0");
   const pager = within(region).getByRole("navigation", { name: "Results pages" });
   expect(within(pager).getByRole("button", { name: "Previous" })).toBeDisabled();

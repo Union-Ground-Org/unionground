@@ -1,0 +1,102 @@
+.profile-photo__image,
+.profile-photo__large {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.profile-photo__large {
+  width: min(100%, 320px);
+  height: auto;
+  margin-inline: auto;
+  border-radius: var(--sg-corner-control);
+}
+
+.profile-photo__open,
+.profile-photo__initials {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font-size: var(--sg-type-size-body);
+  font-weight: 700;
+}
+
+/* Element-qualified so the route-styles split can still move the Settings
+   session rules out of the critical sheet, and so container button rules
+   such as .chapter-appts button cannot pad the photo. */
+button.profile-photo__open {
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+}
+
+.profile-photo__open:hover,
+.profile-photo__open:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.profile-photo__open:active { outline-offset: 1px; }
+
+.profile-photo__choice,
+.photo-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sg-space-s8);
+  align-items: center;
+  max-width: 100%;
+}
+
+.profile-photo__choice .mappt-time {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.photo-editor.setin-card:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sg-space-s12);
+  justify-items: start;
+  padding: var(--sg-space-s16);
+  margin-block: var(--sg-space-s12);
+  color: var(--card-foreground);
+  overflow-wrap: anywhere;
+}
+
+.photo-editor > :is(h2, p, div:where([data-spoken])) { margin: 0; }
+.photo-editor > h2 { font-size: 1.17em; }
+.photo-editor > :is(p, div:where([data-spoken])) { font-size: var(--sg-type-size-body); line-height: 1.5; }
+.photo-editor__error { color: var(--destructive); }
+.photo-editor__crop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sg-space-s16);
+  align-items: center;
+  width: 100%;
+}
+
+.photo-editor__crop canvas {
+  display: block;
+  width: min(100%, 176px);
+  height: auto;
+  border-radius: 50%;
+}
+
+.photo-editor__crop > div { flex: 1 1 160px; min-width: 0; }
+.photo-editor__crop label { display: block; font-weight: 600; }
+.photo-editor__crop input {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin: 0;
+  accent-color: var(--primary);
+}

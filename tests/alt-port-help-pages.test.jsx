@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { MemberSupportView } from "../src/views/MemberSupportView.jsx";
 import { RightsView } from "../src/views/RightsView.jsx";
 import { SettingsView } from "../src/views/SettingsView.jsx";
+import { RewardsView } from "../src/views/RewardsView.jsx";
 import { altHelpPagesCatalogue } from "../src/lib/i18n/altHelpPages.js";
-import { NOTIFICATION_TOPIC_KEYS } from "../src/lib/memberApi.js";
+import { ENGAGEMENT_EMAIL_PREFERENCE_KEYS, NOTIFICATION_TOPIC_KEYS, REMINDER_PREFERENCE_KEYS } from "../src/lib/memberApi.js";
 import { matchPrograms } from "../src/alt/help/HelpMatcher.jsx";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -68,24 +70,37 @@ function clientFor(model, { fail = false } = {}) {
   }) };
 }
 
-function showHelp({ lang = "en", model = desk(), alt = true, fail = false, actorOverride = actor, onNavigate = vi.fn() } = {}) {
+function showHelp({ lang = "en", model = desk(), alt = true, fail = false, actorOverride = actor, onNavigate = vi.fn(), theme = null } = {}) {
   const onOpenHome = vi.fn();
   render(
     <LanguageProvider lang={lang}>
-      <MemberSupportView actor={actorOverride} client={clientFor(model, { fail })} alt={alt} onOpenHome={onOpenHome} onNavigate={onNavigate} />
+      <WorkspaceThemeContext.Provider value={theme}>
+        <MemberSupportView actor={actorOverride} client={clientFor(model, { fail })} alt={alt} onOpenHome={onOpenHome} onNavigate={onNavigate} />
+      </WorkspaceThemeContext.Provider>
     </LanguageProvider>,
   );
   return { onOpenHome, onNavigate };
 }
 
 describe("the alternate shell's Help page", () => {
+  it("shows backed program figures without displaying an unrated meter in Fern", async () => {
+    showHelp({ theme: "union-ground" });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
+    const card = within(grid).getByRole("article", { name: "Accommodations" });
+    expect(within(card).getByText("1").closest(".ug-amt")).toBeInTheDocument();
+    expect(within(card).queryByRole("img", { name: en["altHelpPages.hardAria"] })).toBeNull();
+    fireEvent.click(within(card).getByRole("button"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Accommodation requests" })).toBeVisible();
+  });
+
   it("draws the prototype's hero, toolbar and program cards on the live desk", async () => {
     const { onOpenHome, onNavigate } = showHelp();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Where to get help");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Worker support");
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Worker support")).toHaveAttribute("aria-current", "page");
     fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Now" }));
     expect(onOpenHome).toHaveBeenCalled();
-    const grid = await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
     const cards = within(grid).getAllByRole("article");
     expect(cards.map((card) => within(card).getByRole("button").textContent)).toHaveLength(5);
     const accommodations = within(grid).getByRole("article", { name: "Accommodations" });
@@ -95,16 +110,14 @@ describe("the alternate shell's Help page", () => {
     expect(screen.getByText(en["altHelpPages.helpLede"].replace("{count}", "5"))).toBeInTheDocument();
     // The open program is the rights checklist, the desk's default tab.
     expect(screen.getByRole("heading", { level: 2, name: "Emergency rights checklist" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: en["altHelpPages.helpRights"] }));
-    expect(onNavigate).toHaveBeenCalledWith("rights", "/m/rights");
-    onNavigate.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.helpRights"] }));
+    const hero = screen.getByRole("heading", { level: 1 }).closest("section");
+    fireEvent.click(within(hero).getByRole("link", { name: "Organizing rights" }));
     expect(onNavigate).toHaveBeenCalledWith("rights", "/m/rights");
   });
 
   it("closes the matcher from its close button", async () => {
     showHelp();
-    await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    await screen.findByRole("region", { name: "Worker support" });
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.helpMatch"] }));
     const dialog = screen.getByRole("dialog", { name: en["altHelpPages.helpMatch"] });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
@@ -114,7 +127,7 @@ describe("the alternate shell's Help page", () => {
 
   it("filters by chip and search, with the prototype's empty state", async () => {
     showHelp();
-    const grid = await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
     const chips = screen.getByRole("group", { name: en["altHelpPages.helpFor"] });
     expect(within(chips).queryByRole("button", { name: /Staff/ })).toBeNull();
     fireEvent.click(within(chips).getByRole("button", { name: /At work/ }));
@@ -125,7 +138,7 @@ describe("the alternate shell's Help page", () => {
 
   it("opens a program's own production panel and keeps its actions", async () => {
     const { onNavigate } = showHelp();
-    const grid = await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
     fireEvent.click(within(within(grid).getByRole("article", { name: "Mentorship" })).getByRole("button"));
     expect(await screen.findByRole("heading", { level: 2, name: "Mentorship" })).toBeInTheDocument();
     expect(within(within(grid).getByRole("article", { name: "Mentorship" })).getByRole("button")).toHaveAttribute("aria-current", "true");
@@ -137,12 +150,13 @@ describe("the alternate shell's Help page", () => {
 
   it("matches a situation to programs and opens the pick", async () => {
     const { onNavigate } = showHelp();
-    await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    await screen.findByRole("region", { name: "Worker support" });
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.helpMatch"] }));
     const dialog = screen.getByRole("dialog", { name: en["altHelpPages.helpMatch"] });
     expect(within(dialog).getByText("Question 1 of 2")).toBeInTheDocument();
     const next = (box) => fireEvent.click(within(box).getByRole("button", { name: /^(Next|See what fits)$/ }));
-    expect(within(dialog).getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Next" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(dialog).getByText("Choose an answer to continue.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("radio", { name: en["altHelpPages.matchA_change"] }));
     // Arrow keys move the choice through the shared radio model without moving on.
     fireEvent.keyDown(within(dialog).getByRole("radio", { name: en["altHelpPages.matchA_change"] }), { key: "ArrowDown" });
@@ -188,13 +202,14 @@ describe("the alternate shell's Help page", () => {
       actorOverride: { ...actor, selectedHat: "steward", organizationRoles: ["steward"] },
       model: desk({
         staff: true,
-        emergencyChecklists: [{ id: "own", memberUserId: USER, memberLabel: "Test Member", scenario: "unsafe_work", status: "alerted", completedSteps: [0], notes: "" }],
+        // #13805: "A steward has been alerted" needs the server's word that someone was notified.
+        emergencyChecklists: [{ id: "own", memberUserId: USER, memberLabel: "Test Member", scenario: "unsafe_work", status: "alerted", completedSteps: [0], notes: "", stewardsNotified: 1 }],
         onboardingProgram: [{ id: "s1", title: "One", description: "", position: 1, active: true }, { id: "s2", title: "Two", description: "", position: 2, active: true }],
         onboardingPlan: { id: "plan", status: "in_progress", completedStepIds: ["s1"] },
         mentorshipPairs: [{ id: "pair-1", mentorUserId: USER, menteeUserId: "member-2", mentorLabel: "Mentor Person", menteeLabel: "Mentee Person", status: "active", startedOn: "2026-01-01", outcome: "", goals: [], notes: [] }],
       }),
     });
-    const grid = await screen.findByRole("region", { name: en["altHelpPages.helpCrumb"] });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
     const handoffs = within(grid).getByRole("article", { name: "Handoffs" });
     expect(within(handoffs).getByText(en["altHelpPages.prog_handoffs_fig"]).previousSibling).toHaveTextContent("1");
     const mentorship = within(grid).getByRole("article", { name: "Mentorship" });
@@ -204,24 +219,39 @@ describe("the alternate shell's Help page", () => {
     expect(screen.getByText(/Committee workspace/)).toBeInTheDocument();
   });
 
+  // #13805: an alert that reached nobody never reads "A steward has been alerted".
+  it.each([[0]])("does not say a steward was alerted when the count is %s", async (stewardsNotified) => {
+    showHelp({
+      model: desk({
+        emergencyChecklists: [{ id: "own", memberUserId: USER, memberLabel: "Test Member", scenario: "unsafe_work", status: "alerted", completedSteps: [0], notes: "", stewardsNotified }],
+      }),
+    });
+    const grid = await screen.findByRole("region", { name: "Worker support" });
+    expect(within(grid).queryByText(en["altHelpPages.prog_rights_alerted"])).toBeNull();
+    expect(within(grid).getByText(en["altHelpPages.prog_rights_fig"])).toBeInTheDocument();
+  });
+
   it("keeps the desk's error state under the hero and offers no cards", async () => {
     showHelp({ fail: true });
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: en["altHelpPages.helpCrumb"] })).toBeNull();
-    expect(screen.getByRole("button", { name: en["altHelpPages.helpMatch"] })).toBeDisabled();
+    expect(screen.queryByRole("region", { name: "Worker support" })).toBeNull();
+    const helpMatch = screen.getByRole("button", { name: en["altHelpPages.helpMatch"] });
+    expect(helpMatch).toBeDisabled();
+    // #13770's read: the held button is described by the state card that says why.
+    expect(helpMatch).toHaveAccessibleDescription(expect.stringContaining("Worker support could not be loaded"));
   });
 
   it("speaks Spanish", async () => {
     showHelp({ lang: "es" });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Dónde conseguir ayuda");
-    expect(await screen.findByRole("region", { name: es["altHelpPages.helpCrumb"] })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Apoyo para trabajadores");
+    expect(await screen.findByRole("region", { name: "Apoyo para trabajadores" })).toBeInTheDocument();
     expect(screen.getAllByText(es["altHelpPages.hardNone"]).length).toBeGreaterThan(0);
   });
 
   it("keeps the classic desk when alt is off", async () => {
     showHelp({ alt: false });
     expect(screen.getByRole("heading", { level: 1, name: "Worker support" })).toBeInTheDocument();
-    expect(screen.queryByText(en["altHelpPages.helpH1Accent"])).toBeNull();
+    expect(document.querySelector(".ug-alt-help-hero")).toBeNull();
   });
 });
 
@@ -236,7 +266,7 @@ function rightsData() {
   return { ...fallbackData, rights: { ...fallbackData.rights, lessonRecords } };
 }
 
-function showRights({ lang = "en", alt = true, stewardRequests = [], ...props } = {}) {
+function showRights({ lang = "en", alt = true, stewardRequests = [], navigate, ...props } = {}) {
   const handlers = {
     onAssistant: vi.fn(),
     onSaveProgress: vi.fn().mockResolvedValue(undefined),
@@ -245,13 +275,64 @@ function showRights({ lang = "en", alt = true, stewardRequests = [], ...props } 
     onOpenHome: vi.fn(),
     ...props,
   };
+  const rights = <RightsView alt={alt} desktop data={rightsData()} stewardRequests={stewardRequests} {...handlers} />;
+  // The alternate shell's plain Rights page opens only with no workspace theme:
+  // Proxy takes Fern's layout (record 12758, area 11) until area 15.
   render(
-    <LanguageProvider lang={lang}>
-      <RightsView alt={alt} desktop data={rightsData()} stewardRequests={stewardRequests} {...handlers} />
-    </LanguageProvider>,
+    <WorkspaceThemeContext.Provider value={null}><LanguageProvider lang={lang}>
+      {navigate ? <WorkspacePages view="rights" location={window.location.pathname} navigate={navigate} menu={false}>{rights}</WorkspacePages> : rights}
+    </LanguageProvider></WorkspaceThemeContext.Provider>,
   );
   return handlers;
 }
+
+describe("the rights guide and emergency checklist (#9527)", () => {
+  const copy = [
+    ["en", "Organizing rights", "Emergency rights checklist",
+      "Read this guide ahead of time to learn your workplace rights and practice what to say.",
+      "Use this checklist during an urgent situation at work, such as a surprise disciplinary meeting or unsafe work."],
+    ["es", "Derechos de organización", "Lista de derechos de emergencia",
+      "Lee esta guía con anticipación para conocer tus derechos laborales y practicar qué decir.",
+      "Usa esta lista durante una situación urgente en el trabajo, como una reunión disciplinaria inesperada o una tarea insegura."],
+  ];
+
+  for (const [layout, options] of [
+    ["classic desktop", { alt: false, desktop: true }],
+    ["classic narrow web", { alt: false, desktop: false }],
+    ["alternate web", { alt: true }],
+  ]) {
+    it.each(copy)(`names the guide and links to urgent help in %s (${layout})`, (lang, guide, checklist, guideIntro) => {
+      window.history.replaceState({}, "", "/m/rights?demo=1");
+      const navigate = vi.fn();
+      showRights({ lang, navigate, ...options });
+      expect(screen.getByRole("heading", { level: 1, name: guide })).toBeVisible();
+      expect(screen.getByText(guideIntro, { exact: false })).toBeVisible();
+      const link = screen.getByRole("link", { name: checklist });
+      expect(link).toHaveAttribute("href", "/m/support/rights?demo=1");
+      fireEvent.click(link);
+      expect(navigate).toHaveBeenCalledWith("memberSupport", "/m/support/rights?demo=1", null, { replace: false });
+    });
+  }
+
+  it("keeps the worker-only guide link off the staff checklist panel", async () => {
+    showHelp({ model: desk({ staff: true }), actorOverride: { ...actor, selectedHat: "steward", organizationRoles: ["steward"] } });
+    const panel = await screen.findByRole("region", { name: "Emergency rights checklist" });
+    expect(within(panel).queryByRole("link", { name: "Organizing rights" })).not.toBeInTheDocument();
+  });
+
+  it.each(copy.flatMap((entry) => [[false, ...entry], [true, ...entry]]))(
+    "names the urgent checklist and links back to the guide (alt=%s, %s)",
+    async (alt, lang, guide, checklist, _guideIntro, checklistIntro) => {
+      const { onNavigate } = showHelp({ alt, lang });
+      const panel = await screen.findByRole("region", { name: checklist });
+      expect(within(panel).getByText(checklistIntro)).toBeVisible();
+      const link = within(panel).getByRole("link", { name: guide });
+      expect(link).toHaveAttribute("href", "/m/rights");
+      fireEvent.click(link);
+      expect(onNavigate).toHaveBeenCalledWith("rights", "/m/rights");
+    },
+  );
+});
 
 describe("the alternate shell's Organizing rights", () => {
   it("draws the hero, the open lesson's checklist and the Say this card", async () => {
@@ -267,9 +348,10 @@ describe("the alternate shell's Organizing rights", () => {
     await act(async () => { fireEvent.click(steps[0]); });
     expect(handlers.onSaveProgress).toHaveBeenCalledWith("section-7", [0]);
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy the script" })); });
+    const copy = screen.getByRole("button", { name: "Copy the script" });
+    await act(async () => { fireEvent.click(copy); });
     expect(navigator.clipboard.writeText).toHaveBeenCalled();
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(within(copy.closest(".ug-script")).getByText("Script copied")).toHaveAttribute("aria-live", "polite");
     fireEvent.click(screen.getByRole("button", { name: "The contract, searchable" }));
     expect(handlers.onAssistant).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.messageSteward"] }));
@@ -302,7 +384,7 @@ describe("the alternate shell's Organizing rights", () => {
     const more = screen.getByRole("heading", { level: 3, name: en["altHelpPages.rightsMoreGuides"] }).parentElement;
     fireEvent.click(within(more).getByRole("button", { name: /You do not have to agree in a captive meeting/ }));
     expect(screen.getByRole("heading", { level: 1, name: "You do not have to agree in a captive meeting" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: en["altHelpPages.helpRights"] }));
+    fireEvent.click(screen.getByRole("link", { name: "Organizing rights" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Organizing rights");
     // The hero's button resumes the guide already in progress.
     fireEvent.click(screen.getByRole("button", { name: /Continue the walkthrough/ }));
@@ -314,7 +396,7 @@ describe("the alternate shell's Organizing rights", () => {
     showRights({ onRequestSteward, onAssistant: null, onMessageSteward: null, stewardRequests: [{ id: "r2", lesson_id: "section-7", status: "requested", created_at: "2026-08-08T10:00:00Z" }] });
     expect(screen.queryByRole("button", { name: "The contract, searchable" })).toBeNull();
     expect(screen.queryByRole("button", { name: en["altHelpPages.messageSteward"] })).toBeNull();
-    expect(screen.getByText("Request sent — a committee member has been pinged.")).toBeInTheDocument();
+    expect(screen.getByText("Request saved.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.rightsOpenGuide"] }));
     expect(screen.getByRole("heading", { level: 1, name: "You can talk about forming a union" })).toBeInTheDocument();
     const more = screen.getByRole("heading", { level: 3, name: en["altHelpPages.rightsMoreGuides"] }).parentElement;
@@ -346,7 +428,7 @@ describe("the alternate shell's Organizing rights", () => {
     );
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByText("Manage quotes and lessons")).toBeInTheDocument();
-    fireEvent.click(within(crumbs).getByRole("link", { name: en["altHelpPages.helpRights"] }));
+    fireEvent.click(within(crumbs).getByRole("link", { name: "Organizing rights" }));
     expect(onLearningSection).toHaveBeenCalledWith("library");
     expect(await screen.findByRole("heading", { level: 1 }, { timeout: 8_000 })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -382,9 +464,9 @@ function settingsData(overrides = {}) {
       firstName: "Test",
       email: "member@example.test",
       sinceYear: 2019,
-      chapterName: "North Chapter",
+      chapterName: "North Campaign",
       chapterId: "c1",
-      chapterMemberships: [{ chapterId: "c1", name: "North Chapter", selected: true }],
+      chapterMemberships: [{ chapterId: "c1", name: "North Campaign", selected: true }],
       notificationPrefs: {},
       dndEnabled: false,
       quietHoursStart: "22:00",
@@ -394,6 +476,10 @@ function settingsData(overrides = {}) {
     organizationConfiguration: null,
     staffMfa: null,
     rewards: { totalPoints: 120, tierNumber: 2, tierName: "Builder", nextTierName: "Leader", pointsToGo: 80, isMaxTier: false, weekStreak: 3, actionsYtd: null },
+    rewardsCatalog: { tiers: [
+      { tier: 2, name: "Builder", minPoints: 100 },
+      { tier: 3, name: "Leader", minPoints: 200 },
+    ] },
     events: [
       { id: "e1", title: "Chapter meeting", startsAt: "2026-11-05T22:00:00Z", rsvpStatus: "going", isPast: false },
       { id: "e2", title: "Past meeting", startsAt: "2026-01-05T22:00:00Z", rsvpStatus: "going", isPast: true },
@@ -434,16 +520,52 @@ function showSettings({ lang = "en", path = null, data = settingsData(), alt = t
 }
 
 describe("the alternate shell's Account page", () => {
-  it("greets the member with the prototype's hero, figures and panels", async () => {
+  it.each([
+    ["en", "My RSVPs", "Dec 31, 2026, 6:30 PM EST", "Jan 1, 2027"],
+    ["es", "Mis confirmaciones", "31 dic 2026, 6:30 p. m. EST", "1 ene 2027"],
+  ])("shows RSVP times in the group zone and keeps dates without a time in %s", (lang, heading, stamp, date) => {
+    const events = [
+      { id: "meeting", title: "Year-end meeting", startsAt: "2026-12-31T23:30:45Z", rsvpStatus: "going", isPast: false },
+      { id: "day", title: "New Year gathering", eventDate: "2027-01-01", eventKind: "date_only", rsvpStatus: "going", isPast: false },
+    ];
+    showSettings({ lang, data: settingsData({ events }) });
+    const list = within(screen.getByRole("heading", { name: heading }).parentElement);
+    expect.soft(list.getByText("Year-end meeting").closest("li")).toHaveTextContent(stamp);
+    expect(list.getByText("New Year gathering").nextElementSibling.textContent).toBe(date);
+  });
+
+  it.each([
+    ["en", "My RSVPs", "Under way", "Ended", "Started"],
+    ["es", "Mis confirmaciones", "En curso", "Finalizada", "Iniciada"],
+  ])("labels started meetings in the alternate account RSVP list (%s)", (lang, heading, underWay, ended, started) => {
+    const now = Date.now();
+    const at = (hours) => new Date(now + hours * 3_600_000).toISOString();
+    const events = [
+      { id: "briefing", title: "Shift briefing", startsAt: at(-2), endsAt: at(1) },
+      { id: "relief", title: "Relief meeting", startsAt: at(-2), endsAt: at(-1), timingStatus: "ended" },
+      { id: "handover", title: "Handover meeting", startsAt: at(-2) },
+      { id: "cancelled", title: "Cancelled briefing", startsAt: at(-2), cancelledAt: at(-2) },
+    ].map((event) => ({ ...event, rsvpStatus: "going" }));
+    showSettings({ lang, data: settingsData({ events }) });
+    const list = within(screen.getByRole("heading", { name: heading }).parentElement);
+    expect(list.getByText("Shift briefing").closest("li")).toHaveTextContent(`· ${underWay}`);
+    expect(list.getByText("Relief meeting").closest("li")).toHaveTextContent(`· ${ended}`);
+    expect(list.getByText("Handover meeting").closest("li")).toHaveTextContent(`· ${started}`);
+    expect(list.queryByText("Cancelled briefing")).toBeNull();
+  });
+
+  it("greets the worker with the prototype's hero, figures and panels", async () => {
     const handlers = showSettings();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hi, Test");
     expect(screen.getByText(/worker since 2019 · signed in as member@example.test/)).toBeInTheDocument();
     const figures = screen.getByRole("region", { name: en["altHelpPages.kpisLabel"] });
-    expect(within(figures).getByRole("img", { name: "60% of the way to Leader" })).toBeInTheDocument();
+    expect(within(figures).getByRole("img", { name: "20% of the way to Leader" })).toBeInTheDocument();
     expect(within(figures).getByText("80 points to Leader")).toBeInTheDocument();
     expect(within(figures).getByText("3 weeks")).toBeInTheDocument();
-    expect(within(figures).getAllByText(en["altHelpPages.kpiNotTracked"])).toHaveLength(2);
+    // #12758 area 7 (choice 3, option A as held): both looks draw Fern's figures,
+    // which leave out a figure that is not tracked instead of a "Not tracked" tile.
+    expect(within(figures).queryByText(en["altHelpPages.kpiNotTracked"])).toBeNull();
     expect(screen.getByText("Chapter meeting")).toBeInTheDocument();
     expect(screen.queryByText("Past meeting")).toBeNull();
     expect(screen.getByText(en["altHelpPages.savedNone"])).toBeInTheDocument();
@@ -453,12 +575,15 @@ describe("the alternate shell's Account page", () => {
     expect(handlers.onSignOut).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.casesOpen"] }));
     expect(handlers.onNavigate).toHaveBeenCalledWith("cases", "/m/cases");
-    fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.ballotsOpen"] }));
+    const ballots = within(screen.getByRole("heading", { name: en["altHelpPages.ballotsTitle"] }).parentElement);
+    expect(ballots.getByText(/are on Voting\.$/)).toBeInTheDocument();
+    fireEvent.click(ballots.getByRole("button", { name: "Voting", exact: true }));
     expect(handlers.onNavigate).toHaveBeenCalledWith("voting", "/m/voting");
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.savedBrowse"] }));
     expect(handlers.onNavigate).toHaveBeenCalledWith("memberSupport", "/m/support");
     // Every topic defaults on; the text channel is consented.
-    expect(await screen.findByText(`${NOTIFICATION_TOPIC_KEYS.length} of ${NOTIFICATION_TOPIC_KEYS.length} kinds on · by text`)).toBeInTheDocument();
+    const choiceCount = NOTIFICATION_TOPIC_KEYS.length + REMINDER_PREFERENCE_KEYS.length;
+    expect(await screen.findByText(`${choiceCount} of ${choiceCount} kinds on · by text`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: en["altHelpPages.alertsEdit"] }));
     expect(handlers.onNavigate).toHaveBeenCalledWith("settings", "/m/settings/notifications");
     // Without page routing every classic block is folded into the panels,
@@ -511,7 +636,7 @@ describe("the alternate shell's Account page", () => {
     showSettings({ data: settingsData({ events: [], member: { initials: "TM" } }), canNavigateView: () => false });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hi, TM");
     expect(screen.queryByRole("button", { name: en["altHelpPages.casesOpen"] })).toBeNull();
-    expect(screen.queryByRole("button", { name: en["altHelpPages.ballotsOpen"] })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Voting", exact: true })).toBeNull();
     expect(screen.queryByRole("button", { name: en["altHelpPages.rsvpsFind"] })).toBeNull();
     expect(screen.queryByRole("button", { name: en["altHelpPages.savedBrowse"] })).toBeNull();
   });
@@ -519,10 +644,17 @@ describe("the alternate shell's Account page", () => {
   it("shows honest empty figures and no RSVPs", () => {
     showSettings({ data: settingsData({ rewards: undefined, events: [], member: { initials: "TM", fullName: "Test Member" } }), onNotificationPrefs: undefined });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hi, Test");
-    const figures = screen.getByRole("region", { name: en["altHelpPages.kpisLabel"] });
-    expect(within(figures).getByRole("img", { name: en["altHelpPages.kpiNoPoints"] })).toBeInTheDocument();
+    // #12758 area 7 (choice 3, option A as held): with no figure known, Fern's
+    // row is left out rather than drawn empty; never a zero.
+    expect(screen.queryByRole("region", { name: en["altHelpPages.kpisLabel"] })).toBeNull();
     expect(screen.getByText(en["altHelpPages.rsvpsNone"])).toBeInTheDocument();
     expect(screen.getByRole("button", { name: en["altHelpPages.alertsSetUp"] })).toBeInTheDocument();
+  });
+
+  it("shows the points balance without claiming tier progress when the ladder is unavailable", () => {
+    showSettings({ data: settingsData({ rewardsCatalog: undefined }) });
+    expect(screen.getByRole("img", { name: "120 lifetime points" })).toBeVisible();
+    expect(screen.getByText("80 points to Leader")).toBeVisible();
   });
 
   it("marks the top tier", () => {
@@ -558,18 +690,44 @@ describe("the alternate shell's Account page", () => {
   });
 
   it("speaks Spanish", () => {
-    showSettings({ lang: "es" });
+    const handlers = showSettings({ lang: "es" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hola, Test");
     expect(screen.getByText(es["altHelpPages.savedNone"])).toBeInTheDocument();
+    const ballots = within(screen.getByRole("heading", { name: es["altHelpPages.ballotsTitle"] }).parentElement);
+    fireEvent.click(ballots.getByRole("button", { name: "Votaciones", exact: true }));
+    expect(handlers.onNavigate).toHaveBeenCalledWith("voting", "/m/voting");
   });
 });
 
-describe("the alternate shell's Alerts page", () => {
+describe("web workload notification preference", () => {
+
+  it.each([
+    ["alternate", "en", "Workplace log", true],
+    ["alternate", "es", "Registro del centro de trabajo", true],
+    ["classic", "en", "Workplace log", false],
+    ["classic", "es", "Registro del centro de trabajo", false],
+  ])("uses the destination name in the %s shell (%s)", async (_shell, lang, name, alt) => {
+    const data = settingsData();
+    data.member.notificationPrefs = { cases: false, workload: true };
+    const { onNotificationPrefs } = showSettings({ alt, lang, path: "/m/settings/notifications", data });
+    const workload = screen.getByRole("switch", { name });
+
+    expect(workload).toHaveAttribute("aria-checked", "true");
+    await act(async () => { fireEvent.click(workload); });
+    expect(onNotificationPrefs).toHaveBeenCalledOnce();
+    expect(onNotificationPrefs).toHaveBeenCalledWith(expect.objectContaining({ workload: false, cases: false }));
+    expect(workload).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+describe("the alternate shell's Notifications page", () => {
+
   it("draws chapters, what to send, how and the preview on the live switches", async () => {
     const handlers = showSettings({ path: "/m/settings/notifications" });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Never miss a vote");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Notifications");
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Notifications")).toHaveAttribute("aria-current", "page");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByText("North Chapter")).toBeInTheDocument();
+    expect(screen.getByText("North Campaign")).toBeInTheDocument();
     expect(screen.getByText(en["altHelpPages.alertsChaptersNote"])).toBeInTheDocument();
     const what = screen.getByRole("heading", { level: 2, name: en["altHelpPages.alertsWhat"] }).parentElement;
     const switches = within(what).getAllByRole("switch");
@@ -613,7 +771,7 @@ describe("the alternate shell's Alerts page", () => {
   });
 
   it("previews nothing when every kind is off and names the missing channel", () => {
-    const prefs = Object.fromEntries([...NOTIFICATION_TOPIC_KEYS, "announcements", "surveys", "welcome"].map((key) => [key, false]));
+    const prefs = Object.fromEntries([...NOTIFICATION_TOPIC_KEYS, ...REMINDER_PREFERENCE_KEYS, ...ENGAGEMENT_EMAIL_PREFERENCE_KEYS].map((key) => [key, false]));
     const data = settingsData();
     data.member = { ...data.member, notificationPrefs: prefs, chapterMemberships: [], chapterName: "" };
     showSettings({ path: "/m/settings/notifications", data });
@@ -637,8 +795,48 @@ describe("the alternate shell's Alerts page", () => {
 
   it("speaks Spanish", () => {
     showSettings({ lang: "es", path: "/m/settings/notifications" });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("No te pierdas ninguna votación");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Notificaciones");
+    expect(within(screen.getByRole("navigation", { name: "Ruta de navegación" })).getByText("Notificaciones")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("complementary", { name: es["altHelpPages.previewTitle"] })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Onboarding reminders", "Workplace log"],
+    ["es", "Recordatorios de bienvenida", "Registro del centro de trabajo"],
+  ])("offers the onboarding reminder choice and sends it only when flipped in %s", async (lang, label, workloadLabel) => {
+    const { onNotificationPrefs } = showSettings({ lang, path: "/m/settings/notifications" });
+    const onboarding = screen.getByRole("switch", { name: label });
+    expect(onboarding).toHaveAttribute("aria-checked", "true");
+
+    await act(async () => { fireEvent.click(onboarding); });
+    expect(onboarding).toHaveAttribute("aria-checked", "false");
+    expect(onNotificationPrefs.mock.calls[0][0]).toMatchObject({ onboarding: false });
+
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: workloadLabel })); });
+    expect(onNotificationPrefs).toHaveBeenCalledTimes(2);
+    expect(onNotificationPrefs.mock.calls[1][0]).toMatchObject({ workload: false });
+    expect(onNotificationPrefs.mock.calls[1][0]).not.toHaveProperty("onboarding");
+    expect(onboarding).toHaveAttribute("aria-checked", "false");
+  });
+
+  it.each([
+    ["en", true, "Onboarding reminders", "Practice only. This choice lasts while Settings is open.", "Workplace log"],
+    ["es", true, "Recordatorios de bienvenida", "Solo para practicar. Tu elección se mantiene mientras Ajustes siga abierto.", "Registro del centro de trabajo"],
+    ["en", false, "Onboarding reminders", "Practice only. This choice lasts while Settings is open.", "Workplace log"],
+  ])("practices the onboarding reminder without a shared-account write (%s, alt %s)", async (lang, alt, label, practice, workloadLabel) => {
+    const { onNotificationPrefs } = showSettings({ alt, lang, sharedAccount: true, path: "/m/settings/notifications" });
+    const onboarding = screen.getByRole("switch", { name: label });
+
+    await act(async () => { fireEvent.click(onboarding); });
+    expect(onboarding).toHaveAttribute("aria-checked", "false");
+    expect(onNotificationPrefs).not.toHaveBeenCalled();
+    expect(within(onboarding.closest(alt ? ".ug-opt" : ".setin-row")).getByText(practice)).toBeVisible();
+    expect(screen.queryByText((lang === "es" ? es : en)["altHelpPages.alertsSaved"])).not.toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: workloadLabel })); });
+    expect(onNotificationPrefs).toHaveBeenCalledOnce();
+    expect(onNotificationPrefs.mock.calls[0][0]).not.toHaveProperty("onboarding");
+    expect(onboarding).toHaveAttribute("aria-checked", "false");
   });
 });
 

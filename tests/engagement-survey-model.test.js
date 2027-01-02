@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  isAnswerEmpty, missingRequiredQuestions, optionLabel, optionValue, pruneHiddenAnswers, surveyChoices,
+  isAnswerEmpty, localizeSurvey, missingRequiredQuestions, optionLabel, optionValue, pruneHiddenAnswers, surveyChoices,
   surveySessionStatus, toggleSelection, visibleQuestions, withAnswer,
 } from "../src/features/engagement/surveyModel.js";
 
@@ -20,6 +20,32 @@ const survey = {
 };
 
 describe("shared survey model", () => {
+  it("shows translated copy without changing the answer or the next question", () => {
+    const source = {
+      title: "Work schedules",
+      description: "Tell us about your shift.",
+      translations: { es: { title: "Horarios de trabajo" } },
+      questions: [
+        {
+          id: "shift", type: "radio", label: "Which shift?",
+          translations: { es: { label: "¿En qué turno?" } },
+          options: [{ value: "shift-night", label: "Night", translations: { es: { label: "Nocturno" } } }],
+        },
+        { id: "detail", type: "text", label: "What would improve it?", branchParentId: "shift", branchValue: "shift-night" },
+      ],
+    };
+    const english = localizeSurvey(source, "en");
+    const spanish = localizeSurvey(source, "es");
+    expect(spanish).toMatchObject({ title: "Horarios de trabajo", description: source.description });
+    expect(spanish.questions[0].label).toBe("¿En qué turno?");
+    expect(spanish.questions[1].label).toBe(source.questions[1].label);
+    expect(surveyChoices(english.questions[0])).toEqual([{ value: "shift-night", label: "Night" }]);
+    expect(surveyChoices(spanish.questions[0])).toEqual([{ value: "shift-night", label: "Nocturno" }]);
+    for (const localized of [english, spanish]) {
+      const answers = { shift: surveyChoices(localized.questions[0])[0].value };
+      expect(visibleQuestions(localized, answers).map(({ id }) => id)).toEqual(["shift", "detail"]);
+    }
+  });
   it("reads options as strings or value/label objects", () => {
     expect(optionValue("pay")).toBe("pay");
     expect(optionValue({ value: "safety", label: "Safety" })).toBe("safety");
@@ -90,7 +116,7 @@ describe("shared survey model", () => {
 
   it("is the model both the web member surface and the native app import", () => {
     const web = readFileSync("src/features/engagement/MemberEngagement.jsx", "utf8");
-    expect(web).toContain('import { SURVEY_TEXT_LIMITS, optionLabel, optionValue, pruneHiddenAnswers, visibleQuestions } from "./surveyModel.js";');
+    expect(web).toMatch(/import \{[^\n]+\} from "\.\/surveyModel\.js";/);
     expect(web).toContain("engagementApi.saveSurveySession(client, survey.id, pruneHiddenAnswers(survey, answers))");
     expect(web).toContain("engagementApi.submitSurveySession(client, survey.id, pruneHiddenAnswers(survey, answers))");
     expect(web).toContain("maxLength={question.type === \"paragraph\" ? SURVEY_TEXT_LIMITS.paragraph : SURVEY_TEXT_LIMITS.text}");

@@ -1,6 +1,6 @@
 // A wall-clock budget in a database proof, scaled by
 // how fast this database answers a fixed calibration query right now. On a
-// shared machine under load (the DGX Spark at a load of 40 ran the steward
+// shared machine under load (the reference machine at a load of 40 ran the steward
 // desk reads in 4,174 ms against a 4,000 ms budget), the calibration slows by
 // the same factor as the reads, so the budget grows with it; a real regression
 // slows only the reads and still fails. The budget is never below the written
@@ -9,7 +9,7 @@ import { runnerTimeout } from "../../scripts/lib/runner-timeout.mjs";
 
 // CPU-bound work in the database's own executor: no table, no lock, no I/O.
 export const CALIBRATION_SQL = "select count(*) from (select md5(g::text) from generate_series(1, 1000000) g) calibration";
-// The calibration's median on a lightly loaded DGX Spark (the disposable
+// The calibration's median on the lightly loaded reference machine (the disposable
 // local database, Nov 15, 2026), with headroom: at or under it, the written
 // budget stands.
 export const CALIBRATION_REFERENCE_MS = 90;
@@ -18,21 +18,21 @@ export const CALIBRATION_REFERENCE_MS = 90;
 export const MAX_SCALE = 4;
 // The steward desk's concurrent waves
 // open 40 connections at once (8 waves of 5 locally), and on a loaded shared
-// machine they slow far more than one connection does. On the DGX Spark on
-// Nov 15, 2026, two lanes' waves read 4,064 and 4,086 ms against 4,000 while
+// machine they slow far more than one connection does. On the reference machine on Nov 15, 2026,
+// two waves read 4,064 and 4,086 ms against 4,000 while
 // the one-connection calibration read 78 and 84 ms, under its 90 ms reference,
 // so nothing scaled. Timed on as many connections at once as the waves open,
 // the calibration follows them: its median was 200 to 228 ms idle and 420 to
 // 898 ms under load, as the waves went from under 750 ms to 1.3 to 6.2 s. This
 // is the idle Spark's 40-connection median, with headroom.
 //
-// It holds for the DGX Spark only. A machine with fewer cores can read more
+// It holds for the reference machine only. A machine with fewer cores can read more
 // than 260 ms idle, which lifts its idle wave bound above 4,000 ms (never past
 // the 7,000 ms cap). CI's standard runners skip the concurrent calibration
-// (concurrentCalibrationCanMatter), and lanes prove on the Spark (the review
-// of, P3-2;).
+// (concurrentCalibrationCanMatter), and every other proof runs on
+// the reference machine.
 export const CONCURRENT_CALIBRATION_REFERENCE_MS = 260;
-// The DGX Spark has 10 performance cores (Cortex-
+// The reference machine has 10 performance cores (Cortex-
 // X925) and 10 efficiency cores (Cortex-A725). The calibration reads about
 // 62 ms on a performance core and about 130 ms on an efficiency core (2.1
 // times), but a single-connection read slows more there: the member-forms
@@ -82,8 +82,7 @@ export async function concurrentCalibrationMs(createClient, peers, rounds = 3) {
  * Whether a concurrent calibration can change a site's bound: only where the
  * runner floor for `baseMs` sits under the site's `cap`. On CI's standard
  * runners the floor (3 x 4,000) already reaches the waves' 7,000 ms cap, so
- * the calibration there would cost about 2 s a run and change nothing (the
- * review of, P3-1;).
+ * the calibration there would cost about 2 s a run and change nothing.
  */
 export function concurrentCalibrationCanMatter(baseMs, cap, env = process.env) {
   return runnerTimeout(baseMs, env) < cap;
@@ -91,7 +90,7 @@ export function concurrentCalibrationCanMatter(baseMs, cap, env = process.env) {
 
 /**
  * Why a site skips its concurrent calibration, for the budget line, or
- * undefined when it runs (the review of, P3-1).
+ * undefined when it runs.
  */
 export function concurrentSkipReason(baseMs, cap, env = process.env) {
   return concurrentCalibrationCanMatter(baseMs, cap, env) ? undefined : `runner floor ${runnerTimeout(baseMs, env)} ms reaches the ${cap} ms cap`;
@@ -136,8 +135,8 @@ export function pairedScale(calibration) {
  * Every run gets three calibration queries on `client` beside it (three after
  * the first; one before and two after each later one) and is read by their
  * median, so one noisy reading cannot lift its bound while a core placement
- * that shows in two of the three still does (the review of, P3-1;
- *). Its bound is max(`budget`, `baseMs` x
+ * that shows in two of the three still does.
+ * Its bound is max(`budget`, `baseMs` x
  * pairedScale(that median)). So a run
  * is never judged more tightly than by the site's start-of-test budget, and
  * a run whose backend sat on one of the Spark's efficiency cores is judged by
@@ -182,7 +181,7 @@ export function pairedLine(label, runs) {
 /**
  * The one budget line a proof prints for its `label` site: the calibration and
  * scale, the written budget, the runner's floor when it lifts the budget, and
- * the bound the site actually enforces (the review of, P3-1: in CI the
+ * the bound the site actually enforces (in CI the
  * runner floor made "scale 1.00" print beside three times the written budget,
  * and the waves' 7,000 ms cap was not shown).
  */
@@ -196,7 +195,23 @@ export function budgetLine(label, baseMs, calibration, { budget, floor = baseMs,
   return `DB LOAD BUDGET ${label}: calibration ${Math.round(calibration)} ms (reference ${CALIBRATION_REFERENCE_MS} ms)${concurrentText}, scale ${scale.toFixed(2)}, written ${baseMs} ms${floorText}${budgetText}, enforced ${Math.round(enforced)} ms\n`;
 }
 
-/** One line of a site's measured times with the bounds they were judged by, for the CI job log. */
+/**
+ * How many of the steward desk's waves to open at once. Every peer shares the
+ * machine, so a wave lasts about waves x the five single reads / the cores,
+ * and the waves' 7,000 ms bound cannot grow with a slow machine: the product's
+ * own 8 s statement timeout stands right behind it. So a CI machine slower
+ * than the reference opens one wave, five connections at once as one browser
+ * does, and is held to the same bound. On January 1, 2027 two waves took 6,409
+ * to 7,081 ms on GitHub's own runners (calibration 109 to 122 ms) and threw
+ * #17053 out of the merge queue; on Depot and Google (57 to 76 ms) the same
+ * code took 1,901 to 4,562 ms.
+ */
+export function waveCount(calibration, env = process.env) {
+  if (!env.CI) return 8;
+  return calibration > CALIBRATION_REFERENCE_MS ? 1 : 2;
+}
+
+/** One line of a site's measured times with the bounds they were judged by, for the CI job log (ledger 278). */
 export function samplesLine(label, samples, bounds) {
   const times = samples.map((ms) => `${Math.round(ms)}`).join(", ");
   const judged = Object.entries(bounds).map(([name, bound]) => `${name} under ${Math.round(bound)} ms`).join(", ");

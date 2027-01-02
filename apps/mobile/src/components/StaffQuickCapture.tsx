@@ -1,8 +1,9 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { Ionicons } from '@expo/vector-icons';
 import type { AudioPlayer, AudioRecorder } from 'expo-audio';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from './Text';
 
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
@@ -10,8 +11,10 @@ import { defaultShortcutKeys, reconcileShortcutKeys } from '../lib/deskCopy';
 import { placeholderFitMultiplier, placeholderMaxHeight } from '../lib/placeholderFit';
 import type { NativeUiKey } from '../lib/nativeUiCopy';
 import { defineRetainedSurface, useRetainedDraft, type Held } from '../lib/retainedDraft';
+import { LengthCounter } from './LengthCounter';
 import { SavedWorkCheckFailed } from './SavedWorkCheckFailed';
 import { featureGroupsForHat, featureGroupsForRoles, staffAuthorizedForScopes, withMyCampaignGroup, withoutDuesGroups, type HatFunctionGroup } from '../lib/hatFunctions';
+import { useWorkplaceIssuesReleased, withoutHeldWorkplaceIssueGroups } from '../features/workplaceIssues/workplaceIssuesRelease';
 import { quickActionsScope, quickCaptureScope } from '../lib/quickActions';
 import { useNativeUi } from '../lib/useNativeUi';
 import { haptics } from '../services/haptics';
@@ -22,16 +25,20 @@ import {
   createQuickTask,
   deleteVoiceRecording,
   loadPinnedDestinationKeys,
-  loadQuickNotes,
-  loadQuickTasks,
+  loadQuickNoteLists,
+  loadQuickTaskLists,
   MAX_QUICK_NOTES,
   MAX_QUICK_TASKS,
+  QuickCaptureFullError,
   QUICK_NOTE_BODY_LIMIT,
   QUICK_TASK_TITLE_LIMIT,
-  removeQuickNote,
+  setQuickNoteArchived,
   saveQuickTasks,
+  setQuickTaskArchived,
   type QuickNote,
+  type QuickNoteLists,
   type QuickTask,
+  type QuickTaskLists,
 } from '../services/quickCapture';
 import { useApp } from '../state/AppProvider';
 import { useTheme } from '../theme/ThemeProvider';
@@ -40,6 +47,8 @@ import { useRevealAboveKeyboard } from './ScreenKeyboardReveal';
 import { Body, Button, Heading } from './ui';
 
 import { typeface } from '../theme/typeface';
+// The personal quick task's input; chapter-task Add belongs to My work.
+type TaskTitleField = TextInput;
 type VoiceMemo = { uri: string; durationMs: number };
 // #9240 PR A: the unsaved note and task text wait in memory through a session
 // check for the same person in the same organization (the item names the
@@ -58,7 +67,8 @@ const TASK_SAVE_FAILED: NativeUiKey = 'The change could not be saved securely. T
 export function StaffQuickCapture() {
   const { t } = useNativeUi();
   const focused = useIsFocused();
-  const { mode, previewHat, chapterRoles, organizationRoles, authorizedRoles, locked, privacyCovered, session, chapterMemberships, organizationID, duesContext } = useApp();
+  const { mode, previewHat, chapterRoles, organizationRoles, coordinatorNotices, authorizedRoles, locked, privacyCovered, session, chapterMemberships, organizationID, duesContext } = useApp();
+  const issuesReleased = useWorkplaceIssuesReleased();
   const staff = mode === 'preview'
     ? previewHat !== null && previewHat !== 'member'
     : mode === 'authenticated' && staffAuthorizedForScopes(chapterRoles, organizationRoles);
@@ -71,7 +81,7 @@ export function StaffQuickCapture() {
   }
   const scope = quickCaptureScope(mode, previewHat, session?.user.id ?? null, membership?.chapterID ?? null);
   const shortcutScope = quickActionsScope(mode, previewHat, authorizedRoles);
-  const groups = withMyCampaignGroup(withoutDuesGroups(mode === 'preview' ? featureGroupsForHat(previewHat) : featureGroupsForRoles(chapterRoles, organizationRoles), duesContext?.runsDues));
+  const groups = withMyCampaignGroup(withoutHeldWorkplaceIssueGroups(withoutDuesGroups(mode === 'preview' ? featureGroupsForHat(previewHat) : featureGroupsForRoles(chapterRoles, organizationRoles, coordinatorNotices), duesContext?.runsDues), issuesReleased));
   return <StaffQuickCaptureContent key={`${scope}.${organizationID ?? 'preview'}`} scope={scope} shortcutScope={shortcutScope} groups={groups} organizationID={organizationID} />;
 }
 
@@ -111,6 +121,7 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
   // Placeholder fit is measured on the text shown, so a longer Spanish
   // placeholder still stays whole at the largest text size.
   const notePlaceholder = t('Capture a note');
+  const noteLimit = t('Up to {count} characters', { count: QUICK_NOTE_BODY_LIMIT });
   const taskPlaceholder = t('Add a task');
   const { fontScale } = useWindowDimensions();
   const keyboardReveal = useRevealAboveKeyboard();
@@ -137,17 +148,35 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
     void loadPinnedDestinationKeys(shortcutScope).then((keys) => { if (alive) setPinnedKeys(keys); });
     return () => { alive = false; };
   }, [shortcutScope]);
-  const [notes, setNotes] = useState<QuickNote[]>([]);
+  const [noteLists, setNoteLists] = useState<QuickNoteLists>({ active: [], archived: [] });
+  const notes = noteLists.active;
+  const archivedNotes = noteLists.archived;
+  const [noteArchiveOpen, setNoteArchiveOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [tasks, setTasks] = useState<QuickTask[]>([]);
+  const [taskLists, setTaskLists] = useState<QuickTaskLists>({ active: [], archived: [] });
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const tasks = taskLists.active;
+  const archivedTasks = taskLists.archived;
   const note = useRetainedDraft({ surface: noteSurface, item: `${scope}.${organizationID ?? 'none'}`, empty: EMPTY_TEXT, fresh: ready, scope: 'organization' });
   const task = useRetainedDraft({ surface: taskSurface, item: `${scope}.${organizationID ?? 'none'}`, empty: EMPTY_TEXT, fresh: ready, scope: 'organization' });
   const noteDraft = note.value.text;
   const taskDraft = task.value.text;
-  const setNoteDraft = (text: string) => note.set({ text });
-  const setTaskDraft = (text: string) => task.set({ text });
+  // Personal quick tasks stay on this device; My work owns chapter-task Add.
+  const taskInputRef = useRef<TaskTitleField>(null);
+  const setNoteDraft = (text: string) => {
+    note.set({ text });
+    if (Platform.OS === 'ios' && text.length >= QUICK_NOTE_BODY_LIMIT && noteDraft.length < QUICK_NOTE_BODY_LIMIT) {
+      announce(t('Limit reached: {max} characters.', { max: QUICK_NOTE_BODY_LIMIT }));
+    }
+  };
+  const setTaskDraft = (text: string) => {
+    task.set({ text });
+    if (Platform.OS === 'ios' && text.length >= QUICK_TASK_TITLE_LIMIT && taskDraft.length < QUICK_TASK_TITLE_LIMIT) {
+      announce(t('Limit reached: {max} characters.', { max: QUICK_TASK_TITLE_LIMIT }));
+    }
+  };
   const [taskLineWidth, setTaskLineWidth] = useState(0);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [noteSaving, setNoteSaving] = useState(false);
@@ -169,6 +198,11 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
   const savingMemoRef = useRef<string | null>(null);
   const noteSaveBusyRef = useRef(false);
   const announce = useAccessibilityAnnouncementQueue(`staff-quick-capture:${scope}`);
+  const loadFailure = loadError ? t('Quick capture couldn’t load your notes and tasks on this device.') : null;
+
+  useEffect(() => {
+    if (loadFailure) return announce(loadFailure);
+  }, [announce, loadFailure]);
 
   // #9536: a full list keeps what was typed or recorded and says how to make
   // room; nothing saved is deleted for the new capture.
@@ -184,12 +218,12 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
     setLoadError(false);
     void bindQuickCaptureOrganization(scope, organizationID).then(() => {
       if (!alive) return null;
-      return Promise.all([loadQuickNotes(scope), loadQuickTasks(scope)]);
+      return Promise.all([loadQuickNoteLists(scope), loadQuickTaskLists(scope)]);
     }).then((stored) => {
       if (!alive || !stored) return;
       const [storedNotes, storedTasks] = stored;
-      setNotes(storedNotes);
-      setTasks(storedTasks);
+      setNoteLists(storedNotes);
+      setTaskLists(storedTasks);
       setReady(true);
     }).catch(() => { if (alive) setLoadError(true); });
     return () => {
@@ -362,7 +396,7 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
       if (notes.length >= MAX_QUICK_NOTES) {
         // The take stays attached and discardable; it was never saved.
         savingMemoRef.current = null;
-        explainFullList(t('Quick capture holds {count} notes, voice notes included. Delete one, then save this.', { count: MAX_QUICK_NOTES }));
+        explainFullList(activeNoteLimit);
         return;
       }
       // A held attempt locks the text it saves; a note with only a memo has none.
@@ -379,7 +413,7 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
       savingMemoRef.current = null;
       voiceMemoRef.current = null;
       if (!aliveRef.current) return;
-      setNotes(next);
+      setNoteLists((previous) => ({ ...previous, active: next }));
       setVoiceMemo(null);
       setNoteError(null);
       void haptics.success();
@@ -406,35 +440,71 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
     void deleteVoiceRecording(memo.uri);
   }
 
-  async function deleteNote(id: string) {
-    if (!aliveRef.current) return;
+  const activeNoteLimit = t('Archive an active note before adding or restoring another.');
+
+  async function changeNoteArchive(id: string, archived: boolean) {
+    if (!aliveRef.current || noteSaveBusyRef.current || !captureSessionIsCurrent()) return;
+    noteSaveBusyRef.current = true;
+    setNoteSaving(true);
     try {
-      const next = await removeQuickNote(scope, id);
-      setNotes(next);
+      const saved = await setQuickNoteArchived(scope, id, archived);
+      if (!aliveRef.current) return;
+      setNoteLists(saved);
+      setNoteError(null);
+      announce(t(archived ? 'Note archived.' : 'Note restored.'));
       void haptics.select();
-    } catch {
-      setNoteError(t('The note could not be deleted. Try again.'));
-      void haptics.warning();
+    } catch (error: unknown) {
+      if (!aliveRef.current) return;
+      if (error instanceof QuickCaptureFullError) {
+        explainFullList(activeNoteLimit);
+      } else {
+        const message = t(archived ? 'The note could not be archived. Try again.' : 'The note could not be restored. Try again.');
+        setNoteError(message);
+        announce(message);
+        void haptics.warning();
+      }
+    } finally {
+      noteSaveBusyRef.current = false;
+      if (aliveRef.current) setNoteSaving(false);
     }
   }
 
-  async function persistTasks(next: QuickTask[], rollback: QuickTask[]) {
+  function confirmArchiveNote(id: string) {
+    Alert.alert(t('Archive note'), t('Archive this note? You can restore it from Archived quick notes.'), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Archive'), onPress: () => { void changeNoteArchive(id, true); } },
+    ]);
+  }
+
+  const activeTaskLimit = t('Archive an active task before adding or restoring another.');
+
+  async function persistTasks(write: () => Promise<QuickTaskLists>, optimistic?: QuickTask[]) {
     if (!aliveRef.current || taskSaveBusyRef.current) return false;
     taskSaveBusyRef.current = true;
     setTaskSaving(true);
-    setTasks(next);
+    if (optimistic) setTaskLists({ ...taskLists, active: optimistic });
     try {
-      await saveQuickTasks(scope, next);
-      setTaskError(null);
+      const saved = await write();
+      // The retained draft must settle even if only the screen unmounted.
+      if (aliveRef.current) {
+        setTaskLists(saved);
+        setTaskError(null);
+      }
       return true;
-    } catch {
-      setTasks(rollback);
-      setTaskError(t(TASK_SAVE_FAILED));
-      void haptics.warning();
+    } catch (error: unknown) {
+      if (!aliveRef.current) return false;
+      if (optimistic) setTaskLists(taskLists);
+      if (error instanceof QuickCaptureFullError) {
+        explainFullList(activeTaskLimit);
+      } else {
+        setTaskError(t(TASK_SAVE_FAILED));
+        announce(t(TASK_SAVE_FAILED));
+        void haptics.warning();
+      }
       return false;
     } finally {
       taskSaveBusyRef.current = false;
-      setTaskSaving(false);
+      if (aliveRef.current) setTaskSaving(false);
     }
   }
 
@@ -443,48 +513,98 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
     const title = taskDraft.trim();
     if (!title) return;
     if (tasks.length >= MAX_QUICK_TASKS) {
-      explainFullList(t('Quick capture holds {count} tasks. Delete one, then add this.', { count: MAX_QUICK_TASKS }));
+      explainFullList(activeTaskLimit);
       return;
     }
     // Built first: a task that cannot be built never leaves the text locked.
-    const next = [createQuickTask(title), ...tasks];
+    const newTask = createQuickTask(title);
+    const add = (active: QuickTask[]) => [newTask, ...active];
     const attempt = task.begin();
     if (!attempt) return;
-    const saved = await persistTasks(next, tasks);
+    const saved = await persistTasks(() => saveQuickTasks(scope, add), add(tasks));
     attempt.settle(saved ? 'done' : { failed: TASK_SAVE_FAILED });
-    if (saved) void haptics.success();
+    if (saved && aliveRef.current) void haptics.success();
   }
 
   async function toggleTask(id: string) {
-    const next = tasks.map((task) => (task.id === id ? { ...task, done: !task.done } : task));
-    if (await persistTasks(next, tasks)) void haptics.select();
+    const toggle = (active: QuickTask[]) => active.map((task) => task.id === id ? { ...task, done: !task.done } : task);
+    if (await persistTasks(() => saveQuickTasks(scope, toggle), toggle(tasks)) && aliveRef.current) void haptics.select();
   }
 
-  async function deleteTask(id: string) {
-    const next = tasks.filter((task) => task.id !== id);
-    if (await persistTasks(next, tasks)) void haptics.select();
+  async function changeTaskArchive(id: string, archived: boolean) {
+    if (await persistTasks(() => setQuickTaskArchived(scope, id, archived)) && aliveRef.current) {
+      announce(t(archived ? 'Task archived.' : 'Task restored.'));
+      void haptics.select();
+    }
+  }
+
+  function confirmArchiveTask(item: QuickTask) {
+    Alert.alert(t('Archive task'), t('Archive {title}? You can restore it from Archived.', { title: item.title }), [
+      { text: t('Keep the task'), style: 'cancel' },
+      { text: t('Archive'), onPress: () => { void changeTaskArchive(item.id, true); } },
+    ]);
   }
 
   const inputStyle = [styles.input, { backgroundColor: theme.card, borderColor: theme.border, color: theme.foreground }];
 
   const noteBusy = noteSaving || note.pending === 'sending';
   const taskBusy = taskSaving || task.pending === 'sending';
+  const wait = t('Wait for the current action to finish.');
+  const recordingWait = t('Wait for recording to start.');
+  const taskTitleReason = t('Enter a task title.');
   // While the reads are unconfirmed only the held text waits: a saved row's
   // or the recorder's own error still shows, the held failure copy does not.
   const noteMessage = noteError ?? (note.shown && note.failed ? t(note.failed as NativeUiKey) : null);
   const taskMessage = taskError ?? (task.shown && task.failed ? t(task.failed as NativeUiKey) : null);
   // A field hidden while focused never blurs: release its keyboard lift, so
-  // the block is not lifted again when it returns unfocused (#9399 r4s1).
+  // the block is not lifted again when it returns unfocused (#9399).
   useEffect(() => {
     if (!note.shown && noteFocusedRef.current) { noteFocusedRef.current = false; keyboardReveal.release(noteBlockRef.current); }
     if (!task.shown && taskFocusedRef.current) { taskFocusedRef.current = false; keyboardReveal.release(taskRowRef.current); }
   }, [note.shown, task.shown, keyboardReveal]);
 
+  function renderNote(note: QuickNote, archived: boolean) {
+    return (
+      <View key={note.id} style={[styles.itemRow, { borderColor: theme.border }]}>
+        <View style={styles.itemBody}>
+          {note.body ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={expandedNoteId === note.id ? t('Collapse note') : t('Show the full note')}
+              onPress={() => setExpandedNoteId(expandedNoteId === note.id ? null : note.id)}
+              style={styles.noteAction}
+            >
+              <Text numberOfLines={expandedNoteId === note.id ? undefined : 2} style={[styles.noteBody, { color: theme.foreground }]}>{note.body}</Text>
+            </Pressable>
+          ) : null}
+          {note.voiceUri ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={note.voiceDurationMs ? t('Play voice note, {duration}', { duration: formatDuration(note.voiceDurationMs) }) : t('Play voice note')}
+              onPress={() => playMemo(note.voiceUri!)}
+              style={styles.memoAction}
+            >
+              <Ionicons name="play-circle-outline" size={20} color={theme.primary} />
+              <Text style={[styles.memoText, { color: theme.mutedForeground }]}>
+                {note.voiceDurationMs ? t('Voice · {duration}', { duration: formatDuration(note.voiceDurationMs) }) : t('Voice')}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <Button label={t(archived ? 'Restore' : 'Archive')} accessibilityLabel={t(archived ? 'Restore note' : 'Archive note')}
+          variant="secondary" busy={noteSaving} onPress={() => {
+            if (archived) void changeNoteArchive(note.id, false);
+            else confirmArchiveNote(note.id);
+          }} />
+      </View>
+    );
+  }
+
   if (!ready) {
     return (
       <View style={styles.section}>
         <Heading level={3}>{t('Quick capture')}</Heading>
-        <Body muted>{loadError ? t('Quick capture is unavailable for this campaign.') : t('Loading quick capture…')}</Body>
+        <Body muted accessibilityRole={loadError ? 'alert' : undefined}>{loadFailure ?? t('Loading quick capture…')}</Body>
         {loadError ? <Button label={t('Try quick capture again')} variant="secondary" onPress={() => setLoadAttempt((attempt) => attempt + 1)} /> : null}
       </View>
     );
@@ -493,13 +613,13 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
   return (
     <View style={styles.section} accessibilityLabel={t('Quick capture')}>
         <Heading level={3}>{t('Quick capture')}</Heading>
-        <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t('Pinned destinations').toLocaleUpperCase(locale)}</Text>
+        <Text style={[styles.sectionLabel, styles.leadSectionLabel, { color: theme.mutedForeground }]}>{t('Pinned destinations').toLocaleUpperCase(locale)}</Text>
         {pinnedDestinations.map((item) => (
           <Button key={item.key} label={catalogLabel(item.label)} variant="secondary" onPress={() => router.push(item.href as never)} />
         ))}
 
         <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t('Quick note').toLocaleUpperCase(locale)}</Text>
-        <Body muted>{t('Holds up to {count} notes, voice notes included.', { count: MAX_QUICK_NOTES })}</Body>
+        <Body muted>{t('Holds up to {count} active notes, including voice notes.', { count: MAX_QUICK_NOTES })}</Body>
         {/* The note field and everything down to Save note is the block a
             focus lifts above the keyboard
             (BUG-UG-NATIVE-QUICK-NOTE-HIDDEN-BY-KEYBOARD-20261103).
@@ -507,7 +627,7 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
             saved notes and tasks stay while the provider's reads settle, and
             so does what the composer holds besides its text: a running
             recorder keeps its status and Stop, a finished take its chip, to be
-            saved once the reads are back (#9399 r4s1). */}
+            saved once the reads are back (#9399). */}
         <View
           ref={noteBlockRef}
           onLayout={() => { if (noteFocusedRef.current) keyboardReveal.reveal(noteBlockRef.current); }}
@@ -516,6 +636,7 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
           <View style={styles.composerRow}>
             {note.shown ? <TextInput
               accessibilityLabel={t('Quick note')}
+              accessibilityHint={noteLimit}
               onFocus={() => { noteFocusedRef.current = true; keyboardReveal.reveal(noteBlockRef.current); }}
               onBlur={() => { noteFocusedRef.current = false; keyboardReveal.release(noteBlockRef.current); }}
               multiline
@@ -529,10 +650,10 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
               editable={note.pending === false}
               style={[...inputStyle, styles.rowInput, styles.noteInput, { maxHeight: multilineMaxHeight(notePlaceholder, fontScale) }]}
             /> : note.checkFailed ? <SavedWorkCheckFailed /> : <Body muted style={styles.rowInput}>{t('Loading quick capture…')}</Body>}
-            {note.shown || recording || recordingStarting ? <Pressable
+            {note.shown || recording || recordingStarting ? <ReasonedPressable
               accessibilityRole="button"
               accessibilityLabel={recording ? t('Stop recording') : t('Record a voice note')}
-              disabled={noteBusy || recordingStarting}
+              reasonShown disabledReason={noteBusy ? wait : recordingWait} disabled={noteBusy || recordingStarting}
               accessibilityState={{ disabled: noteBusy || recordingStarting }}
               onPress={() => { void (recording ? stopRecording() : startRecording()); }}
               style={({ pressed }) => [
@@ -545,8 +666,15 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
                 size={22}
                 color={recording ? theme.destructiveForeground : theme.secondaryForeground}
               />
-            </Pressable> : null}
+            </ReasonedPressable> : null}
           </View>
+          {noteBusy || recordingStarting ? <Body muted>{noteBusy ? wait : recordingWait}</Body> : null}
+          {note.shown ? (
+            <View>
+              <Body muted>{noteLimit}</Body>
+              <LengthCounter value={noteDraft} max={QUICK_NOTE_BODY_LIMIT} showFromStart />
+            </View>
+          ) : null}
           {recording ? (
             <View style={styles.metaRow}>
               <View style={[styles.recordingDot, { backgroundColor: theme.destructive }]} />
@@ -564,64 +692,34 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
                 <Ionicons name="play" size={18} color={theme.primary} />
                 <Text style={[styles.memoText, { color: theme.cardForeground }]}>{t('Voice memo · {duration}', { duration: formatDuration(voiceMemo.durationMs) })}</Text>
               </Pressable>
-              <Pressable
+              <ReasonedPressable
                 accessibilityRole="button"
                 accessibilityLabel={t('Discard voice memo')}
-                disabled={noteBusy || recording}
+                reasonShown disabledReason={noteBusy ? wait : t('Stop recording first.')} disabled={noteBusy || recording}
                 accessibilityState={{ disabled: noteBusy || recording }}
                 onPress={discardVoiceMemo}
                 style={styles.memoAction}
               >
                 <Ionicons name="close" size={18} color={theme.mutedForeground} />
-              </Pressable>
+              </ReasonedPressable>
             </View>
           ) : null}
+          {voiceMemo && recording && !noteBusy ? <Body muted>{t('Stop recording first.')}</Body> : null}
           {voiceError ? <Body style={{ color: theme.destructive }}>{voiceError}</Body> : null}
           {noteMessage ? <Body style={{ color: theme.destructive }}>{noteMessage}</Body> : null}
-          {note.shown ? <Button label={noteBusy ? t('Saving…') : t('Save note')} variant="secondary" disabled={noteBusy || recordingStarting || (!noteDraft.trim() && !voiceMemo && !recording)} onPress={() => { void saveNote(); }} /> : null}
+          {note.shown ? <Button label={noteBusy ? t('Saving…') : t('Save note')} variant="secondary" busy={noteBusy} disabledReason={recordingStarting ? recordingWait : t('Write a note or record a voice memo.')} disabled={noteBusy || recordingStarting || (!noteDraft.trim() && !voiceMemo && !recording)} onPress={() => { void saveNote(); }} /> : null}
         </View>
-        {notes.map((note) => (
-          <View key={note.id} style={[styles.itemRow, { borderColor: theme.border }]}>
-            <View style={styles.itemBody}>
-              {note.body ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={expandedNoteId === note.id ? t('Collapse note') : t('Show the full note')}
-                  onPress={() => setExpandedNoteId(expandedNoteId === note.id ? null : note.id)}
-                  style={styles.noteAction}
-                >
-                  <Text numberOfLines={expandedNoteId === note.id ? undefined : 2} style={[styles.noteBody, { color: theme.foreground }]}>{note.body}</Text>
-                </Pressable>
-              ) : null}
-              {note.voiceUri ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={note.voiceDurationMs ? t('Play voice note, {duration}', { duration: formatDuration(note.voiceDurationMs) }) : t('Play voice note')}
-                  onPress={() => playMemo(note.voiceUri!)}
-                  style={styles.memoAction}
-                >
-                  <Ionicons name="play-circle-outline" size={20} color={theme.primary} />
-                  <Text style={[styles.memoText, { color: theme.mutedForeground }]}>
-                    {note.voiceDurationMs ? t('Voice · {duration}', { duration: formatDuration(note.voiceDurationMs) }) : t('Voice')}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('Delete note')}
-              onPress={() => { void deleteNote(note.id); }}
-              style={styles.itemAction}
-            >
-              <Ionicons name="trash-outline" size={18} color={theme.mutedForeground} />
-            </Pressable>
-          </View>
-        ))}
+        {notes.map((item) => renderNote(item, false))}
+        <Button label={t(noteArchiveOpen ? 'Close note archive' : 'Archived quick notes')} variant="secondary"
+          onPress={() => setNoteArchiveOpen((open) => !open)} />
+        {noteArchiveOpen && archivedNotes.length === 0 ? <Body muted>{t('No archived notes.')}</Body> : null}
+        {noteArchiveOpen && archivedNotes.map((item) => renderNote(item, true))}
 
         <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t('Quick task').toLocaleUpperCase(locale)}</Text>
-        <Body muted>{t('Holds up to {count} tasks.', { count: MAX_QUICK_TASKS })}</Body>
+        <Body muted>{t('Holds up to {count} active tasks.', { count: MAX_QUICK_TASKS })}</Body>
         <View ref={taskRowRef} style={styles.composerRow}>
           {task.shown ? <><TextInput
+            ref={taskInputRef}
             accessibilityLabel={t('New task title')}
             onFocus={() => { taskFocusedRef.current = true; keyboardReveal.reveal(taskRowRef.current); }}
             onBlur={() => { taskFocusedRef.current = false; keyboardReveal.release(taskRowRef.current); }}
@@ -639,11 +737,12 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
             returnKeyType="done"
             style={[...inputStyle, styles.rowInput]}
           />
-          <Pressable
+          <ReasonedPressable
             accessibilityRole="button"
             accessibilityLabel={t('Create task')}
+            reasonShown
             accessibilityState={{ disabled: taskBusy || !taskDraft.trim() }}
-            disabled={taskBusy || !taskDraft.trim()}
+            disabledReason={taskBusy ? wait : taskTitleReason} disabled={taskBusy || !taskDraft.trim()}
             onPress={() => { void addTask(); }}
             style={({ pressed }) => [
               styles.circleButton,
@@ -651,15 +750,23 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
             ]}
           >
             <Ionicons name="add" size={24} color={taskDraft.trim() ? theme.primaryForeground : theme.mutedForeground} />
-          </Pressable></> : task.checkFailed ? null : <Body muted style={styles.rowInput}>{t('Loading quick capture…')}</Body>}
+          </ReasonedPressable></> : task.checkFailed ? null : <Body muted style={styles.rowInput}>{t('Loading quick capture…')}</Body>}
         </View>
+        {task.shown ? (
+          <View>
+            {taskBusy || !taskDraft.trim() ? <Body muted>{taskBusy ? wait : taskTitleReason}</Body> : null}
+            <Body muted>{t('Up to {count} characters', { count: QUICK_TASK_TITLE_LIMIT })}</Body>
+            <LengthCounter value={taskDraft} max={QUICK_TASK_TITLE_LIMIT} />
+          </View>
+        ) : null}
         {taskMessage ? <Body style={{ color: theme.destructive }}>{taskMessage}</Body> : null}
+        {taskSaving && tasks.length > 0 ? <Body muted>{wait}</Body> : null}
         {tasks.map((task) => (
           <View key={task.id} style={[styles.itemRow, { borderColor: theme.border }]}>
-            <Pressable
+            <ReasonedPressable
               accessibilityRole="checkbox"
               accessibilityState={{ checked: task.done, disabled: taskSaving }}
-              disabled={taskSaving}
+              reasonShown disabledReason={wait} disabled={taskSaving}
               accessibilityLabel={task.title}
               onPress={() => { void toggleTask(task.id); }}
               style={styles.taskToggle}
@@ -672,17 +779,23 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
               <Body style={task.done ? { textDecorationLine: 'line-through', color: theme.mutedForeground } : null}>
                 {task.title}
               </Body>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('Delete task')}
-              accessibilityState={{ disabled: taskSaving }}
-              disabled={taskSaving}
-              onPress={() => { void deleteTask(task.id); }}
-              style={styles.itemAction}
-            >
-              <Ionicons name="trash-outline" size={18} color={theme.mutedForeground} />
-            </Pressable>
+            </ReasonedPressable>
+            <Button
+              label={t('Archive')}
+              accessibilityLabel={t('Archive task')}
+              variant="secondary"
+              busy={taskSaving}
+              onPress={() => confirmArchiveTask(task)}
+            />
+          </View>
+        ))}
+        <Button label={t(archiveOpen ? 'Close archive' : 'Archived quick tasks')} variant="secondary" onPress={() => setArchiveOpen((open) => !open)} />
+        {archiveOpen && archivedTasks.length === 0 ? <Body muted>{t('No archived tasks.')}</Body> : null}
+        {archiveOpen && archivedTasks.map((item) => (
+          <View key={item.id} style={[styles.itemRow, { borderColor: theme.border }]}>
+            <Body style={styles.rowInput}>{item.title}</Body>
+            <Button label={t('Restore')} accessibilityLabel={t('Restore {title}', { title: item.title })} variant="secondary"
+              busy={taskSaving} onPress={() => { void changeTaskArchive(item.id, false); }} />
           </View>
         ))}
 
@@ -693,6 +806,10 @@ function StaffQuickCaptureContent({ scope, shortcutScope, groups, organizationID
 const styles = StyleSheet.create({
   section: { gap: spacing.md },
   sectionLabel: { fontSize: 11, ...typeface.controlStrong, letterSpacing: 1.5, marginTop: spacing.md },
+  // Record 12862 (ios-advisor-126, android-coordinator-135): the first eyebrow
+  // follows the Quick capture heading at the section gap alone, so the heading
+  // sits nearer its own content than the case list above.
+  leadSectionLabel: { marginTop: 0 },
   composerRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
   rowInput: { flex: 1 },
   input: {
@@ -734,11 +851,5 @@ const styles = StyleSheet.create({
   },
   itemBody: { flex: 1, gap: 2 },
   noteBody: { fontSize: 16, lineHeight: 23 },
-  itemAction: {
-    width: minimumTouchTarget,
-    height: minimumTouchTarget,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   taskToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: minimumTouchTarget },
 });

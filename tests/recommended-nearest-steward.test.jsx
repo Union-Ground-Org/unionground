@@ -43,13 +43,24 @@ describe("recommended and nearest steward", () => {
     expect(document.body.innerHTML).not.toContain(stewardId);
   });
 
+  // #14849: the Spanish label names the
+  // recommended person as the Steward, never the reader.
+  it("names the scheduled steward in Spanish as a recommendation, not as the reader's role", async () => {
+    renderPanel({
+      state: "covered", recommendedUserId: stewardId, source: "schedule", matchLevel: "work_location", contactRoute: "member_message",
+      steward: { name: "Sam Site", contact: { conversation: true, email: null, phone: null } },
+    }, "es");
+    fireEvent.click(screen.getByRole("button", { name: "Buscar un contacto del comité disponible" }));
+    expect(await screen.findByText("Contacto del comité recomendado: Sam Site")).toBeVisible();
+  });
+
   it("says nobody is scheduled and names the nearest steward, in Spanish, with no unshared route", async () => {
     renderPanel({
       state: "nearest", recommendedUserId: stewardId, source: "nearest", matchLevel: "department", contactRoute: "member_message",
       steward: { name: "Dana Department", contact: { conversation: true, email: null, phone: null } },
     }, "es");
     fireEvent.click(screen.getByRole("button", { name: "Buscar un contacto del comité disponible" }));
-    expect(await screen.findByText("No hay ningún contacto del comité programado en este momento. El contacto del comité más cercano para ti es Dana Department.")).toBeVisible();
+    expect(await screen.findByText("Ahora no hay miembros del comité con turno programado. Dana Department es miembro del comité y es quien está más cerca de ti.")).toBeVisible();
     expect(screen.getByText("Mismo departamento")).toBeVisible();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });

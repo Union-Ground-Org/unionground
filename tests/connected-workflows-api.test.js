@@ -44,13 +44,13 @@ function sqlParams(rpcName) {
 }
 
 const taskRow = {
-  id: UUID, chapter_id: "wor", task_number: 42, title: "Follow up on event", description: "", status: "to_do",
+  id: UUID, chapter_id: "wor", task_number: 42, title: "Follow up on meeting", description: "", status: "to_do",
   priority: "medium", task_type: "general", workstream: "General", assignee_id: null, assignee_name: "",
   start_date: null, due_date: null, progress: 0, blocked: false, milestone: false, order_index: 0,
   created_by: OTHER, updated_by: OTHER, done_at: null, created_at: "2026-09-29T00:00:00Z", updated_at: "2026-09-29T00:00:00Z",
 };
 const attachmentRow = {
-  id: OTHER, task_id: UUID, chapter_id: "wor", label: "Authorized event", record_url: "/m/events?event=may-day",
+  id: OTHER, task_id: UUID, chapter_id: "wor", label: "Authorized meeting", record_url: "/m/events?event=may-day",
   created_by: OTHER, source_kind: "event", source_id: "may-day", created_at: "2026-09-29T00:00:00Z", updated_at: "2026-09-29T00:00:00Z",
 };
 const availableContext = {

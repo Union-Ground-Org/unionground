@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #9274: retain C300's six real collision fixtures. Full responses are checked
+// #9274: retain the six real collision fixtures. Full responses are checked
 // against their own created rows, never normalized by masking generated ids.
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
@@ -123,7 +123,7 @@ for (const name of coordinationReplayNames) live(`${name} operation scope`, () =
     it.each([[1,2],[3,5]])('review repair: adopts a legacy default threshold after participation grows from %s to %s', async (initial,total) => {
       const addParticipant = async () => {
         const id = randomUUID();
-        await f.seed('public.organizations',{id,slug:'c305-participant-'+id,name:'Fictional C305 participant '+id});
+        await f.seed('public.organizations',{id,slug:'replay-participant-'+id,name:'Fictional Replay participant '+id});
         await f.seed('public.organization_coordination_organization_participants',{record_id:c.args[0],organization_id:id,role:'partner',status:'active'});
       };
       for (let i=1;i<initial;i++) await addParticipant();
@@ -206,7 +206,11 @@ for (const name of coordinationReplayNames) live(`${name} operation scope`, () =
 // These fictional fixtures commit solely to this disposable database so two
 // real transactions can see them; teardown removes their owned scopes.
 async function cleanup(db, f) {
-  await db.query('begin'); await db.query('set local session_replication_role=replica');
+  await db.query('begin');
+  // MFA enrollment notices have no organization. Remove them by recipient
+  // while their normal delivery cascades still run.
+  await db.query('delete from public.member_notifications where user_id=any($1::uuid[])', [f.U]);
+  await db.query('set local session_replication_role=replica');
   const columns = (await db.query(`select table_schema,table_name,column_name from information_schema.columns
     where table_schema in ('public','private') and udt_name='uuid'
       and column_name in ('organization_id','sender_organization_id','proposing_organization_id','from_organization_id','to_organization_id','grantor_organization_id','grantee_organization_id')
@@ -243,8 +247,15 @@ live('coordination concurrent retries', () => {
     } finally {
       await first.query('rollback'); await second.query('rollback');
       await first.end(); await second.end();
-      if (f) await cleanup(setup,f);
-      await setup.end();
+      try {
+        if (f) {
+          await cleanup(setup,f);
+          const remaining = await setup.query('select id from public.member_notifications where user_id=any($1::uuid[])', [f.U]);
+          expect(remaining.rows).toEqual([]);
+        }
+      } finally {
+        await setup.end();
+      }
     }
   });
 });

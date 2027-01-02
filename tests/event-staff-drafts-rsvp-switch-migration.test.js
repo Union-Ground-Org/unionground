@@ -78,7 +78,7 @@ describe("event RSVP switch and staff-only drafts migration", () => {
     expect(code).not.toMatch(/insert into public\.member_events/i);
   });
 
-  it("gates every draft function on staff, two-step and the caller's chapter", () => {
+  it("gates every draft function on staff, two-step and the caller's campaign", () => {
     const gate = fnBody(sql, "private.member_event_draft_chapter");
     expect(gate).toContain("not private.mfa_satisfied() or not private.member_can_manage_events()");
     expect(gate).toContain("private.current_member_chapter()");

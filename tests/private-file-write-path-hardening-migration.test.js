@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { fnBody, loadMigrationSql, migrationFiles, migrationNames, stripComments } from "./helpers/migration.js";
+import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
+import { loadMigrationSql, migrationFiles, migrationNames, stripComments } from "./helpers/migration.js";
 
 // Text pins for 20260906010000. The live-database twin of these assertions is
 // `npm run verify:db`; this file is what keeps the intent readable and what
@@ -20,23 +21,28 @@ const PRIVATE_BUCKETS = ["case-files", "chapter-task-files", "member-form-files"
 // migrations, which was fail-closed but dishonest — the RPC accepted the type,
 // minted a row and an object name, and Storage then refused the bytes with an
 // unrelated error.
-const REGISTRATION_RPCS = [
-  "public.register_member_case_file",
-  "public.register_chapter_task_file",
-  "public.register_member_form_file",
-  "public.begin_member_case_file_upload",
-  "public.begin_chapter_task_file_upload",
-];
+// The one-step register_member_case_file and register_chapter_task_file
+// (four arguments) were dropped by #12749 (20261206095030), so they are no
+// longer registration RPCs to hold to the policy.
+const REGISTRATION_RPCS = new Map([
+  ["public.register_member_form_file", 4],
+  ["public.begin_member_case_file_upload", 5],
+  ["public.begin_chapter_task_file_upload", 5],
+]);
+const REGISTRATION_IMPLEMENTATIONS = new Map([
+  ["public.begin_member_case_file_upload", ["private.begin_member_case_file_upload_implementation", 7]],
+]);
 
 // The last migration that declares `name`. migrationFiles() is filename-sorted,
 // which is the order Postgres applies them in, so the last declaration is the
 // live one — pinning the first would keep a superseded generation green while
 // the database moved on.
-function latestDeclaration(name) {
-  const declaring = migrationFiles().filter((entry) => entry.sql.includes(`function ${name}(`));
-  expect(declaring.length, `${name} must be declared by some migration`).toBeGreaterThan(0);
+function latestDeclaration(name, arity) {
+  const declaring = migrationFiles().filter((entry) => entry.sql.toLowerCase().includes(`function ${name}(`))
+    .flatMap((entry) => parseFunctions(entry.sql, entry.name).filter((fn) => fn.name === name && fn.arity === arity));
+  expect(declaring.length, `${name}/${arity} must be declared by some migration`).toBeGreaterThan(0);
   const latest = declaring.at(-1);
-  return { name: latest.name, body: stripComments(fnBody(latest.sql, name)) };
+  return { name: latest.file, body: stripComments(latest.source) };
 }
 
 describe("private upload write-path hardening migration", () => {
@@ -94,19 +100,46 @@ describe("private upload write-path hardening migration", () => {
   });
 
   it("leaves no registration RPC advertising a type the buckets refuse", () => {
-    for (const rpc of REGISTRATION_RPCS) {
-      const { name, body } = latestDeclaration(rpc);
+    // A registration RPC that only hands off to its private implementation
+    // (#15394) carries the type policy there, so the policy is read where it lives.
+    const policyHolder = new Map();
+    for (const [rpc, arity] of REGISTRATION_RPCS) {
+      let { name, body } = latestDeclaration(rpc, arity);
+      const delegate = REGISTRATION_IMPLEMENTATIONS.get(rpc);
+      if (delegate && body.includes(`${delegate[0]}(`)) {
+        expect(body, `${rpc} delegates without a type list of its own`).not.toContain("image/");
+        ({ name, body } = latestDeclaration(...delegate));
+        policyHolder.set(rpc, delegate[0]);
+      }
       expect(body, `${rpc} (last declared in ${name}) must not admit image/heic`).not.toContain("image/heic");
       // Narrowing, not breaking: the types both boundaries accept stay.
       expect(body, `${rpc} keeps the supported types`).toContain("image/jpeg");
       expect(body, `${rpc} keeps the supported types`).toContain("application/pdf");
     }
-    const contracted = contract.functions.filter((entry) => REGISTRATION_RPCS.some((rpc) => entry.sig.startsWith(`${rpc}(`)));
-    expect(contracted).toHaveLength(REGISTRATION_RPCS.length);
+    const contracted = contract.functions.filter(({ sig }) => {
+      const [name, args] = sig.split("(");
+      return args?.split(",").length === REGISTRATION_RPCS.get(name);
+    });
+    expect(contracted).toHaveLength(REGISTRATION_RPCS.size);
     for (const entry of contracted) {
-      expect(entry.bodyForbids, `${entry.sig} must pin the narrowing against drift`).toContain("image/heic");
       expect(entry.bodyMd5, `${entry.sig} must pin its whole live definition`).toMatch(/^[0-9a-f]{32}$/);
+      const holder = policyHolder.get(entry.sig.split("(")[0]);
+      if (holder) {
+        expect(entry.bodyContains, `${entry.sig} must pin its hand-off`).toContain(`${holder}(`);
+        const implementation = contract.functions.filter(({ sig }) => sig.startsWith(`${holder}(`));
+        expect(implementation, `${holder} must have one contract entry`).toHaveLength(1);
+        expect(implementation[0].bodyForbids, `${holder} must pin the narrowing against drift`).toContain("image/heic");
+        expect(implementation[0].bodyMd5, `${holder} must pin its whole live definition`).toMatch(/^[0-9a-f]{32}$/);
+      } else {
+        expect(entry.bodyForbids, `${entry.sig} must pin the narrowing against drift`).toContain("image/heic");
+      }
     }
+  });
+
+  it("keeps keyed form registration on the existing MIME policy", () => {
+    const { body } = latestDeclaration("public.register_member_form_file", 5);
+    expect(body).toContain("public.register_member_form_file(p_form_id, p_filename, p_mime_type, p_size_bytes)");
+    expect(body).not.toContain("insert into public.member_form_files");
   });
 
   it("states the real control on the private verdict writer, not a schema-isolation claim", () => {

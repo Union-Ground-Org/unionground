@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { baselineHistoryFailures, readBaselineHistory } from "../scripts/type-coverage-history.mjs";
+import { loadCoveragePins, appendCoveragePin } from "../scripts/lib/type-coverage-pins.mjs";
 
 const baseline = {
   schema: 1, minimum_coverage_percent: 98, new_file_minimum_percent: 95,
@@ -30,6 +31,79 @@ function repository() {
     return git("rev-parse", "HEAD");
   };
   return { root, git, bootstrap, save };
+}
+
+describe("coverage receipt change scope (ledger 1449)", () => {
+  function fixture() {
+    const r = repository();
+    const previous = { ...baseline, files: Object.fromEntries(["committed", "staged", "working", "old", "untouched"].map(name => [`src/${name}.ts`, 90])) };
+    const src = join(r.root, "apps/mobile/src");
+    mkdirSync(src, { recursive: true });
+    for (const name of ["committed", "staged", "working", "old", "untouched"]) writeFileSync(join(src, `${name}.ts`), "export const value: string = 'base';\n");
+    const base = r.save(previous);
+    r.git("update-ref", "refs/remotes/origin/main", base);
+    const path = join(r.root, "apps/mobile/type-coverage-baseline.json");
+    const append = (next, target = path, cwd = r.root) => execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { appendCoveragePin } from ${JSON.stringify(new URL("../scripts/lib/type-coverage-pins.mjs", import.meta.url).href)};
+      appendCoveragePin(${JSON.stringify(target)}, ${JSON.stringify(previous)}, ${JSON.stringify(next)});
+    `], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return { ...r, previous, src, path, append };
+  }
+
+  it("pins committed, staged, working, renamed and untracked source changes without pinning an untouched floor", () => {
+    const r = fixture();
+    writeFileSync(join(r.src, "committed.ts"), "export const value: string = 'committed';\n");
+    r.git("add", "."); r.git("commit", "-m", "change one maintained file");
+    writeFileSync(join(r.src, "staged.ts"), "export const value: string = 'staged';\n"); r.git("add", "apps/mobile/src/staged.ts");
+    writeFileSync(join(r.src, "working.ts"), "export const value: string = 'working';\n");
+    writeFileSync(join(r.src, "untracked.ts"), "export const value: string = 'new';\n");
+    r.git("mv", "apps/mobile/src/old.ts", "apps/mobile/src/renamed.ts");
+    // A root source with the same name must not count as a mobile edit.
+    mkdirSync(join(r.root, "src")); writeFileSync(join(r.root, "src/untouched.ts"), "export const unrelated = true;\n");
+    const next = { ...r.previous, files: Object.fromEntries([...Object.keys(r.previous.files), "src/untracked.ts", "src/renamed.ts"].map(path => [path, 99])) };
+    r.append(next);
+    expect(loadCoveragePins(r.path).files).toEqual({
+      "src/committed.ts": 99, "src/staged.ts": 99, "src/working.ts": 99,
+      "src/old.ts": 90, "src/renamed.ts": 99, "src/untracked.ts": 99, "src/untouched.ts": 90,
+    });
+  });
+
+  it("writes no receipt when only untouched measurements improved", () => {
+    const r = fixture();
+    r.append({ ...r.previous, files: { ...r.previous.files, "src/untouched.ts": 100 } });
+    expect(existsSync(join(r.root, "apps/mobile/type-coverage-ratchets"))).toBe(false);
+  });
+
+  it("uses the invoking checkout when the baseline lives outside it", () => {
+    const r = fixture();
+    const outside = mkdtempSync(join(tmpdir(), "coverage-alternate-")); roots.push(outside);
+    const target = join(outside, "baseline.json"); writeFileSync(target, JSON.stringify(r.previous));
+    writeFileSync(join(r.src, "working.ts"), "export const value: string = 'working';\n");
+    const next = { ...r.previous, files: { ...r.previous.files, "src/working.ts": 99, "src/untouched.ts": 100 } };
+    r.append(next, target, join(r.root, "apps/mobile"));
+    expect(loadCoveragePins(target).files).toEqual({ ...r.previous.files, "src/working.ts": 99 });
+  });
+
+  it("retains aggregate and suppression ratchets without pinning unrelated file floors", () => {
+    const r = fixture();
+    const next = { ...r.previous, minimum_coverage_percent: 99,
+      maximum_suppressions: { ...r.previous.maximum_suppressions, tsIgnore: 0 },
+      files: { ...r.previous.files, "src/untouched.ts": 100 } };
+    r.append(next);
+    expect(loadCoveragePins(r.path)).toEqual({ ...next, files: r.previous.files });
+  });
+
+  it("refuses to guess the change scope without a Main comparison ref", () => {
+    const r = fixture(); r.git("update-ref", "-d", "refs/remotes/origin/main");
+    expect(() => r.append({ ...r.previous, files: { ...r.previous.files, "src/untouched.ts": 100 } })).toThrow(/change scope/);
+    expect(existsSync(join(r.root, "apps/mobile/type-coverage-ratchets"))).toBe(false);
+  });
+});
+
+// Historical-policy fixtures explicitly supply the receipt's source set;
+// the scope regressions above exercise the default with a real checkout.
+function appendHistoricalPin(path, previous, next) {
+  appendCoveragePin(path, previous, next, Object.keys(next.files));
 }
 
 describe("historical mobile coverage floors", () => {

@@ -14,6 +14,7 @@ import { catalogue, t as translate } from "../src/lib/i18n.js";
 import { spanishCatalogue } from "../src/lib/i18n/es.js";
 
 const VALIDATOR = readFileSync(new URL("../supabase/migrations/20260828220000_mi1_voice_survey_completion.sql", import.meta.url), "utf8");
+const CURRENT_QUESTION_VALIDATOR = readFileSync(new URL("../supabase/migrations/20261202031000_quarterly_member_pulse_survey_bounds.sql", import.meta.url), "utf8");
 
 const question = (fields = {}) => ({ clientKey: "q-1", type: "radio", label: "Which shift?", options: ["Yes", "No", "Not sure"], ...fields });
 const draft = (fields = {}) => ({ title: "Shift bid survey", description: "", privacyMinResponses: 3, questions: [question()], ...fields });
@@ -45,13 +46,18 @@ describe("draft checks mirror the database validator", () => {
   });
 
   it("names the one-option choice question the old options box produced", () => {
-    for (const type of SURVEY_CHOICE_TYPES) {
+    for (const type of ["radio", "checkbox"]) {
       expect(surveyDraftProblem(draft({ questions: [question({ type: "paragraph", options: [] }), question({ clientKey: "q-2", type, options: ["YesNoNotsure"] })] })))
         .toEqual({ question: 2, field: "options", reason: "choiceOptionCount" });
     }
     const many = Array.from({ length: 21 }, (_, n) => `Option ${n}`);
     expect(surveyDraftProblem(draft({ questions: [question({ options: many })] }))).toMatchObject({ reason: "choiceOptionCount" });
     expect(surveyDraftProblem(draft({ questions: [question({ type: "scale", options: many })] }))).toMatchObject({ reason: "optionCount" });
+    const configured = Array.from({ length: 50 }, (_, n) => `Site ${n}`);
+    expect(surveyDraftProblem(draft({ questions: [question({ type: "dropdown", options: configured })] }))).toBeNull();
+    for (const options of [["Only site"], [...configured, "Too many"]]) {
+      expect(surveyDraftProblem(draft({ questions: [question({ type: "dropdown", options })] }))).toMatchObject({ reason: "dropdownOptionCount" });
+    }
   });
 
   it.each([
@@ -64,7 +70,7 @@ describe("draft checks mirror the database validator", () => {
     [{ privacyMinResponses: 3.5 }, { question: null, field: "privacyFloor", reason: "privacyFloor" }],
     [{ questions: [] }, { question: null, field: "questions", reason: "questionCount" }],
     [{ questions: undefined }, { question: null, field: "questions", reason: "questionCount" }],
-    [{ questions: Array.from({ length: 61 }, (_, n) => question({ clientKey: `q-${n}` })) }, { question: null, field: "questions", reason: "questionCount" }],
+    [{ questions: Array.from({ length: 86 }, (_, n) => question({ clientKey: `q-${n}` })) }, { question: null, field: "questions", reason: "questionCount" }],
     [{ questions: [question({ label: " " })] }, { question: 1, field: "prompt", reason: "promptLength" }],
     [{ questions: [question({ label: undefined })] }, { question: 1, field: "prompt", reason: "promptLength" }],
     [{ questions: [question({ label: "x".repeat(401) })] }, { question: 1, field: "prompt", reason: "promptLength" }],
@@ -91,15 +97,17 @@ describe("draft checks mirror the database validator", () => {
 
   it("uses the bounds and refusal messages the database validator raises", () => {
     const L = SURVEY_AUTHORING_LIMITS;
-    expect(VALIDATOR).toContain(`not between ${L.choiceOptionsMin} and ${L.optionsMax}`);
-    expect(VALIDATOR).toContain(`jsonb_array_length(question_options) > ${L.optionsMax}`);
-    expect(VALIDATOR).toContain(`char_length(option_value) not between 1 and ${L.optionMax}`);
-    expect(VALIDATOR).toContain(`char_length(label) not between 1 and ${L.promptMax}`);
-    expect(VALIDATOR).toContain(`not between ${L.questionsMin} and ${L.questionsMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`not between ${L.choiceOptionsMin} and ${L.optionsMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`not between ${L.choiceOptionsMin} and ${L.dropdownOptionsMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`jsonb_array_length(question_options) > ${L.optionsMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`char_length(option_value) not between 1 and ${L.optionMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`char_length(label) not between 1 and ${L.promptMax}`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain(`not between ${L.questionsMin} and ${L.questionsMax}`);
     expect(VALIDATOR).toContain(`char_length(next_title) not between ${L.titleMin} and ${L.titleMax}`);
     expect(VALIDATOR).toContain(`char_length(next_description) > ${L.descriptionMax}`);
     expect(VALIDATOR).toContain(`privacy not between ${L.privacyMin} and ${L.privacyMax}`);
-    expect(VALIDATOR).toContain(`question_type in ('${SURVEY_CHOICE_TYPES.join("', '")}')`);
+    expect(CURRENT_QUESTION_VALIDATOR).toContain("question_type in ('radio', 'checkbox')");
+    expect(CURRENT_QUESTION_VALIDATOR).toContain("question_type = 'dropdown'");
     for (const message of [
       "choice questions require 2 to 20 options", "survey option values must be unique", "invalid survey option",
       "yes/no questions use the standard choices or two labels", "text questions do not accept options",
@@ -110,6 +118,10 @@ describe("draft checks mirror the database validator", () => {
     ]) {
       expect(VALIDATOR).toContain(`'${message}'`);
       expect(surveySaveRefusal({ code: "22023", message: `Save survey draft: ${message}` })).not.toBeNull();
+    }
+    for (const message of ["survey requires 1 to 85 questions", "dropdown questions require 2 to 50 options"]) {
+      expect(CURRENT_QUESTION_VALIDATOR).toContain(`'${message}'`);
+      expect(surveySaveRefusal({ code: "22023", message })).not.toBeNull();
     }
   });
 });
@@ -135,8 +147,8 @@ describe("save failure notices", () => {
   });
 
   it("has English and Spanish copy for every field and reason it can name", () => {
-    const reasons = ["titleLength", "titleDescription", "descriptionLength", "privacyFloor", "questionCount", "questionInvalid", "promptLength",
-      "choiceOptionCount", "yesNoOptions", "textOptions", "optionCount", "optionLength", "optionDuplicate", "maxSelections", "branchParent", "branchValue"];
+    const reasons = ["titleLength", "titleDescription", "descriptionLength", "privacyFloor", "questionCount", "legacyQuestionCount", "questionInvalid", "promptLength",
+      "choiceOptionCount", "dropdownOptionCount", "yesNoOptions", "textOptions", "optionCount", "optionLength", "optionDuplicate", "maxSelections", "branchParent", "branchValue"];
     for (const table of [catalogue.en, spanishCatalogue.es]) {
       for (const reason of reasons) expect(table[`engagement.surveyProblem.${reason}`]).toBeTruthy();
       expect(table["engagement.surveySaveFailedQuestion"]).toContain("{reason}");

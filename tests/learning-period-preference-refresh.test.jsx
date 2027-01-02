@@ -12,8 +12,8 @@ import { engagementApi } from "../src/features/engagement/api.js";
 import { AnnouncementReaderSession } from "../src/features/platformAnnouncements/PlatformAnnouncements.jsx";
 import { useChannelControls } from "../src/features/messaging/channelControlsApi.js";
 
-// REQ-UG-LEARNING-PERIOD-PREFERENCE-TABLES-JOURNAL-20261104 (#7027),
-// gate round 1 on #7104: an undo of your own preference changes the database,
+// REQ-UG-LEARNING-PERIOD-PREFERENCE-TABLES-JOURNAL-20261104, #7027, #7104:
+// an undo of your own preference changes the database,
 // and every web surface that shows that preference must re-read it, or the
 // next save writes the undone choice back.
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.localStorage.clear(); });
@@ -120,7 +120,7 @@ describe("My Reports adopts the layout an undo restored", () => {
     expect(hiddenCards()).toBe(1);
   });
 
-  // Gate round 2 on #7104: a page mounted after the undo must not seed from
+  // #7104: a page mounted after the undo must not seed from
   // the device copy, which still mirrors the layout the undo took back.
   it("opens with the default layout after the undo removed the saved layout, and overwrites the device copy", () => {
     window.localStorage.setItem("sg:member:member-1:reports:hidden", JSON.stringify({ cases: true }));
@@ -140,7 +140,7 @@ describe("My Reports adopts the layout an undo restored", () => {
     expect(hiddenCards()).toBe(0);
   });
 
-  // Gate round 3 on #7104: a page that opened on the device copy while the
+  // #7104: a page that opened on the device copy while the
   // read failed drops it when a later read answers that the undo removed the
   // saved layout.
   it("drops the device copy it opened with when a later read finds no saved layout", () => {

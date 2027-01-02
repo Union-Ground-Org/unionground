@@ -36,7 +36,7 @@ async function invoke({ query = { action: "list" }, body } = {}) {
 const caseTarget = { kind: "case", id: "11111111-2222-4333-8444-555555555555" };
 const authorization = {
   organizationId: "org-1", rootFolderId: "root1", rateLimited: false,
-  targetKind: "case", targetId: caseTarget.id, groupFolderName: "Cases", folderName: "Case GR-7 · 11111111",
+  targetKind: "case", targetId: caseTarget.id, groupFolderName: "Issues", folderName: "Issue GR-7 · 11111111",
 };
 
 function authorized() {
@@ -83,6 +83,30 @@ describe("filing target parsing", () => {
 });
 
 describe("case and meeting folders", () => {
+  it.each([null, caseTarget])("keeps the practice hint on an upload refusal for target %j", async (target) => {
+    queued.push(reply({ code: "42501", hint: "shared-demo-practice-only", message: "raw driver refusal" }, 403));
+    const response = await invoke({ query: { action: "upload" }, body: { target } });
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toEqual({ error: "not authorized", hint: "shared-demo-practice-only" });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an unrelated authorization hint private", async () => {
+    queued.push(reply({ code: "42501", hint: "private driver hint", message: "raw driver refusal" }, 403));
+    const response = await invoke({ query: { action: "upload" } });
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toEqual({ error: "not authorized" });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("does not forward a document practice hint for a Drive read", async () => {
+    queued.push(reply({ code: "42501", hint: "shared-demo-practice-only" }, 403));
+    const response = await invoke({ query: { action: "list" } });
+    expect(response).toMatchObject({ statusCode: 403, body: { error: "not authorized" } });
+    expect(response.body).not.toHaveProperty("hint");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("lists every provider page under the authorized case folder", async () => {
     authorized();
     queued.push(reply({ files: [{ id: "casesGroup" }] }), reply({ files: [{ id: "caseFolder" }] }),
@@ -116,7 +140,7 @@ describe("case and meeting folders", () => {
     expect(url).toBe(`${backendUrl}/rest/v1/rpc/authorize_google_drive_filing`);
     expect(JSON.parse(options.body)).toEqual({ p_action: "list", p_target_kind: "case", p_target_id: caseTarget.id });
     const folderQuery = new URL(fetcher.mock.calls.find(([url]) => String(url).includes("/drive/v3/files"))[0]).searchParams.get("q");
-    expect(folderQuery).toContain("name='Cases'");
+    expect(folderQuery).toContain("name='Issues'");
     expect(folderQuery).toContain("'root1' in parents");
     expect(fetcher).toHaveBeenCalledTimes(5);
   });
@@ -131,9 +155,9 @@ describe("case and meeting folders", () => {
     expect(response.statusCode).toBe(200);
     const creates = fetcher.mock.calls.filter(([url, options]) => String(url).includes('/drive/v3/files?fields=id') && options.method === 'POST');
     const createGroup = JSON.parse(creates[0][1].body);
-    expect(createGroup).toMatchObject({ name: "Cases", parents: ["root1"] });
+    expect(createGroup).toMatchObject({ name: "Issues", parents: ["root1"] });
     const createCase = JSON.parse(creates[1][1].body);
-    expect(createCase).toMatchObject({ name: "Case GR-7 · 11111111", parents: ["casesGroup"] });
+    expect(createCase).toMatchObject({ name: "Issue GR-7 · 11111111", parents: ["casesGroup"] });
     expect(fetcher.mock.calls.find(([url]) => String(url).includes("uploadType=multipart"))[1].body.toString()).toContain('"parents":["caseFolder"]');
   });
 
@@ -175,7 +199,7 @@ describe("folder helpers", () => {
   });
 
   it("refuses an invalid parent id or empty name", async () => {
-    await expect(resolveGoogleDriveChildFolder({ fetchImpl: vi.fn(), accessToken: "a", parentId: "../x", name: "Cases" })).rejects.toThrow(/invalid-google-drive-folder/);
+    await expect(resolveGoogleDriveChildFolder({ fetchImpl: vi.fn(), accessToken: "a", parentId: "../x", name: "Issues" })).rejects.toThrow(/invalid-google-drive-folder/);
     await expect(resolveGoogleDriveChildFolder({ fetchImpl: vi.fn(), accessToken: "a", parentId: "root1", name: "   " })).rejects.toThrow(/invalid-google-drive-folder/);
   });
 
@@ -187,7 +211,7 @@ describe("folder helpers", () => {
 
   it("fails loudly when Google creates a folder without an id", async () => {
     const local = vi.fn().mockResolvedValueOnce(reply({ files: [] })).mockResolvedValueOnce(reply({}));
-    await expect(resolveGoogleDriveChildFolder({ fetchImpl: local, accessToken: "a", parentId: "root1", name: "Cases", create: true, reserveFolder: async ({ proposedId }) => proposedId })).rejects.toThrow(/incomplete/);
+    await expect(resolveGoogleDriveChildFolder({ fetchImpl: local, accessToken: "a", parentId: "root1", name: "Issues", create: true, reserveFolder: async ({ proposedId }) => proposedId })).rejects.toThrow(/incomplete/);
   });
 });
 
@@ -211,7 +235,7 @@ describe("durable folder creation", () => {
       if (String(url).includes('?fields=id,mimeType,parents,trashed')) return reply({ ...created.get(reserved), trashed: false });
       return reply({ files: [] });
     });
-    const input = { fetchImpl: transport, accessToken: 'a', parentId: 'root1', name: 'Cases', create: true, reserveFolder };
+    const input = { fetchImpl: transport, accessToken: 'a', parentId: 'root1', name: 'Issues', create: true, reserveFolder };
     const ids = await Promise.all([resolveGoogleDriveChildFolder(input), resolveGoogleDriveChildFolder(input)]);
     expect(ids).toEqual([reserved, reserved]);
     expect(created.size).toBe(1);
@@ -222,7 +246,7 @@ describe("durable folder creation", () => {
   it("refuses a conflict whose existing folder is in another parent", async () => {
     const local = vi.fn().mockResolvedValueOnce(reply({ error: { status: 'ALREADY_EXISTS' } }, 409))
       .mockResolvedValueOnce(reply({ id: 'reserved', mimeType: 'application/vnd.google-apps.folder', parents: ['foreign'], trashed: false }));
-    await expect(resolveGoogleDriveChildFolder({ fetchImpl: local, accessToken: 'a', parentId: 'root1', name: 'Cases', create: true,
+    await expect(resolveGoogleDriveChildFolder({ fetchImpl: local, accessToken: 'a', parentId: 'root1', name: 'Issues', create: true,
       reserveFolder: async () => 'reserved' })).rejects.toThrow(/reservation-mismatch/);
   });
 });

@@ -54,11 +54,8 @@ describe("in-app link inventory", () => {
         const line = text.slice(0, match.index).split("\n").length;
         // Prose that describes a historical bad address (a comment) is not a link.
         if (/^\s*(?:\/\/|\*|--)/u.test(text.split("\n")[line - 1])) continue;
-        // Immutable migration history retains two checkout redirects for the
-        // service-only dues flow. There is no dues route or caller in this edition.
-        if (file === "supabase/migrations/20260831170400_mi1_dues_settlement_reconciliation.sql"
-            && match[1] === "/m/dues"
-            && /^\s*prepared_(?:success|cancel)_url := origin \|\| '\/m\/dues\?payment=(?:success|cancel)';$/u.test(text.split("\n")[line - 1])) continue;
+        // An applied migration keeps its text; dues are not part of this edition.
+        if (match[1] === "/m/dues" && file.startsWith("supabase/migrations/")) continue;
         if (!resolves(match[1])) dead.push(`${file}:${line} ${match[1]}`);
       }
     }

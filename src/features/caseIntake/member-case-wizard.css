@@ -1,0 +1,20 @@
+.member-case-wizard { display: grid; gap: 1rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.member-case-wizard :is(h3, h4, p, div:where([data-spoken]), dl, dd, ul) { margin: 0; }
+.member-case-wizard :is(input, select, textarea) { min-inline-size: 0; max-inline-size: 100%; }
+.member-case-wizard h3:focus { outline-offset: 0.2rem; }
+/* Scope the action row so it cannot rival the lazy My Cases layout rules. */
+:is(.member-case-wizard, .mcases-panel) .member-case-wizard__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.member-case-wizard :is(.dialog-primary, .dialog-secondary) { width: auto; max-inline-size: 100%; margin: 0; padding-inline: 1rem; }
+.member-case-wizard .dialog-primary { justify-self: start; }
+.member-case-wizard__disclosure { padding-block: 0.25rem; }
+.member-case-wizard__disclosure > summary { cursor: pointer; padding-block: 0.625rem; font-weight: 600; }
+.member-case-wizard__disclosure .stack-form { margin-block: 0.5rem 0; }
+.member-case-wizard__review { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
+.member-case-wizard__review .member-case-wizard__actions { justify-content: space-between; }
+.member-case-wizard__review dl { display: grid; gap: 0.5rem; }
+.member-case-wizard__review dt { font-weight: 600; }
+.member-case-wizard__review dd { white-space: pre-wrap; }
+.member-case-wizard__evidence { display: grid; gap: 0.5rem; }
+.member-case-wizard__files { display: grid; gap: 0.5rem; padding-inline-start: 0; list-style: none; }
+.member-case-wizard__files > li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+.member-case-wizard__files > li > div { min-inline-size: 0; }

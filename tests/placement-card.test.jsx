@@ -149,10 +149,10 @@ describe("placement card", () => {
     expect(screen.getByText("The union catalog isn't loaded on this site yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "It's not listed — add it" }));
     const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     for (const bad of ["ab", "write to someone@example.invalid", "see https://example.invalid", "call 5550100000"]) {
       fireEvent.change(screen.getByLabelText("Name"), { target: { value: bad } });
-      expect(save).toBeDisabled();
+      expect(save).toHaveAttribute("aria-disabled", "true");
     }
     expect(screen.getByText(/at least one letter or number, and no email addresses, links or phone numbers/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Harbor Workers Council" } });
@@ -172,7 +172,7 @@ describe("placement card", () => {
     fireEvent.click(screen.getByRole("button", { name: "It's not listed — add it" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "My organization isn't in the public catalog either" }));
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "MA" } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Your organization isn't in the public catalog.")).toBeInTheDocument();

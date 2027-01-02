@@ -10,19 +10,24 @@ import { fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpe
 const SIGNATURE = "public.notify_member_mfa_reset_incomplete(p_user_id uuid)";
 const sql = stripComments(loadMigrationSql("20260924150400_mfa_reset_inventory_failure_member_notice"));
 
-function body() {
+function body(signature = SIGNATURE) {
   const migration = [...migrationFiles()].reverse().find(({ sql: text }) => (
-    stripComments(text).toLowerCase().includes(`function ${SIGNATURE.toLowerCase()}`)
+    stripComments(text).toLowerCase().includes(`function ${signature.toLowerCase()}`)
   ));
-  expect(migration, `missing migration for ${SIGNATURE}`).toBeTruthy();
-  return stripComments(fnBody(migration.sql, SIGNATURE));
+  expect(migration, `missing migration for ${signature}`).toBeTruthy();
+  return stripComments(fnBody(migration.sql, signature));
+}
+
+function delivery() {
+  expect(body()).toContain("private.deliver_incomplete_mfa_reset_notice(p_user_id)");
+  return body("private.deliver_incomplete_mfa_reset_notice(p_user_id uuid)");
 }
 
 describe("the inventory-failure notice tells the truth", () => {
   it("never says the authenticator was removed, in either language", () => {
     // Break caught: reusing the drain/notify copy on this exit would tell a
     // member whose authenticator still works that an administrator removed it.
-    const text = body();
+    const text = delivery();
     expect(text).not.toContain("removed the authenticator from your account");
     expect(text).not.toContain("quitó el autenticador de tu cuenta");
     expect(text).toContain("Your authenticator was not removed and still works");
@@ -33,13 +38,13 @@ describe("the inventory-failure notice tells the truth", () => {
   });
 
   it("does not mark the pending-notice debt, which drains with the removed copy", () => {
-    const text = body();
+    const text = body() + delivery();
     expect(text).not.toContain("notice_owed_at");
     expect(text).not.toContain("notice_sent_at");
   });
 
   it("writes at most one notice per reset, across all four reset-notice titles", () => {
-    const text = body();
+    const text = delivery();
     expect(text).toContain("n.created_at >= reset_at");
     for (const title of [
       "Two-step sign-in was reset by an administrator",
@@ -62,13 +67,13 @@ describe("the inventory-failure notice tells the truth", () => {
     expect(text).toContain("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[])");
     expect(text).toContain("public.member_has_role(array['admin'])");
     expect(text).toContain("p_user_id is null or p_user_id = caller");
-    expect(text).toContain("c.organization_id = private.current_member_organization()");
+    expect(text).toContain("c.organization_id = private.current_mobile_staff_organization()"); // #9687 unit 2
     // The sibling chapter-scope predicate from 20260924100000.
     expect(text).toContain("m.status = 'active'");
     expect(text).toContain("private.has_organization_role(c.organization_id, array['admin'])");
     expect(text).toContain("private.member_has_chapter_role(m.chapter_id, array['admin'])");
-    expect(text).toContain("security definer");
-    expect(text).toContain("set search_path = ''");
+    expect(text).toMatch(/security definer/i);
+    expect(text).toMatch(/set search_path (?:=|to) ''/i);
     expect(text.indexOf("private.lock_case_graph")).toBeLessThan(text.indexOf("public.member_has_role"));
     expect([...text.matchAll(/errcode = '(\w+)'/g)].map((match) => match[1]))
       .toEqual(Array(text.match(/errcode = '\w+'/g).length).fill("42501"));

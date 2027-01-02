@@ -1,0 +1,44 @@
+/* The Pareto chart. A lazy sheet: it loads with ParetoChart.jsx's own
+   chunk, never with the first download. Text is ink on the card's audited
+   pairs (--card-foreground, --muted-foreground); bars take series 1 and the
+   running-share line series 2. */
+.ug-pareto { display: grid; gap: 10px; min-width: 0; }
+.ug-pareto__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ug-pareto__title { margin: 0; color: var(--card-foreground); font-size: 1.0625rem; font-weight: 650; }
+.ug-pareto__toggle {
+  min-height: 44px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--card-foreground); font: inherit; font-size: 0.875rem; cursor: pointer;
+}
+.ug-pareto__toggle:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.ug-pareto__note, .ug-pareto__sentence { margin: 0; color: var(--card-foreground); font-size: 0.9375rem; line-height: 1.45; }
+.ug-pareto__note { color: var(--muted-foreground); }
+.ug-pareto__figure { display: grid; gap: 10px; margin: 0; min-width: 0; }
+.ug-pareto__plot { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.ug-pareto__svg { grid-column: 1; grid-row: 1; width: 100%; height: 160px; overflow: visible; }
+.ug-pareto__grid { stroke: var(--border); stroke-width: 1; }
+.ug-pareto__bar { fill: var(--chart-series-1); }
+.ug-pareto__line { stroke: var(--chart-series-2); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.ug-pareto__hidden { fill: none; stroke: var(--muted-foreground); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.ug-pareto__axis {
+  grid-column: 2; grid-row: 1; display: flex; flex-direction: column; justify-content: space-between;
+  margin: 0; padding: 0; list-style: none; color: var(--muted-foreground); font-size: 0.75rem;
+  font-variant-numeric: tabular-nums; text-align: end;
+}
+/* The top and bottom steps stand on their own grid lines, as the middle one does. */
+.ug-pareto__axis-step:first-child { transform: translateY(-20%); }
+.ug-pareto__axis-step:last-child { transform: translateY(50%); }
+.ug-pareto__ticks {
+  grid-column: 1; grid-row: 2; display: grid; grid-template-columns: repeat(var(--ug-pareto-slots), minmax(0, 1fr));
+  margin: 4px 0 0; padding: 0; list-style: none; color: var(--muted-foreground); font-size: 0.75rem; text-align: center;
+}
+.ug-pareto__labels { display: grid; gap: 4px; margin: 0; padding-inline-start: 1.5em; color: var(--card-foreground); font-size: 0.875rem; }
+.ug-pareto__label { padding-inline-start: 2px; }
+.ug-pareto__name { font-weight: 600; overflow-wrap: anywhere; }
+.ug-pareto__figures { margin-inline-start: 8px; font-variant-numeric: tabular-nums; }
+.ug-pareto__label--hidden .ug-pareto__figures { color: var(--muted-foreground); }
+.ug-pareto__table-wrap { max-width: 100%; overflow-x: auto; }
+.ug-pareto__table { width: 100%; border-collapse: collapse; color: var(--card-foreground); font-size: 0.875rem; }
+.ug-pareto__caption { padding-bottom: 6px; text-align: start; font-weight: 650; }
+/* The table scrolls inside its frame, so a word never breaks to fit. */
+.ug-pareto__cell { overflow-wrap: break-word; padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: start; }
+@media print { .ug-pareto__toggle { display: none; } }

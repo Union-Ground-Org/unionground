@@ -1,0 +1,19 @@
+{
+  "note": "#13844: valid written reasons exercise actual moderation; chapter Q&A retains its reviewed unit-sharing boundary.",
+  "functions": {
+    "remove_member_qa_question(p_question_id uuid, p_reason text)": {
+      "reason": "Compare a missing post and a post outside the caller scope, using a valid reason so input refusal cannot mask access checks.",
+      "arguments": {
+        "p_question_id": "@member_qa_questions",
+        "p_reason": "Duplicate post in the chapter board."
+      }
+    },
+    "remove_member_qa_reply(p_reply_id uuid, p_reason text)": {
+      "reason": "Compare a missing post and a post outside the caller scope, using a valid reason so input refusal cannot mask access checks.",
+      "arguments": {
+        "p_reply_id": "@member_qa_replies",
+        "p_reason": "Duplicate post in the chapter board."
+      }
+    }
+  }
+}

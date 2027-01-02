@@ -3,22 +3,20 @@ import { syncObservabilityContext } from "./lib/deferredObservability.js";
 import { usePageMetadata } from "./lib/pageMetadata.js";
 import { BrandMark } from "./components/BrandMark.jsx";
 import { InvitationAcceptView } from "./views/InvitationAcceptView.jsx";
-import { OpenSignupView } from "./views/OpenSignupView.jsx";
-import { OpenSignupConfirmView } from "./views/OpenSignupConfirmView.jsx";
 import { PasswordResetView } from "./views/PasswordResetView.jsx";
 import { EMAIL_AUTH_PATHS } from "./lib/emailedAuthLink.js";
-import { PublicInterestStopConfirmView } from "./views/PublicInterestStopConfirmView.jsx";
 import { ChunkBoundary, ChunkReady } from "./components/ChunkBoundary.jsx";
 import { CrashScreenContent } from "./components/CrashScreen.jsx";
 import { appAuthStorageKey, appSupabase as supabase } from "./lib/supabase.js";
 import { AUTH_PATHS, normalizeAppPath, unknownAppPath } from "./lib/appRoutes.js";
 import { lazyView } from "./lib/lazyView.js";
 import { canonicalAutomationPath } from "./features/automation/links.js";
-import { languageLoaded, t as translate } from "./lib/i18n.js";
+import { languageLoaded, loadLanguage, publicLanguageLoaded, t as translate } from "./lib/i18n.js";
 import { bootLanguage } from "./lib/bootLanguage.js";
 import { LanguageProvider, useLang } from "./lib/LanguageContext.jsx";
 import { LEGAL_CHANGELOG_PATH, LEGAL_INSTRUMENTS } from "./lib/legalInstruments.js";
-import { BOOT_LANGUAGE_STANDALONE_PATHS, LANGUAGE_SWITCH_STANDALONE_PATHS, StandaloneLanguageShell } from "./components/StandaloneLanguageShell.jsx";
+import { BOOT_LANGUAGE_STANDALONE_PATHS, StandaloneLanguageShell } from "./components/StandaloneLanguageShell.jsx";
+import { SiteCardPage } from "./components/SiteCardPage.jsx";
 import { VIEW_SUPPORT_EMAIL, AppLoadingScreen, pathViews, staffToolByPath, useOpenSignupAvailable } from "./MemberShellShared.jsx";
 // Union Ground's public front door is the Learn page at "/" (no landing page),
 // with Connect beside it; retired legacy addresses explain themselves. These
@@ -27,7 +25,25 @@ import { LearnView } from "./views/LearnView.jsx";
 import { ConnectView } from "./views/ConnectView.jsx";
 import { RetiredLegacyView } from "./views/RetiredLegacyView.jsx";
 
-const MemberApp = lazyView(() => import("./App.jsx").then((module) => ({ default: module.MemberApp })));
+const importMemberApp = () => import("./App.jsx");
+const MemberApp = lazyView(() => importMemberApp().then((module) => ({ default: module.MemberApp })));
+
+// A visitor
+// who comes from a public page has only the public pages' Spanish. The member
+// app waits for the rest behind the same loading screen its own download shows,
+// so it never opens in English and then switches. A load that fails opens it in
+// English, as a cold visit does.
+function MemberAppInLanguage({ lang, loading, ...props }) {
+  const [waiting, setWaiting] = useState(() => publicLanguageLoaded(lang) && !languageLoaded(lang));
+  useEffect(() => {
+    if (!waiting) return undefined;
+    let current = true;
+    importMemberApp().catch(() => {}); // swallow-ok: an early fetch only; MemberApp's own load retries and reports
+    loadLanguage(lang).then(() => { if (current) setWaiting(false); });
+    return () => { current = false; };
+  }, [waiting, lang]);
+  return waiting ? loading : <MemberApp {...props} />;
+}
 
 // BUG-UG-STANDALONE-FALLBACK-LANGUAGE-20261025: a standalone page's
 // loading and error fallbacks read the language inside StandaloneLanguageShell,
@@ -59,10 +75,15 @@ function MemberShellFailure({ kind }) {
 // member shell, so warming them for a signed-in member would download a screen
 // that member can never navigate to from inside the app.
 
+const OpenSignupView = lazyView(() => import("./views/OpenSignupView.jsx").then((m) => ({ default: m.OpenSignupView })));
+
+const OpenSignupConfirmView = lazyView(() => import("./views/OpenSignupConfirmView.jsx").then((m) => ({ default: m.OpenSignupConfirmView })));
+
+const PublicInterestStopConfirmView = lazyView(() => import("./views/PublicInterestStopConfirmView.jsx").then((m) => ({ default: m.PublicInterestStopConfirmView })));
+
 const GetAppView = lazyView(() => import("./views/GetAppView.jsx").then((m) => ({ default: m.GetAppView })));
 
 const RequestInviteView = lazyView(() => import("./views/RequestInviteView.jsx").then((m) => ({ default: m.RequestInviteView })));
-
 
 
 const VerifyReceiptView = lazyView(() => import("./views/VerifyReceiptView.jsx").then((m) => ({ default: m.VerifyReceiptView })));
@@ -82,11 +103,6 @@ const AccessibilityStatementView = lazyView(() => import("./views/LegalView.jsx"
 const AboutView = lazyView(() => import("./views/AboutView.jsx").then((m) => ({ default: m.AboutView })));
 
 
-
-
-
-
-
 const OperatorView = lazyView(() => import("./views/OperatorView.jsx").then((m) => ({ default: m.OperatorView })));
 
 const ContactView = lazyView(() => import("./views/ContactView.jsx").then((m) => ({ default: m.ContactView })));
@@ -103,7 +119,7 @@ const RetentionView = lazyView(() => import("./views/LegalView.jsx").then((m) =>
 
 const DeletionRequestView = lazyView(() => import("./views/LegalView.jsx").then((m) => ({ default: () => <m.LegalView page="deletionRequest" /> })));
 
-// D-13 and D-14 (owner, October 10, 2026): one instrument route behind each
+// D-13 and D-14: one instrument route behind each
 // summary, plus the public version history, both built from the shared
 // instrument source so a route cannot exist without a version behind it.
 const LegalChangelogRoute = lazyView(() => import("./views/LegalView.jsx").then((m) => ({ default: () => <m.LegalChangelogView /> })));
@@ -171,6 +187,16 @@ const RETIRED_LEGACY_PREFIXES = Object.entries(standaloneViews)
   .filter(([, view]) => view === RetiredLegacyView)
   .map(([path]) => `${path}/`);
 
+// The single-card pages, by view: they take the site header and short footer
+// from SiteCardPage. Every other standalone view draws its own frame.
+const siteCardViews = new Set([
+  InvitationAcceptView, OpenSignupRoute, OpenSignupConfirmRoute, PasswordResetView, GetAppView, RequestInviteView,
+  PublicInterestStopConfirmView, VerifyReceiptView,
+]);
+// Two footers only: the short one on a card whose job is one form, the full
+// one on the other cards.
+const fullFooterCardViews = new Set([GetAppView]);
+
 function standaloneViewFromPath() {
   const path = normalizeAppPath(window.location.pathname);
   if (Object.hasOwn(standaloneViews, path)) return standaloneViews[path];
@@ -208,6 +234,18 @@ function useAppRouteKey() {
   return routeKey;
 }
 
+function isUnknownRoute(path) {
+  return path !== "/" && path !== "/demo" && !(pathViews[path] || staffToolByPath[path] || AUTH_PATHS.has(path));
+}
+
+// Whether this address opens on a public page (the public 404 included), for
+// which main.jsx fetches only the public pages' words before the first paint.
+export function opensPublicPage() {
+  if (standaloneViewFromPath()) return true;
+  const path = normalizeAppPath(window.location.pathname);
+  return isUnknownRoute(path) && !unknownAppPath(path);
+}
+
 export function App() {
   const legacyAutomationPath = canonicalAutomationPath(window.location.pathname, window.location.search, window.location.hash);
   if (legacyAutomationPath) window.history.replaceState(window.history.state, "", legacyAutomationPath);
@@ -237,18 +275,13 @@ export function App() {
   // document language and every component that picks a locale), never English
   // copy marked as Spanish.
   const bootLang = bootLanguage();
-  const standaloneLang = languageLoaded(bootLang) ? bootLang : "en";
-  // The emailed and linked standalone pages with no site header carry an
-  // English/Español bar (StandaloneLanguageShell); every page with the site
-  // header carries the switch inside that header instead (#9539 C-1).
-  const standaloneLanguageSwitch = LANGUAGE_SWITCH_STANDALONE_PATHS.includes(normalizeAppPath(pathname));
+  const standaloneLang = publicLanguageLoaded(bootLang) ? bootLang : "en";
   const standaloneBootLanguage = BOOT_LANGUAGE_STANDALONE_PATHS.includes(normalizeAppPath(pathname));
   // Standalone routes render instead of the shell, and are reached without a
   // session — so there is no member language to read yet, and the fallback has
   // to fall back to the same boot-language guess the shell uses.
   const normalizedPath = normalizeAppPath(pathname);
-  const knownMemberRoute = Boolean(pathViews[normalizedPath] || staffToolByPath[normalizedPath] || AUTH_PATHS.has(normalizedPath));
-  const unknownRoute = !Standalone && !knownMemberRoute && normalizedPath !== "/" && normalizedPath !== "/demo";
+  const unknownRoute = !Standalone && isUnknownRoute(normalizedPath);
   // BUG-UG-NOT-FOUND-FLASH-ON-PAGE-TRANSITIONS-20261103: an address
   // that is unknown on the first render waits NOT_FOUND_GRACE_MS on the loading
   // screen, then the address is read again. One that resolved in the meantime
@@ -265,8 +298,10 @@ export function App() {
   // not-found page; only unknown public addresses get the public 404.
   const RoutedView = Standalone || (unknownRoute && !unknownAppPath(normalizedPath) ? NotFoundView : null);
   // Standalone pages render outside MemberApp and read no session, so they set
-  // the cookieless public-page context themselves (#6247 round 1).
-  const standaloneView = RoutedView ? normalizedPath.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "home" : null;
+  // the cookieless public-page context themselves.
+  // The host serves the not-found page for every unknown address, so
+  // its view is named once rather than after whatever address was typed.
+  const standaloneView = RoutedView === NotFoundView ? "not-found" : RoutedView ? normalizedPath.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "home" : null;
   useEffect(() => {
     if (standaloneView) syncObservabilityContext({ userId: null, view: standaloneView, authPending: false });
   }, [standaloneView]);
@@ -280,22 +315,31 @@ export function App() {
   if (unknownRoute && !unknownRouteSettled) {
     return <LanguageProvider lang={standaloneLang}><AppLoadingScreen label={translate(standaloneLang, "app.loading")} /></LanguageProvider>;
   }
+  // A standalone chunk that still fails after lazyView's retry gets an
+  // explicit error with a reload, not the crash screen: a reload fetches the
+  // current deploy's shell, which is what a rotated chunk needs.
+  const standaloneRoute = (view) => (
+    <ChunkBoundary fallback={(_dismiss, kind) => <StandaloneViewFailure kind={kind} />}>
+      <Suspense fallback={<StandaloneViewLoading />}>
+        {view}
+        <ChunkReady />
+      </Suspense>
+    </ChunkBoundary>
+  );
+  const standalonePage = RoutedView && standaloneRoute(<RoutedView />);
+  const memberLoading = <LanguageProvider lang={standaloneLang}><AppLoadingScreen label={translate(standaloneLang, "app.loading")} /></LanguageProvider>;
   return RoutedView ? (
-    <StandaloneLanguageShell languageSwitch={standaloneLanguageSwitch} loadBootLanguage={standaloneBootLanguage}>
-      {/* A standalone chunk that still fails after lazyView's retry gets an
-          explicit error with a reload, not the crash screen: a reload fetches
-          the current deploy's shell, which is what a rotated chunk needs. */}
-      <ChunkBoundary fallback={(_dismiss, kind) => <StandaloneViewFailure kind={kind} />}>
-        <Suspense fallback={<StandaloneViewLoading />}>
-          <RoutedView />
-          <ChunkReady />
-        </Suspense>
-      </ChunkBoundary>
+    <StandaloneLanguageShell loadBootLanguage={standaloneBootLanguage}>
+      {/* A single-card page sits in the site header and short footer. The frame renders at once and only its header and footer load
+          on their own, so the card mounts whatever they do, and the card's
+          own loading and load-failed screens sit under a language toggle as
+          they did under the strip before. */}
+      {siteCardViews.has(RoutedView) ? <SiteCardPage fullFooter={fullFooterCardViews.has(RoutedView)}>{standalonePage}</SiteCardPage> : standalonePage}
     </StandaloneLanguageShell>
   ) : (
     <ChunkBoundary fallback={(_dismiss, kind) => <LanguageProvider lang={standaloneLang}><MemberShellFailure kind={kind} /></LanguageProvider>}>
-      <Suspense fallback={<LanguageProvider lang={standaloneLang}><AppLoadingScreen label={translate(standaloneLang, "app.loading")} /></LanguageProvider>}>
-        <MemberApp />
+      <Suspense fallback={memberLoading}>
+        <MemberAppInLanguage lang={standaloneLang} loading={memberLoading} />
       </Suspense>
     </ChunkBoundary>
   );

@@ -30,6 +30,19 @@ export function createMemberBackendHarness({
     "table:member_guide_threads",
     "rpc:get_member_rewards_summary",
   ]);
+  const conversationsFor = member => (state.rows["table:member_conversations"] ?? []).map(row => ({
+    user_id: member.id,
+    updated_at: row.created_at ?? "2026-09-06T00:00:00Z",
+    ...row,
+  }));
+  // The security-invoker view has a row even when a conversation has no
+  // unread messages. Explicit fixture replies (including []) still win.
+  const summariesFor = member => conversationsFor(member).filter(row => row.user_id === member.id).map(row => {
+    const messages = (state.rows["table:member_messages"] ?? []).filter(message => message.conversation_id === row.id);
+    const latest = [...messages].sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))[0];
+    return { conversation_id: row.id, latest_message: latest?.body ?? null,
+      unread_count: messages.filter(message => message.sender_kind === "steward" && message.read_at == null && message.redacted_at == null).length };
+  });
   const execute = (resource, loader = state.loader, member = state.session?.user) => {
     // A fixture that names its people (state.profiles, keyed by user id)
     // answers their own profile; suites without one keep the model profile.
@@ -46,7 +59,9 @@ export function createMemberBackendHarness({
       }
       : resource === "rpc:get_member_rewards_summary"
         ? { totalPoints: 100 }
-        : state.rows[resource] ?? (resource.startsWith("rpc:") ? null : []);
+        : resource === "table:member_conversations" ? conversationsFor(member)
+        : resource === "table:member_conversation_summaries" ? state.rows[resource] ?? summariesFor(member)
+        : state.rows[resource] ?? (resource === "rpc:get_my_channel_blocks" ? { people: [], official: [] } : resource.startsWith("rpc:") ? null : []);
     const operation = {
       immediate: !(state.hold && controlled.has(resource)) && state.holdResource !== resource,
       resource,

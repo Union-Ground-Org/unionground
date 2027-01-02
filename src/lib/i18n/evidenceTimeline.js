@@ -1,0 +1,26 @@
+export const evidenceTimeline = {
+  es: {
+    kinds: { hours: "Horas trabajadas", pay_offer: "Oferta de pago", pay_stub: "Recibo de sueldo", photo: "Foto", witness: "Testigo", incident: "Incidente", other: "Otro" },
+    maker: "Preparado por",
+    occurred: "Fecha del hecho",
+    contact: "Contacto",
+    timeline: "Cronología de pruebas",
+    recorded: "Registrado",
+    rate: "Tarifa por hora ofrecida",
+    start: "Inicio del turno",
+    end: "Fin del turno",
+    pdf: "cronologia.pdf",
+  },
+  en: {
+    kinds: { hours: "Hours worked", pay_offer: "Pay offer", pay_stub: "Pay stub", photo: "Photo", witness: "Witness", incident: "Incident", other: "Other" },
+    maker: "Prepared by",
+    occurred: "When it happened",
+    contact: "Contact",
+    timeline: "Evidence timeline",
+    recorded: "Recorded",
+    rate: "Offered hourly rate",
+    start: "Shift start",
+    end: "Shift end",
+    pdf: "timeline.pdf",
+  },
+};

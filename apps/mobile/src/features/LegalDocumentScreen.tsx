@@ -256,7 +256,7 @@ function JumpCard({ sections, onJump }: { sections: LegalJumpEntry[]; onJump: (i
     setExpanded((current) => !current);
   }
 
-  // Codex IA-A: the header and the section rows gave opacity-only feedback on
+  // IA-A: the header and the section rows gave opacity-only feedback on
   // the one interactive object on the page. They take the shared press
   // primitive — compression plus the same 0.82 dim Button ships — at level 0,
   // because rows inside the card never float above it. Reduce Motion is

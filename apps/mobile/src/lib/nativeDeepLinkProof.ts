@@ -1,3 +1,5 @@
+import { APP_LINK_SCHEME } from './appScheme';
+
 export const NATIVE_DEEP_LINK_PROOF_SEGMENT = '%FF'.repeat(128);
 export const NATIVE_DEEP_LINK_PROOF_BUDGET_MS = 25;
 export const NATIVE_DEEP_LINK_PROOF_URL = `unionground://messages?returnTo=${NATIVE_DEEP_LINK_PROOF_SEGMENT}`;
@@ -56,7 +58,7 @@ export function measureNativeDeepLinkProbe({
   const elapsedMs = now() - startedAt;
   const returnTo = parsed.queryParams?.returnTo;
 
-  if (parsed.scheme !== 'unionground'
+  if (parsed.scheme !== APP_LINK_SCHEME
     || parsed.hostname !== 'messages'
     || typeof returnTo !== 'string'
     || returnTo.length === 0

@@ -83,11 +83,14 @@ live("the fixed-zone catalog reader on a migrated database", () => {
     expect(named("columnDefaults", "private.fixed_zone_probe.seen_at")).toBeUndefined();
   });
 
-  it("finds the product's own Eastern helper and the daily deadline notice job", () => {
+  it("finds the product's own Eastern helper and a daily job that fires at a stated hour", () => {
     expect(named("functions", "private.eastern_day(timestamp with time zone)")?.kinds).toEqual(["fixed"]);
-    const notices = named("scheduledJobs", "deadline-notices-tick");
-    expect(notices?.kinds).toContain("fixedHour");
-    expect(notices?.schedule).toMatch(/^\d+ \d+ \* \* \*$/u);
+    // The deadline notice job runs every quarter hour since #9446; the daily
+    // notification expiry sweep still fires at one stated hour.
+    expect(named("scheduledJobs", "deadline-notices-tick")).toBeUndefined();
+    const sweep = named("scheduledJobs", "notifications-expiry-sweep");
+    expect(sweep?.kinds).toContain("fixedHour");
+    expect(sweep?.schedule).toMatch(/^\d+ \d+ \* \* \*$/u);
     for (const rows of Object.values(found)) expect(rows.map((row) => row.name)).toEqual(rows.map((row) => row.name).toSorted());
   });
 });

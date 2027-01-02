@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import { chromium } from "@playwright/test";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 import { AccessHistory } from "../src/features/accessHistory/ui/AccessHistory.jsx";
 import { presentAccessHistory, presentLoading } from "../src/features/accessHistory/index.js";
 import { catalogue } from "../src/lib/i18n.js";
@@ -18,10 +21,6 @@ function RangeHarness() {
 
 function loggedLines(spy) {
   return spy.mock.calls.map((args) => args.map((part) => String(part)).join(" "));
-}
-
-function declaresFontShorthand(button) {
-  return /(?:^|;)\s*font\s*:/.test(button.getAttribute("style") ?? "");
 }
 
 describe("access history UI", () => {
@@ -52,12 +51,29 @@ describe("access history UI", () => {
     // REQ-UG-ACCESS-HISTORY-PROFILE-VIEWS-20261001: staff profile reads and
     // updates are produced server-side again, so the copy names the profile.
     expect(screen.getAllByText(/viewed or changed your profile or issues/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/staff list that shows only a summary does not appear here/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/a staff list that shows only a summary does not appear here/i).length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/chapter-scoped staff role changes/i)).toHaveLength(0);
-    expect(screen.getByRole("heading", { name: "Sam viewed your issue" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sam viewed your issue" }).closest("ul")).toHaveClass("access-history__events");
     expect(screen.getByText(/Aug 20, 2026/).closest("time")).toHaveAttribute("datetime", "2026-08-20T12:00:00.000Z");
     fireEvent.click(screen.getByRole("button", { name: "Last 30 days" }));
     expect(onRangeChange).toHaveBeenCalledWith(30);
+  });
+
+  it("shows the stored access timestamp when it cannot be formatted", () => {
+    const occurredAt = "invalid-timestamp";
+    const presentation = presentAccessHistory({
+      ok: true,
+      rangeDays: 90,
+      events: [{
+        id: "access-1",
+        actorLabel: "Sam",
+        action: "viewed_case",
+        occurredAt,
+      }],
+    });
+    render(<AccessHistory presentation={presentation} />);
+
+    expect(screen.getByText(occurredAt, { selector: "time" })).toHaveAttribute("datetime", occurredAt);
   });
 
   it("retries in Spanish and falls back when presentation is missing", () => {
@@ -65,7 +81,7 @@ describe("access history UI", () => {
     render(<AccessHistory lang="es" presentation={{ state: "retry" }} onRetry={onRetry} />);
     expect(screen.getByRole("heading", { name: "Historial de acceso" })).toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Reintentar" });
-    expect(retry.style.fontWeight).toBe("800");
+    expect(retry).toHaveAttribute("data-access-history-retry");
     fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalled();
     render(<AccessHistory presentation={null} />);
@@ -106,7 +122,7 @@ describe("access history UI", () => {
     expect(screen.queryByText("Loading who accessed your records.")).not.toBeInTheDocument();
   });
 
-  it("keeps the selected range chip heavier without a fontWeight style warning", () => {
+  it("moves the pressed-state styling hook without a fontWeight style warning", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -115,16 +131,9 @@ describe("access history UI", () => {
         fireEvent.click(screen.getByRole("button", { name }));
         const selected = screen.getByRole("button", { name, pressed: true });
         const resting = screen.getAllByRole("button", { pressed: false });
-        expect(resting.length).toBeGreaterThan(0);
-        expect(declaresFontShorthand(selected)).toBe(false);
-        expect(selected.style.fontFamily).toBe("inherit");
-        expect(Number(selected.style.fontWeight)).toBe(800);
-        for (const button of resting) {
-          expect(declaresFontShorthand(button)).toBe(false);
-          expect(button.style.fontFamily).toBe("inherit");
-          expect(button.style.fontWeight).toBe("inherit");
-          expect(Number(selected.style.fontWeight)).toBeGreaterThan(400);
-        }
+        expect(resting).toHaveLength(2);
+        expect(selected.closest("[role=group]")).toHaveClass("access-history__ranges");
+        for (const button of [selected, ...resting]) expect(button).not.toHaveAttribute("style");
       }
       const logged = [...loggedLines(errorSpy), ...loggedLines(warnSpy)];
       expect(logged.filter((line) => /fontWeight/.test(line))).toEqual([]);
@@ -132,6 +141,66 @@ describe("access history UI", () => {
       errorSpy.mockRestore();
       warnSpy.mockRestore();
     }
+  });
+
+  it("keeps the pressed range chip heavier and filled at desktop and phone widths", async () => {
+    const { container } = render(<RangeHarness />);
+    const styles = await Promise.all([
+      readFile("src/sg-tokens.css", "utf8"),
+      readFile("src/features/accessHistory/ui/accessHistory.css", "utf8"),
+    ]);
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<main class="sg-app" data-workspace-theme="union-ground">${container.innerHTML}</main>`);
+      await page.addStyleTag({ content: styles.join("\n") });
+      for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        const result = await page.evaluate(() => {
+          const ranges = document.querySelector(".access-history__ranges");
+          const pressed = getComputedStyle(ranges.querySelector('[aria-pressed="true"]'));
+          return {
+            pressedWeight: Number(pressed.fontWeight),
+            pressedFill: pressed.backgroundColor,
+            resting: [...ranges.querySelectorAll('[aria-pressed="false"]')].map((chip) => {
+              const style = getComputedStyle(chip);
+              return { weight: Number(style.fontWeight), fill: style.backgroundColor };
+            }),
+            heights: [...ranges.querySelectorAll("button")].map((chip) => chip.getBoundingClientRect().height),
+            scrollWidth: document.documentElement.scrollWidth,
+          };
+        });
+        expect(result.pressedWeight).toBe(800);
+        for (const chip of result.resting) {
+          expect(result.pressedWeight).toBeGreaterThan(chip.weight);
+          expect(result.pressedFill).not.toBe(chip.fill);
+        }
+        expect(Math.min(...result.heights)).toBeGreaterThanOrEqual(48);
+        expect(result.scrollWidth).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, BROWSER_HOOK_TIMEOUT);
+
+  // December 24, 2026: the page named one exception, a list with a summary,
+  // so everything else read as recorded. The contact log and the due information
+  // requests open to staff without an entry, so do the files an Admin or
+  // President downloads (#16131), and so do forms and files opened in a phone
+  // build without the entry (#15959). On December 31, 2026 that was every
+  // released build, so the line must not blame an "older" version.
+  // It names the time before the recording without a date: a range of 90 or 365
+  // days reaches back past it, and on the first day some openings do have one.
+  it.each([
+    ["en", "Staff can also see some things about you without an entry here:", ["only a summary of you", "contact log", "information requests to your employer", "forms and files that staff opened before we started recording those openings, or open in a version of the phone app that does not add an entry here yet", "an Admin or campaign chair downloads"], "There is no record here of staff"],
+    ["es", "El personal también puede ver algunas cosas sobre ti sin que queden registradas aquí:", ["solo muestran un resumen", "registro de contactos", "solicitudes de información a tu empleador", "los formularios y archivos que el personal abrió antes de que empezáramos a registrar esas aperturas, o que abre en una versión de la app del teléfono que todavía no deja constancia aquí", "descarga de los registros de la organización"], "Aquí no consta que el personal"],
+  ])("lists what staff can see without an entry, and never says that nobody looked, in %s", (lang, lead, items, empty) => {
+    render(<AccessHistory lang={lang} rangeDays={90} presentation={presentAccessHistory({ ok: true, rangeDays: 90, events: [] }, lang)} />);
+    const rows = [...screen.getByRole("list", { name: lead }).children];
+    expect(rows).toHaveLength(items.length);
+    items.forEach((words, at) => expect(rows[at]).toHaveTextContent(words));
+    expect(screen.getByText(catalogue[lang]["accessHistory.repeatedViews"])).toBeVisible();
+    expect(screen.getByText((text) => text.startsWith(empty))).toBeVisible();
   });
 
   it("renders catalogue Spanish for one event and keeps the English surface on the historical sentences", () => {

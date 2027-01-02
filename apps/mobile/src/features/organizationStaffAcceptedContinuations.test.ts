@@ -28,7 +28,7 @@ function callback(path: string, container: string, name: string, context: Record
   if (!scope) throw new Error(container);
   visit(scope);
   if (!expression) throw new Error(name);
-  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({ mounted: { current: true }, confirmedOwner: { workspace: 'scope-a' }, requests: createRequestGeneration(), settleBusinessWrite, checkBusinessContinuation, BUSINESS_SAVED_STALE, workspaceReads: { current: 0 }, acceptedRequests: {}, setAcceptedRequests: vi.fn(), acceptedForms: {}, setAcceptedForms: vi.fn(), setNeedsRefresh: vi.fn(), needsRefresh: false, ...context }, container)) as (...args: unknown[]) => Promise<unknown>;
+  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({ setCoachingFound: () => undefined, setFound: () => undefined, setOutcome: () => undefined, mounted: { current: true }, confirmedOwner: { workspace: 'scope-a' }, requests: createRequestGeneration(), settleBusinessWrite, checkBusinessContinuation, BUSINESS_SAVED_STALE, workspaceReads: { current: 0 }, acceptedRequests: {}, setAcceptedRequests: vi.fn(), acceptedForms: {}, setAcceptedForms: vi.fn(), setNeedsRefresh: vi.fn(), needsRefresh: false, ...context }, container)) as (...args: unknown[]) => Promise<unknown>;
 }
 const writer = (proof: 'current' | 'changed' | 'unavailable') => ({ check: async () => proof, isCurrent: async () => proof === 'current' });
 const identity = (text: string) => text;
@@ -41,6 +41,8 @@ function receipt(path: string, container: string, condition: string, context: Re
   find(tree); if (!scope) throw new Error(container);
   function visit(node: ts.Node) {
     if (ts.isConditionalExpression(node) && node.condition.getText(tree) === condition && node.getText(tree).includes('<')) expression = node.getText(tree);
+    // A piece the condition draws, by its own name.
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === condition && node.initializer?.getText(tree).includes('<')) expression = node.initializer.getText(tree);
     ts.forEachChild(node, visit);
   }
   visit(scope); if (!expression) throw new Error(condition);
@@ -55,11 +57,13 @@ function receipt(path: string, container: string, condition: string, context: Re
 describe('stage 413 accepted writes and three-state proof', () => {
   it.each([
 ['./StewardDeskSectionsScreen.tsx', 'RequestsSection', 'actionError', { actionError: BUSINESS_SAVED_STALE }],
-['./MemberSupportScreen.tsx', 'MemberSupportScreen', '!notice.message', { notice: { message: BUSINESS_SAVED_STALE, tone: 'success', attempt: 1 } }]
-])('delta P3-3: %s %s renders a Spanish saved receipt without failure treatment', (path, owner, condition, context) => {
-    const rendered = receipt(String(path), String(owner), String(condition), context as Record<string, unknown>);
+['./MemberSupportScreen.tsx', 'MemberSupportScreen', '!noticeMessage || toldAtButton', { noticeMessage: nativeUiText('es')(BUSINESS_SAVED_STALE), notice: { tone: 'success', attempt: 1 }, alertAnswered: false, toldAtButton: false, savedAtButton: false }, 'told'],
+['./MemberSupportScreen.tsx', 'MemberSupportScreen', '!noticeMessage || toldAtButton', { noticeMessage: nativeUiText('es')(BUSINESS_SAVED_STALE), notice: { tone: 'success', attempt: 1 }, alertAnswered: false, toldAtButton: false, savedAtButton: true }, 'told']
+])('%s %s renders a Spanish saved receipt without failure treatment', (path, owner, condition, context, piece?: unknown) => {
+    const known = context as Record<string, unknown>;
+    const rendered = receipt(String(path), String(owner), String(condition), typeof piece === 'string' ? { ...known, [piece]: receipt(String(path), String(owner), piece, known) } : known);
     const text = JSON.stringify(rendered);
-    expect(text).toContain(nativeUiText('es')(BUSINESS_SAVED_STALE)); expect(text).not.toContain('#9A1B1B'); expect(text).not.toContain('"Failure"');
+    expect(text).toContain(nativeUiText('es')(owner === 'RequestsSection' ? 'The change was saved. Tap Refresh to see it.' : BUSINESS_SAVED_STALE)); expect(text).not.toContain('#9A1B1B'); expect(text).not.toContain('"Failure"');
   });
 
   it.each([
@@ -82,14 +86,14 @@ describe('stage 413 accepted writes and three-state proof', () => {
 'sendRequest',
 'saveSnapshot',
 'saveCoaching'
-])('r2s2: %s keeps a visible accepted receipt without shared reads', async (name) => {
+])('%s keeps a visible accepted receipt without shared reads', async (name) => {
     const refresh = vi.fn(); const notice = vi.fn();
     const run = callback('./FeatureScreen.tsx', name.startsWith('save') ? 'LiveHealthFeature' : 'LivePartnersFeature', name, {
       writer: writer('unavailable'), handshakes: { transition: async () => {}, request: async () => {} },
       partnerOrgID: 'org', title: 'Title', purpose: 'Purpose', dataScope: 'docs_only',
       setBusy: vi.fn(), setError: vi.fn(), setNotice: notice, setConfirming: vi.fn(), setTitle: vi.fn(), setPurpose: vi.fn(), setDataScope: vi.fn(), setComposing: vi.fn(),
       copy: { transitionError: 'failed', requestError: 'failed' }, refresh, haptics: { success: vi.fn() },
-      snapshotChapter: 'chapter', chapters: [{ chapterId: 'chapter', databaseDate: '2026-11-20' }], snapshotMode: 'new', measuredOn: '2026-11-20', driverDraft: {},
+      showPortfolioSummary: false, snapshotChapter: 'chapter', chapters: [{ chapterId: 'chapter', databaseDate: '2026-11-20', coaching: [] }], snapshotMode: 'new', measuredOn: '2026-11-20', driverDraft: {},
       healthDriversFromDraft: () => ({}), validHealthDate: () => true, recordMobileHealthSnapshot: async () => {}, closeSnapshot: vi.fn(),
       coachingChapter: 'chapter', summary: 'Summary', nextAction: 'Next', attentionLevel: 'watch', addMobileHealthCoaching: async () => {}, closeCoaching: vi.fn(),
       // #9240 pull request C: the held drafts the screens hand their writes.
@@ -100,7 +104,7 @@ describe('stage 413 accepted writes and three-state proof', () => {
     expect(notice).toHaveBeenCalledWith(BUSINESS_SAVED_STALE); expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('r2s2: organization guide keeps the server-returned payload when proof is unavailable', async () => {
+  it('organization guide keeps the server-returned payload when proof is unavailable', async () => {
     const state = vi.fn(); const notice = vi.fn(); const payload = { milestone: 'done' }; const requests = createRequestGeneration();
     const run = callback('./guideLayers/GuideLayers.tsx', 'useOrganizationStartGuide', 'run', {
       writer: writer('unavailable'), epoch: { current: 0 }, setState: state, setNotice: notice, requests,

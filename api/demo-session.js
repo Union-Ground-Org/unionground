@@ -1,13 +1,14 @@
+import { createHmac, hkdfSync } from "node:crypto";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { json, methodGuard, supabaseHeaders } from "./_lib/http.js";
 import { authAdminHeaders } from "./_lib/memberInvitations.js";
+import { requestNetworkBucket } from "./_lib/networkAddress.js";
 import { totp } from "./_lib/totp.js";
 import { isSamplePersonaEmail, samplePersonaForHat } from "../src/lib/sampleBackend.js";
 
-// Credentials-free entry for the SAMPLE origin
-// (UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107, owner ruling
-// an owner decision): sign a visitor in as one of the fictional
-// Tamarack Valley persona accounts the bot seed keeps on SAMPLE, exactly as
+// Credentials-free entry for the SAMPLE origin:
+// sign a visitor in as one of the fictional
+// demo Valley persona accounts the bot seed keeps on SAMPLE, exactly as
 // the pre-bot entry did before the Oct 18 retirement (#4696), which was meant
 // for the pre-bot seed and not for this entry.
 //
@@ -16,7 +17,7 @@ import { isSamplePersonaEmail, samplePersonaForHat } from "../src/lib/sampleBack
 //      hat's persona (GoTrue admin generate_link);
 //   2. the token is verified at once (GoTrue /verify), so it never leaves
 //      this handler;
-//   3. a staff persona then answers its own TOTP challenge. Tamarack requires
+//   3. a staff persona then answers its own TOTP challenge. demo requires
 //      two-step sign-in for staff and the bots enrolled each staff account's
 //      authenticator; an aal1 staff session would stop at the code screen and
 //      every staff desk would refuse it. The authenticator secrets live only
@@ -27,7 +28,7 @@ import { isSamplePersonaEmail, samplePersonaForHat } from "../src/lib/sampleBack
 //   * Demo surface only. The SaaS host resolves the production backend and
 //     is refused with 404 before any key is read — a SaaS host can never
 //     mint a persona session.
-//   * The persona list is the server-side allowlist: one Tamarack account per
+//   * The persona list is the server-side allowlist: one demo account per
 //     seeded hat (config/sample-backend.json). Arbitrary emails are not
 //     reachable, and a persona outside the exact SAMPLE persona allowlist is
 //     refused. The deployment pins a SAMPLE project separately.
@@ -87,6 +88,14 @@ class IssuanceFailure extends Error {
   }
 }
 
+// Classify only known signals. A gateway marker does not prove which layer
+// enforced the limit. Never log a response header or read the error body.
+function verificationLimitReason(headers) {
+  if (headers?.get("x-sb-error-code") === "over_request_rate_limit") return "verify_auth_limit";
+  if (headers?.has("sb-gateway-version")) return "verify_gateway_response";
+  return "verify_unattributed_limit";
+}
+
 function hasVerifiedTotp(user, factorId = null) {
   return Array.isArray(user?.factors) && user.factors.some((factor) => factor?.status === "verified"
     && factor?.factor_type === "totp" && (factorId === null || factor?.id === factorId));
@@ -108,12 +117,12 @@ export default async function handler(request, response, env = process.env) {
   const startedAt = performance.now();
   let signal;
   let lastStatus = null;
-  // One GoTrue step: its HTTP failure is classified as `failure`, and its
+  // One SAMPLE step: its HTTP failure is classified as `failure`, and its
   // body is read only after a 2xx answer.
-  async function step(path, headers, payload, failure) {
+  async function sampleStep(path, headers, payload, failure) {
     let readingBody = false;
     try {
-      const answer = await fetch(`${backend.url}/auth/v1${path}`, payload === undefined
+      const answer = await fetch(`${backend.url}${path}`, payload === undefined
         ? { method: "GET", headers, signal }
         : {
           method: "POST",
@@ -122,6 +131,9 @@ export default async function handler(request, response, env = process.env) {
           signal,
         });
       lastStatus = answer.status;
+      if (failure === "verify_http" && answer.status === 429) {
+        throw new IssuanceFailure(verificationLimitReason(answer.headers), answer.status);
+      }
       if (!answer.ok) throw new IssuanceFailure(failure, answer.status);
       readingBody = true;
       return await answer.json();
@@ -132,10 +144,26 @@ export default async function handler(request, response, env = process.env) {
     }
   }
 
+  function step(path, headers, payload, failure) {
+    return sampleStep(`/auth/v1${path}`, headers, payload, failure);
+  }
+
   let session;
   try {
     // One deadline for the whole sign-in, as the single mint had before.
     signal = AbortSignal.timeout(8000);
+    // Reuse SAMPLE's atomic scope-only counter (20 attempts per 15 minutes).
+    // A dedicated key keeps this separate from invitations. All hats spend
+    // the same network budget, even on failure; never send a raw address.
+    const key = hkdfSync("sha256", backend.serviceRoleKey, "", "demo-session-network-v1", 32);
+    const network = requestNetworkBucket(request) || "unknown";
+    const limit = await sampleStep("/rest/v1/rpc/consume_member_invitation_accept_limit",
+      authAdminHeaders(backend.serviceRoleKey),
+      { p_scope_hash: createHmac("sha256", key).update(network).digest("hex") }, "throttle_unavailable");
+    if (limit?.allowed === false) return secureJson(response, 429, { error: "try-later" });
+    if (limit?.allowed !== true) throw new IssuanceFailure("throttle_unavailable", lastStatus);
+    lastStatus = null;
+
     // authAdminHeaders routes through supabaseHeaders: a modern sb_secret_
     // key rides in `apikey` alone with the pinned server User-Agent — never
     // as a bearer the gateway would refuse (REQ-UG-SUPABASE-SECRET-KEY-
@@ -144,7 +172,7 @@ export default async function handler(request, response, env = process.env) {
     // The persona must already exist. GoTrue turns a magic link for a missing
     // address into a signup and creates the account before answering, so an
     // absent persona (a seed not applied) is refused before any link is asked
-    // for (gate r1s3/r2s3 on #7375).
+    // for.
     const listed = await step(`/admin/users?page=1&per_page=50&filter=${encodeURIComponent(persona.email)}`,
       authAdminHeaders(backend.serviceRoleKey), undefined, "upstream_http");
     const seeded = Array.isArray(listed?.users) && listed.users.some((user) =>
@@ -185,6 +213,12 @@ export default async function handler(request, response, env = process.env) {
   } catch (error) {
     logIssuanceFailure(error instanceof IssuanceFailure ? error.reason : "transport_error",
       error instanceof IssuanceFailure ? error.status : null, startedAt);
+    // Shipped clients retry 503 immediately and reserve 429 for the local
+    // 15-minute network limit. An upstream limit is neither. Stop this tap
+    // without minting another link or blaming the visitor's network.
+    if (error instanceof IssuanceFailure && error.status === 429) {
+      return secureJson(response, 502, { error: "persona-unavailable" });
+    }
     // The persona account is missing (seed not applied), its authenticator is
     // not configured, or GoTrue refused. Fail closed with a retryable answer;
     // never fall back to fixtures or to a lower assurance level here.

@@ -6,21 +6,24 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { CompassMessage, CompassSource } from '../models/member';
 import { compassSourcesWithDestinations } from '../lib/compassSourceNavigation';
-import { normalizeReferralSummary, type MemberReferralSummary, type ReferralRule } from '../lib/memberReferral';
+import { normalizeReferralSummary, type MemberReferralSummary } from '../lib/memberReferral';
 import { collectPages } from './pagination';
 import {
   TASK_DISCUSSION_MESSAGE_LIMIT,
   nativeTaskReference,
+  positiveTaskNumber,
   taskDiscussionRowList,
   taskDiscussionsFromRows,
   type TaskDiscussion,
 } from '../lib/taskDiscussions';
 import type { CalendarExportPayload } from './nativeCalendarExport';
-import { calendarRecordGone } from '../lib/calendarExportFailure';
+import { CalendarExportAuthorizationError, calendarRecordGone } from '../lib/calendarExportFailure';
 import { assertFreshMobileCalendarSession, getSupabaseClient } from './supabase';
+import { compareCodeUnits } from '../lib/compareText';
+import { MEMBER_ORG_RPC_NAMES, memberStewardPresence, type MemberStewardPresence } from '../lib/memberOrgContract';
+import { withReadDeadline } from '../lib/readDeadline';
 
 type Row = Record<string, unknown>;
-
 
 export type LivedInEvent = {
   id: string;
@@ -53,11 +56,9 @@ export type LivedInContributions = {
   currentRung: RecognitionRung;
   rules: RecognitionRule[];
   events: { id: string; recognitionKind: string; sourceLabel: string; occurredAt: string }[];
-  // #8175: the member's own referral code and recruited count, null when the
-  // server gave neither or the read failed; the rule is null when referral
-  // points are off and undefined when it could not be read.
+  // The worker's own referral code and recruited count, null when the server
+  // gave neither or the read failed.
   referral: MemberReferralSummary | null;
-  referralRule: ReferralRule | null | undefined;
 };
 
 export type LivedInWorkload = {
@@ -75,18 +76,31 @@ export type LivedInWorkload = {
   }[];
 };
 
+export type LivedInRightsLesson = {
+  id: string;
+  label: string;
+  title: string;
+  description: string;
+  steps: string[];
+  script: string;
+  // #11607: the row's own Spanish text (20260812120000), beside the English so
+  // the screen can follow the language on screen without reloading, as web
+  // does through lessonTextIn. Null when the row carries none.
+  titleEs?: string | null;
+  descriptionEs?: string | null;
+  stepsEs?: string[] | null;
+  scriptEs?: string | null;
+  completedSteps: number[];
+  requestStatus: string | null;
+  /** #13794: how many people the newest request's notice reached (0 = nobody); null when not counted. */
+  requestNotified?: number | null;
+};
+
 export type LivedInRights = {
-  lessons: {
-    id: string;
-    label: string;
-    title: string;
-    description: string;
-    steps: string[];
-    script: string;
-    completedSteps: number[];
-    requestStatus: string | null;
-  }[];
+  lessons: LivedInRightsLesson[];
   articles: { id: string; slug: string; ref: string; title: string; body: string; updatedAt: string }[];
+  /** #13794: whether a steward request can reach anyone; absent reads as 'unknown'. */
+  stewardPresence?: MemberStewardPresence;
 };
 
 export type LivedInChapter = {
@@ -100,6 +114,7 @@ export type LivedInChapterDocument = LivedInChapter['documents'][number] & { bod
 export type LivedInTask = {
   id: string;
   identifier: string;
+  taskNumber?: number | null;
   title: string;
   description: string;
   status: string;
@@ -114,11 +129,13 @@ export type LivedInTask = {
   unitName?: string | null;
 };
 
+type SavedCompassMessage = CompassMessage & { persistedAt?: string };
+
 export type LivedInCompassHistory = {
   threadID: string | null;
   title: string | null;
-  messages: CompassMessage[];
-  threads: { id: string; title: string; messages: CompassMessage[] }[];
+  messages: SavedCompassMessage[];
+  threads: { id: string; title: string; creationOrder: number; messages: SavedCompassMessage[] }[];
 };
 
 export type LivedInStewardAppointment = {
@@ -195,12 +212,14 @@ async function rows(
   tieColumn = 'id',
   whereNull?: string,
   legacyEventColumns?: string,
+  chapterID?: string,
 ): Promise<Row[]> {
   const client = requireClient();
   return collectPages(async (from, to) => {
     const queryPage = async (legacy: boolean, selectedColumns = columns) => {
       let query = client.from(table).select((legacy && legacyEventColumns) || selectedColumns);
       if (!legacy && whereNull) query = query.is(whereNull, null);
+      if (chapterID) query = query.eq('chapter_id', chapterID);
       return query
         .order(legacy ? 'starts_at' : orderColumn, { ascending })
         .order(tieColumn, { ascending: true })
@@ -264,7 +283,7 @@ export async function prepareAuthorizedEventCalendarExport(
     ? read(LEGACY_EVENT_COLUMNS)
     : readMemberEvents(currentColumns, read));
   if (await assertFreshMobileCalendarSession() !== authorizedUserID) {
-    throw new Error('Calendar export authorization changed.');
+    throw new CalendarExportAuthorizationError('account-changed', 'Calendar export authorization changed.');
   }
   // The untyped row is narrowed field by field so the export payload is built
   // from checked strings, never from the client's `any`.
@@ -352,8 +371,8 @@ export async function setMobileEventRsvp(writer: MobileSessionWriter, eventID: s
   if (error) throw error;
 }
 
-// A refused code (wrong, or a locked-out caller: the owner ruled the two
-// indistinguishable) returns a payload instead of raising so the server can
+// A refused code (wrong, or a locked-out caller: the two are kept indistinguishable)
+// returns a payload instead of raising so the server can
 // count it. It is thrown here in the refusal's own shape, so the member sees
 // the same failure sentence and nothing retries.
 export async function checkInMobileEvent(writer: MobileSessionWriter, eventID: string, code: string): Promise<void> {
@@ -376,11 +395,15 @@ export type MobileEventScanResult = {
   alreadyCheckedIn: boolean;
   memberAwardedPoints: number;
   scannerAwardedPoints: number;
+  // #14589: the original check-in time (also on a repeat) and the event's
+  // time zone, so "already checked in" names that time in that zone.
+  checkedInAt: string | null;
+  timeZone: string | null;
 };
 
 const SCAN_REFUSAL_COPY: Record<string, string> = {
   checkin_not_offered: 'This meeting has no check-in.',
-  scan_not_steward: 'A current committee role and required two-step sign-in are needed to scan.',
+  scan_not_steward: 'Checking people in needs a current committee member, Advisor or Admin role in this campaign and two-step sign-in.',
   scan_code_missing: "Enter the worker's check-in code.",
   scan_code_invalid: 'That code is invalid or no longer available.',
   scan_code_used: 'That code has already been used.',
@@ -435,12 +458,18 @@ export async function scanMobileEventCheckin(writer: MobileSessionWriter, eventI
     alreadyCheckedIn: row.alreadyCheckedIn,
     memberAwardedPoints,
     scannerAwardedPoints,
+    checkedInAt: nonblankString(row.checkedInAt),
+    timeZone: nonblankString(row.timeZone),
   };
 }
 
 // The web ledger's English entry labels (rewards.kind.* in src/lib/i18n.js), so
-// a native ledger row never reads as a raw lowercase kind such as "vote".
-const REWARD_KIND_LABELS: Readonly<Record<string, string>> = {
+// a native ledger row never reads as a raw lowercase kind such as "vote". Each
+// is a native catalogue key, so the screen shows the web's Spanish label too.
+type RewardKindLabel = 'Meeting check-in' | 'Meeting RSVP' | 'Issue filed' | 'Vote cast' | 'Rights lesson' | 'Form filed'
+  | 'Checked a worker in' | 'Pulse survey' | 'Committee answered you' | 'Workplace log' | 'Committee message' | 'Recruited a worker'
+  | 'Confirmed action';
+const REWARD_KIND_LABELS: Readonly<Record<string, RewardKindLabel>> = {
   checkin: 'Meeting check-in',
   rsvp: 'Meeting RSVP',
   case: 'Issue filed',
@@ -455,26 +484,23 @@ const REWARD_KIND_LABELS: Readonly<Record<string, string>> = {
   referral: 'Recruited a worker',
 };
 
-export function rewardKindLabel(kind: string): string {
-  const known = REWARD_KIND_LABELS[kind];
-  if (known) return known;
-  const words = kind.replaceAll('_', ' ').trim();
-  return words ? `${words.charAt(0).toLocaleUpperCase()}${words.slice(1)}` : 'Confirmed action';
+// A kind the app does not know is never shown as stored (#9529): it reads as
+// the confirmed action it is.
+export function rewardKindLabel(kind: string): RewardKindLabel {
+  return Object.hasOwn(REWARD_KIND_LABELS, kind) ? REWARD_KIND_LABELS[kind] ?? 'Confirmed action' : 'Confirmed action';
 }
 
 export async function loadMobileContributions(spanish = false): Promise<LivedInContributions> {
   const client = requireClient();
-  const [summaryResult, ruleRows, eventRows, referralResult, ruleResult] = await Promise.all([
+  const [summaryResult, ruleRows, eventRows, referralResult] = await Promise.all([
     client.rpc('get_member_recognition_summary'),
     rows('member_recognition_rules', 'recognition_kind,label_en,label_es,description_en,description_es,active', 'recognition_kind', true, 'recognition_kind'),
     rows('member_recognition_events', 'id,recognition_kind,source_label,occurred_at,verified_at', 'occurred_at'),
     // Soft, as on the web: no code card if either read fails.
     softRead(client.rpc('get_member_referral_summary')),
-    softRead(client.from('member_point_rules').select('points,weekly_cap').eq('action_kind', 'referral').limit(1)),
   ]);
   if (summaryResult.error) throw summaryResult.error;
   const summary = record(summaryResult.data);
-  const ruleRow = !ruleResult.error && Array.isArray(ruleResult.data) ? record(ruleResult.data[0]) : null;
   return {
     totalVerified: finiteNumber(summary.totalVerified) ?? 0,
     recentVerified: finiteNumber(summary.recentVerified) ?? 0,
@@ -491,8 +517,6 @@ export async function loadMobileContributions(spanish = false): Promise<LivedInC
       occurredAt: String(item.occurred_at),
     })),
     referral: referralResult.error ? null : normalizeReferralSummary(referralResult.data),
-    referralRule: ruleRow === null ? undefined
-      : typeof ruleRow.points === 'number' ? { points: ruleRow.points, weeklyCap: typeof ruleRow.weekly_cap === 'number' ? ruleRow.weekly_cap : null } : null,
   };
 }
 
@@ -526,31 +550,74 @@ export async function loadMobileWorkloadHistory(): Promise<LivedInWorkload> {
 export async function loadMobileRightsHistory(): Promise<LivedInRights> {
   const userID = await currentUserID();
   const client = requireClient();
+  // #13794: each request's notice count (stewards_notified, 20261211231500);
+  // a database before that migration has no such column, and the read then
+  // keeps the older columns.
+  let requestColumns = 'id,lesson_id,status,created_at,stewards_notified';
   const ownRequests = collectPages(async (from, to) => {
-    const result = await client.from('member_steward_requests').select('id,lesson_id,status,created_at').eq('user_id', userID)
+    const page = () => client.from('member_steward_requests').select(requestColumns).eq('user_id', userID)
       .order('created_at', { ascending: false })
       .order('id', { ascending: true })
       .range(from, to);
+    let result = await page();
+    if (result.error && ['42703', 'PGRST204'].includes(String(Reflect.get(result.error, 'code'))) && /\bstewards_notified\b/.test(String(Reflect.get(result.error, 'message')))) {
+      requestColumns = 'id,lesson_id,status,created_at';
+      result = await page();
+    }
     if (result.error) throw result.error;
     return (result.data ?? []) as unknown as Row[];
   });
-  const [lessons, progress, requests, articles] = await Promise.all([
-    rows('member_rights_lessons', 'id,label,title,description,steps,script,order_index', 'order_index', true),
+  const [lessons, progress, requests, articles, stewardPresence] = await Promise.all([
+    rows('member_rights_lessons', 'id,label,title,description,steps,script,title_es,description_es,steps_es,script_es,order_index', 'order_index', true),
     rows('member_rights_progress', 'lesson_id,completed_steps,updated_at', 'updated_at', false, 'lesson_id'),
     ownRequests,
     rows('member_kb_articles', 'id,slug,article_ref,title,body,status,updated_at,order_index', 'order_index', true),
+    loadRightsStewardPresence(client, userID),
   ]);
   return {
+    stewardPresence,
     lessons: lessons.map((lesson) => ({
       id: String(lesson.id), label: String(lesson.label), title: String(lesson.title), description: String(lesson.description),
       steps: Array.isArray(lesson.steps) ? lesson.steps.map(String) : [], script: String(lesson.script),
+      titleEs: typeof lesson.title_es === 'string' ? lesson.title_es : null,
+      descriptionEs: typeof lesson.description_es === 'string' ? lesson.description_es : null,
+      stepsEs: Array.isArray(lesson.steps_es) ? lesson.steps_es.map(String) : null,
+      scriptEs: typeof lesson.script_es === 'string' ? lesson.script_es : null,
       completedSteps: (progress.find((item) => item.lesson_id === lesson.id)?.completed_steps as number[] | undefined) ?? [],
       requestStatus: (requests.find((item) => item.lesson_id === lesson.id)?.status as string | undefined) ?? null,
+      requestNotified: notifiedCount(requests.find((item) => item.lesson_id === lesson.id)?.stewards_notified),
     })),
     articles: articles.filter((article) => article.status === 'published').map((article) => ({
       id: String(article.id), slug: String(article.slug), ref: String(article.article_ref ?? 'RIGHTS'), title: String(article.title), body: String(article.body), updatedAt: String(article.updated_at),
     })),
   };
+}
+
+// #13794: the two reads the website uses to decide whether anyone could
+// receive a steward request: the chapter's roster and whether any steward can
+// read this member (get_member_steward_message_available, the same rule a
+// request is read under, #11078). Both are soft: a failed or late read (each
+// has the screen read deadline, #14144) leaves the request offered, as
+// before, and never fails or holds the rights screen.
+async function softRpc(client: SupabaseClient, name: string): Promise<{ data: unknown; error: unknown }> {
+  try {
+    const result: { data: unknown; error: unknown } = await withReadDeadline(Promise.resolve(client.rpc(name)));
+    return { data: result.data, error: result.error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+async function loadRightsStewardPresence(client: SupabaseClient, userID: string): Promise<MemberStewardPresence> {
+  const [roster, available] = await Promise.all([
+    softRpc(client, MEMBER_ORG_RPC_NAMES.stewardRoster),
+    softRpc(client, 'get_member_steward_message_available'),
+  ]);
+  return memberStewardPresence(
+    roster.error ? { ok: false, error: roster.error } : { ok: true, payload: roster.data },
+    userID,
+    !available.error && typeof available.data === 'boolean' ? available.data : null,
+  );
 }
 
 async function currentUserID(): Promise<string> {
@@ -559,48 +626,47 @@ async function currentUserID(): Promise<string> {
   return data.user.id;
 }
 
-// An accepted primary write whose follow-up activity row could not be recorded
-// is still saved; the mark lets a caller tell the two apart without failing.
-export type MobileAuditedWrite = { auditFailed: boolean };
-
-// Ledger 687 (#9254): the activity row follows a write the server already
-// accepted. Ask the checked writer for a fresh client for it, so a same-person
-// token refresh that landed meanwhile is adopted and a replacement account is
-// still refused, and report an audit failure instead of throwing, so the
-// accepted write never appears failed or invites a duplicate.
-async function recordFollowUpActivity(writer: MobileSessionWriter, row: { user_id: string; action_key: string; action_kind: string }): Promise<MobileAuditedWrite> {
-  try {
-    const { error } = await (await writer.client()).from('member_action_log').upsert(row, { onConflict: 'user_id,action_key', ignoreDuplicates: true });
-    return { auditFailed: Boolean(error) };
-  } catch {
-    return { auditFailed: true };
-  }
-}
-
-export async function saveMobileRightsProgress(writer: MobileSessionWriter, lessonID: string, completedSteps: number[]): Promise<MobileAuditedWrite> {
+// Members may not write the activity log (member_action_log), so neither
+// function below follows its save with an activity row, as on the website.
+export async function saveMobileRightsProgress(writer: MobileSessionWriter, lessonID: string, completedSteps: number[]): Promise<void> {
   const userID = writer.userId;
   if (!userID) throw new Error('The composing account is unavailable.');
   const { error } = await (await writer.client()).from('member_rights_progress').upsert({ lesson_id: lessonID, user_id: userID, completed_steps: completedSteps }, { onConflict: 'lesson_id,user_id' });
   if (error) throw error;
-  if (!completedSteps.length) return { auditFailed: false };
-  return recordFollowUpActivity(writer, { user_id: userID, action_key: `rights-${lessonID}`, action_kind: 'rights' });
 }
 
-export async function requestMobileSteward(writer: MobileSessionWriter, lessonID: string): Promise<MobileAuditedWrite> {
+function notifiedCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+// #13794: the request goes through public.request_member_steward, which
+// returns how many people its notice reached (0 = nobody could be notified).
+// A database before 20261211231500 answers a missing function; the table
+// insert is used then and the count is unknown (null).
+export async function requestMobileSteward(writer: MobileSessionWriter, lessonID: string): Promise<{ stewardsNotified: number | null }> {
   const userID = writer.userId;
   if (!userID) throw new Error('The composing account is unavailable.');
-  const { data, error } = await (await writer.client()).from('member_steward_requests').insert({ user_id: userID, lesson_id: lessonID }).select('id').single();
-  if (error) throw error;
-  if (!data?.id) return { auditFailed: false };
-  // This row is audit-only. The request already landed, so an audit failure
-  // must not invite a duplicate request by presenting the whole action as failed.
-  return recordFollowUpActivity(writer, { user_id: userID, action_key: `steward-${String(data.id)}`, action_kind: 'steward' });
+  const client = await writer.client();
+  const reply: { data: unknown; error: unknown; status?: number } = await client.rpc('request_member_steward', { p_lesson_id: lessonID });
+  const missing = Boolean(reply.error) && (['PGRST202', '42883'].includes(String(Reflect.get(Object(reply.error), 'code'))) || reply.status === 404);
+  if (missing) {
+    const { error } = await client.from('member_steward_requests').insert({ user_id: userID, lesson_id: lessonID }).select('id').single();
+    if (error) throw error;
+    return { stewardsNotified: null };
+  }
+  if (reply.error) throw reply.error;
+  const row: { stewards_notified?: unknown } | null = reply.data && typeof reply.data === 'object' ? reply.data : null;
+  return { stewardsNotified: notifiedCount(row?.stewards_notified) };
 }
 
-export async function loadMobileChapterHistory(): Promise<LivedInChapter> {
+// Ledger 1322: an organization-wide staff hat may read every chapter's copy of
+// the same minutes (one is posted to each chapter's record), so the record list
+// asks only for the member's selected chapter, as the web record reader does.
+// With no selected chapter there is no chapter record to show.
+export async function loadMobileChapterHistory(chapterID: string | null): Promise<LivedInChapter> {
   const [documents, records, broadcasts, receipts] = await Promise.all([
     rows('chapter_documents', 'id,title,document_type,summary,version,status,updated_at', 'updated_at'),
-    rows('chapter_records', 'id,record_type,title,body,occurred_at,archived_at', 'occurred_at'),
+    chapterID ? rows('chapter_records', 'id,record_type,title,body,occurred_at,archived_at', 'occurred_at', false, 'id', undefined, undefined, chapterID) : Promise.resolve([] as Row[]),
     rows('member_broadcasts', 'id,sender,title,body,published_at,order_index', 'published_at', false, 'id', 'retracted_at'),
     rows('member_broadcast_receipts', 'broadcast_id,read_at', 'read_at', false, 'broadcast_id'),
   ]);
@@ -683,6 +749,7 @@ export async function loadMobileTasksHistory(): Promise<LivedInTask[]> {
   }
   return taskRows.map((task) => ({
     id: String(task.id), identifier: nativeTaskReference(task.chapter_id, task.task_number), title: String(task.title),
+    taskNumber: positiveTaskNumber(task.task_number),
     description: String(task.description ?? ''), status: String(task.status), priority: String(task.priority), workstream: String(task.workstream),
     assignee: String(task.assignee_name || 'Unassigned'),
     startDate: task.start_date == null ? null : String(task.start_date),
@@ -693,6 +760,26 @@ export async function loadMobileTasksHistory(): Promise<LivedInTask[]> {
   }));
 }
 
+function orderedCompassMessages(rows: Row[]): SavedCompassMessage[] {
+  // An atomic save uses the same server timestamp for its question and
+  // answer. Retain the database's chronological groups and replace the
+  // UUID tie-break within each group with question-before-answer order.
+  const byTime = new Map<string | Row, Row[]>();
+  for (const row of rows) {
+    const key = typeof row.created_at === 'string' ? row.created_at : row;
+    const group = byTime.get(key);
+    if (group) group.push(row);
+    else byTime.set(key, [row]);
+  }
+  return [...byTime.values()]
+    .flatMap((group) => group.sort((a, b) => Number(a.role !== 'user') - Number(b.role !== 'user')))
+    .map((message) => ({
+      id: String(message.id), role: compassMessageRole(message.role), body: String(message.body),
+      ...(typeof message.created_at === 'string' ? { persistedAt: message.created_at } : {}),
+      sources: Array.isArray(message.sources) ? compassSourcesWithDestinations(message.sources) : undefined,
+    }));
+}
+
 export async function loadMobileCompassHistory(): Promise<LivedInCompassHistory> {
   const [threads, messages] = await Promise.all([
     rows('member_guide_threads', 'id,title,created_at,updated_at', 'updated_at'),
@@ -700,13 +787,16 @@ export async function loadMobileCompassHistory(): Promise<LivedInCompassHistory>
   ]);
   const latest = threads[0];
   if (!latest) return { threadID: null, title: null, messages: [], threads: [] };
+  // The picker uses activity order; its duplicate-title numbers use the
+  // independent creation order, with a stable tie-break for simultaneous rows.
+  const creationOrders = new Map([...threads]
+    .sort((a, b) => Date.parse(String(a.created_at)) - Date.parse(String(b.created_at)) || compareCodeUnits(String(a.id), String(b.id)))
+    .map((thread, index) => [thread.id, index]));
   const threadRecords = threads.map((thread) => ({
     id: String(thread.id),
     title: String(thread.title),
-    messages: messages.filter((message) => message.thread_id === thread.id).map((message) => ({
-      id: String(message.id), role: compassMessageRole(message.role), body: String(message.body),
-      sources: Array.isArray(message.sources) ? compassSourcesWithDestinations(message.sources) : undefined,
-    })),
+    creationOrder: creationOrders.get(thread.id) ?? 0,
+    messages: orderedCompassMessages(messages.filter((message) => message.thread_id === thread.id)),
   }));
   const latestRecord = threadRecords[0]!;
   return {
@@ -746,7 +836,7 @@ function listOfRows(value: unknown): Row[] {
 
 export async function loadMobileStewardAppointmentsDesk(): Promise<LivedInStewardAppointmentsDesk> {
   const client = requireClient();
-  const { data, error } = await client.rpc('get_steward_appointments');
+  const { data, error }: { data: unknown; error: unknown } = await client.rpc('get_steward_appointments');
   if (error) throw error;
   const desk = record(data);
   const schedule = record(desk.schedule);

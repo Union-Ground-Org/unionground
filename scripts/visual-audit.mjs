@@ -56,10 +56,17 @@ function baselineMatches(finding, entry) {
     && (entry.obstruction || null) === (finding.obstruction || null);
 }
 
+// Standards 2.4. Below the tablet breakpoint every web target uses the
+// phone minimum. Wider layouts also have two context-specific exceptions.
+function targetMinimum(viewport, largeTarget) {
+  return largeTarget || (viewport?.width > 0 && viewport.width < 768) ? 48 : 44;
+}
+
 function findingSeverity(finding) {
   if (finding.rule === VISUAL_RULES.SMALL_TARGET) {
     const rect = finding.rectangles?.[0] || {};
-    return Math.max(0, 44 - Number(rect.width || 0)) + Math.max(0, 44 - Number(rect.height || 0));
+    const minimum = finding.minimumTarget ?? targetMinimum(finding.viewport);
+    return Math.max(0, minimum - Number(rect.width || 0)) + Math.max(0, minimum - Number(rect.height || 0));
   }
   if ([VISUAL_RULES.ELEMENT_COLLISION, VISUAL_RULES.FIXED_OBSTRUCTION].includes(finding.rule)) {
     return Number(finding.intersectionRect?.width || 0) * Number(finding.intersectionRect?.height || 0);
@@ -126,7 +133,7 @@ export async function settleVisualAuditSurface(page, timeout = 30000, options = 
   // chunks), so a single strict locator throws on more than one match. Wait
   // until no loading surface is visible at all instead of on the first match.
   await page.waitForFunction(
-    () => Array.from(document.querySelectorAll(".loading-screen, .view-loading"))
+    () => Array.from(document.querySelectorAll(".loading-screen, .view-loading, .coordinator-route-loading"))
       .every((element) => element.getClientRects().length === 0),
     null,
     { timeout: remainingTimeout("the route finished hydrating") },
@@ -324,9 +331,11 @@ export function classifyVisualMeasurements(measurements, exceptions = []) {
 
   for (let index = 0; index < elements.length; index += 1) {
     const left = elements[index];
+    const minimumTarget = targetMinimum(viewport, left.largeTarget);
     if (left.kind === "interactive" && visibleInViewport(left.rect, viewport)
-      && (left.rect.width + GEOMETRY_EPSILON < 44 || left.rect.height + GEOMETRY_EPSILON < 44)) {
-      addFinding(failures, finding(VISUAL_RULES.SMALL_TARGET, left.selector, "Interactive target is smaller than 44×44 CSS pixels.", {
+      && (left.rect.width + GEOMETRY_EPSILON < minimumTarget || left.rect.height + GEOMETRY_EPSILON < minimumTarget)) {
+      addFinding(failures, finding(VISUAL_RULES.SMALL_TARGET, left.selector, `Interactive target is smaller than ${minimumTarget}×${minimumTarget} CSS pixels.`, {
+        minimumTarget,
         rectangles: [copyRect(left.rect)],
       }), contextualMeasurements, exceptions);
     }
@@ -542,6 +551,10 @@ export function collectVisualMeasurements() {
       left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height,
     };
     return [{ node, element: { id: node.id || selectorFor(node), kind, selector: selectorFor(node), rect: copiedRect,
+      largeTarget: kind === "interactive" && (
+        node.matches('.desktop-rail[data-workspace-theme="union-ground"] .desktop-rail__items .desktop-rail__row')
+        || Boolean(node.closest(".home:not(.home--desktop), .sg-app:not(.sg-app--desktop, .sg-app--tablet) .home-board"))
+      ),
       paintedRect: kind === "text" && hasEmptyTextClip(node) ? null : paintedRectFor(node, copiedRect),
       domAncestors, overlayAncestor: overlayAncestor || null,
       fixed: style.position === "fixed", positioning: style.position, text: node.textContent.trim().slice(0, 120) } }];

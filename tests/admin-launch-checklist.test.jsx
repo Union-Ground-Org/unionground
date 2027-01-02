@@ -55,7 +55,7 @@ describe("admin launch checklist", () => {
       "Write the welcome checklist for new workers",
     ]);
     expect(within(list).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
-      "/m/settings/security", "/m/admin/setup-review", "/m/admin/invitations", "/m/admin/access", "/m/support/onboarding",
+      "/m/settings/security", "/m/admin/setup-review", "/m/admin/invitations", "/m/organize/record", "/m/support/onboarding",
     ]);
     for (const item of items) expect(item).toHaveTextContent("Not done yet");
     // One progress counter on the admin home: the organization guide's ring.
@@ -79,6 +79,17 @@ describe("admin launch checklist", () => {
     expect(invite).toHaveTextContent("Done");
     expect(steward).toHaveTextContent("Done");
     expect(welcome).toHaveTextContent("Done");
+  });
+
+  // Ledger 1278: the two-step step opens Settings' Security, which the shared
+  // demo persona's Settings does not offer.
+  it("leaves the two-step step out where Settings offers no Security", () => {
+    const desk = { organization: { chapters: [{ id: "a" }] }, roster: [{}], invitations: { items: [] }, onboardingStepCount: 0, mfaPolicy: { callerEnrolled: false } };
+    expect(launchChecklistSteps({ desk }).map((step) => step.key)).toEqual(["twoStep", "structure", "invite", "steward", "welcome"]);
+    expect(launchChecklistSteps({ desk, securityOffered: false }).map((step) => step.key)).toEqual(["structure", "invite", "steward", "welcome"]);
+    expect(launchChecklistSteps({ desk, organizationAdmin: false, securityOffered: false }).map((step) => step.key)).toEqual(["invite", "steward", "welcome"]);
+    render(<LanguageProvider lang="en"><AdminLaunchChecklistSlot desk={desk} securityOffered={false} /></LanguageProvider>);
+    expect(screen.getByRole("region", { name: "Getting started" }).querySelector('a[href="/m/settings/security"]')).toBeNull();
   });
 
   it("goes away once every step is done and never counts an unreadable step as done", () => {
@@ -108,7 +119,7 @@ describe("admin launch checklist", () => {
     expect(invite({ ...base, roster: null, invitations: { items: [{ id: "i" }] } })).toBe(true);
   });
 
-  it("does not count the founder's own accepted invitation as inviting members", () => {
+  it("does not count the founder's own accepted invitation as inviting workers", () => {
     const base = { organization: { chapters: [{ id: "a" }] }, mfaPolicy: { callerEnrolled: true }, onboardingStepCount: 0 };
     const invite = (desk) => launchChecklistSteps({ desk }).find((step) => step.key === "invite").done;
     const founderOwn = { items: [{ id: "own", kind: "founder", normalizedEmail: "founder@example.org", status: "accepted" }] };
@@ -163,6 +174,28 @@ describe("admin launch checklist", () => {
     expect(open).toHaveBeenLastCalledWith("/m/support/onboarding", "memberSupport");
   });
 
+  it.each([
+    ["en", "Assign committee members"],
+    ["es", "Asigna miembros del comité"],
+  ])("opens the chapter Record where a steward can be assigned (%s)", (lang, label) => {
+    const open = vi.fn();
+    workspace.current = { open };
+    render(<LanguageProvider lang={lang}><AdminLaunchChecklist desk={newOrganizationDesk()} /></LanguageProvider>);
+    const link = screen.getByRole("link", { name: label });
+    expect(link).toHaveAttribute("href", "/m/organize/record");
+    expect(fireEvent.click(link)).toBe(false);
+    expect(open).toHaveBeenCalledWith("/m/organize/record", "hub");
+  });
+
+  it("opens personal two-step settings in the workspace from the status card", async () => {
+    const open = vi.fn();
+    workspace.current = { open };
+    renderAdmin(newOrganizationDesk({ mfaPolicy: { requireStaffMfa: false, staffTotal: 1, staffEnrolled: 0, callerEnrolled: false } }));
+    const link = await screen.findByRole("link", { name: "Set up your own authenticator app before requiring it for staff." });
+    expect(fireEvent.click(link)).toBe(false);
+    expect(open).toHaveBeenCalledWith("/m/settings/security", "settings");
+  });
+
   it("takes its place in the overview only once the desk has loaded without an error", () => {
     const desk = { organization: { chapters: [{ id: "a" }] }, roster: [{}], invitations: { items: [] }, onboardingStepCount: 0, mfaPolicy: { callerEnrolled: false } };
     const slot = (props) => render(<LanguageProvider lang="en"><AdminLaunchChecklistSlot {...props} /></LanguageProvider>);
@@ -212,13 +245,13 @@ describe("the two-step step for chapter-scoped and organization-wide admins", ()
   }
   const standing = (enrolled) => ({ data: { requireStaffMfa: false, holdsStaffRole: true, enrolled, assured: enrolled, blocked: false }, error: null });
 
-  it("shows a chapter-scoped admin with two-step on as done although the organization policy read is refused", async () => {
+  it("shows a campaign-scoped admin with two-step on as done although the organization policy read is refused", async () => {
     const client = deskClient({ policy: { data: null, error: refused }, standing: standing(true) });
     expect((await loadAdminDesk(client, "en"))).toMatchObject({ mfaPolicy: null, callerTwoStepEnrolled: true });
     expect(await twoStepChip(client, [])).toHaveTextContent("Done");
   });
 
-  it("shows a chapter-scoped admin with two-step off as not done yet, not as could not check", async () => {
+  it("shows a campaign-scoped admin with two-step off as not done yet, not as could not check", async () => {
     const chip = await twoStepChip(deskClient({ policy: { data: null, error: refused }, standing: standing(false) }), []);
     expect(chip).toHaveTextContent("Not done yet");
     expect(chip).not.toHaveTextContent("Could not check");

@@ -47,6 +47,10 @@ export function canManageMemberOperations(actor) {
   );
 }
 
+// The roles a
+// directory row names, highest first, so an Admin can see who holds Regional rep.
+export const DIRECTORY_ROLES = Object.freeze(["vp", "admin", "coordinator", "regional_rep", "advisor", "steward"]);
+
 function safeDirectoryItem(row) {
   if (!row?.userId || !row?.fullName) return null;
   const profile = Object.fromEntries(Object.entries(row.profile || {})
@@ -58,7 +62,7 @@ function safeDirectoryItem(row) {
     initials: boundedText(row.initials, 8),
     chapterId: row.chapterId || null,
     chapterName: boundedText(row.chapterName, 200),
-    roles: array(row.roles).filter((role) => ["steward", "coordinator", "advisor", "admin", "vp"].includes(role)),
+    roles: DIRECTORY_ROLES.filter((role) => array(row.roles).includes(role)),
     version: Math.max(0, count(row.version)),
     profile,
     updatedAt: row.updatedAt || null,
@@ -84,18 +88,18 @@ function safeCampaign(row) {
   return {
     id: row.id,
     name: boundedText(row.name, 160),
-    state: CAMPAIGN_STATES.has(row.state) ? row.state : "draft",
+    state: CAMPAIGN_STATES.has(row.state) ? row.state : null,
     steps: array(row.steps).map(safeCampaignStep).filter(Boolean),
     enrollments: array(row.enrollments).filter((item) => item?.id).map((item) => ({
       id: item.id,
       memberUserId: item.memberUserId || null,
       memberName: boundedText(item.memberName, 200),
-      state: ENROLLMENT_STATES.has(item.state) ? item.state : "active",
+      state: ENROLLMENT_STATES.has(item.state) ? item.state : null,
       nextStepPosition: count(item.nextStepPosition),
       nextDueAt: item.nextDueAt || null,
       deliveries: array(item.deliveries).filter((delivery) => delivery?.id).map((delivery) => ({
         id: delivery.id,
-        state: ["queued", "leased", "sent", "failed", "suppressed"].includes(delivery.state) ? delivery.state : "queued",
+        state: ["queued", "leased", "sent", "failed", "suppressed"].includes(delivery.state) ? delivery.state : null,
         attemptCount: Math.min(20, count(delivery.attemptCount)),
         createdAt: delivery.createdAt || null,
         sentAt: delivery.sentAt || null,
@@ -110,8 +114,8 @@ function safeImport(row) {
   if (!row?.id) return null;
   return {
     id: row.id,
-    kind: IMPORT_KINDS.has(row.kind) ? row.kind : "member",
-    state: IMPORT_STATES.has(row.state) ? row.state : "uploaded",
+    kind: IMPORT_KINDS.has(row.kind) ? row.kind : null,
+    state: IMPORT_STATES.has(row.state) ? row.state : null,
     filename: boundedText(row.filename, 240),
     rowCount: Math.min(500, count(row.rowCount)),
     validCount: Math.min(500, count(row.validCount)),

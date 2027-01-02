@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { loadMigrationSql } from "./helpers/migration.js";
+import { latestFnBody, loadMigrationSql } from "./helpers/migration.js";
 
 const name = "20261102173500_case_note_date_in_exports.sql";
 const sql = readFileSync(`supabase/migrations/${name}`, "utf8");
@@ -18,7 +18,7 @@ const bootstrapSource = (text) => {
   return text.slice(text.indexOf("as $function$", start), text.indexOf("$function$;", start));
 };
 
-describe("case note dates in the member's exports", () => {
+describe("case note dates in the worker's exports", () => {
   it("sorts after the column it exports and applies under an empty search_path", () => {
     const files = readdirSync("supabase/migrations").filter((file) => file.endsWith(".sql")).sort();
     expect(files.indexOf(name)).toBeGreaterThan(files.indexOf("20261031010000_steward_case_notes_and_deadline_list.sql"));
@@ -30,7 +30,7 @@ describe("case note dates in the member's exports", () => {
     const after = exportSource(sql);
     expect(after).toContain("'id', u.id, 'body', u.body, 'occurredOn', u.occurred_on, 'createdAt', u.created_at) order by u.created_at)");
     expect(after.replace("'occurredOn', u.occurred_on, ", "")).toBe(before);
-    expect(after).toMatch(/^\ndeclare\n[\s\S]*?\nbegin\n  perform private\.lock_case_graph\(array\[\(select auth\.uid\(\)\)\], array\[\]::uuid\[\]\);/);
+    expect(after).toMatch(/^\ndeclare\n[\s\S]*?\nbegin\n {2}perform private\.lock_case_graph\(array\[\(select auth\.uid\(\)\)\], array\[\]::uuid\[\]\);/);
     const review = JSON.parse(readFileSync("scripts/account-case-graph-review.json", "utf8"));
     const entry = Object.values(review).map((group) => group?.["private.member_data_export_without_peer_contact"]).find(Boolean);
     // REQ-UG-LEARNING-PERIOD-CASE-RECORDS-20261103 (20261104075000)
@@ -62,11 +62,16 @@ describe("case note dates in the member's exports", () => {
     expect(sql).toContain("grant execute on function public.get_member_home_bootstrap(timestamptz, text[]) to authenticated;");
   });
 
-  it("reads occurred_on in the member's case-update query, which the cold Home batch leaves to the loader", () => {
+  it("reads occurred_on in the worker's case-update query and in the cold Home batch", () => {
     expect(readFileSync("src/lib/memberApi.js", "utf8")).toContain('const MEMBER_CASE_UPDATE_COLUMNS = ["id", "case_id", "user_id", "body", "occurred_on", "created_at"].join(",");');
-    // This edition's loader reads the newest 1000 case updates itself (the
-    // batch function returns the oldest 1000), so the client batch does not
-    // request them; the loader's query above carries occurred_on.
-    expect(readFileSync("src/lib/memberHomeBootstrap.js", "utf8")).not.toContain('"table:member_case_updates": [["select"');
+    // The batch function takes the newest 1000, as the loader does, so the
+    // client batch may ask for them.
+    expect(latestFnBody("get_member_home_bootstrap")).toMatch(/from public\.member_case_updates where user_id = caller order by created_at desc, id desc limit 1000/);
+    expect(readFileSync("src/lib/memberHomeBootstrap.js", "utf8")).toContain('"table:member_case_updates": [["select", ["id,case_id,user_id,body,occurred_on,created_at"]]');
+  });
+
+  it("reads occurred_on in the member's case-update query and its bootstrap shape", () => {
+    expect(readFileSync("src/lib/memberApi.js", "utf8")).toContain('const MEMBER_CASE_UPDATE_COLUMNS = ["id", "case_id", "user_id", "body", "occurred_on", "created_at"].join(",");');
+    expect(readFileSync("src/lib/memberHomeBootstrap.js", "utf8")).toContain('"table:member_case_updates": [["select", ["id,case_id,user_id,body,occurred_on,created_at"]]');
   });
 });

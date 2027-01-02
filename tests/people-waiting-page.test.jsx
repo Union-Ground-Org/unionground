@@ -144,7 +144,7 @@ describe("PeopleWaitingPage", () => {
     fireEvent.click(within(item).getByRole("button", { name: "Save note" }));
     expect(await screen.findByText("Note saved for Alex Fixtureperson.")).toBeInTheDocument();
     expect(review).toHaveBeenCalledWith("note", { id: INVITE.id, note: "Sent the founder link." });
-    expect(within(item).getByRole("button", { name: "Save note" })).toBeDisabled();
+    expect(within(item).getByRole("button", { name: "Save note" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("holds the note read-only and the status still while its save runs", async () => {
@@ -393,7 +393,7 @@ describe("PeopleWaitingPage", () => {
     expect(await screen.findByText("sam@example.org", { selector: "h4 span" })).toBeInTheDocument();
     expect(review).toHaveBeenCalledWith("list", { kind: "invite", status: "new", search: "alex", limit: 25, before: INVITE.lastSubmittedAt, beforeId: INVITE.id });
     expect(screen.getByText("Page 2")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Older" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Newer" }));
     expect(await screen.findByText("Alex Fixtureperson")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));

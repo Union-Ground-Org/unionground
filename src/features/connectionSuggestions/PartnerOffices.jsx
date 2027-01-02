@@ -1,11 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useKeptAgain, useKeptForm } from "../../lib/keptDrafts.jsx";
+import { useLang } from "../../lib/LanguageContext.jsx";
 import { Dialog } from "../../components/Dialog.jsx";
-import { partnerOfficesT } from "../../lib/i18n/partnerOffices.js";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { localeFor } from "../../lib/i18n/format.js";
 import { unionNetworkCopy } from "../unionCatalog/unionNetworkCopy.js";
 import { scoreConnection } from "./engine.js";
 import { BusyButton, BusyInput, BusySelect, BusyTextarea } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031:
 // catalogue offices that have no chapter on Union Ground yet. A chapter can
@@ -49,14 +52,24 @@ const formatDate = (value, lang) => {
 };
 
 function PartnerOfficeDialog({ kind, office, chapterId, adapter, lang, onClose, onSaved }) {
-  const tr = (key, vars) => partnerOfficesT(lang, key, vars);
+  const translate = useOrganizationTranslator(lang);
+  const tr = (key, vars) => translate(`partnerOffices.${key}`, vars);
   const network = unionNetworkCopy(lang);
   const [fields, setFields] = useState({ title: "", purpose: "", dataScope: "no_member_data", name: "", email: "", locale: lang === "es" ? "es" : "en" });
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const submitButton = useRef(null);
   const pending = useRef(null);
   const inFlight = useRef(false);
+  // As in ConnectionHandshakeDialog: the words and the key of a lost send.
+  const { t } = useLang();
+  const kept = useKeptForm(`partner:${kind}:${chapterId}:${office.unionOrgId}`, {
+    read: () => ([fields.title, fields.purpose, fields.name, fields.email].some((value) => value.trim()) ? { fields, pending: pending.current } : null),
+    restore: (value) => { setFields(value.fields); pending.current = value.pending; },
+    label: () => t("leave.connection", { name: office.name }),
+    reset: onClose,
+  });
+  const busy = running || kept.saving;
   const offer = kind === "offer";
   const problem = offer
     ? !fields.title.trim() ? "partnerOfferNeedsTitle" : !fields.purpose.trim() ? "partnerOfferNeedsPurpose" : null
@@ -64,7 +77,7 @@ function PartnerOfficeDialog({ kind, office, chapterId, adapter, lang, onClose, 
   const field = (key) => (event) => setFields((prior) => ({ ...prior, [key]: event.target.value }));
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || kept.saving) return;
     if (problem) {
       // The disabled button announces the reason and prevents another submit.
       submitButton.current?.click();
@@ -79,13 +92,15 @@ function PartnerOfficeDialog({ kind, office, chapterId, adapter, lang, onClose, 
     if (pending.current?.signature !== signature) pending.current = { signature, key: crypto.randomUUID() };
     inFlight.current = true; setBusy(true); setFailure("");
     try {
-      if (offer) await adapter.createPartnerOffer(chapterId, office.unionOrgId, payload, pending.current.key);
-      else await adapter.requestPartnerInvitation(chapterId, office.unionOrgId, office.openOffer?.id, payload, pending.current.key);
+      await kept.save(() => (offer
+        ? adapter.createPartnerOffer(chapterId, office.unionOrgId, payload, pending.current.key)
+        : adapter.requestPartnerInvitation(chapterId, office.unionOrgId, office.openOffer?.id, payload, pending.current.key)));
+      kept.forget();
       onSaved(offer ? "partnerOfferSaved" : "partnerInviteSaved");
     } catch (error) { setFailure(partnerOfficeError(error)); }
     finally { inFlight.current = false; setBusy(false); }
   }
-  return <Dialog title={tr(offer ? "partnerOfferDialog" : "partnerInviteDialog")} beforeClose={() => !inFlight.current} closeBlocked={busy} closeOperationKey={`${kind}:${office.unionOrgId}`} onClose={onClose}>
+  return <Dialog title={tr(offer ? "partnerOfferDialog" : "partnerInviteDialog")} beforeClose={() => !inFlight.current} closeBlocked={busy} closeOperationKey={`${kind}:${office.unionOrgId}`} onClose={onClose} leave={kept.leave}>
     <form className="xus-form" onSubmit={submit}>
       <p><strong>{network("to")}:</strong> {office.name}</p>
       <p>{offer ? tr("partnerOfferHelp", { office: office.name }) : tr("partnerInviteHelp")}</p>
@@ -105,13 +120,14 @@ function PartnerOfficeDialog({ kind, office, chapterId, adapter, lang, onClose, 
       </>}
       {failure && <p role="alert" className="xus-note xus-note--error">{tr(failure)}</p>}
       <div className="xus-btnrow"><BusyButton ref={submitButton} type="submit" className="xus-btn xus-btn--go" pending={busy} disabled={Boolean(problem)} disabledReason={problem ? tr(problem, { min: MIN_CONTACT_NAME_LENGTH }) : null}>{tr(busy ? "partnerSending" : offer ? "partnerSubmitOffer" : "partnerSubmitInvite")}</BusyButton>
-        <BusyButton type="button" className="xus-btn" pending={busy} onClick={onClose}>{tr("partnerCancel")}</BusyButton></div>
+        <BusyButton type="button" className="xus-btn" pending={busy} onClick={() => kept.leave(onClose)}>{tr("partnerCancel")}</BusyButton></div>
     </form>
   </Dialog>;
 }
 
 export function PartnerOffices({ adapter, chapterId, selectedHat, lang = "en", preview = false, source = null, settings = null }) {
-  const tr = (key, vars) => partnerOfficesT(lang, key, vars);
+  const translate = useOrganizationTranslator(lang);
+  const tr = (key, vars) => translate(`partnerOffices.${key}`, vars);
   const canWrite = WRITE_HATS.includes(selectedHat);
   const headingId = useId();
   const headingRef = useRef(null);
@@ -146,6 +162,7 @@ export function PartnerOffices({ adapter, chapterId, selectedHat, lang = "en", p
     });
     return () => { current = false; };
   }, [adapter, chapterId, query, refresh, preview]);
+  useKeptAgain("partner:", ({ done }) => { if (done) setRefresh((value) => value + 1); });
   const searchValid = !draftQuery.trim() || draftQuery.trim().length >= 2;
   // Further pages append to the list; the query and chapter fix the search.
   async function showMore() {
@@ -181,18 +198,19 @@ export function PartnerOffices({ adapter, chapterId, selectedHat, lang = "en", p
     {loadState === "preview" ? <p className="oi-state">{tr("partnerPreview")}</p> : <>
       <form className="cs-partner-search" role="search" onSubmit={(event) => { event.preventDefault(); if (searchValid) { setNotice(""); setQuery(draftQuery.trim()); } }}>
         <label className="oi-field">{tr("partnerSearch")}<input value={draftQuery} maxLength={80} aria-describedby={searchHelpId} onChange={(event) => setDraftQuery(event.target.value)} /></label>
-        <button type="submit" className="oi-button oi-button--secondary" disabled={!searchValid}>{tr("partnerSearchButton")}</button>
+        {/* blocked-control: partnerSearchHelp below gives the minimum and the empty-search option */}
+        <button type="submit" className="oi-button oi-button--secondary" disabled={!searchValid} aria-describedby={searchHelpId}>{tr("partnerSearchButton")}</button>
       </form>
       <p className="cs-note" id={searchHelpId}>{tr("partnerSearchHelp")}</p>
       {!canWrite && <p className="cs-note">{tr("partnerReadOnly")}</p>}
-      {notice && <p role="status" className="oi-notice">{tr(notice)}</p>}
+      {notice && <SpokenMessage className="oi-notice">{tr(notice)}</SpokenMessage>}
       {loadState === "error" ? <>
         <p className="oi-state" role="alert">{tr("partnerLoadError")}</p>
         <button type="button" className="oi-button oi-button--secondary" onClick={() => {
           headingRef.current?.focus();
           setRefresh((value) => value + 1);
         }}>{tr("partnerRetry")}</button>
-      </> : loadState !== "ready" ? <p className="oi-state" role="status">{tr({ loading: "partnerLoading", unavailable: "partnerUnavailable", permission: "partnerErrorPermission" }[loadState] || "partnerLoadError")}</p> : <>
+      </> : loadState === "loading" ? <p className="oi-state" role="status">{tr("partnerLoading")}</p> : loadState !== "ready" ? <SpokenMessage className="oi-state">{tr({ unavailable: "partnerUnavailable", permission: "partnerErrorPermission" }[loadState] || "partnerLoadError")}</SpokenMessage> : <>
         {rows.length === 0 ? <p className="oi-state">{tr(offices.matchedOn === "none" ? "partnerNeedsState" : "partnerEmpty")}</p>
           : <ul className="cs-partner-list">{rows.map((office) => <li className="cs-partner" key={office.unionOrgId}>
             <div className="cs-result-heading"><div><strong>{office.name}</strong>
@@ -211,7 +229,7 @@ export function PartnerOffices({ adapter, chapterId, selectedHat, lang = "en", p
             </div>}
           </li>)}</ul>}
         {offices.hasMore === true && <div className="oi-actions">
-          <button type="button" className="oi-button oi-button--secondary" disabled={moreState === "loading"} onClick={showMore}>{tr(moreState === "loading" ? "partnerLoading" : "partnerShowMore")}</button>
+          <BusyButton type="button" className="oi-button oi-button--secondary" pending={moreState === "loading"} onClick={showMore}>{tr(moreState === "loading" ? "partnerLoading" : "partnerShowMore")}</BusyButton>
           {moreState === "error" && <p role="alert" className="cs-note">{tr("partnerLoadError")}</p>}
         </div>}
         <h4>{tr("partnerLedger")}</h4>
@@ -221,7 +239,7 @@ export function PartnerOffices({ adapter, chapterId, selectedHat, lang = "en", p
             <p><strong>{entry.officeName}</strong> · {tr(entry.kind === "offer" ? "partnerOfferKind" : "partnerInviteKind")}{entry.title ? `: ${entry.title}` : ""}</p>
             <p className="cs-note">{tr(`partnerStatus_${entry.status}`)}{entry.kind === "offer" && entry.status === "open" ? ` · ${tr("partnerExpires", { date: formatDate(entry.expiresAt, lang) })}` : ""}</p>
             {canWrite && entry.kind === "offer" && entry.status === "open" && <div className="oi-actions">
-              <BusyButton type="button" className="oi-button oi-button--secondary" pending={busyOffer !== null} onClick={() => withdraw(entry)}>{tr("partnerWithdraw")}</BusyButton>
+              <BusyButton type="button" className="oi-button oi-button--secondary oi-button--destructive" pending={busyOffer !== null} onClick={() => withdraw(entry)}>{tr("partnerWithdraw")}</BusyButton>
             </div>}
           </li>)}</ul>}
       </>}

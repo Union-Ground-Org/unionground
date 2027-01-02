@@ -61,7 +61,7 @@ describe("chapter lifecycle API", () => {
     }));
   });
 
-  it("reads the selected chapter's lifecycle state without inventing another chapter's rows", async () => {
+  it("reads the selected campaign's lifecycle state without inventing another chapter's rows", async () => {
     const binding = { chapter_id: "wor", union_org_id: "selected-union", status: "requested" };
     const connection = { chapter_id: "wor", capability: "sms", status: "requested" };
     const document = { id: "selected-document", chapter_id: "wor", status: "published", updated_at: "2026-10-19" };
@@ -72,6 +72,9 @@ describe("chapter lifecycle API", () => {
     const tables = {
       chapter_union_org_bindings: [{ chapter_id: "bos", union_org_id: "other-union", status: "verified" }, binding],
       chapter_connection_readiness: [{ chapter_id: "bos", capability: "email", status: "active" }, connection],
+      chapter_handshakes: Array.from({ length: 101 }, (_, id) => ({
+        id, updated_at: new Date(Date.UTC(2026, 0, id + 1)).toISOString(),
+      })),
       chapter_documents: [
         { id: "other-document", chapter_id: "bos", status: "published", updated_at: "2026-10-20" },
         { id: "selected-draft", chapter_id: "wor", status: "draft", updated_at: "2026-10-20" },
@@ -123,6 +126,7 @@ describe("chapter lifecycle API", () => {
     expect(state.binding).toEqual(binding);
     expect(state.latestHealth).toEqual(health);
     expect(state.connections).toEqual([connection]);
+    expect(state.handshakes.map(({ id }) => id)).toEqual(Array.from({ length: 100 }, (_, index) => 100 - index));
     expect(state.documents).toEqual([document]);
     expect(seen).toEqual([
       "chapter_union_org_bindings",
@@ -187,7 +191,25 @@ describe("chapter lifecycle API", () => {
     expect(client.from).not.toHaveBeenCalled();
   });
 
-  it("switches the selected chapter only through switch_my_chapter and surfaces a cross-tenant refusal", async () => {
+  it.each([
+    [{ data: null, error: { code: "PGRST200" } }, "Handshake events: request failed"],
+    [{ data: {}, error: null }, "Handshake events: invalid response"],
+  ])("surfaces a failed or malformed handshake history read", async (result, message) => {
+    const client = {
+      rpc: vi.fn().mockResolvedValue({ data: [{ chapterId: "wor", selected: true }], error: null }),
+      from(table) {
+        const builder = {
+          select: () => builder, eq: () => builder, order: () => builder,
+          limit: () => builder,
+          then: (resolve) => resolve(table === "chapter_handshake_events" ? result : { data: [], error: null }),
+        };
+        return builder;
+      },
+    };
+    await expect(loadChapterLifecycleAdmin(client)).rejects.toThrow(message);
+  });
+
+  it("switches the selected campaign only through switch_my_chapter and surfaces a cross-tenant refusal", async () => {
     const ok = { rpc: vi.fn().mockResolvedValue({ data: { chapterId: "bos" }, error: null }) };
     await switchMyChapter(ok, " bos ");
     expect(ok.rpc).toHaveBeenCalledWith("switch_my_chapter", { p_chapter_id: "bos" });
@@ -203,13 +225,14 @@ describe("chapter lifecycle API", () => {
 
   it("shares local-number and safely quoted name/city/affiliation search with discovery", async () => {
     const builder = {
-      select: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
       order: vi.fn().mockReturnThis(), range: vi.fn().mockResolvedValue({ data: [{ id: "olms-900100", name: "Tamarack Public Service Union", local_number: "100" }], error: null }),
     };
     const client = { from: vi.fn().mockReturnValue(builder) };
     const rows = await searchUnionOrganizations(client, "Tamarack Local 100");
     expect(rows[0].local_number).toBe("100");
     expect(builder.or).toHaveBeenCalledWith('local_number.eq."100",name.ilike."%Tamarack Local 100%"');
+    // A union we know is asked for by its code too (#16105).
     expect(builder.or).toHaveBeenCalledWith('name.ilike."%Tamarack%",city.ilike."%Tamarack%",affiliation.ilike."%Tamarack%"');
     expect(builder.range).toHaveBeenCalledWith(0, 19);
     builder.or.mockClear();
@@ -332,11 +355,30 @@ function migratedColumns(table) {
   return columns;
 }
 
+function selectedColumns(table, projection) {
+  const columns = [];
+  let field = "";
+  let depth = 0;
+  for (const char of projection) {
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    if (char === "," && depth === 0) {
+      columns.push(field.trim());
+      field = "";
+    } else field += char;
+  }
+  columns.push(field.trim());
+  return columns.flatMap((column) => {
+    const embedded = column.match(/^(?:\w+:)?(\w+)(?:!\w+)?\(([\s\S]*)\)$/);
+    return embedded ? selectedColumns(embedded[1], embedded[2]) : [{ table, column }];
+  });
+}
+
 describe("chapter lifecycle loader columns", () => {
   const source = readFileSync(new URL("../src/lib/chapterLifecycleApi.js", import.meta.url), "utf8");
   const loader = source.slice(source.indexOf("export async function loadChapterLifecycleAdmin"));
-  const reads = [...loader.slice(0, loader.indexOf("\n}\n")).matchAll(/client\.from\("(\w+)"\)\s*\.select\("([^"]+)"\)/g)]
-    .map(([, table, select]) => ({ table, columns: select.split(/,(?![^(]*\))/).map((column) => column.trim()).filter((column) => !column.includes("(")) }));
+  const reads = [...loader.slice(0, loader.indexOf("\n}\n")).matchAll(/client\.from\("(\w+)"\)\s*\.select\((["\x60])([\s\S]*?)\2\)/g)]
+    .map(([, table, , projection]) => ({ table, projection }));
 
   it("reads every lifecycle table the page needs", () => {
     expect(reads.map((read) => read.table)).toEqual([
@@ -347,10 +389,14 @@ describe("chapter lifecycle loader columns", () => {
 
   it("selects only columns that exist in the migrated table definitions", () => {
     const missing = [];
-    for (const { table, columns } of reads) {
-      const defined = migratedColumns(table);
-      expect(defined, table).not.toBeNull();
-      for (const column of columns) if (!defined.has(column)) missing.push(`${table}.${column}`);
+    const definitions = new Map();
+    for (const read of reads) {
+      for (const { table, column } of selectedColumns(read.table, read.projection)) {
+        if (!definitions.has(table)) definitions.set(table, migratedColumns(table));
+        const defined = definitions.get(table);
+        expect(defined, table).not.toBeNull();
+        if (!defined.has(column)) missing.push(`${table}.${column}`);
+      }
     }
     expect(missing).toEqual([]);
     expect(migratedColumns("chapter_connection_readiness")).toContain("requested_by");

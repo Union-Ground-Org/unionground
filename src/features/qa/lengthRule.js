@@ -10,7 +10,10 @@ const TEXT = Object.freeze({
 // The line beside the field, or "" once the field meets its minimum.
 /** @param {string} lang @param {unknown} value @param {number} minimum @returns {string} */
 export function qaLengthHint(lang, value, minimum) {
-  const length = String(value ?? "").trim().length;
+  // The table check counts characters (code points), so an emoji
+  // is one, not the two UTF-16 units .length gives; trim removes at least
+  // what btrim does, so a field this calls long enough is never refused.
+  const length = [...String(value ?? "").trim()].length;
   const short = Math.max(0, minimum - length);
   if (short === 0) return "";
   const forms = lang === "es" ? TEXT.es : TEXT.en;

@@ -37,7 +37,7 @@ describe("auth-free demo entry", () => {
   it.each(["en", "es"])("offers no retired preview tour when demo entry is not allowed (%s)", (lang) => {
     renderAuth(lang);
     expect(screen.queryByRole("link", { name: /preview tour|recorrido de vista previa/i })).toBeNull();
-    expect(document.querySelector(`a[href="${SAMPLE_ORIGIN}"]`)).toBeNull();
+    expect(document.querySelector('a[href="https://demo.example.com"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /Explore the demo|Explora la demostraci/ })).toBeNull();
   });
 

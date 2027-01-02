@@ -14,12 +14,16 @@ function trimmedLength(chars) {
   return end - start;
 }
 
+export function taskTitleLength(value) {
+  return trimmedLength(Array.from(String(value ?? "")));
+}
+
 // The typed title, held to the bound as maxLength holds a box, but counted in
 // trimmed code points. A change within the bound is kept whole. Past it, the
 // edit is found by comparing with `previous`: the text before and after the
 // edit stays, and only as much of the typed or pasted text as fits goes in, so
-// no existing text is ever cut off (gate review of #9042, P1-1), and a
-// replacement keeps its fitting start (re-check P2: select one character of a
+// no existing text is ever cut off (#9042), and a
+// replacement keeps its fitting start (select one character of a
 // full title and type "YZ", and "Y" replaces it).
 export function limitTaskTitle(value, previous = "") {
   const text = String(value ?? "");

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "recordId": "REQ-UNIONGROUND-MEMBER-ASKS-THEIR-UNION-TO-JOIN-20261118",
+  "release": "next",
+  "instruments": {
+    "privacy-policy": {
+      "material": true,
+      "priorVersion": "1.4.0",
+      "note": {
+        "en": "A member can now ask at /ask-your-union for their union to join. The request is stored so the Union Ground team can count the requests for a union and follow up, and is announced by one email to the sales mailbox. A confirmed stop request deletes it.",
+        "es": "Un miembro ahora puede pedir en /ask-your-union que su sindicato se una. La solicitud se guarda para que el equipo de Union Ground pueda contar las solicitudes de un sindicato y dar seguimiento, y se anuncia con un correo al buzón de ventas. Una solicitud de baja confirmada la elimina."
+      },
+      "edits": [
+        {
+          "identity": "legal.privacy.joinRequests.body",
+          "kind": "string",
+          "prior": {
+            "en": "If you ask to join Union Ground for your organization at /join, Union Ground stores the organization name, your role, your email address, the organization's size band and state if you give them, the optional phone number and note, and a short campaign code from the link you followed, so the team can reply and follow up. One email announcing the request goes through Union Ground's email provider to the Union Ground sales mailbox; nothing is sent to the address you entered. The request stays on file, including after the team marks it contacted or closed, until you ask for it to be removed or a confirmed stop request removes it. To have a request deleted, email the contact address below.",
+            "es": "Si pides unir tu organización a Union Ground en /join, Union Ground guarda el nombre de la organización, tu cargo, tu correo, el tramo de tamaño y el estado de la organización si los indicas, el teléfono y la nota opcionales, y un código corto de campaña del enlace que seguiste, para que el equipo pueda responder y dar seguimiento. Un correo que anuncia la solicitud se envía, a través del proveedor de correo de Union Ground, al buzón de ventas de Union Ground; no se envía nada a la dirección que escribiste. La solicitud se conserva, también después de que el equipo la marque como contactada o cerrada, hasta que pidas que se elimine o una solicitud de baja confirmada la elimine. Para que se elimine una solicitud, escribe a la dirección de contacto que aparece abajo."
+          },
+          "next": {
+            "en": "If you ask to join Union Ground for your organization at /join, Union Ground stores the organization name, your role, your email address, the organization's size band and state if you give them, the optional phone number and note, and a short campaign code from the link you followed, so the team can reply and follow up. One email announcing the request goes through Union Ground's email provider to the Union Ground sales mailbox; nothing is sent to the address you entered. The request stays on file, including after the team marks it contacted or closed, until you ask for it to be removed or a confirmed stop request removes it. To have a request deleted, email the contact address below. If you are a member and ask at /ask-your-union for your union to join, Union Ground stores your name, your email address, your language, the union you named or picked from the directory, whether you allow your name to be mentioned to that union, and the optional contact line and note, so the team can count the requests for a union, decide whether to contact it and tell you one time if it joins. The contact line may name another person; nothing is sent to it automatically, and a person at Union Ground reads it before any contact. One email announcing the request goes through Union Ground's email provider to the Union Ground sales mailbox, and nothing is sent to the address you entered at that time. Asking again replaces the details on file. The request is kept, and deleted, in the same way as a request to join.",
+            "es": "Si pides unir tu organización a Union Ground en /join, Union Ground guarda el nombre de la organización, tu cargo, tu correo, el tramo de tamaño y el estado de la organización si los indicas, el teléfono y la nota opcionales, y un código corto de campaña del enlace que seguiste, para que el equipo pueda responder y dar seguimiento. Un correo que anuncia la solicitud se envía, a través del proveedor de correo de Union Ground, al buzón de ventas de Union Ground; no se envía nada a la dirección que escribiste. La solicitud se conserva, también después de que el equipo la marque como contactada o cerrada, hasta que pidas que se elimine o una solicitud de baja confirmada la elimine. Para que se elimine una solicitud, escribe a la dirección de contacto que aparece abajo. Si eres miembro y pides en /ask-your-union que tu sindicato se una, Union Ground guarda tu nombre, tu correo, tu idioma, el sindicato que nombraste o elegiste en el directorio, si permites que se mencione tu nombre a ese sindicato, y la línea de contacto y la nota opcionales, para que el equipo pueda contar las solicitudes de un sindicato, decidir si se comunica con él y avisarte una sola vez si se une. La línea de contacto puede nombrar a otra persona; no se le envía nada automáticamente, y una persona de Union Ground la lee antes de cualquier contacto. Un correo que anuncia la solicitud se envía, a través del proveedor de correo de Union Ground, al buzón de ventas de Union Ground, y en ese momento no se envía nada a la dirección que escribiste. Si vuelves a pedirlo, se reemplazan los datos guardados. La solicitud se conserva, y se elimina, de la misma forma que una solicitud para unirse."
+          }
+        }
+      ]
+    }
+  },
+  "paths": [
+    {
+      "id": "ask-your-union-request",
+      "kind": "collection",
+      "release": "next"
+    }
+  ],
+  "telemetryWriters": []
+}

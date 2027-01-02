@@ -105,10 +105,10 @@ beforeEach(() => {
 });
 
 describe("knowledge workspace API", () => {
-  it("loads the member, staff, and health projections without widening role access", async () => {
+  it("loads the worker, staff, and health projections without widening role access", async () => {
     await expect(loadKnowledgeWorkspace(null)).resolves.toMatchObject({ collections: [], files: [], sources: [] });
     const client = clientWith({
-      list_knowledge_collections: [{ id: "c1" }], list_resource_catalog_page: [{ id: "f1" }],
+      list_knowledge_collections: [{ id: "c1" }], list_resource_catalog_recovery_page: [{ id: "f1", needsRecheck: false }],
       get_google_drive_activation: { status: "unset" }, list_steward_library_files_page: [{ id: "f2" }],
       list_knowledge_upload_chapters: [{ id: "chapter-a", name: "Chapter A" }],
       list_knowledge_ingest_sources_page: [{ id: "s1" }], get_knowledge_embedding_activation: { status: "unset" },
@@ -137,25 +137,58 @@ describe("knowledge workspace API", () => {
     await expect(loadKnowledgeWorkspace(failed)).rejects.toThrow("tenant denied");
   });
 
+  it("falls back only when PostgREST cannot find the recovery listing", async () => {
+    const missing = Object.assign(new Error("Could not find the function public.list_resource_catalog_recovery_page(p_category, p_cursor_created_at, p_cursor_id, p_query) in the schema cache"), { code: "PGRST202" });
+    const client = clientWith({
+      list_resource_catalog_recovery_page: missing,
+      list_resource_catalog_page: [{ id: "legacy-row" }],
+    });
+    await expect(loadKnowledgeWorkspace(client)).resolves.toMatchObject({ catalog: [{ id: "legacy-row" }] });
+    expect(client.rpc).toHaveBeenCalledWith("list_resource_catalog_page", {
+      p_query: null, p_category: null, p_cursor_created_at: null, p_cursor_id: null,
+    });
+    for (const [code, message] of [["PGRST202", "Another function is missing"], ["42501", "Not authorized"], ["PGRST000", "Database unavailable"]]) {
+      const refused = clientWith({ list_resource_catalog_recovery_page: Object.assign(new Error(message), { code }) });
+      await expect(loadKnowledgeWorkspace(refused)).rejects.toMatchObject({ code, message });
+      expect(refused.rpc.mock.calls.map(([name]) => name)).not.toContain("list_resource_catalog_page");
+    }
+  });
+
   it("loads subsequent pages until every authorized knowledge row is reachable", async () => {
     const page = (prefix, size) => Array.from({ length: size }, (_, index) => ({
       id: `${prefix}-${index}`,
       createdAt: new Date(Date.UTC(2026, 7, 29) - index * 1000).toISOString(),
     }));
+    const catalogRows = page("catalog", 83).map((row) => ({ ...row, needsRecheck: false }));
+    const recoveryRows = page("recovery", 92).map((row) => ({
+      ...row,
+      createdAt: new Date(Date.parse(row.createdAt) - 100_000).toISOString(),
+      needsRecheck: true,
+    }));
     const client = clientWith({
       list_knowledge_collections: [],
       get_google_drive_activation: { status: "unset" },
       get_knowledge_embedding_activation: { status: "unset" },
-      list_resource_catalog_page: ({ p_cursor_id }) => p_cursor_id === null ? page("catalog-a", 80) : page("catalog-b", 3),
+      list_resource_catalog_recovery_page: ({ p_cursor_created_at }) => {
+        const afterCursor = (row) => !p_cursor_created_at || row.createdAt < p_cursor_created_at;
+        return [
+          ...catalogRows.filter(afterCursor).slice(0, 80),
+          ...recoveryRows.filter(afterCursor).slice(0, 80),
+        ];
+      },
       list_steward_library_files_page: ({ p_cursor_id }) => p_cursor_id === null ? page("file-a", 80) : page("file-b", 2),
       list_knowledge_ingest_sources_page: ({ p_cursor_id }) => p_cursor_id === null ? page("source-a", 100) : page("source-b", 4),
     });
-    await expect(loadKnowledgeWorkspace(client, { staff: true, health: true })).resolves.toMatchObject({
-      catalog: { length: 83 }, files: { length: 82 }, sources: { length: 104 },
-    });
-    expect(client.rpc).toHaveBeenCalledWith("list_resource_catalog_page", expect.objectContaining({
-      p_cursor_id: "catalog-a-79",
-      p_cursor_created_at: "2026-08-28T23:58:41.000Z",
+    const workspace = await loadKnowledgeWorkspace(client, { staff: true, health: true });
+    expect(workspace).toMatchObject({ catalog: { length: 175 }, files: { length: 82 }, sources: { length: 104 } });
+    expect(workspace.catalog).toEqual([...catalogRows, ...recoveryRows]);
+    expect(client.rpc).toHaveBeenCalledWith("list_resource_catalog_recovery_page", expect.objectContaining({
+      p_cursor_id: catalogRows[79].id,
+      p_cursor_created_at: catalogRows[79].createdAt,
+    }));
+    expect(client.rpc).toHaveBeenCalledWith("list_resource_catalog_recovery_page", expect.objectContaining({
+      p_cursor_id: recoveryRows[79].id,
+      p_cursor_created_at: recoveryRows[79].createdAt,
     }));
     expect(client.rpc).toHaveBeenCalledWith("list_steward_library_files_page", expect.objectContaining({
       p_cursor_id: "file-a-79",
@@ -167,6 +200,118 @@ describe("knowledge workspace API", () => {
     });
   });
 
+  function tiedCatalogRows(first, count, needsRecheck) {
+    const createdAt = "2026-11-27T00:00:00Z";
+    return Array.from({ length: count }, (_, index) => ({
+      id: String(first + index).padStart(3, "0"), createdAt, needsRecheck,
+    }));
+  }
+
+  function tiedCatalogClient(rows, beforeRead = () => {}) {
+    return clientWith({
+      list_resource_catalog_recovery_page: ({ p_cursor_id: id }) => {
+        beforeRead(id);
+        const afterCursor = rows.filter((row) => !id || row.id > id);
+        return [
+          ...afterCursor.filter((row) => !row.needsRecheck).slice(0, 80),
+          ...afterCursor.filter((row) => row.needsRecheck).slice(0, 80),
+        ].map((row) => ({ ...row }));
+      },
+    });
+  }
+
+  it("takes each cursor from its own tail on a full mixed page with tied timestamps", async () => {
+    const current = tiedCatalogRows(1, 81, false);
+    const recovery = tiedCatalogRows(100, 81, true);
+    const client = tiedCatalogClient([...current, ...recovery]);
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog).toEqual([...current, ...recovery]);
+    const calls = client.rpc.mock.calls.filter(([name]) => name === "list_resource_catalog_recovery_page");
+    expect(calls.map(([, { p_cursor_id, p_cursor_created_at }]) => [p_cursor_id, p_cursor_created_at])).toEqual([
+      [null, null], [current[79].id, current[79].createdAt], [recovery[79].id, recovery[79].createdAt],
+    ]);
+  });
+
+  it("keeps each stream in server order across interleaved mixed pages", async () => {
+    const current = tiedCatalogRows(0, 161, false).map((row, index) => ({
+      ...row, id: String(index * 4 + 3).padStart(3, "0"),
+    }));
+    const recovery = tiedCatalogRows(0, 161, true).map((row, index) => ({
+      ...row, id: String(index * 2 + 2).padStart(3, "0"),
+    }));
+    const client = tiedCatalogClient([...current, ...recovery]);
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog).toEqual([...current, ...recovery]);
+  });
+
+  it("preserves PostgreSQL microseconds and breaks timestamp ties by ascending ID", async () => {
+    const older = { id: "001", createdAt: "2026-11-27T00:00:00.1234+00:00", needsRecheck: false };
+    const newer = { id: "002", createdAt: "2026-11-27T00:00:00.123456+00:00", needsRecheck: false };
+    const tied = { id: "003", createdAt: "2026-11-26T19:00:00.123456-05:00", needsRecheck: false };
+    const current = { id: "100", createdAt: "2026-11-26T23:59:00+00:00", needsRecheck: false };
+    const recovery = tiedCatalogRows(4, 80, true).map((row) => ({
+      ...row, createdAt: "2026-11-27T00:00:00.124+00:00",
+    }));
+    const client = clientWith({
+      list_resource_catalog_recovery_page: ({ p_cursor_id: id }) => {
+        // Initially newer is lapsed and sits beyond the return limit.
+        if (!id) return [tied, older, current, ...recovery];
+        return [newer, tied, older, current];
+      },
+    });
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog.slice(0, 4)).toEqual([newer, tied, older, current]);
+  });
+
+  it.each([false, true])("continues a full page of files that changed streams (initial needsRecheck=%s)", async (startsLapsed) => {
+    const rows = tiedCatalogRows(1, 161, startsLapsed);
+    const client = tiedCatalogClient(rows, (id) => {
+      if (id === "080") {
+        for (const row of rows.slice(80)) row.needsRecheck = !startsLapsed;
+      }
+    });
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog).toHaveLength(161);
+    expect(catalog.find((row) => row.id === "161")).toEqual(rows.at(-1));
+  });
+
+  it.each([
+    ["lapses", false, "080"],
+    ["renews", true, "080"],
+  ])("keeps a file observed only on the opposite stream after it %s between pages", async (_, startsLapsed, changeAt) => {
+    // The changing file starts on the second low-ID page. Its new kind has
+    // already paged past that ID, so only the low-ID cursor can still see it.
+    const low = tiedCatalogRows(1, 81, startsLapsed);
+    const high = tiedCatalogRows(100, 80, !startsLapsed);
+    const file = low.at(-1);
+    const client = tiedCatalogClient([...low, ...high], (id) => {
+      if (id === changeAt) file.needsRecheck = !startsLapsed;
+    });
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog.filter((row) => row.id === file.id)).toEqual([{ ...file, needsRecheck: !startsLapsed }]);
+    expect(new Set(catalog.map((row) => row.id))).toEqual(new Set([...low, ...high].map((row) => row.id)));
+    expect(catalog).toEqual(startsLapsed ? [file, ...high, ...low.slice(0, -1)] : [
+      ...low.slice(0, -1), file, ...high,
+    ]);
+  });
+
+  it("keeps the latest verdict for an ID already read on an earlier mixed page", async () => {
+    const current = tiedCatalogRows(100, 80, false);
+    const recovery = tiedCatalogRows(1, 80, true);
+    const file = current[0];
+    const client = tiedCatalogClient([...recovery, ...current], (id) => {
+      if (id === "080") file.needsRecheck = true;
+    });
+
+    const { catalog } = await loadKnowledgeWorkspace(client);
+    expect(catalog.filter((row) => row.id === file.id)).toEqual([{ ...file, needsRecheck: true }]);
+  });
+
   // REQ-UG-TRUSTED-SOURCE-STALENESS-CHECK-20261001: the hourly roll-up is
   // a soft read beside the health lists.
   it("adds the trusted-source roll-up to the health read and survives its absence", async () => {
@@ -174,7 +319,7 @@ describe("knowledge workspace API", () => {
       list_knowledge_collections: [],
       get_google_drive_activation: { status: "unset" },
       get_knowledge_embedding_activation: { status: "unset" },
-      list_resource_catalog_page: [],
+      list_resource_catalog_recovery_page: [],
       list_knowledge_ingest_sources_page: [],
     };
     const health = { enabled: true, staleDays: 180, attention: [] };
@@ -189,7 +334,7 @@ describe("knowledge workspace API", () => {
     const client = clientWith({
       list_knowledge_collections: [],
       get_google_drive_activation: { status: "unset" },
-      list_resource_catalog_page: Array.from({ length: 80 }, (_, index) => ({ id: `row-${index}` })),
+      list_resource_catalog_recovery_page: Array.from({ length: 80 }, (_, index) => ({ id: `row-${index}` })),
     });
     await expect(loadKnowledgeWorkspace(client)).rejects.toThrow("invalid page cursor");
   });
@@ -215,7 +360,7 @@ describe("knowledge workspace API", () => {
     const client = clientWith({
       list_knowledge_collections: [],
       get_google_drive_activation: { status: "unset" },
-      list_resource_catalog_page: () => {
+      list_resource_catalog_recovery_page: () => {
         const page = request;
         request += 1;
         if (page === 127) return [];
@@ -594,6 +739,24 @@ describe("knowledge workspace API", () => {
     expect(client.storageApi.createSignedUrl).not.toHaveBeenCalled();
   });
 
+  it.each([0, 10485761])("refuses a %i-byte Steward library file before contacting the server", async (size) => {
+    const client = clientWith({});
+    const file = new File([new Uint8Array(size)], "guide.txt", { type: "text/plain" });
+    await expect(uploadStewardLibraryFile(client, file, {})).rejects.toMatchObject({ code: "steward-library-file-size" });
+    expect(client.rpc).not.toHaveBeenCalled();
+    expect(client.storageApi.upload).not.toHaveBeenCalled();
+  });
+
+  it("still sends a Steward library file of exactly 10 MiB to the prepare check", async () => {
+    const client = clientWith({
+      prepare_steward_library_upload: Object.assign(new Error("not authorized"), { code: "42501" }),
+    });
+    const file = new File([new Uint8Array(10485760)], "guide.txt", { type: "text/plain" });
+    await expect(uploadStewardLibraryFile(client, file, {})).rejects.toMatchObject({ code: "42501" });
+    expect(client.rpc).toHaveBeenCalledOnce();
+    expect(client.rpc).toHaveBeenCalledWith("prepare_steward_library_upload", expect.objectContaining({ p_byte_size: 10485760 }));
+  });
+
   it("rolls the upload back when the inspection refuses the bytes", async () => {
     const client = clientWith({
       prepare_steward_library_upload: { fileId: KNOWLEDGE_FILE_ID, storageHandle: "handle-1" },
@@ -610,6 +773,20 @@ describe("knowledge workspace API", () => {
     expect(client.rpc).not.toHaveBeenCalledWith("complete_steward_library_upload", expect.any(Object));
   });
 
+  it("retains the ingest refusal hint when the Library file has already been preserved", async () => {
+    const client = clientWith({
+      prepare_steward_library_upload: { fileId: KNOWLEDGE_FILE_ID, storageHandle: "handle-1" },
+      get_knowledge_file_storage_target: { bucketId: "organization-knowledge", objectName: "org/o/f", mimeType: "text/plain" },
+      complete_steward_library_upload: { fileId: KNOWLEDGE_FILE_ID, sourceId: "s1" },
+    });
+    const routed = routedFetch();
+    routed.ingest = () => jsonResponse(403, { error: "not authorized", hint: "shared-demo-practice-only" });
+    vi.stubGlobal("fetch", routed);
+    await expect(uploadStewardLibraryFile(client, new File(["x"], "x.txt", { type: "text/plain" }), {}))
+      .resolves.toMatchObject({ sourceId: "s1", ingestionError: "not authorized", ingestionErrorHint: "shared-demo-practice-only" });
+    expect(client.storageApi.remove).not.toHaveBeenCalled();
+  });
+
   it("re-checks a stale knowledge verdict by id alone", async () => {
     const client = clientWith();
     const routed = routedFetch();
@@ -618,6 +795,31 @@ describe("knowledge workspace API", () => {
       .resolves.toEqual({ fileId: KNOWLEDGE_FILE_ID, status: "clean" });
     expect(routed.inspections).toEqual([{ kind: "knowledge", fileId: KNOWLEDGE_FILE_ID }]);
     expect(client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("polls a busy manual Knowledge re-check, then reports an unavailable check until the next click", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = clientWith();
+      const inspect = vi.fn()
+        .mockReturnValueOnce(jsonResponse(409, { error: "file-check-in-progress" }))
+        .mockReturnValueOnce(jsonResponse(503, { error: "file-check-unavailable" }))
+        .mockReturnValue(jsonResponse(200, { fileId: KNOWLEDGE_FILE_ID, status: "clean" }));
+      vi.stubGlobal("fetch", routedFetch({ inspect }));
+      const firstClick = recheckKnowledgeFile(client, KNOWLEDGE_FILE_ID).catch((error) => error);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(await firstClick).toMatchObject({ code: "unavailable" });
+
+      await expect(recheckKnowledgeFile(client, KNOWLEDGE_FILE_ID))
+        .resolves.toEqual({ fileId: KNOWLEDGE_FILE_ID, status: "clean" });
+      expect(inspect).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not complete a knowledge upload when its safety check answers 503", async () => {
@@ -738,6 +940,16 @@ describe("knowledge workspace API", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("keeps the practice hint on Drive upload and knowledge retry errors", async () => {
+    const client = clientWith();
+    const refusal = { error: "not authorized", hint: "shared-demo-practice-only" };
+    fetch.mockImplementation(async () => jsonResponse(403, refusal));
+    const expected = { message: "not authorized", cause: { hint: "shared-demo-practice-only" } };
+    await expect(retryKnowledgeSource(client, "s1")).rejects.toMatchObject(expected);
+    await expect(uploadConnectedDriveFile(client, new File(["safe"], "safe.txt", { type: "text/plain" })))
+      .rejects.toMatchObject(expected);
+  });
+
   it("reports bounded route/session failures and validates Drive setup inputs", async () => {
     const client = clientWith();
     fetch.mockResolvedValue({ ok: false, status: 422, json: async () => ({ error: "knowledge-file-no-extractable-text" }) });
@@ -757,9 +969,9 @@ describe("knowledge workspace API", () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     try {
-      fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "use-site-address", siteAddress: "https://unionground.net" }) });
+      fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "use-site-address", siteAddress: "https://unionground.org" }) });
       await beginGoogleDriveConnection(clientWith());
-      expect(assign).toHaveBeenCalledWith("https://unionground.net/m/organize/library");
+      expect(assign).toHaveBeenCalledWith("https://unionground.org/m/organize/library");
       fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "use-site-address", siteAddress: "https://evil.example/path" }) });
       await expect(beginGoogleDriveConnection(clientWith())).rejects.toThrow("use-site-address");
       expect(assign).toHaveBeenCalledTimes(1);

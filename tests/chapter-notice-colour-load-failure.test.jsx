@@ -153,7 +153,7 @@ describe("the chapter's notice colour after a failed read", () => {
 
   // #9995: the failure belongs to one chapter. The first render for
   // another chapter shows nothing of the previous one's alert or retry.
-  it("shows nothing of the previous chapter's failure in the first render for another chapter", async () => {
+  it("shows nothing of the previous chapter's failure in the first render for another campaign", async () => {
     const log = [];
     function Probe({ client, chapterId }) {
       const box = useRef(null);

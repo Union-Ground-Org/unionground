@@ -1,13 +1,23 @@
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { formatDateTimeWithZone } from "../lib/i18n.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
 import { captureSanitizedDiagnostic } from "../lib/deferredObservability.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { useKeptForm } from "../lib/keptDrafts.jsx";
+import { useKeptSend } from "../lib/keptSend.js";
+import { isUnconfirmedWrite } from "../lib/outbox.js";
+import { sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
+import { useStepUpText } from "../lib/stepUpText.js";
 import { Compass, Handshake, PencilLine } from "lucide-react";
 import { DemoVoiceMember } from "../components/DemoVoiceMember.jsx";
 import { MemberEngagement } from "../features/engagement/MemberEngagement.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "../alt/fern-activity.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // The Union Base prototype's "Be heard" page (pg.voice, dc.html 3815–3840),
 // rebuilt as a live member screen. The prototype has no phone twin for this
@@ -63,17 +73,46 @@ export function VoiceView({
   onEngagementChanged = null,
 }) {
   const { t, lang } = useLang();
+  const viewerZone = useViewerTimeZone();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const previewFixture = fixtureDemo || (demo && !engagementClient);
 
   const [draft, setDraft] = useDeviceParityState("voice.draft", "");
   const [scope, setScope] = useDeviceParityState("voice.scope", "chapter");
+  // Sending moves the words to Compass, so there is no save of them here.
+  useStepUpText("voice-suggestion", () => (draft.trim() ? { draft, scope } : null), (kept) => {
+    setDraft(kept.draft);
+    setScope(kept.scope);
+  });
   const [busy, setBusy] = useState(false);
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
   const [sent, setSent] = useDeviceParityState("voice.sent", false);
   const [weeklyDraft, setWeeklyDraft] = useState("");
   const [weeklyOptions, setWeeklyOptions] = useState(["", ""]);
-  const [weeklyBusy, setWeeklyBusy] = useState(false);
+  // A menu press keeps both forms' words and brings them back (keptDrafts.jsx).
+  useKeptForm("voice.suggestion", {
+    read: () => (draft.trim() ? { draft, scope } : null),
+    restore: (kept) => { setDraft(kept.draft); setScope(kept.scope); },
+    label: () => t("bevoice.leaveSuggestion"),
+    reset: () => setDraft(""),
+  });
+  const emptyWeekly = () => { setWeeklyDraft(""); setWeeklyOptions(["", ""]); };
+  // Sent, also when its answer was lost: the form is gone, and its words wait for nobody.
+  const weeklySubmitted = Array.isArray(weeklyQuestions) && weeklyQuestions.some((question) => question.submittedByMe);
+  const weeklySend = useKeptSend("voice.weekly", {
+    read: () => (!weeklySubmitted && (weeklyDraft.trim() || weeklyOptions.some((option) => option.trim())) ? { question: weeklyDraft, options: weeklyOptions } : null),
+    restore: (kept) => { setWeeklyDraft(kept.question); setWeeklyOptions(kept.options); },
+    label: () => t("bevoice.leaveWeekly"),
+    reset: emptyWeekly,
+    same: (a, b) => a.question === b.question && a.options.join("\n") === b.options.join("\n"),
+    ended: ({ saved, error }, value) => {
+      if (saved) { if (weeklyDraft === value.question) emptyWeekly(); }
+      else if (!error.told) setWeeklyError(t(sharedDemoPracticeRefusalKey(error) ?? (isUnconfirmedWrite(error) ? "offline.unconfirmed" : "bevoice.weeklySubmitFailed")));
+    },
+  });
+  const [weeklyWorking, setWeeklyBusy] = useState(false);
+  const weeklyBusy = weeklyWorking || weeklySend.waiting;
   const [weeklyError, setWeeklyError] = useState("");
   const weeklyBody = weeklyDraft.trim();
   const answeredWeeklyOptions = weeklyOptions.map((option) => option.trim()).filter(Boolean);
@@ -87,8 +126,7 @@ export function VoiceView({
 
   const canSend = Boolean(onSuggest || onMessageSteward);
 
-  // Already ordered updated_at-desc by the loader; the slice is a display cap,
-  // not a filter, so nothing is silently hidden beyond "recent".
+  // The loader supplies these in most-recently updated order.
   const asks = useMemo(() => (Array.isArray(threads) ? threads.slice(0, MAX_ASKS) : []), [threads]);
 
   function submit(event) {
@@ -120,15 +158,18 @@ export function VoiceView({
     onMessageSteward?.(text);
   }
 
-  const header = desktop ? (
-    <header className="bevoice-ph">
-      <h1 className="bevoice-ph__title">{t("bevoice.title")}</h1>
+  const header = (
+    <header className={desktop ? "bevoice-ph bevoice-hero" : "protohead bevoice-hero"}>
+      <h1 className={desktop ? "bevoice-ph__title" : "protohead__title"}>{t("bevoice.title")}</h1>
       <p className="bevoice-ph__sub">{t("bevoice.sub")}</p>
-    </header>
-  ) : (
-    <header className="protohead">
-      <h1 className="protohead__title">{t("bevoice.title")}</h1>
-      <p className="bevoice-ph__sub">{t("bevoice.sub")}</p>
+      {fern && asks.length > 0 && (
+        <ChartArrival as="dl" className="fern-activity-figures" name="fern-voice-recent-asks">
+          <div>
+            <dt>{t("bevoice.asksShown", { limit: MAX_ASKS })}</dt>
+            <dd><ArrivalCount value={asks.length} /></dd>
+          </div>
+        </ChartArrival>
+      )}
     </header>
   );
 
@@ -136,13 +177,13 @@ export function VoiceView({
     <form className="bevoice-composer" onSubmit={submit}>
       <h2 className="bevoice-composer__title">{t("bevoice.composerTitle")}</h2>
       {sent ? (
-        <div className="bevoice-sentrow" role="status">
+        <SpokenMessage as="div" className="bevoice-sentrow">
           <span className="bevoice-sentrow__check" aria-hidden="true">✓</span>
           <span className="bevoice-sentrow__text">{t("bevoice.sentBody")}</span>
           <button type="button" className="bevoice-again" onClick={() => setSent(false)}>
             {t("bevoice.again")}
           </button>
-        </div>
+        </SpokenMessage>
       ) : (
         <>
           <textarea
@@ -178,7 +219,7 @@ export function VoiceView({
             <p className="bevoice-composer__note">
               {onSuggest ? t("bevoice.composerNote") : t("bevoice.composerNoteSteward")}
             </p>
-            <BusyButton type="submit" className="bevoice-send" pending={busy} disabled={!draft.trim()}>
+            <BusyButton type="submit" className="bevoice-send" pending={busy} disabled={!draft.trim()} disabledReason={t("bevoice.writeFirst")}>
               {busy ? t("bevoice.sending") : t("bevoice.send")}
             </BusyButton>
           </div>
@@ -239,6 +280,7 @@ export function VoiceView({
   const asksSection = Array.isArray(threads) && (
     <section className="bevoice-asks">
       <h2 className="bevoice-asks__head">{t("bevoice.asksKicker")}</h2>
+      {asks.length === MAX_ASKS && <p className="bevoice-asks__meta" role="status">{t("bevoice.asksLimit", { limit: MAX_ASKS })}</p>}
       {asks.length === 0 ? (
         <p className="bevoice-asks__empty">{t("bevoice.asksEmpty")}</p>
       ) : (
@@ -247,7 +289,7 @@ export function VoiceView({
             <span className="bevoice-asks__copy">
               <p className="bevoice-asks__title">{thread.title}</p>
               <p className="bevoice-asks__meta">
-                {t("bevoice.askMeta", { date: formatDateTimeWithZone(thread.updated_at ?? thread.created_at, lang) })}
+                {t("bevoice.askMeta", { date: formatGroupMoment(thread.updated_at ?? thread.created_at, lang, viewerZone) })}
               </p>
             </span>
             <span className="bevoice-asks__chip">{t("bevoice.askChip")}</span>
@@ -274,20 +316,17 @@ export function VoiceView({
   async function submitWeeklyNow(event) {
     event.preventDefault();
     if (!onSubmitWeeklyQuestion || weeklyBlocked || weeklyBusy) return;
-    setWeeklyBusy(true);
     setWeeklyError("");
-    try {
-      const result = await onSubmitWeeklyQuestion(weeklyBody, answeredWeeklyOptions);
-      if (result) { setWeeklyDraft(""); setWeeklyOptions(["", ""]); }
-    } catch (error) {
+    const { error } = await weeklySend.send({ question: weeklyDraft, options: weeklyOptions }, async () => {
+      // No receipt: App has already said why, and the words stay.
+      if (!await onSubmitWeeklyQuestion(weeklyBody, answeredWeeklyOptions)) throw Object.assign(new Error("Not submitted"), { told: true });
+    });
+    if (error && !error.told) {
       captureSanitizedDiagnostic({
         kind: "weekly_question_submit_failure",
         code: error?.code,
         name: error?.name,
       });
-      setWeeklyError(t("bevoice.weeklySubmitFailed"));
-    } finally {
-      setWeeklyBusy(false);
     }
   }
 
@@ -300,7 +339,7 @@ export function VoiceView({
         </div>
         <p>{t("bevoice.weeklyHelp")}</p>
       </div>
-      {onSubmitWeeklyQuestion && !weeklyQuestions.some((question) => question.submittedByMe) && (
+      {onSubmitWeeklyQuestion && !weeklySubmitted && (
         <form className="bevoice-weekly__form" onSubmit={submitWeekly}>
           <label htmlFor="weekly-question-draft">{t("bevoice.weeklyLabel")}</label>
           <textarea
@@ -353,6 +392,7 @@ export function VoiceView({
                 </small>
               </div>
               {onBoostWeeklyQuestion && !question.submittedByMe && (
+                // blocked-control: the button's own label reads "Supported" once the member has supported the question
                 <BusyButton
                   type="button"
                   pending={weeklyBusy} disabled={question.boostedByMe}

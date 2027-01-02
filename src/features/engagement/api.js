@@ -12,6 +12,8 @@ async function rpc(client, name, args = {}, label = name) {
 export const engagementApi = {
   loadMember: (client) => rpc(client, "get_member_engagement_snapshot", {}, "Member engagement"),
   loadStaff: (client) => rpc(client, "get_staff_engagement_snapshot", {}, "Engagement operations"),
+  // chapterOnly is true for a caller whose only organization-wide grant is grievance coordinator.
+  loadAudienceScope: (client) => rpc(client, "get_engagement_audience_scope", {}, "Engagement audience"),
   saveSurveySession: (client, surveyId, answers) => rpc(client, "save_organization_survey_session", {
     p_survey_id: surveyId,
     p_answers: answers,
@@ -209,6 +211,13 @@ export const engagementApi = {
   loadBargainingResults: (client, surveyId) => rpc(client, "get_bargaining_survey_results", {
     p_survey_id: surveyId,
   }, "Bargaining survey results"),
+  // The survey's creator waives the 25
+  // minimum before the survey opens, or turns the waiver off at any time.
+  // Last in the object so line-pinned readers above do not move.
+  setSurveyFloorWaiver: (client, surveyId, waived) => rpc(client, "set_organization_survey_floor_waiver", {
+    p_survey_id: surveyId,
+    p_waived: Boolean(waived),
+  }, "Waive survey floor minimum"),
 };
 
 // /api/guide labels every refusal with a machine-readable `code` beside an

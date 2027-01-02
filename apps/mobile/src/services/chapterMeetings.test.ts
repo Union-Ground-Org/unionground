@@ -9,7 +9,7 @@ import { meetingRefusal } from './chapterMeetings';
 describe('meeting refusals', () => {
   it('tells a role refusal from a missing campaign', () => {
     expect(meetingRefusal({ code: '42501', message: 'staff role required' })).toBe('role');
-    expect(meetingRefusal({ code: '42501', message: 'staff campaign required' })).toBe('chapter');
+    expect(meetingRefusal({ code: '42501', message: 'staff chapter required' })).toBe('chapter');
     expect(meetingRefusal({ code: '22023', message: 'invalid summary' })).toBeNull();
     expect(meetingRefusal(new Error('network'))).toBeNull();
     expect(meetingRefusal(null)).toBeNull();

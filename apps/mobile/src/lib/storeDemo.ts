@@ -1,7 +1,8 @@
+import { RUNTIME_CONFIG_NAME } from '../../../../src/lib/runtimeConfigName.js';
 import { isUnionGroundBackend, parseMobileConfig, SAMPLE_SUPABASE_ORIGIN, type MobileConfig } from './configPolicy';
 
-// The store apps' demo (REQ-UG-STORE-APPS-EXPLORE-THE-DEMO-THROUGH-SAMPLE-20261113,
-// owner ruling an owner decision): the unionground-production
+// The store apps' demo (REQ-UG-STORE-APPS-EXPLORE-THE-DEMO-THROUGH-SAMPLE-20261113): the
+// unionground-production
 // build signs members in to Union Ground, and offers "Explore the demo" beside
 // Sign in. The demo is the SAMPLE backend, never Production: one tap saves a
 // device marker and restarts the app, and the restarted app reads the marker
@@ -57,7 +58,7 @@ export function serializeStoreDemoMarker(key: string, entry: StoreDemoEntry): st
 }
 
 // The demo configuration is what parseMobileConfig gives a SAMPLE-pinned
-// production-profile build: the SAMPLE project, the sample.unionground.example portal and
+// production-profile build: the SAMPLE project, the demo portal and
 // Compass through it. Every Production-only path in the app (email and PIN
 // sign-in, Apple and Google, passkeys, invitations, dues, terms receipts)
 // already checks isUnionGroundBackend or isLiveSampleBackend against this
@@ -76,12 +77,13 @@ export function storeDemoConfig(key: string): MobileConfig {
 // that cannot be read or parsed leaves the build's own configuration.
 export function resolveRuntimeMobileConfig(build: MobileConfig, readMarker: () => string | null): MobileConfig {
   if (!isUnionGroundBackend(build)) return build;
-  let marker: StoreDemoMarker | null = null;
+  let raw: string | null;
   try {
-    marker = parseStoreDemoMarker(readMarker());
+    raw = readMarker();
   } catch {
-    marker = null;
+    return build;
   }
+  const marker = parseStoreDemoMarker(raw);
   if (!marker) return build;
   const config = storeDemoConfig(marker.supabasePublishableKey);
   return config.backendConfigured && config.supabaseUrl === SAMPLE_SUPABASE_ORIGIN
@@ -103,12 +105,12 @@ export function authStorageKeyFor(config: Pick<MobileConfig, 'storeDemo'>): stri
   return config.storeDemo ? STORE_DEMO_AUTH_STORAGE_KEY : PRODUCTION_AUTH_STORAGE_KEY;
 }
 
-// sample.unionground.example/api/runtime-config answers a one-line script carrying the SAMPLE
+// The demo portal's /api/runtime-config answers a one-line script carrying the SAMPLE
 // project and its publishable key (api/_lib/runtimeConfig.js
 // serializeRuntimeConfig). The project must be the pinned SAMPLE project and
 // the surface the demo; anything else, including the Production project, is
 // refused, so no answer can point the demo at Production.
-const RUNTIME_CONFIG_PREFIX = 'globalThis.__UNION_GROUND_RUNTIME_CONFIG__=Object.freeze(';
+const RUNTIME_CONFIG_PREFIX = `globalThis.${RUNTIME_CONFIG_NAME}=Object.freeze(`;
 export function sampleKeyFromRuntimeConfig(body: string): string | null {
   const text = body.trim();
   if (text.length > 4096 || !text.startsWith(RUNTIME_CONFIG_PREFIX) || !text.endsWith(');')) return null;
@@ -124,6 +126,7 @@ export function sampleKeyFromRuntimeConfig(body: string): string | null {
 }
 
 export const STORE_DEMO_UNAVAILABLE = 'The demo is unavailable right now. Try again.';
+export const STORE_DEMO_EXIT_FAILED = 'The demo could not close. Try again.';
 
 export type StoreDemoDevice = {
   fetch: typeof fetch;
@@ -135,7 +138,7 @@ export type StoreDemoDevice = {
   restart(): Promise<void>;
 };
 
-// How long Explore the demo waits for sample.unionground.example's answer, headers and body
+// How long Explore the demo waits for the demo portal's answer, headers and body
 // together, before giving the screen back.
 export const STORE_DEMO_ENTRY_DEADLINE_MS = 10000;
 
@@ -156,8 +159,8 @@ async function readSampleKey(device: Pick<StoreDemoDevice, 'fetch'>, signal: Abo
 // auth-ownership check: a sign-in that took the screen while the key was read
 // keeps it, and the marker is never left behind for it.
 //
-// The read has one rejecting deadline over the request and its body (gate
-// stage 127 on #8680): a native transport may ignore the abort and never
+// The read has one rejecting deadline over the request and its body (#8680):
+// a native transport may ignore the abort and never
 // settle, and the caller holds the shared sign-in ownership until this
 // settles, so every Production sign-in would wait on it. At the deadline the
 // request is aborted and anything it brings later is discarded.

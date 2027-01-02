@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MessagesView } from "../src/views/MessagesView.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { applyMessageTombstone } from "../src/features/messaging/bodyLifecycle.js";
 import {
   INBOX_TYPES,
   INBOX_TYPES_WITH_COUNTS,
   countUnreadInboxItems,
   inboxUnreadCount,
   isAnnouncementUnread,
+  isDirectMessageUnread,
   isInboxItemUnread,
   isRedactedMessage,
   isTaskMessageUnread,
@@ -93,20 +96,82 @@ function makeData() {
   };
 }
 
-function renderView(data = makeData()) {
+function renderView(data = makeData(), lang = "en", visitorMessageWorkflow = null) {
   return render(
-    <MessagesView
+    <LanguageProvider lang={lang}><MessagesView
       data={data}
+      visitorMessageWorkflow={visitorMessageWorkflow}
       desktop
       onSendMessage={vi.fn().mockResolvedValue({})}
       onReadConversation={vi.fn().mockResolvedValue(null)}
       onReadBroadcast={vi.fn().mockResolvedValue(null)}
       onOpenTopics={vi.fn()}
-    />,
+    /></LanguageProvider>,
   );
 }
 
 describe("a removed message in the web inbox", () => {
+  it.each([
+    ["en", "Start a conversation"],
+    ["es", "Inicia una conversación"],
+  ])("renders a localized fallback when a conversation preview is empty (%s)", (lang, fallback) => {
+    const data = makeData();
+    data.conversations[0].preview = "";
+    data.conversations[0].messages = [];
+    renderView(data, lang, ["people-spaces-work", vi.fn()]);
+
+    expect(screen.getByText(fallback)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Message removed", "Start a conversation"],
+    ["es", "Mensaje eliminado", "Inicia una conversación"],
+  ])("shows a localized removed-message preview when the latest message is a tombstone (%s)", (lang, removed, start) => {
+    const data = makeData();
+    const conversation = data.conversations[0];
+    conversation.preview = "";
+    conversation.messages[1] = { ...conversation.messages[1], body: "", redacted_at: REDACTED_AT };
+    renderView(data, lang, ["people-spaces-work", vi.fn()]);
+
+    expect(screen.getByText(removed, { selector: ".inbox-row__preview" })).toBeInTheDocument();
+    expect(screen.queryByText(start, { selector: ".inbox-row__preview" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the live conversation preview when replaying a confirmed tombstone", () => {
+    const data = makeData();
+    const conversation = data.conversations[0];
+    const latest = conversation.messages.at(-1);
+    const tombstone = { id: latest.id, body: "", redacted_at: REDACTED_AT };
+    expect(applyMessageTombstone(data, tombstone).conversations[0].preview).toBe("");
+
+    conversation.messages[1] = { ...latest, ...tombstone };
+    conversation.preview = "The previous live message";
+    expect(applyMessageTombstone(data, tombstone).conversations[0].preview).toBe(conversation.preview);
+  });
+
+  it("removes a shared document immediately and hides it on a stale keyed replay", () => {
+    const data = makeData();
+    const message = data.conversations[0].messages[0];
+    const resource = { documentId: "doc-1", title: "Removed document", documentType: "document" };
+    const live = { ...message, resource, redacted_at: null };
+    data.conversations[0].messages[0] = live;
+    const removed = applyMessageTombstone(data, { id: live.id, redacted_at: REDACTED_AT });
+    expect(removed.conversations[0].messages[0]).toMatchObject({ body: "", resource: null });
+    // A replay can still supply its original link and words with the tombstone.
+    data.conversations[0].messages[0] = { ...message, resource };
+    renderView(data);
+    fireEvent.click(screen.getByRole("button", { name: "Message your committee contact" }));
+    expect(screen.getByText("The sender removed this message.")).toBeVisible();
+    expect(screen.queryByText(resource.title)).toBeNull();
+    expect(screen.queryByText(message.body)).toBeNull();
+  });
+
+  it("ignores a removed incoming message with no read receipt", () => {
+    expect(isDirectMessageUnread({
+      sender_kind: "steward", read_at: null, redacted_at: REDACTED_AT,
+    })).toBe(false);
+  });
+
   it("renders the reason in the conversation instead of the removed text", () => {
     renderView();
     fireEvent.click(screen.getByRole("button", { name: "Message your committee contact" }));
@@ -118,7 +183,7 @@ describe("a removed message in the web inbox", () => {
 
   it("shows saved messages and reminders pointing at it as removed, not as a stale preview", () => {
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.getAllByText("Message removed").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Reminders" }));
     expect(screen.getAllByText("Message removed").length).toBeGreaterThan(0);
@@ -136,7 +201,7 @@ describe("a removed message in the web inbox", () => {
     data.savedMessages[0].noticeKey = null;
     data.messageReminders[0].noticeKey = null;
     renderView(data);
-    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.getAllByText("Message removed").length).toBeGreaterThan(0);
   });
 
@@ -144,7 +209,7 @@ describe("a removed message in the web inbox", () => {
     const data = makeData();
     data.savedMessages[0] = { ...data.savedMessages[0], redacted: false, noticeKey: null, preview: "Bring the posted schedules." };
     renderView(data);
-    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.getByText("Bring the posted schedules.")).toBeInTheDocument();
   });
 
@@ -152,7 +217,7 @@ describe("a removed message in the web inbox", () => {
     const data = makeData();
     data.savedMessages[0] = { ...data.savedMessages[0], available: false };
     renderView(data);
-    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.getAllByText("Message unavailable").length).toBeGreaterThan(0);
   });
 });

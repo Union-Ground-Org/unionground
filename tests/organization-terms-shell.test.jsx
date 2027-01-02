@@ -24,7 +24,7 @@ afterEach(() => {
 describe("saved organization terms across the web shell", () => {
   it.each([
     { lang: "en", singular: "unit", plural: "units", save: "Save labels", saved: "Organization labels saved.", banner: "PREVIEW — every person and unit is fictional. Changes stay in this browser tab.", rail: "Organization & units", admin: "Unit admin", chapterField: "campaign", chaptersField: "campaigns" },
-    { lang: "es", singular: "unidad", plural: "unidades", save: "Guardar etiquetas", saved: "Etiquetas de la organización guardadas.", banner: "VISTA PREVIA — cada persona y unidad es ficticia. Los cambios permanecen en esta pestaña.", rail: "Organización y unidades", admin: "Administración de la unidad", chapterField: "campaña", chaptersField: "campañas" },
+    { lang: "es", singular: "unidad", plural: "unidades", save: "Guardar etiquetas", saved: "Etiquetas de la organización guardadas.", banner: "VISTA PREVIA — cada persona y campaña es ficticia. Los cambios permanecen en esta pestaña.", rail: "Organización y campañas", admin: "Administración de la campaña", chapterField: "campaña", chaptersField: "campañas" },
   ])("saves labels and updates the banner and rail in $lang", async ({ lang, singular, plural, save, saved, banner, rail, admin, chapterField, chaptersField }) => {
     window.localStorage.setItem("sg-lang", lang);
     primeDemoHat("admin");

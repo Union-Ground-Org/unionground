@@ -9,8 +9,7 @@ import { createRequiredDbProofOutcome } from "./lib/required-db-proof-outcome.mj
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
-// The required proof files are discovered, not listed. Owner ruling of October
-// 28, 2026, 6:49 PM ET (pipeline loosening, wave 5): the hand list of
+// The required proof files are discovered, not listed. The hand list of
 // [file, case floor] pairs that stood here was edited by 111 commits in 14 days
 // and conflicted on re-merges, because every delivery that added or grew a
 // proof edited it. Every tests/*-db.test.js(x) file is now planned unless
@@ -21,6 +20,7 @@ const ROOT = resolve(HERE, "..");
 // below REQUIRED_DB_PROOF_FLOOR. Both were measured on October 28, 2026 and
 // only need an edit when a proof is retired on purpose. Adding a proof needs no floor edit.
 export const NAMED_PROOF_FILES = Object.freeze([
+  "tests/admin-rank-takeover-guard.test.js",
   "tests/connection-suggestions-migration.test.js",
   "tests/mi1-expected-organization-guard-lineage-repair.test.js",
   "tests/mi1-casework-rls-helper-acl-repair.test.js",
@@ -28,6 +28,14 @@ export const NAMED_PROOF_FILES = Object.freeze([
   "tests/member-engagement-completion-migration.test.js",
   "tests/organization-survey-ancestor-postgres.test.js",
   "tests/password-signin-success-refund-postgres.test.js",
+  // The campaign knowledge proof, named before the -db suffix.
+  "tests/compass-authoritative-knowledge.test.js",
+  // Files whose database cases were reported as skipped, because nothing
+  // looked for a gate outside a -db file name.
+  "tests/automation-scope-options-author-gate-migration.test.js",
+  "tests/production-residue-case-owner-migration.test.js",
+  "tests/pulse-prompt-org-wide-uniqueness.test.js",
+  "tests/steward-case-intake.test.jsx",
 ]);
 // 274 planned files and 2,581 collected cases on October 28, 2026; the
 // org-start guide proof added 1 and 9, the staff feature guide proof 1 and 10.
@@ -48,21 +56,21 @@ export const PIPELINE_PROOF_CASES = 1;
 // requiredDbProofFlagEnv nor named here, so a new permanently-skipped suite
 // cannot land silently and deleting a disposition below fails the same test.
 export const MANUAL_ONLY_DB_GATES = {
-  RUN_LOCAL_DB_TESTS:
-    "Legacy shared gate for tests/mi1-organization-coordination-db.test.js, tests/member-support-db.test.js and tests/compass-authoritative-knowledge.test.js; each applies its own migration text to a hand-prepared local database, so it is run by hand (RUN_LOCAL_DB_TESTS=1 SUPABASE_DB_URL=<owned disposable> npx vitest run <file>) rather than against the shared required-proof schema.",
   RUN_REPOSITORY_CONVENTIONS_DB_TESTS:
     "One case inside the otherwise offline tests/repository-conventions.test.js applies a deliberately failing migration to prove it leaves no partial change; opening it in the required lane would run that failure against the schema every other proof file shares.",
   RUN_CASE_SEARCH_DB_TESTS:
     "tests/member-case-search-db.test.js seeds a large token-tagged case corpus to compare search results with RLS visibility; run by hand via `npm run verify:case-search-db` against an owned disposable stack.",
 };
 
-// Every tests/*-db.test.js(x) file the required lane does not plan, with the
-// reason it stays out and how it is run instead. The gate inventory above only
+// Every test file with database cases, and every tests/*-db.test.js(x) file,
+// that the required lane does not plan, with the reason it stays out and how it
+// is run instead. The gate inventory above only
 // sees files that read a RUN_*_DB_TESTS gate; a proof gated on
 // SUPABASE_DB_URL or REQUIRE_DB_REPAIR_PROOFS alone skips in every plain run
 // without reading one. tests/required-db-proof-runner.test.js fails on a
-// -db file that is neither planned nor listed here, and on an entry that is
-// planned or names no file. Shrink this list by promoting, never by deleting.
+// -db file, or a file of any name whose cases wait for a database
+// (scripts/lib/database-gated-tests.mjs), that is neither planned nor listed
+// here, and on an entry that is planned or names no file. Shrink this list by promoting, never by deleting.
 export const MANUAL_ONLY_DB_PROOF_FILES = {
   "tests/password-reset-recovery-claim-db.test.js":
     "Runs automatically in root CI against its own temporary socket-only PostgreSQL instance. Its isolated recovery-claim schema and real role/lock-order checks must not replace the shared required-proof schema; no hosted URL or external database is accepted.",
@@ -72,13 +80,12 @@ export const MANUAL_ONLY_DB_PROOF_FILES = {
     "Static migration pins only, despite the name: it opens no connection and already runs in the plain vitest lane.",
   "tests/member-case-search-db.test.js":
     "Seeds a large token-tagged case corpus (RUN_CASE_SEARCH_DB_TESTS); run by hand via `npm run verify:case-search-db`.",
-  "tests/member-support-db.test.js":
-    "Applies its own migration text to a hand-prepared local database (RUN_LOCAL_DB_TESTS), so it cannot share the required-proof schema; run by hand.",
-  "tests/mi1-organization-coordination-db.test.js":
-    "Applies its own migration text to a hand-prepared local database (RUN_LOCAL_DB_TESTS), so it cannot share the required-proof schema; run by hand.",
+  "tests/repository-conventions.test.js":
+    "Its other cases run in the root test lane. The two live ones apply deliberately failing migrations, which must not run against the schema every other proof file shares; on an owned disposable stack run RUN_REPOSITORY_CONVENTIONS_DB_TESTS=1 SUPABASE_DB_URL=<owned disposable> npx vitest run tests/repository-conventions.test.js -t \"owned disposable database|ABORT variants\".",
 };
 
 export const PIPELINE_PROOF_FILE = "tests/private-file-pipeline-db.test.js";
+export const SENSITIVE_ROLLOUT_PROOF_FILE = "tests/sensitive-rollout-db.test.js";
 
 export function discoverRequiredDbProofFiles(root = ROOT) {
   const directory = join(root, "tests");
@@ -210,11 +217,17 @@ export function relatedDbProofPlan(plan, changed, {
   if (dbProofChangeNeedsWholePlan(changed)) {
     return { ...plan, scope: "full", changed: changed.length };
   }
-  const always = new Set([...PRISTINE_DB_PROOFS, PIPELINE_PROOF_FILE]);
+  const selected = new Set([...PRISTINE_DB_PROOFS, PIPELINE_PROOF_FILE]);
+  // The non-interference lists are inputs no proof source names completely
+  // (probes.d shards arrive under new file names): any change under
+  // config/non-interference/ runs the proof that reads them.
+  if (changed.some((path) => path.startsWith("config/non-interference/"))) {
+    selected.add("tests/non-interference-db.test.js");
+  }
   const changedSet = new Set(changed);
   const needles = dbProofNeedles(changed);
   const files = plan.files.filter((file) => {
-    if (always.has(file) || changedSet.has(file)) return true;
+    if (selected.has(file) || changedSet.has(file)) return true;
     const text = readText(file);
     return needles.some((needle) => text.includes(needle));
   });
@@ -237,8 +250,11 @@ export function requiredDbProofFlagEnv(plan) {
     RUN_FORMS_DISCARD_DB_TESTS: "1",
     RUN_CASEWORK_RLS_ACL_DB_TESTS: "1",
     RUN_SENSITIVE_CONTENT_DB_TESTS: "1",
+    // #13840: accommodation status reason, history and notice.
+    RUN_ACCOMMODATION_HISTORY_DB_TESTS: "1",
     RUN_MFA_EVENT_BOUNDARY_DB_TESTS: "1",
     RUN_DB_BOUNDARY_TENANCY_DB_TESTS: "1",
+    RUN_MI1_ORGANIZATION_SCOPE_DB_TESTS: "1",
     RUN_SAMPLE_STAFF_RPC_BOUNDARY_DB_TESTS: "1",
     RUN_CBA_INGEST_DB_TESTS: "1",
     RUN_OPTIONAL_PROVIDER_DB_TESTS: "1",
@@ -279,6 +295,7 @@ export function requiredDbProofFlagEnv(plan) {
     RUN_APPOINTMENT_BOUNDARY_DB_TESTS: "1",
     RUN_MEMBER_STEWARD_COMPOSITION_DB_TESTS: "1",
     RUN_LIVE_POLL_CHAPTER_SCOPE_DB_TESTS: "1",
+    RUN_COORDINATOR_ENGAGEMENT_CHAPTER_ONLY_DB_TESTS: "1",
     RUN_SURVEY_PUBLISH_ATOMICITY_DB_TESTS: "1",
     RUN_COORDINATION_TRANSITION_OWNERSHIP_DB_TESTS: "1",
     RUN_MEMBER_ACCESS_EVENT_AUDIENCE_DB_TESTS: "1",
@@ -484,8 +501,17 @@ export function readRequiredDbProofPhaseReport(reportPath, status, phaseName, wr
     return null;
   }
   const oneLine = value => typeof value === "string" ? stripVTControlCharacters(value).trim().replace(/[\r\n]+/g, " ") : "";
+  // the whole error up to its first stack frame, on one
+  // line and at most 600 characters, so two proofs whose errors open with the
+  // same heading never read as one failure to the shared-red-test detector.
   const firstError = messages => messages.filter(value => typeof value === "string")
-    .map(value => stripVTControlCharacters(value).trim().split(/\r\n?|\n/)[0]).find(Boolean) || "No error message reported";
+    .map(value => {
+      const lines = stripVTControlCharacters(value).split(/\r\n?|\n/);
+      const frame = lines.findIndex(line => /^\s*at\s/u.test(line));
+      // " | " separates the fields of the FAIL lines, so it never appears inside one.
+      return lines.slice(0, frame < 0 ? lines.length : frame).map(line => line.trim()).filter(Boolean).join(" ")
+        .replace(/\s\|\s/gu, " / ").slice(0, 600);
+    }).find(Boolean) || "No error message reported";
   const failures = assertion => Array.isArray(assertion?.failureMessages) ? assertion.failureMessages : [];
   const duration = value => Number.isFinite(value) && value >= 0 ? `${value} ms` : "unknown";
   for (const suite of report.testResults) {
@@ -524,9 +550,13 @@ export const PRISTINE_DB_PROOFS = [
   "tests/connected-automation-v2-db.test.js",
   "tests/case-dashboard-aggregates-db.test.js",
   "tests/physical-db-baseline-retirement-window-db.test.js",
+  // The MI1 organization-scope live verifier refuses a stack that already
+  // holds an organization (#12564).
+  "tests/mi1-organization-scope-live-db.test.js",
 ];
-// One bootstrap case, six dashboard cases and one retirement-window case.
-export const PRISTINE_DB_PROOF_FLOOR = 8;
+// One bootstrap case, six dashboard cases, one retirement-window case and one
+// MI1 organization-scope case.
+export const PRISTINE_DB_PROOF_FLOOR = 9;
 
 // CI time audit of November 10, 2026: the full plan ran about 23
 // minutes on one worker, because the files share one schema. ci.yml can run a
@@ -539,9 +569,14 @@ export const PRISTINE_DB_PROOF_FLOOR = 8;
 export const DB_PROOF_SHARDS_FOR_WHOLE_PLAN = 4;
 export const DB_PROOF_SHARD_LIMIT = 8;
 
+// The proofs whose own containers ci.yml starts on shard zero only: the pinned
+// ClamAV daemon and the sensitive-rollout proof's second Supabase stack. A
+// proof listed here must never leave shard zero, on any shard count.
+export const SHARD_ZERO_DB_PROOFS = Object.freeze([PIPELINE_PROOF_FILE, SENSITIVE_ROLLOUT_PROOF_FILE]);
+
 // Shard zero always owns the pristine proofs, which need a stack no other file
-// has touched, and the scanner pipeline proof, whose artifact only that job
-// uploads; it also runs the assurance steps after the proofs.
+// has touched, and SHARD_ZERO_DB_PROOFS, whose containers only that job starts;
+// it also runs the assurance steps after the proofs.
 // OPS-UG-DB-PROOF-SHARD-STABLE-PLACEMENT-20261113 (G109 of the November
 // 13, 2026 audit follow-through): every other file's shard depends on that
 // file alone, so adding, removing or reweighing one proof moves no other
@@ -549,32 +584,37 @@ export const DB_PROOF_SHARD_LIMIT = 8;
 // between files that never shared a job. A weighted file takes its home shard
 // below (on fewer shards, home h is shard 1 + (h - 1) mod (count - 1)); every
 // other file takes the shard the first 32 bits of the SHA-256 of its path name,
-// modulo the shard count. Weights are seconds: the files below took 35 to
-// 285 s each in merge group run 42809292286 (November 10, 2026), every other
-// file a median 0.3 s and a mean 3.8 s, and the homes spread them over shards
-// one to three. A stale entry only unbalances the shards; it never drops or
-// repeats a file, and tests/required-db-proof-runner.test.js fails when a
-// weighted file leaves the plan or has no home.
+// modulo the shard count, except that the whole-plan matrix reserves shard two
+// (RESERVED_WHOLE_PLAN_SHARD). Weights are seconds: medians of nine passing
+// whole-plan runs of December 24, 2026, from each shard's retained proof
+// report, but for the non-interference proof's. A stale entry only unbalances
+// the shards; it never drops or repeats a file, and
+// tests/required-db-proof-runner.test.js fails when a weighted file leaves the
+// plan or has no home.
 export const DB_PROOF_SHARD_WEIGHT_SECONDS = Object.freeze({
-  "tests/account-lifecycle-trigger-inventory-db.test.js": 285,
-  "tests/pre-bot-seed-removal-db.test.js": 137,
-  "tests/account-lifecycle-manifest-db.test.js": 64,
-  "tests/conflict-refusal-http-db.test.js": 40,
-  "tests/organization-structure-import-db.test.js": 39,
-  "tests/production-residue-seed-lanes-db.test.js": 37,
+  "tests/account-lifecycle-trigger-inventory-db.test.js": 36,
+  "tests/pre-bot-seed-removal-db.test.js": 6,
+  "tests/account-lifecycle-manifest-db.test.js": 62,
+  "tests/hosted-migration-apply-state-db.test.js": 33,
+  "tests/conflict-refusal-http-db.test.js": 3,
+  "tests/organization-structure-import-db.test.js": 2,
+  "tests/production-residue-seed-lanes-db.test.js": 27,
 });
 export const DB_PROOF_DEFAULT_WEIGHT_SECONDS = 3;
-// Home shards on DB_PROOF_SHARDS_FOR_WHOLE_PLAN jobs: about 285, 289 and 278
-// weighted seconds on shards one, two and three, beside shard zero's pristine
-// phase and assurance steps.
+// Home shards on DB_PROOF_SHARDS_FOR_WHOLE_PLAN jobs: about 71, 752 and 131
+// weighted seconds on shards one, two and three, beside their hash-placed
+// files (none on shard two) and shard zero's pristine phase and assurance steps.
 export const DB_PROOF_HOME_SHARDS = Object.freeze({
   "tests/account-lifecycle-trigger-inventory-db.test.js": 1,
   "tests/organization-structure-import-db.test.js": 2,
   "tests/pre-bot-seed-removal-db.test.js": 3,
   "tests/account-lifecycle-manifest-db.test.js": 2,
+  "tests/hosted-migration-apply-state-db.test.js": 3,
   "tests/conflict-refusal-http-db.test.js": 3,
   "tests/production-residue-seed-lanes-db.test.js": 3,
 });
+const RESERVED_WHOLE_PLAN_SHARD = 2;
+const NON_RESERVED_WHOLE_PLAN_SHARDS = Object.freeze([0, 1, 3]);
 
 export function requiredDbProofShard(env = process.env) {
   const rawIndex = (env.REQUIRED_DB_PROOF_SHARD ?? "").trim();
@@ -590,10 +630,19 @@ export function requiredDbProofShard(env = process.env) {
 
 // The shard one file takes among `count`, from the file alone.
 export function dbProofShardOf(file, count) {
-  if (count === 1 || PRISTINE_DB_PROOFS.includes(file) || file === PIPELINE_PROOF_FILE) return 0;
+  if (count === 1 || PRISTINE_DB_PROOFS.includes(file) || SHARD_ZERO_DB_PROOFS.includes(file)) return 0;
   const home = DB_PROOF_HOME_SHARDS[file];
   if (home !== undefined) return 1 + ((home - 1) % (count - 1));
-  return createHash("sha256").update(file).digest().readUInt32BE(0) % count;
+  const digest = createHash("sha256").update(file).digest();
+  const shard = digest.readUInt32BE(0) % count;
+  // On the 4-shard whole-plan matrix, shard 2 carries the ~750 s non-interference
+  // proof plus its home neighbour, so route hash-placed files away from shard 2
+  // using a second independent slice of the same digest. Placement still depends
+  // on this file alone.
+  if (count === DB_PROOF_SHARDS_FOR_WHOLE_PLAN && shard === RESERVED_WHOLE_PLAN_SHARD) {
+    return NON_RESERVED_WHOLE_PLAN_SHARDS[digest.readUInt32BE(4) % NON_RESERVED_WHOLE_PLAN_SHARDS.length];
+  }
+  return shard;
 }
 
 // Deterministic and stable: every file lands in exactly one shard, chosen by

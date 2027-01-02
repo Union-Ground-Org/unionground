@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { reviewedOwnershipIdentityKeys, reviewedKeyAssuranceCounts, planKeyAssuranceCountPins } from '../scripts/lib/key-assurance-count-pins.mjs';
-const fks = JSON.parse(readFileSync('scripts/account-case-graph-fks.json')).foreign_keys;
+import { readAccountCaseGraphFks } from '../scripts/lib/account-case-graph-fks.mjs';
+const fks = readAccountCaseGraphFks().foreign_keys;
 const graph = JSON.parse(readFileSync('scripts/account-case-graph-review.json'));
 
 it('derives ownership from reviewed FK identities, including PostgreSQL text-array columns', () => {

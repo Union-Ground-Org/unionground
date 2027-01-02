@@ -1,5 +1,10 @@
+import { BusyButton } from "../../components/BusyControls.jsx";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { learningContentCopy } from "../../lib/i18n/learningContent.js";
+// The words this component names come from the learningContent
+// catalogue, which must be registered here, not by another screen.
+import "../../lib/i18n/features/learningContentStrings.js";
 import { LEARNING_MAX_OFFSET, LEARNING_PAGE_SIZE, learningErrorKind } from "./model.js";
 
 const EMPTY = Object.freeze([]);
@@ -9,7 +14,8 @@ const EMPTY = Object.freeze([]);
 // non-default ones), the organization and, for a chapter, that chapter. 40 per
 // page. Checking a row only edits the unsaved selection.
 export function LearningChoicePicker({ api, chapterId, scopeName, locale, selected, onToggle, reloadKey = 0 }) {
-  const tr = useMemo(() => learningContentCopy(locale), [locale]);
+  const organizationTranslate = useOrganizationTranslator(locale);
+  const tr = useMemo(() => learningContentCopy(locale, organizationTranslate), [locale, organizationTranslate]);
   const titleId = useId();
   const key = `${scopeName}|${reloadKey}`;
   const [state, setState] = useState({ key: null });
@@ -78,7 +84,7 @@ export function LearningChoicePicker({ api, chapterId, scopeName, locale, select
       ) : null}
       {elsewhere > 0 ? <p className="lc-hint">{tr("settings.selectedElsewhere", { count: elsewhere })}</p> : null}
       {current?.hasMore ? (
-        <button type="button" className="lc-button lc-button--quiet" disabled={current.loadingMore} onClick={loadMore}>{tr("settings.choicesMore")}</button>
+        <BusyButton type="button" className="lc-button lc-button--quiet" pending={current.loadingMore} onClick={loadMore}>{tr("settings.choicesMore")}</BusyButton>
       ) : null}
       {current?.moreError ? <p className="lc-error" role="alert">{tr(`error.${current.moreError}`)}</p> : null}
     </div>

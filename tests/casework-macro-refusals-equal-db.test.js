@@ -1,5 +1,5 @@
 // @vitest-environment node
-// C289: refused macro operations must reveal neither a chapter nor a macro.
+// Refused macro operations must reveal neither a chapter nor a macro.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -150,7 +150,13 @@ live("casework macro refusals hide inaccessible scopes", () => {
     }
   });
 
-  it.each(["coordinator", "admin", "vp"])("apply: %s still applies a readable organization-wide macro", async (name) => {
+  const NOT_THEIRS = { ok: false, code: "P0002", message: "case selection is not authorized", hint: null, detail: null };
+  it.each(["admin", "vp"])("apply: %s does not work the case, so no macro runs in it (#16125)", async (name) => {
+    await as(name);
+    expect(await apply(f.macros.organization)).toEqual(NOT_THEIRS);
+  });
+
+  it.each(["coordinator"])("apply: %s still applies a readable organization-wide macro", async (name) => {
     await as(name);
     expect(await apply(f.macros.organization)).toMatchObject({
       ok: true, value: { macroId: f.macros.organization, actionsApplied: 1, actionsSkipped: 0 },
@@ -158,12 +164,20 @@ live("casework macro refusals hide inaccessible scopes", () => {
   });
 
   it("apply: admin keeps the scope refusal for a readable sibling macro and home case", async () => {
+    // An Admin who also coordinates the case: past the case, the macro's own scope answers.
+    await owner();
+    await db.query("savepoint works_case");
+    await db.query("set local session_replication_role = replica");
+    await db.query("update public.member_cases set coordinator_user_id=$1 where id=$2", [f.people.admin.id, f.caseId]);
+    await db.query("set local session_replication_role = origin");
     await as("admin");
     const listed = (await db.query("select public.casework_list_macros() value")).rows[0].value;
     expect(listed.some((macro) => macro.id === f.macros.sibling)).toBe(true);
     expect(await apply(f.macros.sibling)).toEqual({
       ok: false, code: "42501", message: "macro is scoped to another chapter", hint: null, detail: null,
     });
+    await owner();
+    await db.query("rollback to savepoint works_case");
   });
 
   it.each(["member", "steward", "advisor", "chapterOnly"])("apply: %s cannot use a local macro without the application role", async (name) => {
@@ -189,7 +203,7 @@ live("casework macro refusals hide inaccessible scopes", () => {
     }
   });
 
-  it.each(["coordinator", "admin", "vp"])("%s still creates, updates, deactivates, lists and applies an authorized chapter macro", async (name) => {
+  it.each(["coordinator", "admin", "vp"])("%s still creates, updates, deactivates and lists an authorized chapter macro, and who works the case applies it", async (name) => {
     await as(name);
     expect(await save(null, f.chapter)).toMatchObject({ ok: true });
     expect(await save(f.macros.home, f.chapter)).toMatchObject({ ok: true });
@@ -199,6 +213,7 @@ live("casework macro refusals hide inaccessible scopes", () => {
     const listed = (await db.query("select public.casework_list_macros() value")).rows[0].value;
     expect(listed.some((macro) => macro.id === f.macros.home)).toBe(true);
     const applied = await apply(f.macros.home);
+    if (name !== "coordinator") return void expect(applied).toEqual(NOT_THEIRS);
     expect(applied.ok, JSON.stringify(applied)).toBe(true);
     expect(applied.value.actionsApplied).toBe(1);
   });

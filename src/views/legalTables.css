@@ -1,0 +1,113 @@
+/* The legal pages'
+   shared table look. A register or inventory is a ruled table on the card's
+   tile, stacked per row on phones; an unsettled fact is a status word; a
+   change history is dated rows with the earlier wording one tap away. Loaded
+   only with the legal pages that use it; every value is an existing token. */
+.legal-table { width: 100%; margin: 12px 0 20px; border-collapse: collapse; table-layout: fixed; border-radius: 10px; background: var(--sg-light-card-2); font-size: 15px; line-height: 1.5; overflow: hidden; }
+.legal-table th,
+.legal-table td { padding: 14px 16px; border-top: 1px solid var(--sg-light-line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.legal-table thead th { border-top: 0; color: var(--sg-light-ink-2); font-family: var(--sg-font-family-mono); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.legal-table thead th:nth-child(1) { width: 20%; }
+.legal-table thead th:nth-child(2) { width: 32%; }
+.legal-table tbody th { font-weight: 400; }
+.legal-table--inventory thead th:nth-child(1) { width: 42%; }
+.legal-table--inventory thead th:nth-child(2) { width: 24%; }
+.legal-table__keys { margin: 0; padding: 0; list-style: none; }
+.legal-table__keys > li + li { margin-top: 6px; }
+.legal-table__key { font-family: var(--sg-font-family-mono); font-size: 13px; overflow-wrap: anywhere; }
+.legal-table__name { display: block; color: var(--sg-light-ink); font-family: var(--sg-font-family-display); font-weight: 800; }
+.legal-table__meta { display: block; margin-top: 4px; color: var(--sg-light-ink-2); font-size: 13.5px; }
+.legal-status { display: inline-block; margin: 0 0 6px; padding: 2px 10px; border-radius: 999px; background: var(--sg-light-info-soft); color: var(--sg-light-info); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.legal-table__text { display: block; }
+.legal-table__sources { margin: 10px 0 0; padding: 0; list-style: none; }
+.legal-table__sources li + li { margin-top: 10px; }
+.legal-page :is(time, .legal-nowrap) { white-space: nowrap; }
+/* A storage key inside a sentence is longer than a phone's line. */
+.legal-page :is(p, div:where([data-spoken])) { overflow-wrap: break-word; }
+.legal-subheading { margin: 8px 0 6px; }
+
+.legal-history { margin: 12px 0 0; padding: 0; border-radius: 10px; background: var(--sg-light-card-2); list-style: none; }
+.legal-history > li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 16px; padding: 14px 16px; border-top: 1px solid var(--sg-light-line); }
+.legal-history > li:first-child { border-top: 0; }
+.legal-history__date { color: var(--sg-light-ink-2); font-family: var(--sg-font-family-mono); font-size: 13px; white-space: nowrap; }
+.legal-history__change > p { margin: 0; }
+.legal-earlier { margin-top: 8px; }
+.legal-earlier > summary { min-height: 48px; display: flex; align-items: center; color: var(--sg-light-brand); font-weight: 700; text-decoration: underline; cursor: pointer; }
+.legal-earlier > p { margin: 4px 0 0; color: var(--sg-light-ink-2); }
+
+/* Phones and tablets: each row stacks, its cells labelled, keeping the line
+   between rows. Beside the page index the table is narrower than its
+   words, which broke them or cut the last column off. */
+@media (max-width: 1179px) {
+  .legal-table,
+  .legal-table tbody,
+  .legal-table tr,
+  .legal-table th,
+  .legal-table td { display: block; width: auto; }
+  .legal-table tr { padding: 6px 0; border-top: 1px solid var(--sg-light-line); }
+  .legal-table tbody tr:first-child { border-top: 0; }
+  .legal-table th,
+  .legal-table td { padding: 6px 16px; border-top: 0; }
+  .legal-table td::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--sg-light-ink-2); font-family: var(--sg-font-family-mono); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .legal-history > li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+/* Long legal bodies are cut into paragraphs at sentence ends (LegalParagraphs)
+   and kept to a readable measure, with space between them. */
+.legal-paragraph { max-width: 75ch; }
+.legal-paragraph + .legal-paragraph { margin-top: .75em; }
+
+/* The text already includes its bullets and step numbers. Align wrapped
+   lines with their text and keep the list role when hiding CSS markers. */
+.legal-list {
+  list-style: none;
+  padding: 0;
+  margin: .75em 0;
+  display: grid;
+  gap: var(--sg-space-s10);
+  max-inline-size: var(--sg-public-measure);
+  color: var(--muted-foreground);
+  line-height: var(--sg-public-line-body);
+  overflow-wrap: anywhere;
+}
+.legal-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sg-space-s8); }
+.legal-list__marker { color: var(--primary); }
+.legal-list__marker[aria-hidden]::before { content: "•"; }
+.legal-list__line { display: block; }
+.legal-list__line + .legal-list__line { margin-top: .75em; }
+.legal-list code, .legal-paragraph .legal-list__value { font-family: var(--sg-font-family-mono); }
+.legal-paragraph + .sg-button { margin-top: .75em; }
+.legal-list__value { -webkit-user-select: all; user-select: all; }
+.legal-list__quote { -webkit-user-select: none; user-select: none; }
+.legal-list a { text-decoration: underline; }
+.legal-table--reader a { font-weight: 700; }
+
+/* Each schedule group remains a contents target. Notes span all columns. */
+.legal-table--reader tbody[id] { scroll-margin-top: 92px; }
+.legal-table--reader h2 { margin: 0; font-size: var(--sg-public-type-section); line-height: var(--sg-type-line-heading); }
+.legal-table--reader p { margin: 0; }
+.legal-table--reader thead th:nth-child(1) { width: 27%; }
+.legal-table--reader thead th:nth-child(2) { width: 28%; }
+/* A row's text continues one sentence; a cell on its own starts with a capital. */
+.legal-table__cell { display: block; }
+.legal-table__cell::first-letter, .legal-table--reader .legal-status::first-letter { text-transform: uppercase; }
+.legal-table--reader .legal-status, .legal-paragraph .legal-status, .legal-page__intro .legal-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.legal-evaluations { max-inline-size: var(--sg-public-measure); }
+
+@media (max-width: 1179px) {
+  /* Keep scoped headers available to screen readers in the stacked layout. */
+  .legal-table thead {
+    display: table-header-group;
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .legal-table--reader tbody { display: block; }
+  .legal-table--reader tbody + tbody tr:first-child { border-top: 1px solid var(--sg-light-line); }
+  .legal-table--reader td[colspan]::before { content: none; }
+}

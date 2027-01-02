@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildHomeFeed, homeRelevantEvents, HOME_FEED_PAGE } from "../src/lib/homeFeed.js";
 
-// The Home chapter-activity feed contract (owner feedback, 2026-08-25): the
+// The Home chapter-activity feed contract: the
 // dated history the snapshot already carries — broadcasts, held events,
 // closed ballots — merges into one newest-first stream deep enough that the
 // first page is only a fraction of it.
@@ -26,7 +26,7 @@ const data = {
 // BUG-UG-HOME-FEED-DATED-EVENTS-DROPPED-20261020: past date-only events and
 // deadlines carry eventDate and a null startsAt; they stay in the history on
 // their local calendar day.
-describe("buildHomeFeed dated events", () => {
+describe("buildHomeFeed dated meetings", () => {
   const dated = (eventKind, over = {}) => ({
     id: eventKind, title: `Past ${eventKind}`, chapterId: "chapter-a", eventKind,
     eventDate: "2026-10-19", startsAt: null, isPast: true, ...over,
@@ -103,7 +103,7 @@ describe("buildHomeFeed", () => {
     expect(buildHomeFeed(null)).toEqual([]);
   });
 
-  it("keeps Home local while retaining explicitly organization-wide events", () => {
+  it("keeps Home local while retaining explicitly organization-wide meetings", () => {
     const scoped = {
       member: { chapterId: "home-chapter" },
       events: [

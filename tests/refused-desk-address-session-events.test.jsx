@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 
-// Ledger 51 (G7 P2 on #8285, Refs #8218): the remembered refused address was
+// Ledger 51 (#8285, #8218): the remembered refused address was
 // cleared on every session event, so a token refresh for the same person
 // lost it and the desk switch opened the overview again. It belongs to the
 // person who was refused it: a token refresh keeps it, another person's

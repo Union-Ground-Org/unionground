@@ -17,7 +17,7 @@ function nextQuery(table: string) {
     calls.push([name, args]);
     return query;
   };
-  for (const name of ['select', 'eq', 'neq', 'order', 'limit', 'in', 'or']) query[name] = record(name);
+  for (const name of ['select', 'eq', 'neq', 'order', 'limit', 'in', 'or', 'maybeSingle']) query[name] = record(name);
   query.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => {
     const result = backend.results.shift() ?? { data: [], error: null };
     return Promise.resolve(result).then(resolve, reject);
@@ -39,10 +39,13 @@ import {
   loadStewardCaseload,
   loadStewardFormsForReview,
   loadStewardRequests,
+  loadStewardRequestStatus,
   reviewStewardForm,
   sendChapterBroadcast,
   StewardFormChangedError,
   StewardFormReturnBlockedError,
+  sendStewardRequestMessage,
+  stewardRequestMessageOutcome,
   triageStewardRequest,
   type NoticeAudience,
   type NoticeLocale,
@@ -81,7 +84,9 @@ describe('committee member desk section reads', () => {
     backend.rpc.mockResolvedValue({ data: { broadcastId: 'notice' }, error: null });
     await sendChapterBroadcast(businessWriter, 'Reunión', 'Para la unidad', { value: 'unit:unit-a', kind: 'unit', chapterId: 'chapter-a', unitId: 'unit-a', name: 'Unit A' }, locale);
     expect(backend.rpc).toHaveBeenLastCalledWith('publish_chapter_office_notice', expect.objectContaining({ p_locale: locale, p_unit: 'unit-a' }));
-    await sendChapterBroadcast(businessWriter, 'Reunión', 'Para todos', { value: 'organization', kind: 'organization', chapterId: 'chapter-a', name: '' }, locale);
+    backend.rpc.mockResolvedValueOnce({ data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true, scopes: [] }, error: null });
+    await sendChapterBroadcast(businessWriter, 'Reunión', 'Para todos', { value: 'organization', kind: 'organization', chapterId: 'chapter-a', name: '' }, locale,
+      undefined, { chapterId: 'chapter-a', role: 'vp', canPostOrganization: true, isCurrent: () => true });
     expect(backend.rpc).toHaveBeenLastCalledWith('publish_member_broadcast', { p_title: 'Reunión', p_body: 'Para todos', p_locale: locale, p_audience_scope: 'organization', p_idempotency_key: expect.any(String) });
   });
 
@@ -132,7 +137,9 @@ describe('committee member desk section reads', () => {
     expect(rows).toEqual({
       rows: [
         { id: 'c1', reference: 'C-1', title: 'Schedule', status: 'active' },
-        { id: 'c2', reference: 'C-2', title: 'fmla · open', status: 'resolved' },
+        // #9496: an untitled case keeps its type key and step so the screen
+        // can name the type the organization's way.
+        { id: 'c2', reference: 'C-2', title: 'fmla · open', neutralTitle: true, caseType: 'fmla', step: 'open', status: 'resolved' },
       ],
       total: 2,
       nextCursor: null,
@@ -159,8 +166,8 @@ describe('committee member desk section reads', () => {
     });
     expect(rows).toEqual({
       rows: [
-        { id: 'r1', memberName: 'Ada', topic: 'Overtime', status: 'requested', createdAt: '2026-11-18T15:47:10Z' },
-        { id: 'r2', memberName: 'Worker', topic: '', status: 'closed', createdAt: null },
+        { id: 'r1', userId: null, memberName: 'Ada', topic: 'Overtime', status: 'requested', createdAt: '2026-11-18T15:47:10Z' },
+        { id: 'r2', userId: null, memberName: 'Worker', topic: '', status: 'closed', createdAt: null },
       ],
       total: null,
       nextCursor: null,
@@ -171,6 +178,111 @@ describe('committee member desk section reads', () => {
     expect(backend.rpc).toHaveBeenCalledWith('triage_steward_request', { p_request_id: 'r1', p_action: 'acknowledge' });
     backend.rpc.mockResolvedValueOnce({ data: null, error: { message: 'no' } });
     await expect(triageStewardRequest(businessWriter, 'r1', 'close')).rejects.toThrow('That request was not closed. Try again.');
+  });
+
+  it('distinguishes a missing alert field from a request without a link (#15838)', async () => {
+    const row = { id: 'r1', user_id: 'm1', member_name: 'Ada', status: 'requested', created_at: '2026-12-24T07:33:13Z' };
+    backend.rpc.mockResolvedValueOnce({ data: [
+      { ...row, emergency_checklist_id: 'a1', alert_open: true },
+      { ...row, id: 'r2', emergency_checklist_id: null, alert_open: null },
+    ], error: null });
+    const { rows } = await loadStewardRequests();
+    expect(rows[0]).toMatchObject({ alertId: 'a1', alertOpen: true });
+    expect(rows[1]).toMatchObject({ alertId: null, alertOpen: false });
+    backend.rpc.mockResolvedValueOnce({ data: [row], error: null });
+    expect((await loadStewardRequests()).rows[0]).not.toHaveProperty('alertId');
+  });
+
+  // #16003: the table does not say who holds a request, so the server is asked,
+  // and it names each request's own conversation rather than the member's.
+  it('marks the requests this committee member holds with their own conversation, and none when the server cannot say', async () => {
+    const listed = { data: [{ id: 'r1', status: 'acknowledged' }, { id: 'r2', status: 'acknowledged' }, { id: 'r3', status: 'requested' }], error: null };
+    backend.rpc.mockResolvedValueOnce(listed).mockResolvedValueOnce({ data: [{ request_id: 'r2', conversation_id: 'C9' }], error: null });
+    expect((await loadStewardRequests()).rows.map((row) => [row.heldByMe, row.conversationId])).toEqual([[undefined, undefined], [true, 'C9'], [undefined, undefined]]);
+    expect(backend.rpc).toHaveBeenLastCalledWith('list_steward_requests_i_hold', { p_request_ids: ['r1', 'r2'] });
+    // Missing, not allowed, a server fault or offline: no box, one try, no word.
+    for (const code of ['PGRST202', '42883', '42501', '57014', 'offline']) {
+      backend.rpc.mockClear();
+      backend.rpc.mockResolvedValueOnce(listed);
+      if (code === 'offline') backend.rpc.mockRejectedValueOnce(new TypeError('Network request failed'));
+      else backend.rpc.mockResolvedValueOnce({ data: null, error: { code, message: 'not answered' } });
+      const { rows } = await loadStewardRequests();
+      expect(rows.map((row) => row.id)).toEqual(['r1', 'r2', 'r3']);
+      expect(rows.some((row) => row.heldByMe || row.conversationId)).toBe(false);
+      expect(backend.rpc).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('answers with the conversation, and calls a send stopped by a changed sign-in unsent', async () => {
+    const messageId = '00000000-0000-4000-8000-000000000001';
+    const conversationId = '00000000-0000-4000-8000-000000000002';
+    backend.rpc.mockResolvedValueOnce({ data: { messageId, conversationId }, error: null });
+    await expect(sendStewardRequestMessage(businessWriter, 'r1', 'Hello', 'key-1')).resolves.toBe(conversationId);
+    const stopped = { ...businessWriter, client: () => Promise.reject(new Error('session changed')) } as typeof businessWriter;
+    const outcome = await sendStewardRequestMessage(stopped, 'r1', 'Hello', 'key-1').then(() => 'sent', stewardRequestMessageOutcome);
+    expect(outcome).toBe('failed');
+    expect(backend.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the list although the held list never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      backend.rpc.mockResolvedValueOnce({ data: [{ id: 'r1', status: 'acknowledged' }], error: null }).mockReturnValueOnce(new Promise(() => {}));
+      let rows: unknown[] | undefined;
+      void loadStewardRequests().then((page) => { rows = page.rows; });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(rows).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(rows).toHaveLength(1);
+      expect(rows?.[0]).not.toHaveProperty('heldByMe');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('sends the first message once per key, and calls it unsent only when the server said so', async () => {
+    const messageId = '00000000-0000-4000-8000-000000000001';
+    const conversationId = '00000000-0000-4000-8000-000000000002';
+    backend.rpc.mockResolvedValueOnce({ data: { messageId, conversationId }, error: null });
+    await sendStewardRequestMessage(businessWriter, 'r1', '  Hello  ', 'key-1');
+    expect(backend.rpc).toHaveBeenLastCalledWith('send_steward_request_message', { p_request_id: 'r1', p_body: 'Hello', p_operation_id: 'key-1' });
+    // The ledger still confirms a repeated operation after the message is gone.
+    backend.rpc.mockResolvedValueOnce({ data: { messageId, conversationId: null }, error: null });
+    await sendStewardRequestMessage(businessWriter, 'r1', 'Hello', 'key-1');
+    expect(backend.rpc).toHaveBeenCalledTimes(2);
+    const error = { code: '42501', details: 'steward_request_message_unavailable', message: 'request unavailable' };
+    backend.rpc.mockResolvedValueOnce({ data: null, error });
+    await expect(sendStewardRequestMessage(businessWriter, 'r1', 'Hello', 'key-1')).rejects.toBe(error);
+    expect(stewardRequestMessageOutcome(error)).toBe('refused');
+    expect(stewardRequestMessageOutcome({ code: '22023', details: null, message: 'message unavailable' })).toBe('failed');
+    for (const lost of [{ code: '', message: 'TypeError: Network request failed' }, { code: '57014', message: 'timeout' }, new Error('offline')]) {
+      expect(stewardRequestMessageOutcome(lost)).toBe('unconfirmed');
+    }
+  });
+
+  it('treats an error-free reply without a usable message receipt as unconfirmed, without retrying', async () => {
+    const messageId = '00000000-0000-4000-8000-000000000001';
+    const conversationId = '00000000-0000-4000-8000-000000000002';
+    const unusable = [
+      null, undefined, {}, true, 'ok', [{ messageId, conversationId }], { conversationId }, { messageId },
+      { messageId: null, conversationId: null }, { messageId: ' ', conversationId }, { messageId: 1, conversationId },
+      { messageId: 'not-an-id', conversationId }, { messageId, conversationId: '' },
+      { messageId, conversationId: [conversationId] }, { messageId, conversationId: 'not-an-id' },
+    ];
+    for (const data of unusable) {
+      backend.rpc.mockResolvedValueOnce({ data, error: null });
+      const outcome = await sendStewardRequestMessage(businessWriter, 'r1', 'Hello', 'key-1')
+        .then(() => 'sent', stewardRequestMessageOutcome);
+      expect(outcome).toBe('unconfirmed');
+    }
+    expect(backend.rpc).toHaveBeenCalledTimes(unusable.length);
+  });
+
+  it('reads where one request stands by itself, and never calls a failed read an answer', async () => {
+    backend.results.push({ data: { status: 'acknowledged' }, error: null }, { data: null, error: null }, { data: null, error: { message: 'offline' } });
+    expect(await loadStewardRequestStatus('r1')).toBe('acknowledged');
+    expect(backend.queries[0]?.table).toBe('member_steward_requests');
+    expect(backend.queries[0]?.calls).toContainEqual(['eq', ['id', 'r1']]);
+    expect(await loadStewardRequestStatus('r1')).toBeNull();
+    await expect(loadStewardRequestStatus('r1')).rejects.toThrow('Worker requests did not load. Try again.');
   });
 
   it('keeps forms that still need review and refuses a return with no note', async () => {
@@ -242,6 +354,12 @@ describe('committee member desk section reads', () => {
     expect(backend.rpc.mock.calls).toEqual([
       ['approve_form', { p_form_id: 'f1', p_note: 'ok', p_expected: shown }],
     ]);
+  });
+
+  it('names the missing filer signature when approval is refused', async () => {
+    backend.rpc.mockResolvedValue({ data: null, error: { code: '22023', details: '', message: 'form does not have a current filer signature' }, status: 400 });
+    const shown = { answers: { summary: 'Posted schedule' }, attachmentIds: [], cosignerIds: [] };
+    await expect(reviewStewardForm(businessWriter, 'f1', 'approve', 'ok', shown)).rejects.toThrow('The worker signature is missing, so this form cannot be approved.');
   });
 
   it('sends a campaign broadcast and lists the ones already sent', async () => {
@@ -378,7 +496,7 @@ describe('committee member desk section pages', () => {
       error: null,
     });
     const rest = await loadStewardRequests(page.nextCursor);
-    expect(rest.rows).toEqual([{ id: 'request-51', memberName: 'Final worker', topic: '', status: 'requested', createdAt: stamp(1) }]);
+    expect(rest.rows).toEqual([{ id: 'request-51', userId: null, memberName: 'Final worker', topic: '', status: 'requested', createdAt: stamp(1) }]);
     expect(backend.rpc).toHaveBeenLastCalledWith('list_steward_requests', {
       p_status: 'all', p_search: null, p_sort: 'newest',
       p_after_created: first[49]?.created_at, p_after_id: 'request-50', p_limit: 50,
@@ -386,6 +504,128 @@ describe('committee member desk section pages', () => {
     const seen = new Set([...page.rows, ...rest.rows].map((row) => row.id));
     expect(seen.size).toBe(51);
     expect(rest.nextCursor).toBeNull();
+  });
+
+  // #11607: the list reads the registry's labels for the exact template
+  // version, as the member's Forms screen does. A label key, another version
+  // or a failed read keeps the name the key gives, and never hides a filing.
+  // #9300: once versions are numbered per organization, two registry rows can
+  // share a key and version; a form that names its template scope takes the
+  // name of its own row only, and never another organization's.
+  it('names a form that names its template scope by that exact registry row', async () => {
+    backend.rpc.mockResolvedValue({
+      data: [
+        { id: 'f1', user_id: 'u1', member_name: 'Ada', template_key: 'custom_intake', template_version: 1, template_scope: 'org-b', status: 'submitted' },
+        { id: 'f2', user_id: 'u2', member_name: 'Bea', template_key: 'custom_intake', template_version: 1, template_scope: 'org-c', status: 'submitted' },
+        { id: 'f3', user_id: 'u3', member_name: 'Cy', template_key: 'custom_intake', template_version: 1, status: 'submitted' },
+      ],
+      error: null,
+    });
+    backend.results.push({ data: [], error: null }, { data: [
+      { key: 'custom_intake', version: 1, label_en: 'Intake A', label_es: 'Ingreso A', organization_id: 'org-a' },
+      { key: 'custom_intake', version: 1, label_en: 'Intake B', label_es: 'Ingreso B', organization_id: 'org-b' },
+    ], error: null });
+    const forms = await loadStewardFormsForReview();
+    expect(forms.rows.map(({ id, templateLabel, templateScope }) => ({ id, templateLabel, templateScope }))).toEqual([
+      { id: 'f1', templateLabel: 'Intake B', templateScope: 'org-b' },
+      // No row of its scope was read: the key's own name, never A's or B's.
+      { id: 'f2', templateLabel: 'Custom intake', templateScope: 'org-c' },
+      // A form from today's server names no scope: its key and version as before.
+      { id: 'f3', templateLabel: 'Intake A', templateScope: undefined },
+    ]);
+  });
+
+  it('names listed forms by their template version\'s registry labels', async () => {
+    backend.rpc.mockResolvedValue({
+      data: [
+        { id: 'f1', user_id: 'u1', member_name: 'Ada', template_key: 'overtime_holdover', template_version: 1, status: 'submitted' },
+        { id: 'f2', user_id: 'u2', member_name: 'Bea', template_key: 'safety_incident', template_version: 2, status: 'submitted' },
+        { id: 'f3', user_id: 'u3', member_name: 'Cy', template_key: 'grievance', template_version: 1, status: 'in_review' },
+      ],
+      error: null,
+    });
+    backend.results.push({ data: [], error: null }, { data: [
+      { key: 'overtime_holdover', version: 1, label_en: 'Overtime holdover report', label_es: 'Reporte de retención de turno' },
+      { key: 'safety_incident', version: 1, label_en: 'Safety incident report', label_es: 'Reporte de incidente de seguridad' },
+      { key: 'grievance', version: 1, label_en: 'forms.grievance.title', label_es: 'forms.grievance.title' },
+    ], error: null });
+    const forms = await loadStewardFormsForReview();
+    expect(backend.queries.map((query) => query.table)).toEqual(['member_forms', 'form_template_registry']);
+    expect(backend.queries[1]?.calls).toEqual([['select', ['key,version,label_en,label_es,is_platform_seed,organization_id']], ['or', [
+      'and(key.eq."overtime_holdover",version.eq.1),and(key.eq."safety_incident",version.eq.2),and(key.eq."grievance",version.eq.1)',
+    ]]]);
+    expect(forms.rows.map(({ id, templateLabel, templateLabelEs }) => ({ id, templateLabel, templateLabelEs }))).toEqual([
+      { id: 'f1', templateLabel: 'Overtime holdover report', templateLabelEs: 'Reporte de retención de turno' },
+      { id: 'f2', templateLabel: 'Safety incident', templateLabelEs: undefined },
+      { id: 'f3', templateLabel: 'Workplace issue report', templateLabelEs: undefined },
+    ]);
+
+    backend.queries.length = 0;
+    backend.results.push({ data: [], error: null }, { data: null, error: { message: 'permission denied' } });
+    const fallback = await loadStewardFormsForReview();
+    expect(fallback.rows.map((row) => [row.id, row.templateLabel, row.templateLabelEs])).toEqual([
+      ['f1', 'Overtime holdover', undefined], ['f2', 'Safety incident', undefined], ['f3', 'Workplace issue report', undefined],
+    ]);
+  });
+
+  // #12239: the read asks for exactly the key and version pairs on
+  // the page (quoted, never a row without a version), and each language
+  // resolves on its own, so a catalogue key paired with a literal is never
+  // shown raw.
+  it('reads only the page\'s exact template versions and never shows a raw catalogue key', async () => {
+    backend.rpc.mockResolvedValue({
+      data: [
+        { id: 'f1', user_id: 'u1', member_name: 'Ada', template_key: 'mixed_es_key', template_version: 1, status: 'submitted' },
+        { id: 'f2', user_id: 'u2', member_name: 'Bea', template_key: 'mixed_es_unknown', template_version: '4', status: 'submitted' },
+        { id: 'f3', user_id: 'u3', member_name: 'Cy', template_key: 'mixed_en_key', template_version: 2, status: 'submitted' },
+        { id: 'f4', user_id: 'u4', member_name: 'Dee', template_key: 'odd"key', template_version: 3, status: 'submitted' },
+        { id: 'f5', user_id: 'u5', member_name: 'Eli', template_key: 'unversioned', template_version: null, status: 'submitted' },
+      ],
+      error: null,
+    });
+    backend.results.push({ data: [], error: null }, { data: [
+      { key: 'mixed_es_key', version: 1, label_en: 'Mixed report', label_es: 'forms.opt.cat_other' },
+      { key: 'mixed_es_unknown', version: 4, label_en: 'Leave request', label_es: 'forms.missing.title' },
+      { key: 'mixed_en_key', version: 2, label_en: 'forms.opt.cat_other', label_es: 'Otra solicitud' },
+      { key: 'odd"key', version: 3, label_en: 'Odd form', label_es: 'Formulario raro' },
+    ], error: null });
+    const forms = await loadStewardFormsForReview();
+    expect(backend.queries[1]?.calls[1]).toEqual(['or', [
+      'and(key.eq."mixed_es_key",version.eq.1),and(key.eq."mixed_es_unknown",version.eq.4),and(key.eq."mixed_en_key",version.eq.2),and(key.eq."odd\\"key",version.eq.3)',
+    ]]);
+    expect(forms.rows.map(({ id, templateLabel, templateLabelEs }) => ({ id, templateLabel, templateLabelEs }))).toEqual([
+      { id: 'f1', templateLabel: 'Mixed report', templateLabelEs: 'Otro' },
+      { id: 'f2', templateLabel: 'Leave request', templateLabelEs: undefined },
+      { id: 'f3', templateLabel: 'Other', templateLabelEs: 'Otra solicitud' },
+      { id: 'f4', templateLabel: 'Odd form', templateLabelEs: 'Formulario raro' },
+      { id: 'f5', templateLabel: 'Unversioned', templateLabelEs: undefined },
+    ]);
+  });
+
+  // Ledger 1034: a filing is marked built-in only by the registry's own
+  // provenance, never by its title; a failed read marks nothing.
+  it('marks a listed form built-in only when the registry row is a platform seed', async () => {
+    backend.rpc.mockResolvedValue({
+      data: [
+        { id: 'f1', user_id: 'u1', member_name: 'Ada', template_key: 'grievance', template_version: 1, status: 'submitted' },
+        { id: 'f2', user_id: 'u2', member_name: 'Bea', template_key: 'org_weekend_form', template_version: 1, status: 'submitted' },
+      ],
+      error: null,
+    });
+    backend.results.push({ data: [], error: null }, { data: [
+      { key: 'grievance', version: 1, label_en: 'Workplace issue report', label_es: null, is_platform_seed: true },
+      { key: 'org_weekend_form', version: 1, label_en: 'Workplace issue report', label_es: 'forms.custom_name', is_platform_seed: false },
+    ], error: null });
+    const forms = await loadStewardFormsForReview();
+    expect(forms.rows.map(({ id, templateLabel, templateLabelEs, templateBuiltIn }) => ({ id, templateLabel, templateLabelEs, templateBuiltIn }))).toEqual([
+      { id: 'f1', templateLabel: 'Workplace issue report', templateLabelEs: undefined, templateBuiltIn: true },
+      { id: 'f2', templateLabel: 'Workplace issue report', templateLabelEs: undefined, templateBuiltIn: false },
+    ]);
+    backend.results.push({ data: [], error: null }, { data: null, error: { message: 'permission denied' } });
+    const fallback = await loadStewardFormsForReview();
+    expect(fallback.rows.map((row) => [row.id, row.templateLabel, row.templateBuiltIn])).toEqual([
+      ['f1', 'Workplace issue report', undefined], ['f2', 'Org weekend form', undefined],
+    ]);
   });
 
   it('walks past 50 forms, using the raw cursor when the last row is not reviewable', async () => {

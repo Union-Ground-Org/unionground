@@ -1,0 +1,25 @@
+/* area 7: the weekly check-in on Pulse. Colours and corners come from
+   the shared tokens; every choice is a 48px target and long words wrap. */
+.pulse-weekly, .pulse-weekly__own { display: grid; gap: 8px; min-width: 0; }
+.pulse-weekly__own { padding-top: 8px; border-top: 1px solid var(--border); }
+.pulse-weekly .pulse-button { min-height: 48px; }
+.pulse-weekly__body { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.pulse-weekly__body:focus { outline: none; }
+.pulse-weekly__body p { margin: 0; line-height: 1.45; }
+.pulse-weekly__warning { font-weight: 600; }
+.pulse-weekly__choices { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pulse-weekly__choices legend { margin-bottom: 8px; padding: 0; font-weight: 650; }
+.pulse-weekly__choices label {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 16px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--card-foreground); cursor: pointer;
+}
+.pulse-weekly__choices label:has(input:checked) { background: var(--secondary); color: var(--secondary-foreground); border-color: var(--ring); font-weight: 650; }
+.pulse-weekly__choices label:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pulse-weekly__choices input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.pulse-weekly__answers { display: grid; gap: 6px; margin: 0; }
+.pulse-weekly__answers div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.pulse-weekly__answers dt { color: var(--muted-foreground); }
+.pulse-weekly__answers dd { margin: 0; font-weight: 650; }
+/* On a wide page a count stays beside its label. */
+.pulse-weekly .pulse-table { max-width: 40rem; }
+.pulse-weekly__body .pulse-link { justify-self: start; min-height: 48px; text-align: start; }

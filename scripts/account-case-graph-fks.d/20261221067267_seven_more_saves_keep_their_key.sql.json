@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "migration": "20261221067267_seven_more_saves_keep_their_key.sql",
+  "migration_sha256": "12d8b33ee241d32d945f1fc08664f9722738a5c987ec2b39c8ce3701d61318d8",
+  "add": [
+    {
+      "child": "private.kept_save_keys",
+      "parent": "auth.users",
+      "name": "kept_save_keys_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

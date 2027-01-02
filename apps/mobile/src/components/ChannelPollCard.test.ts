@@ -14,6 +14,11 @@ vi.mock('react-native', () => ({
     createElement('button', { 'aria-label': accessibilityLabel }, children),
 }));
 
+vi.mock('./ui', () => ({
+  Button: ({ label }: { label: string }) => createElement('button', null, label),
+  Notice: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+}));
+
 import { ChannelPollCard } from './ChannelPollCard';
 import { channelPollIsClosed } from '../lib/channelPoll';
 import { resolveTheme } from '../theme/tokens';

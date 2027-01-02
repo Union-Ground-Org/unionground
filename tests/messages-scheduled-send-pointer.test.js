@@ -74,7 +74,7 @@ beforeAll(async () => {
     await warmup.route("**/*", fixtureRoute);
     await warmup.goto(`${origin}/__scheduled-pointer?lang=en`);
     await warmup.getByRole("button", { name: "Message your committee contact", exact: true }).click();
-    await warmup.locator('.inbox-composer input[name="message"]').waitFor({ state: "visible" });
+    await warmup.locator('.inbox-composer textarea[name="message"]').waitFor({ state: "visible" });
   } finally { await warmup.close(); }
 }, BROWSER_HOOK_TIMEOUT);
 afterAll(async () => { await browser?.close(); await server?.close(); if (cacheDir) await rm(cacheDir, { recursive: true, force: true }); });
@@ -92,10 +92,12 @@ it.each(["en", "es"].flatMap(lang => [320, 1440].flatMap(width => ["light", "dar
       await page.route("**/*", fixtureRoute);
       await page.goto(`${origin}/__scheduled-pointer?lang=${lang}`);
       await page.getByRole("button", { name: lang === "en" ? "Message your committee contact" : "Escribe a tu contacto del comité", exact: true }).click();
-      const input = page.locator('.inbox-composer input[name="message"]');
+      const input = page.locator('.inbox-composer textarea[name="message"]');
       const date = page.locator('.inbox-composer input[type="datetime-local"]');
       const send = page.locator(".inbox-send");
-      await input.fill("Tamarack pointer schedule"); await date.fill("2099-11-10T09:00");
+      await input.fill("Tamarack pointer schedule");
+      await page.locator(".inbox-compose-extra summary").click();
+      await date.fill("2099-11-10T09:00");
       await expect.poll(() => page.locator(".inbox-composer select").isDisabled()).toBe(true);
       await send.scrollIntoViewIfNeeded();
       const geometry = await send.evaluate(button => {
@@ -147,7 +149,8 @@ it.each(["en", "es"].flatMap(lang => ["light", "dark"].map(system => ({ lang, sy
         if (!animation) throw new Error("Expected the production modal entrance transform transition");
         animation.pause(); animation.currentTime = 0;
       });
-      await page.locator('.inbox-composer input[name="message"]').fill("Tamarack entrance target");
+      await page.locator('.inbox-composer textarea[name="message"]').fill("Tamarack entrance target");
+      await page.locator(".inbox-compose-extra summary").click();
       await page.locator('.inbox-composer input[type="datetime-local"]').fill("2099-11-10T09:00");
       const controls = page.locator(".inbox-composer");
       const heights = () => controls.evaluate(form => [...form.querySelectorAll("input, select, .inbox-send")].map(control => control.getBoundingClientRect().height));

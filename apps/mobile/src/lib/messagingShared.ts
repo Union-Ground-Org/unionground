@@ -39,6 +39,33 @@ export {
   messageTimestamp,
   readCursor,
 } from '../../../../src/features/messaging/unread.js';
+import {
+  canRemoveOwnMessage as rawCanRemoveOwnMessage,
+} from '../../../../src/features/messaging/bodyLifecycle.js';
+
+export type CanRemoveOwnMessageInput = {
+  sourceKind: 'private' | 'channel' | 'task';
+  api: { redactMessage?: unknown } | null | undefined;
+  message: { sender_kind?: string | null; redacted_at?: string | null; user_id?: string | null } | null | undefined;
+  actorId: string | null | undefined;
+};
+
+export const canRemoveOwnMessage: (input: CanRemoveOwnMessageInput) => boolean = rawCanRemoveOwnMessage;
+
+export {
+  ARCHIVE_STATE_BATCH,
+  archivableMessageIds,
+  getMessageArchiveStates,
+  partitionArchivedMessages,
+  readArchiveStates,
+  setMessageArchived,
+  type ArchiveChoiceState,
+  type ArchivePartitionRow,
+  type ArchiveReadResult,
+  type ArchiveRpcClient,
+  type ArchiveWriteResult,
+} from '../../../../src/features/messaging/messageArchive.js';
+
 export {
   isRedactedMessage,
   projectMessageBody,

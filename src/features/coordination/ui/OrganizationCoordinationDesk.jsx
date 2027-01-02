@@ -1,10 +1,16 @@
 import { useRoutedTab, RoutedTabLink, useWorkspace } from "../../../components/WorkspacePages.jsx";
-import { useMemo, useState } from "react";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrivalCount, ChartArrival } from "../../../components/ChartArrival.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../../../lib/workspaceTheme.js";
 import { useLang } from "../../../lib/LanguageContext.jsx";
 import { BusyButton } from "../../../components/BusyControls.jsx";
 import { EmptyState, StateBlock } from "../../../components/Primitives.jsx";
 import { PageHeader } from "../../../components/PageHeader.jsx";
 import { zonedDateTimeInputToIso } from "../../../lib/localDateTime.js";
+import { formatGroupMoment } from "../../../lib/i18n/zonedDates.js";
+import { readOnBothClocks } from "../../../lib/i18n/readerMoment.js";
+import { itemTimeZone, useGroupTimeZones, viewerTimeZone } from "../../../lib/groupTimeZones.js";
+import { zoneChoicesKeeping, zonePlaceLabel } from "../../../lib/groupTimeZoneModel.js";
 import {
   canManageCoordination,
   canPerformCoordinationIntent,
@@ -14,25 +20,28 @@ import {
   visibleCoordinationTabs,
 } from "../authorization.js";
 import { COORDINATION_KINDS, COORDINATION_STAFF_HATS, EMPTY_COORDINATION_EXTENSIONS } from "../contract.js";
+import { CoordinationMemberPicker } from "./CoordinationMemberPicker.jsx";
+import { coordinationKindLabel, coordinationStatusLabel, coordinationTone } from "./coordinationLabels.js";
+import { useLoneLastCard } from "../../../lib/loneLastCard.js";
 import { CoordinationWorkflowPanels } from "./CoordinationWorkflowPanels.jsx";
 import { CoordinationForm } from "./CoordinationForm.jsx";
 import { StaffAuthoringHint } from "../../../components/StaffAuthoringHint.jsx";
+import { useStickySideLayout } from "../../../lib/stickySideLayout.js";
 import "./organizationCoordination.css";
+import "./fern-organization-coordination.css";
+import "./coordinationButtons.css";
+import { usePageExplainerAccess } from "../../pageExplainers/access.js";
+import { Chip } from "../../../components/Chip.jsx";
+import { CoordinatorLoadingBody } from "../../../components/CoordinatorLoading.jsx";
+import SpokenMessage from "../../../components/SpokenMessage.jsx";
 
 // UX-UG-COORDINATION-DESK-BODY-ENGLISH-ONLY-20260920: kind badges, record
-// statuses and tab names read the catalogue; an unknown value falls back to
-// the raw token rather than a missing-key string.
+// statuses and tab names read the catalogue. An unknown kind or status shows a
+// readable unavailable label (coordinationLabels.js); an unknown tab keeps its
+// authored label.
 function catalogueLabel(t, key, fallback) {
   const label = t(key);
   return label === key ? fallback : label;
-}
-
-function kindLabel(t, kind) {
-  return catalogueLabel(t, `coordination.kind.${kind}`, kind);
-}
-
-function recordStatusLabel(t, status) {
-  return catalogueLabel(t, `coordination.recordStatus.${status}`, String(status || "").replaceAll("_", " "));
 }
 
 function tabLabelFor(t, tab) {
@@ -53,8 +62,62 @@ function CoordinationState({ title, body, action = null, embedded = false, annou
   );
 }
 
-function RecordCard({ actor, record, staff, busy, onJoin, onTransition, onRespond, onRunExport }) {
+// "Dec 12, 2026, 9:00 AM EST – Dec 12, 2026, 5:00 PM EST".
+// On the reader's clock, and on the record's own chapter's when that differs.
+function coverageOverrideWindow(record, lang, t, viewerZone, recordZone) {
+  return readOnBothClocks((zone) => {
+    const start = formatGroupMoment(record.config?.startsAt, lang, zone);
+    const end = formatGroupMoment(record.config?.endsAt, lang, zone);
+    return start && end ? t("coordination.overrideWindow", { start, end }) : "";
+  }, viewerZone, recordZone);
+}
+
+// Coverage overrides read in the order they apply; every other record keeps its
+// place. Overrides fill the slots overrides held, earliest window first.
+function overridesByWindow(records) {
+  const time = (record) => Date.parse(record.config?.startsAt ?? "") || Number.POSITIVE_INFINITY;
+  const overrides = records.filter((record) => record.kind === "coverage_override").sort((a, b) => time(a) - time(b));
+  let next = 0;
+  return records.map((record) => (record.kind === "coverage_override" ? overrides[next++] : record));
+}
+
+// A long description no longer makes its card, and
+// so its whole row, several lines taller than its neighbours. It shows three
+// lines and offers the rest behind "Show more"; the full text stays in the
+// page for screen readers either way.
+function CardSummary({ text }) {
   const { t } = useLang();
+  const id = useId();
+  const ref = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || open) return undefined;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return (
+    <>
+      <p ref={ref} id={id} className="coord-card__summary" data-open={open ? "" : undefined}>{text}</p>
+      {(clipped || open) && (
+        <button type="button" className="coord-card__more" aria-expanded={open} aria-controls={id} onClick={() => setOpen((value) => !value)}>
+          {t(open ? "coordination.summaryLess" : "coordination.summaryMore")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function RecordCard({ actor, record, staff, busy, onJoin, onTransition, onRespond, onRunExport, failure }) {
+  const { t, lang } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const overrideWindow = record.kind === "coverage_override" ? coverageOverrideWindow(record, lang, t, viewerTimeZone(zones), itemTimeZone(zones, record)) : "";
+  const [outcome, setOutcome] = useState(null);
   // The export RPC narrows to coordinator/admin/vp even though canManageCoordination
   // admits every staff hat, so this one control reads the intent table instead of
   // the desk-wide `staff` flag the other card actions use.
@@ -67,17 +130,19 @@ function RecordCard({ actor, record, staff, busy, onJoin, onTransition, onRespon
   return (
     <article className="coord-card">
       <div className="coord-card__head">
-        <span className="coord-badge">{kindLabel(t, record.kind)}</span>
-        <span className="coord-status">{recordStatusLabel(t, record.status)}</span>
+        <span className="coord-badge">{coordinationKindLabel(t, record.kind)}</span>
+        <Chip tone={coordinationTone(record.status)} className="coord-status" data-status={record.status}>{coordinationStatusLabel(t, record.status)}</Chip>
       </div>
       <h3>{record.title}</h3>
-      {record.summary && <p>{record.summary}</p>}
+      {/* An override's window is the one fact a steward needs. */}
+      {overrideWindow && <p className="coord-card__window">{overrideWindow}</p>}
+      {record.summary && <CardSummary text={record.summary} />}
       {/* A coalition work item deliberately offers no unilateral control: the
           card below suppresses Activate and Complete for this kind. Say so on
           the card, so the empty action row reads as a governance rule and not
           as a missing permission or a broken record. */}
       {governedByCoalitionVote && ["draft", "paused"].includes(record.status) && (
-        <p className="coord-muted">{t("coordination.coalitionVoteGoverned")}</p>
+        <p className="coord-muted coord-card__note">{t("coordination.coalitionVoteGoverned")}</p>
       )}
       <div className="coord-card__actions">
         {["mission", "committee", "network_conversation", "coalition_campaign"].includes(record.kind) && ["active", "invited"].includes(record.status) && (
@@ -91,9 +156,9 @@ function RecordCard({ actor, record, staff, busy, onJoin, onTransition, onRespon
           </BusyButton>
         )}
         {record.kind === "mission_objective" && record.status === "active" && record.completedByCaller && (
-          <button type="button" className="coord-button" disabled>
+          <span className="coord-status">
             {t("coordination.objectiveCompleted")}
-          </button>
+          </span>
         )}
         {record.kind === "mission_objective" && record.status === "active" && !record.completedByCaller && (
           <BusyButton type="button" className="coord-button" pending={busy} onClick={() => onTransition(record, "complete_objective", { points: Number(record.config?.points || 10) })}>
@@ -108,11 +173,13 @@ function RecordCard({ actor, record, staff, busy, onJoin, onTransition, onRespon
         )}
         {invitation && (
           <>
-            <BusyButton type="button" className="coord-button" pending={busy} onClick={() => onRespond(record, true)}>{t("coordination.cardAccept")}</BusyButton>
-            <BusyButton type="button" className="coord-button coord-button--secondary" pending={busy} onClick={() => onRespond(record, false)}>{t("coordination.cardDecline")}</BusyButton>
+            <BusyButton type="button" className="coord-button" pending={busy} onClick={() => { setOutcome(null); onRespond(record, true, (next) => { setOutcome(next); return true; }); }}>{t("coordination.cardAccept")}</BusyButton>
+            <BusyButton type="button" className="coord-button coord-button--secondary" pending={busy} onClick={() => { setOutcome(null); onRespond(record, false, (next) => { setOutcome(next); return true; }); }}>{t("coordination.cardDecline")}</BusyButton>
           </>
         )}
       </div>
+      {outcome && <SpokenMessage className={`${outcome.ok ? "coord-form-feedback" : "coord-form-feedback__error"} coord-card__outcome`} urgent={!outcome.ok}>{t(outcome.key)}</SpokenMessage>}
+      {failure && <p className="coord-form-feedback__error coord-card__failure" role="alert">{failure}</p>}
     </article>
   );
 }
@@ -143,8 +210,21 @@ function exportDatasetsFor(actor, datasetExportsEnabled) {
   return EXPORT_DATASETS.filter((dataset) => dataset !== "members_directory" || directory);
 }
 
+const SUNDAY = 0;
+const SATURDAY = 6;
+
+function CoverageZoneField({ value, lang, onChange }) {
+  const choices = useMemo(() => zoneChoicesKeeping(value), [value]);
+  if (!choices.length) return <input required value={value} placeholder="America/New_York" onChange={(event) => onChange(event.target.value)} />;
+  return <select required value={value} onChange={(event) => onChange(event.target.value)}>
+    {!value && <option value="" />}
+    {choices.map((zone) => <option key={zone} value={zone}>{zonePlaceLabel(zone, lang)}</option>)}
+  </select>;
+}
+
 function Creator({ tab, actor, records, networkGrants = null, busy, onCreate, datasetExportsEnabled = false }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const hintId = useId();
   const kinds = (visibleCoordinationTabs(actor).find((item) => item.id === tab)?.kinds || [])
     .filter((value) => value !== "microsite_page");
   const [kind, setKind] = useState(kinds[0] || "mission");
@@ -200,6 +280,13 @@ function Creator({ tab, actor, records, networkGrants = null, busy, onCreate, da
       submitLabel={t("coordination.creatorCreate")} busyLabel={t("coordination.creatorSaving")}
       disabled={!COORDINATION_KINDS.includes(kind)}
       onSaved={() => { setTitle(""); setSummary(""); }}
+      draft={{ name: `coordination:create:${tab}`, quiet: ["kind", "chapter", "parent", "dayOfWeek", "coverageStartTime", "coverageEndTime", "coverageTimezone", "coverageEndsEndOfDay", "exportCadence", "exportFormat", "exportDataset", "exportDelivery"], fields: {
+        kind: [kind, setKind], title: [title, setTitle], summary: [summary, setSummary], partner: [partner, setPartner], chapter: [chapter, setChapter], parent: [parent, setParent],
+        handshakeId: [handshakeId, setHandshakeId], stewardUserId: [stewardUserId, setStewardUserId], dayOfWeek: [dayOfWeek, setDayOfWeek],
+        coverageStartTime: [coverageStartTime, setCoverageStartTime], coverageEndTime: [coverageEndTime, setCoverageEndTime], coverageTimezone: [coverageTimezone, setCoverageTimezone], coverageEndsEndOfDay: [coverageEndsEndOfDay, setCoverageEndsEndOfDay],
+        overrideStartsAt: [overrideStartsAt, setOverrideStartsAt], overrideEndsAt: [overrideEndsAt, setOverrideEndsAt],
+        exportCadence: [exportCadence, setExportCadence], exportFormat: [exportFormat, setExportFormat], exportNextRunAt: [exportNextRunAt, setExportNextRunAt], exportDataset: [exportDataset, setExportDataset], exportDelivery: [exportDelivery, setExportDelivery],
+      } }}
       onSubmit={(publish) => {
         const coverageStartMinute = timeValueToMinutes(coverageStartTime);
         const coverageEndMinute = coverageEndMinuteFromForm(coverageEndTime, coverageEndsEndOfDay);
@@ -251,7 +338,7 @@ function Creator({ tab, actor, records, networkGrants = null, busy, onCreate, da
       <h3>{t("coordination.creatorTitle")}</h3>
       <label>{t("coordination.creatorWorkflow")}
         <select value={kind} onChange={(event) => setKind(event.target.value)}>
-          {kinds.map((value) => <option value={value} key={value}>{kindLabel(t, value)}</option>)}
+          {kinds.map((value) => <option value={value} key={value}>{coordinationKindLabel(t, value)}</option>)}
         </select>
       </label>
       <label>{t("coordination.creatorTitleField")}
@@ -260,31 +347,48 @@ function Creator({ tab, actor, records, networkGrants = null, busy, onCreate, da
       <label>{t("coordination.creatorDetails")}
         <textarea maxLength={4000} rows={3} value={summary} onChange={(event) => setSummary(event.target.value)} />
       </label>
-      {needsPartner && <label>{t("coordination.creatorPartner")}
-        <input required inputMode="text" value={partner} onChange={(event) => setPartner(event.target.value)} />
-      </label>}
-      {needsChapter && <label>{t("coordination.creatorChapter")}
-        <input required value={chapter} onChange={(event) => setChapter(event.target.value)} />
-      </label>}
-      {kind === "handshake_workspace_item" && <label>{t("coordination.creatorHandshake")}
-        <input required value={handshakeId} onChange={(event) => setHandshakeId(event.target.value)} />
-      </label>}
-      {["coverage_schedule", "coverage_override"].includes(kind) && <label>{t("coordination.creatorSteward")}
-        <input required value={stewardUserId} onChange={(event) => setStewardUserId(event.target.value)} />
-      </label>}
+      {needsPartner && <div>
+        <label>{t("coordination.creatorPartner")}
+          <input required inputMode="text" value={partner} aria-describedby={`${hintId}-partner`} onChange={(event) => setPartner(event.target.value)} />
+        </label>
+        <small id={`${hintId}-partner`} className="coord-form__note">{t("coordination.creatorPartnerHint")}</small>
+      </div>}
+      {needsChapter && <div>
+        <label>{t("coordination.creatorChapter")}
+          <input required value={chapter} aria-describedby={`${hintId}-chapter`} onChange={(event) => setChapter(event.target.value)} />
+        </label>
+        <small id={`${hintId}-chapter`} className="coord-form__note">{t("coordination.creatorChapterHint")}</small>
+      </div>}
+      {kind === "handshake_workspace_item" && <div>
+        <label>{t("coordination.creatorHandshake")}
+          <input required value={handshakeId} aria-describedby={`${hintId}-handshake`} onChange={(event) => setHandshakeId(event.target.value)} />
+        </label>
+        <small id={`${hintId}-handshake`} className="coord-form__note">{t("coordination.creatorHandshakeHint")}</small>
+      </div>}
+      {["coverage_schedule", "coverage_override"].includes(kind) && <div>
+        <label>{t("coordination.creatorSteward")}
+          <input required value={stewardUserId} aria-describedby={`${hintId}-steward`} onChange={(event) => setStewardUserId(event.target.value)} />
+        </label>
+        <small id={`${hintId}-steward`} className="coord-form__note">{t("coordination.creatorStewardHint")}</small>
+      </div>}
       {kind === "coverage_schedule" && <div className="coord-form__split">
-        <label>{t("coordination.creatorDay")}<input required type="number" min="0" max="6" value={dayOfWeek} onChange={(event) => setDayOfWeek(event.target.value)} /></label>
+        <div>
+          <label>{t("coordination.creatorDay")}<input required type="number" min={SUNDAY} max={SATURDAY} value={dayOfWeek} aria-describedby={`${hintId}-day`} onChange={(event) => setDayOfWeek(event.target.value)} /></label>
+          <small id={`${hintId}-day`} className="coord-form__note">{t("coordination.creatorDayHint", { sunday: SUNDAY, monday: SUNDAY + 1, saturday: SATURDAY })}</small>
+        </div>
         <label>{t("coordination.creatorStartTime")}<input required type="time" step="60" value={coverageStartTime} onChange={(event) => setCoverageStartTime(event.target.value)} /></label>
         <label>{t("coordination.creatorEndTime")}<input required type="time" step="60" value={coverageEndTime} disabled={coverageEndsEndOfDay} onChange={(event) => setCoverageEndTime(event.target.value)} /></label>
       </div>}
       {zoned && <>
         <label>{kind === "coverage_schedule" ? t("coordination.creatorZoneStored") : t("coordination.creatorZoneEntered")}
-          {/* Free text on purpose: any IANA name is legal and the server
-              validates against pg_timezone_names, so the field cannot drift
-              from what Postgres accepts. Mirrors StewardAppointmentsPanel. */}
-          <input required value={coverageTimezone} placeholder="America/New_York" onChange={(event) => setCoverageTimezone(event.target.value)} />
+          {/* A picker of places in the
+              reader's language ("New York — Eastern Time"), not a raw region
+              name. The value is still the region name, which the server checks
+              against pg_timezone_names; an engine without the world list keeps
+              the free-text field. */}
+          <CoverageZoneField value={coverageTimezone} lang={lang} onChange={setCoverageTimezone} />
         </label>
-        <p className="coord-form__note">{t(kind === "coverage_schedule" ? "coordination.creatorZoneStoredNote" : "coordination.creatorZoneEnteredNote", { zone: coverageTimezone.trim() || t("coordination.creatorZoneUnnamed") })}</p>
+        <p className="coord-form__note">{t(kind === "coverage_schedule" ? "coordination.creatorZoneStoredNote" : "coordination.creatorZoneEnteredNote", { zone: zonePlaceLabel(coverageTimezone, lang) || t("coordination.creatorZoneUnnamed") })}</p>
         {zoneError && <p className="coord-form__note" role="alert">{zoneError}</p>}
       </>}
       {kind === "coverage_schedule" && <>
@@ -328,6 +432,7 @@ function MessageComposer({ conversations, busy, onMessage }) {
   return (
     <CoordinationForm className="coord-form coord-form--compact" busy={busy}
       submitLabel={t("coordination.messageSend")} onSaved={() => setBody("")}
+      draft={{ name: "coordination:message", quiet: ["conversationId"], fields: { conversationId: [conversationId, setConversationId], body: [body, setBody] } }}
       onSubmit={(publish) => onMessage(conversationId, body, publish)}>
       <h3>{t("coordination.messageTitle")}</h3>
       <label>{t("coordination.messageConversation")}
@@ -343,7 +448,7 @@ function MessageComposer({ conversations, busy, onMessage }) {
   );
 }
 
-function OutreachComposer({ campaigns, busy, onOutreach }) {
+export function OutreachComposer({ campaigns, busy, onOutreach, onSearchMembers }) {
   const { t } = useLang();
   const [campaignId, setCampaignId] = useState("");
   const [targetUserId, setTargetUserId] = useState("");
@@ -352,14 +457,16 @@ function OutreachComposer({ campaigns, busy, onOutreach }) {
   if (!campaigns.length) return null;
   return (
     <CoordinationForm className="coord-form coord-form--compact" busy={busy}
+      disabled={!targetUserId} disabledReason={t("coordination.memberPicker.required")}
       submitLabel={t("coordination.outreachRecord")} onSaved={() => { setTargetUserId(""); setNote(""); }}
+      draft={{ name: "coordination:outreach", quiet: ["campaignId", "disposition", "targetUserId"], fields: { campaignId: [campaignId, setCampaignId], targetUserId: [targetUserId, setTargetUserId], disposition: [disposition, setDisposition], note: [note, setNote] } }}
       onSubmit={(publish) => onOutreach({ campaignId, targetUserId, disposition, note }, publish)}>
       <h3>{t("coordination.outreachTitle")}</h3>
       <label>{t("coordination.outreachCampaign")}<select required value={campaignId} onChange={(event) => setCampaignId(event.target.value)}>
         <option value="">{t("coordination.outreachChooseCampaign")}</option>
         {campaigns.map((record) => <option value={record.id} key={record.id}>{record.title}</option>)}
       </select></label>
-      <label>{t("coordination.outreachMember")}<input required value={targetUserId} onChange={(event) => setTargetUserId(event.target.value)} /></label>
+      <CoordinationMemberPicker onSearch={onSearchMembers} selectedId={targetUserId} onSelect={setTargetUserId} busy={busy} />
       <label>{t("coordination.outreachDisposition")}<select value={disposition} onChange={(event) => setDisposition(event.target.value)}>
         {['attempted','reached','follow_up','committed','declined','attended'].map((value) => <option key={value} value={value}>{t(`coordination.outreachDisposition.${value}`)}</option>)}
       </select></label>
@@ -379,6 +486,7 @@ export function OrganizationCoordinationDesk({
   paging = false,
   pagingMessages = false,
   notice = "",
+  recordFailure = null,
   stale = false,
   onRetry,
   onLoadMore,
@@ -391,6 +499,8 @@ export function OrganizationCoordinationDesk({
   onRunExport,
   onDownloadExport,
   onOutreach,
+  onSearchMembers,
+  memberSelectionScope,
   onSaveProfile,
   onSetPermission,
   onResource,
@@ -412,12 +522,23 @@ export function OrganizationCoordinationDesk({
   datasetExportsEnabled = false,
 }) {
   const { t } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const stickySideRef = useStickySideLayout();
   const tabs = visibleCoordinationTabs(actor);
   const degraded = model?.degradedProjections || [];
+  // A lone last card spans its row.
+  const loneLastRef = useLoneLastCard();
   const [tab, setTab] = useRoutedTab("coordination", "missions");
   const currentTab = tabs.some((item) => item.id === tab) ? tab : tabs[0]?.id || "missions";
-  const records = recordsForTab(model, currentTab);
+  // A tab
+  // switch fades the panel in instead of a hard cut (Union green; the workspace layout has the
+  // shared tab motion). The a/b flip restarts the fade; the first draw is still.
+  const [tabSwap, setTabSwap] = useState({ tab: currentTab, parity: "" });
+  if (tabSwap.tab !== currentTab) setTabSwap({ tab: currentTab, parity: tabSwap.parity === "a" ? "b" : "a" });
+  const records = overridesByWindow(recordsForTab(model, currentTab));
   const staff = canManageCoordination(actor);
+  // About this page offers the creator and outreach only when this desk does.
+  usePageExplainerAccess({ coordinationManage: staff, coordinationOutreach: canPerformCoordinationIntent(actor, "outreach") });
   const conversations = (model?.records || []).filter((record) => ["network_conversation", "coalition_campaign"].includes(record.kind) && record.status === "active");
   const campaigns = (model?.records || []).filter((record) => record.kind === "mobilization_campaign" && ["active", "paused"].includes(record.status));
   // The grant rows live on the deferred projection only — the mount snapshot
@@ -445,8 +566,13 @@ export function OrganizationCoordinationDesk({
   const memberDestination = actor?.selectedHat === "member";
   const namedDestination = staffDestination || memberDestination;
   let statePanel = null;
-  if (status === "loading") {
-    statePanel = <div className="coord-state" role="status">{t("coordination.deskLoading")}</div>;
+  // While the desk loads it draws its full
+  // header (eyebrow and intro) and holds the desk's place with the shared
+  // placeholder, so the header does not grow from a bare title bar and push
+  // the page down when the records arrive.
+  const loading = status === "loading";
+  if (loading) {
+    statePanel = <CoordinatorLoadingBody label={t("coordination.deskLoading")} showMetrics={false} />;
   } else if (["unavailable", "error"].includes(status)) {
     statePanel = <CoordinationState embedded={namedDestination} announce title={t("coordination.stateUnavailableTitle")} body={t("coordination.stateUnavailableBody")} action={onRetry ? <button type="button" className="coord-button" onClick={onRetry}>{t("coordination.stateRetry")}</button> : null} />;
   } else if (status === "mfa_required") {
@@ -461,57 +587,76 @@ export function OrganizationCoordinationDesk({
   if (statePanel && !namedDestination) return statePanel;
 
   const stateClass = memberDestination ? "member-empty-page" : undefined;
+  const compact = Boolean(statePanel) && !loading;
+  const recordCount = t(`coordination.recordCount.${records.length === 1 ? "one" : "other"}`, { count: records.length });
   return (
-    <section className={statePanel ? stateClass : "coord-desk"} aria-labelledby="coordination-title">
+    <section className={compact ? stateClass : "coord-desk"} aria-labelledby="coordination-title" data-fern-coordination={fern ? "" : undefined}>
       {memberDestination ? (
         <PageHeader
           title={t("nav.network")}
           titleId="coordination-title"
-          className={statePanel ? undefined : "coord-header"}
-          eyebrow={statePanel ? undefined : t("coordination.deskTitle")}
-          purpose={statePanel ? undefined : t("coordination.deskIntro")}
-          action={statePanel ? null : <span className="coord-scope">{t("coordination.deskScopeMember")}</span>}
+          className={compact ? undefined : "coord-header"}
+          eyebrow={compact ? undefined : `${t("coordination.deskTitle")} · ${t("coordination.deskScopeMember")}`}
+          purpose={compact ? undefined : t("coordination.deskIntro")}
         />
       ) : (
-        <header className={statePanel ? "phead" : "coord-header"}>
+        <header className={compact ? "phead" : "coord-header"}>
           <div>
-            {!statePanel && <p className="coord-eyebrow">{t(staffDestination ? "coordination.deskTitle" : "coordination.deskEyebrow")}</p>}
+            {/* Which view this is (staff or member) is part of the
+                eyebrow, not an outlined pill that floats like a button. */}
+            {!compact && <p className="coord-eyebrow">{t(staffDestination ? "coordination.deskTitle" : "coordination.deskEyebrow")} · {staff ? t("coordination.deskScopeStaff") : t("coordination.deskScopeMember")}</p>}
             <h1 id="coordination-title">{t(staffDestination ? "nav.coordination" : "coordination.deskTitle")}</h1>
-            {!statePanel && <p>{t("coordination.deskIntro")}</p>}
+            {!compact && <p className="coord-intro">{t("coordination.deskIntro")}</p>}
           </div>
-          {!statePanel && <span className="coord-scope">{staff ? t("coordination.deskScopeStaff") : t("coordination.deskScopeMember")}</span>}
         </header>
       )}
       {statePanel ?? <>
-        {notice && <p className="coord-notice" role="status">{notice}</p>}
+        {notice && <SpokenMessage className="coord-notice">{notice}</SpokenMessage>}
         {/* A staff addition that did not answer says so HERE, inside the ready
             desk, and names itself. It is deliberately not a .coord-state panel:
             the records, messages and tabs below are real and current, and the
             whole-page unavailable copy would be a false claim about them. */}
         {/* A same-scope refresh that timed out or failed keeps the last ready desk
             and says so here, with a retry, instead of replacing the whole page. */}
-        {stale && <p className="coord-notice coord-notice--degraded coord-notice--stale" role="status">
+        {stale && <SpokenMessage className="coord-notice coord-notice--degraded coord-notice--stale">
           {t("coordination.deskStale")}
           {onRetry && <button type="button" className="coord-button coord-button--secondary" onClick={onRetry}>{t("coordination.deskStaleRetry")}</button>}
-        </p>}
-        {degraded.length > 0 && <p className="coord-notice coord-notice--degraded" role="status">
+        </SpokenMessage>}
+        {degraded.length > 0 && <SpokenMessage className="coord-notice coord-notice--degraded">
           {t("coordination.staffProjectionDegraded", { fields: degraded.map((field) => t(`coordination.staffProjection${field[0].toUpperCase()}${field.slice(1)}`)).join(", ") })}
           {onRetry && <button type="button" className="coord-button coord-button--secondary" onClick={onRetry}>{t("coordination.staffProjectionRetry")}</button>}
-        </p>}
+        </SpokenMessage>}
         <div className="coord-tabs" role="tablist" aria-label={t("coordination.tabsLabel")}>
           {tabs.map((item, index) => {
             const selected = currentTab === item.id;
             return <RoutedTabLink group="coordination" value={item.id} key={item.id} id={`coord-tab-${item.id}`} aria-controls={`coord-panel-${item.id}`} type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className={selected ? "is-selected" : ""} onClick={() => setTab(item.id)} onKeyDown={(event) => handleTabKeyDown(event, index)}>{tabLabelFor(t, item)}</RoutedTabLink>;
           })}
         </div>
-        <div className="coord-layout">
-          <div id={`coord-panel-${currentTab}`} className="coord-main" role="tabpanel" aria-labelledby={`coord-tab-${currentTab}`}>
-            <div className="coord-section-head"><h2>{tabLabel}</h2><span>{t(`coordination.recordCount.${records.length === 1 ? "one" : "other"}`, { count: records.length })}</span></div>
-            {records.length ? <div className="coord-grid">{records.map((record) => <RecordCard key={record.id} actor={actor} record={record} staff={staff} busy={busy} onJoin={onJoin} onTransition={onTransition} onRespond={onRespond} onRunExport={onRunExport} />)}</div> : <CoordinationState embedded title={t("coordination.emptyTabTitle", { tab: tabLabel })} body={t("coordination.emptyTabBody")} action={staff ? null : <StaffAuthoringHint item="coordination" buttonClassName="coord-button coord-button--secondary" />} />}
+        <div className="coord-layout" ref={staff ? stickySideRef : undefined} data-sticky-side-layout={staff ? "" : undefined} data-fern-coordination-full={fern && !staff ? "" : undefined}>
+          <div id={`coord-panel-${currentTab}`} className="coord-main" role="tabpanel" aria-labelledby={`coord-tab-${currentTab}`} data-tab-swap={tabSwap.parity || undefined}>
+            <div className="coord-section-head">
+              <h2>{tabLabel}</h2>
+              {fern && records.length > 0 ? (
+                <ChartArrival name={`fern-coordination-${currentTab}`} className="coord-fern-records">
+                  <span className="sr-only">{recordCount}</span>
+                  <strong aria-hidden="true"><ArrivalCount value={records.length} /></strong>
+                  <span aria-hidden="true">{t("coordination.fernRecordsShown")}</span>
+                </ChartArrival>
+              ) : <span>{recordCount}</span>}
+            </div>
+            {records.length ? <div className="coord-grid" ref={loneLastRef}>{records.map((record) => <RecordCard key={record.id} actor={actor} record={record} staff={staff} busy={busy} onJoin={onJoin} onTransition={onTransition} onRespond={onRespond} onRunExport={onRunExport}
+              failure={recordFailure?.recordId === record.id ? recordFailure.message : null} />)}</div> : <CoordinationState
+                embedded
+                title={t("coordination.emptyTabTitle", { tab: tabLabel })}
+                body={t(staff ? "coordination.emptyTabBody" : "coordination.emptyTabMemberBody")}
+                action={staff ? null : <StaffAuthoringHint item="coordination" buttonClassName="coord-button coord-button--secondary" />}
+              />}
             {model?.nextRecordsCursor && onLoadMore && <div className="coord-page-actions"><BusyButton type="button" className="coord-button coord-button--secondary" pending={paging} onClick={onLoadMore}>{paging ? t("coordination.loadingOlder") : t("coordination.loadOlder")}</BusyButton></div>}
             {currentTab === "network" && <MessageComposer conversations={conversations} busy={busy} onMessage={onMessage} />}
-            {currentTab === "mobilize" && canPerformCoordinationIntent(actor, "outreach") && <OutreachComposer campaigns={campaigns} busy={busy} onOutreach={onOutreach} />}
+            {currentTab === "mobilize" && canPerformCoordinationIntent(actor, "outreach") &&
+              <OutreachComposer key={`outreach:${memberSelectionScope}`} campaigns={campaigns} busy={busy} onOutreach={onOutreach} onSearchMembers={onSearchMembers} />}
             <CoordinationWorkflowPanels
+              key={`workflows:${memberSelectionScope}`}
               tab={currentTab}
               actor={actor}
               model={model}
@@ -529,6 +674,7 @@ export function OrganizationCoordinationDesk({
                 onInviteOrganization,
                 onRespondParticipant,
                 onAssignParticipant,
+                onSearchMembers,
                 onProposeCoalitionDecision,
                 onVoteCoalitionDecision,
                 onReviewMergeMatch,
@@ -544,7 +690,7 @@ export function OrganizationCoordinationDesk({
               }}
             />
           </div>
-          {staff && <aside className="coord-aside" aria-label={t("coordination.creatorLabel")}><Creator key={currentTab} tab={currentTab} actor={actor} records={model?.records || []} networkGrants={networkGrants} busy={busy} onCreate={onCreate} datasetExportsEnabled={datasetExportsEnabled} /></aside>}
+          {staff && <aside className="coord-aside" data-sticky-side="" aria-label={t("coordination.creatorLabel")}><Creator key={currentTab} tab={currentTab} actor={actor} records={model?.records || []} networkGrants={networkGrants} busy={busy} onCreate={onCreate} datasetExportsEnabled={datasetExportsEnabled} /></aside>}
         </div>
       </>}
     </section>

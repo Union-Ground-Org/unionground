@@ -1,16 +1,19 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { useId, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { Modal } from './AdaptiveModal';
 
 import { Body, Button, Heading } from './ui';
 import { RESIDENCE_REGIONS } from '../../../../src/lib/residenceRegions.js';
 import {
-  LEGAL_ACCEPTANCE_AGE_HELP,
-  LEGAL_ACCEPTANCE_AGE_RECHECK,
-  LEGAL_ACCEPTANCE_STATE,
-  LEGAL_ACCEPTANCE_STATE_CHOOSE,
   legalAcceptanceAgeLabel,
+  legalAcceptanceCopy,
+  type LegalAcceptanceLanguage,
 } from '../lib/legalAcceptance';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
+import { nativeUiText } from '../lib/nativeUiCopy';
+import { useReduceMotion } from '../lib/reduceMotion';
+import { useNativeUi } from '../lib/useNativeUi';
 import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 
@@ -23,49 +26,59 @@ const REGIONS = RESIDENCE_REGIONS as readonly Region[];
 // (src/components/ResidenceAgeFields.jsx). Changing the state clears the
 // checkbox, because the sentence the person agreed to has changed. The server
 // derives the rule from the state again.
-export function ResidenceAgeFields({ residenceState, onResidenceState, ageAttested, onAgeAttested, disabled = false }: {
+export function ResidenceAgeFields({ residenceState, onResidenceState, ageAttested, onAgeAttested, disabled = false, disabledReason, language }: {
   residenceState: string;
   onResidenceState: (code: string) => void;
   ageAttested: boolean;
   onAgeAttested: (value: boolean) => void;
   disabled?: boolean;
+  disabledReason?: string;
+  language?: LegalAcceptanceLanguage;
 }) {
+  const nativeUi = useNativeUi();
+  const activeLanguage: LegalAcceptanceLanguage = language ?? nativeUi.language;
+  const t = nativeUiText(activeLanguage);
+  const copy = legalAcceptanceCopy(activeLanguage);
+  const regionName = (region: Region) => (activeLanguage === 'es' ? region.es : region.en);
   const theme = useTheme();
+  const reduceMotion = useReduceMotion();
   const [open, setOpen] = useState(false);
   //  (M1-2): a checked age box cleared by a new state says so, through the
   // app's announcement queue, until the box is checked again.
   const [recheck, setRecheck] = useState(false);
   const announce = useAccessibilityAnnouncementQueue(useId());
   const chosen = REGIONS.find((region) => region.code === residenceState);
-  const ageLabel = legalAcceptanceAgeLabel(residenceState);
+  const ageLabel = legalAcceptanceAgeLabel(residenceState, activeLanguage);
+  const reason = disabledReason ?? t('Wait for the current action to finish.');
   return (
     <>
-      <Pressable
+      <ReasonedPressable
         accessibilityRole="button"
-        accessibilityLabel={`${LEGAL_ACCEPTANCE_STATE}: ${chosen ? chosen.en : LEGAL_ACCEPTANCE_STATE_CHOOSE}`}
+        accessibilityLabel={`${copy.state}: ${chosen ? regionName(chosen) : copy.stateChoose}`}
         accessibilityState={{ disabled }}
-        disabled={disabled}
+        disabled={disabled} disabledReason={reason} reasonShown
         onPress={() => setOpen(true)}
         style={[styles.row, { borderColor: theme.border }]}
       >
-        <Body muted>{LEGAL_ACCEPTANCE_STATE}</Body>
-        <Body>{chosen ? chosen.en : LEGAL_ACCEPTANCE_STATE_CHOOSE}</Body>
-      </Pressable>
-      <Body muted>{LEGAL_ACCEPTANCE_AGE_HELP}</Body>
+        <Body muted>{copy.state}</Body>
+        <Body>{chosen ? regionName(chosen) : copy.stateChoose}</Body>
+      </ReasonedPressable>
+      {disabled ? <Body muted>{reason}</Body> : null}
+      <Body muted>{copy.ageHelp}</Body>
       {ageLabel ? (
-        <Pressable
+        <ReasonedPressable
           accessibilityRole="checkbox"
           accessibilityLabel={ageLabel}
           accessibilityState={{ checked: ageAttested, disabled }}
-          disabled={disabled}
+          disabled={disabled} disabledReason={reason} reasonShown
           onPress={() => { if (!ageAttested) setRecheck(false); onAgeAttested(!ageAttested); }}
           style={[styles.row, { borderColor: theme.border }]}
-        ><Body>{ageAttested ? '☑' : '☐'} {ageLabel}</Body></Pressable>
+        ><Body>{ageAttested ? '☑' : '☐'} {ageLabel}</Body></ReasonedPressable>
       ) : null}
-      {recheck && ageLabel && !ageAttested ? <Body>{LEGAL_ACCEPTANCE_AGE_RECHECK}</Body> : null}
-      <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
+      {recheck && ageLabel && !ageAttested ? <Body>{copy.ageRecheck}</Body> : null}
+      <Modal visible={open} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
         <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-          <Heading level={2}>{LEGAL_ACCEPTANCE_STATE}</Heading>
+          <Heading level={2}>{copy.state}</Heading>
           <FlatList
             style={styles.list}
             data={REGIONS}
@@ -73,22 +86,22 @@ export function ResidenceAgeFields({ residenceState, onResidenceState, ageAttest
             renderItem={({ item }) => (
               <Pressable
                 accessibilityRole="radio"
-                accessibilityLabel={item.en}
+                accessibilityLabel={regionName(item)}
                 accessibilityState={{ checked: item.code === residenceState }}
                 onPress={() => {
                   onResidenceState(item.code);
                   if (ageAttested) {
                     setRecheck(true);
-                    announce(LEGAL_ACCEPTANCE_AGE_RECHECK);
+                    announce(copy.ageRecheck);
                   }
                   onAgeAttested(false);
                   setOpen(false);
                 }}
                 style={[styles.option, { borderColor: theme.border }]}
-              ><Body>{item.code === residenceState ? '● ' : ''}{item.en}</Body></Pressable>
+              ><Body>{item.code === residenceState ? '● ' : ''}{regionName(item)}</Body></Pressable>
             )}
           />
-          <Button label="Cancel" variant="secondary" onPress={() => setOpen(false)} />
+          <Button label={t('Cancel')} variant="secondary" onPress={() => setOpen(false)} />
         </View>
       </Modal>
     </>

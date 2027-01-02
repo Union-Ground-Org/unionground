@@ -1,0 +1,11 @@
+.kan-cal-add > .kan-cal-add__actions,
+.kan-list .kan-list__composer {
+  flex-wrap: wrap;
+}
+
+.kan-cal-add__actions .busy-reason,
+.kan-list__composer .busy-reason {
+  order: 1;
+  flex-basis: 100%;
+  margin-top: 0;
+}

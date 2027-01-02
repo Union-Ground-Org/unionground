@@ -1,0 +1,3 @@
+/* A file name stays readable at narrow widths. */
+.knowledge-workspace__conversion-context { overflow-wrap: anywhere; }
+.knowledge-workspace__conversion-row > .knowledge-workspace__actions { flex: none; }

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { connect as connectTls } from "node:tls";
 import { PRIVATE_FILE_MAX_BYTES } from "./privateFileSafety.js";
+import { signatureFreshness, signatureGapDisabled } from "./privateFileSignaturePolicy.js";
 
 const MAX_REPLY_BYTES = 4096;
-const MAX_SIGNATURE_AGE_MS = 48 * 60 * 60 * 1000;
 // base64 of a SHA-256 digest: 43 payload characters and one '=' pad. Anything
 // else is a typo, a hex digest or a fingerprint of the wrong thing, and a
 // scanner identity that is only approximately configured is not an identity.
@@ -113,7 +113,7 @@ function assertScannerIdentity(socket, expectedSpki) {
   if (presented !== expectedSpki) throw failure("identity");
 }
 
-function exchange(payload, { connection, connect, deadlineAt, signal, expectedSpki }) {
+function exchange(payload, { connection, connect, deadlineAt, signal, expectedSpki, scanPhase, blockedReplyParsed = false }) {
   return new Promise((resolve, reject) => {
     let socket;
     let timer;
@@ -128,13 +128,16 @@ function exchange(payload, { connection, connect, deadlineAt, signal, expectedSp
       if (error) reject(error);
       else resolve(reply);
     };
-    const aborted = () => finish(failure("unavailable"));
+    const unavailable = () => Object.assign(failure("unavailable"), {
+      scanPhase, blockedReplyParsed, replyStarted: received.length > 0,
+    });
+    const aborted = () => finish(unavailable());
     const remaining = deadlineAt - Date.now();
     if (signal?.aborted || remaining <= 0) { aborted(); return; }
     timer = setTimeout(aborted, remaining);
     signal?.addEventListener("abort", aborted, { once: true });
     try { socket = connect(connection); }
-    catch { finish(failure("unavailable")); return; }
+    catch { finish(unavailable()); return; }
     socket.once("secureConnect", () => {
       // Post-handshake, before a single byte of command or file content is
       // written. Every exchange opens its own connection, so every exchange
@@ -157,7 +160,7 @@ function exchange(payload, { connection, connect, deadlineAt, signal, expectedSp
       // classified with the connection-level "unavailable" that its `error` and
       // `close` siblings raise, deterministically regardless of whether the OS
       // delivered a clean FIN (this handler) or a reset.
-      if (received.length === 0) { finish(failure("unavailable")); return; }
+      if (received.length === 0) { finish(unavailable()); return; }
       // Require the whole single-command reply, including EOF, so a prefix OK
       // cannot hide a later FOUND/ERROR or a second trailing response.
       if (received.length < 2 || received.at(-1) !== 0 || received.indexOf(0) !== received.length - 1
@@ -166,8 +169,8 @@ function exchange(payload, { connection, connect, deadlineAt, signal, expectedSp
       }
       finish(null, received.subarray(0, -1).toString("ascii"));
     });
-    socket.once("error", () => finish(failure("unavailable")));
-    socket.once("close", () => finish(failure("unavailable")));
+    socket.once("error", () => finish(unavailable()));
+    socket.once("close", () => finish(unavailable()));
   });
 }
 
@@ -180,7 +183,7 @@ function atLeastVersion(actual, minimum) {
   return true;
 }
 
-function signatureIdentity(reply, now, engineMin) {
+function signatureIdentity(reply, engineMin) {
   const match = /^ClamAV (\d+\.\d+\.\d+)\/(\d+)\/((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})$/.exec(reply);
   if (!match) throw failure("invalid-version");
   // An engine below the reviewed floor is refused before any bytes are sent.
@@ -190,11 +193,22 @@ function signatureIdentity(reply, now, engineMin) {
   // local timezone, or silently accept an undocumented scanner time format.
   const date = Date.parse(`${match[3]} GMT`);
   const version = Number(match[2]);
-  if (!Number.isFinite(now) || !Number.isFinite(date) || date > now + 5 * 60 * 1000
-    || now - date > MAX_SIGNATURE_AGE_MS || !Number.isSafeInteger(version) || version <= 0) {
-    throw failure("stale-signatures");
+  return { engine: `ClamAV ${match[1]}`, signatureVersion: version, date };
+}
+
+async function requireCurrentSignature({ signatureVersion, date }, now, deadlineAt, getSignatureObservation, unverifiedContext) {
+  const state = signatureFreshness(signatureVersion, date, now());
+  if (state === "ordinary") return;
+  const remaining = deadlineAt - Date.now();
+  if (state === "unverified" && remaining > 0 && getSignatureObservation && !signatureGapDisabled()) {
+    let observation;
+    try { observation = await getSignatureObservation({ timeoutMs: Math.min(remaining, 3000) }); }
+    catch { /* No observation could verify the loaded set. */ }
+    if (Date.now() < deadlineAt
+      && signatureFreshness(signatureVersion, date, now(), observation) === "publishing-gap") return;
+    throw Object.assign(failure("stale-signatures"), unverifiedContext);
   }
-  return { engine: `ClamAV ${match[1]}`, signatureVersion: version, signatureDate: new Date(date).toISOString() };
+  throw failure("stale-signatures");
 }
 
 /** Only server-owned configuration may reach this adapter. `connect` and `now`
@@ -210,7 +224,7 @@ function signatureIdentity(reply, now, engineMin) {
  *                                 enforced as preconditions of the verdict
  * Nothing in it repeats a signature name, a parser detail or a file's content. */
 export async function scanPrivateFileWithClamd(input, {
-  config, signal, timeoutMs = 20000, connect = connectTls, now = Date.now,
+  config, signal, timeoutMs = 20000, connect = connectTls, now = Date.now, getSignatureObservation,
 } = {}) {
   const { connection, expectedSpki, engineMin } = scannerConfiguration(config);
   if (!(input instanceof Uint8Array) || !input.length || input.length > PRIVATE_FILE_MAX_BYTES) throw failure("size");
@@ -218,8 +232,13 @@ export async function scanPrivateFileWithClamd(input, {
   // Copy before the first await. Caller mutation cannot change the scan/hash.
   const bytes = Buffer.from(input);
   const options = { connection, connect, signal, expectedSpki, deadlineAt: Date.now() + timeoutMs };
-  const before = await exchange(Buffer.from("zVERSION\0"), options);
-  const identity = signatureIdentity(before, now(), engineMin);
+  const before = await exchange(Buffer.from("zVERSION\0"), { ...options, scanPhase: "initial-version" });
+  const identity = signatureIdentity(before, engineMin);
+  // Only a parsed set in the extended window can fail for missing or
+  // mismatched publisher evidence. At this point no file bytes were sent.
+  await requireCurrentSignature(identity, now, options.deadlineAt, getSignatureObservation, {
+    scanPhase: "initial-version", blockedReplyParsed: false, replyStarted: true,
+  });
   const parts = [Buffer.from("zINSTREAM\0")];
   for (let cursor = 0; cursor < bytes.length; cursor += 65536) {
     const chunk = bytes.subarray(cursor, cursor + 65536);
@@ -228,16 +247,29 @@ export async function scanPrivateFileWithClamd(input, {
     parts.push(length, chunk);
   }
   parts.push(Buffer.alloc(4));
-  const reply = await exchange(Buffer.concat(parts), options);
+  const reply = await exchange(Buffer.concat(parts), { ...options, scanPhase: "file-stream" });
   let verdict;
   if (reply === "stream: OK") verdict = "clean";
   else if (/^stream: [A-Za-z0-9_.() -]+ FOUND$/.test(reply)) verdict = "blocked";
   else throw failure("invalid-verdict");
-  const after = await exchange(Buffer.from("zVERSION\0"), options);
-  if (after !== before) throw failure("signatures-changed");
-  signatureIdentity(after, now(), engineMin);
+  const finalPhase = { scanPhase: "final-version", blockedReplyParsed: verdict === "blocked" };
+  const after = await exchange(Buffer.from("zVERSION\0"), { ...options, ...finalPhase });
+  try {
+    if (after !== before) {
+      // Classify only a recognized VERSION reply as a signature change.
+      signatureIdentity(after, engineMin);
+      throw failure("signatures-changed");
+    }
+    await requireCurrentSignature(identity, now, options.deadlineAt, getSignatureObservation);
+  } catch (error) {
+    // The stream reply was complete, but it cannot become an attestation.
+    // Keep its blocked marker so callers do not treat a known rejection as
+    // an outage after a clean stream reply.
+    throw Object.assign(error, finalPhase, { replyStarted: true });
+  }
   return {
     verdict, sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length,
-    ...identity, scannedAt: new Date(now()).toISOString(), scannerSpki: expectedSpki, engineMin,
+    engine: identity.engine, signatureVersion: identity.signatureVersion, signatureDate: new Date(identity.date).toISOString(),
+    scannedAt: new Date(now()).toISOString(), scannerSpki: expectedSpki, engineMin,
   };
 }

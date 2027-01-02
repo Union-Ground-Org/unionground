@@ -66,6 +66,128 @@ function mount(actor = manager, persisted = true) {
   return render(<IntegrationControlsScreen actor={actor} persisted={persisted} />);
 }
 
+it.each([
+  ['en', 'Once your organization sets up this service, you can connect a work calendar to check availability and see when events start and end. Event titles, attendees, and locations aren’t imported.'],
+  ['es', 'Cuando tu organización configure este servicio, podrás conectar un calendario de trabajo para consultar la disponibilidad y ver cuándo empiezan y terminan los eventos. Los títulos, las listas de asistentes y las ubicaciones de los eventos se quedan en tu calendario.'],
+])('explains what each calendar connection shares in %s', async (language, summary) => {
+  mock.language = language;
+  mock.load.mockResolvedValue(connected);
+  mount();
+
+  for (const provider of ['Google Calendar', 'Microsoft Calendar']) {
+    const card = (await screen.findByRole('heading', { name: provider })).closest('article');
+    expect(within(card).getByText(summary)).toBeInTheDocument();
+    expect(within(card).queryByText(/OAuth/)).not.toBeInTheDocument();
+  }
+});
+
+it.each([
+  {
+    language: 'en',
+    apiTitle: 'API keys',
+    api: 'Your tool can use an API key to check whether the key is valid and which organization it belongs to. Copy the key when you create it. It’s shown only once.',
+    webhook: 'Send a test event to a secure web address your organization chooses. Union Ground tries again automatically if delivery fails. Copy the secret your service uses to verify deliveries. It’s shown only once.',
+  },
+  {
+    language: 'es',
+    apiTitle: 'Claves de API',
+    api: 'Tu herramienta puede usar una clave de API para comprobar si la clave es válida y a qué organización pertenece. Copia la clave al crearla. Solo se muestra una vez.',
+    webhook: 'Envía un evento de prueba a una dirección web segura que elija tu organización. Si la entrega falla, Union Ground vuelve a intentarlo automáticamente. Copia el secreto que usa tu servicio para verificar las entregas. Solo se muestra una vez.',
+  },
+])('explains API keys and webhooks in plain language in $language', async ({ language, apiTitle, api, webhook }) => {
+  mock.language = language;
+  mock.load.mockResolvedValue(connected);
+  mount();
+
+  const apiCard = (await screen.findByRole('heading', { name: apiTitle })).closest('article');
+  const webhookCard = screen.getByRole('heading', { name: 'Webhooks' }).closest('article');
+  expect(within(apiCard).getByText(api)).toBeInTheDocument();
+  expect(within(webhookCard).getByText(webhook)).toBeInTheDocument();
+  expect(within(apiCard).queryByText(/hashed at rest|con hash/)).not.toBeInTheDocument();
+  expect(within(webhookCard).queryByText(/signing secret|secreto de firma/)).not.toBeInTheDocument();
+});
+
+it.each([
+  {
+    language: 'en',
+    intro: 'See which optional services are connected for your organization.',
+    sms: 'After your organization sets up Twilio, workers can choose to get text message updates from their campaign.',
+    drive: 'An Admin can connect your organization’s Google Drive account from the Knowledge library on the website.',
+  },
+  {
+    language: 'es',
+    intro: 'Consulta qué servicios opcionales están conectados para tu organización.',
+    sms: 'Cuando tu organización configure Twilio, los trabajadores podrán elegir si quieren recibir novedades de su campaña por mensaje de texto.',
+    drive: 'Quien sea Administrador/a puede conectar la cuenta de Google Drive de tu organización desde la biblioteca de conocimiento del sitio web.',
+  },
+])('explains text updates and Drive setup in plain language in $language', async ({ language, intro, sms, drive }) => {
+  mock.language = language;
+  mock.load.mockResolvedValue(connected);
+  mount();
+
+  const smsCard = (await screen.findByRole('heading', { name: 'SMS (Twilio)' })).closest('article');
+  const driveCard = screen.getByRole('heading', { name: 'Google Drive' }).closest('article');
+  expect.soft(screen.queryByText(intro)).toBeInTheDocument();
+  expect.soft(within(smsCard).queryByText(sms)).toBeInTheDocument();
+  expect(within(driveCard).queryByText(drive)).toBeInTheDocument();
+});
+
+it('shows Spanish setup and provider guidance when Spanish is saved', async () => {
+  mock.language = 'es';
+  mock.load.mockResolvedValue([{ ...connected[0], allowChapterOverrides: true }]);
+  mock.scimReleased.mockResolvedValue(true);
+  mount();
+
+  expect(await screen.findByRole('heading', { name: 'Configuración de la organización' })).toBeInTheDocument();
+  const sms = screen.getByRole('heading', { name: 'SMS (Twilio)' }).closest('article');
+  expect(within(sms).getByTestId('status-pill')).toHaveTextContent('Conectada');
+  expect(within(sms).getByText(/Las campañas pueden cambiar su propia configuración/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Claves de API' })).toBeInTheDocument();
+  const scim = await screen.findByRole('heading', { name: 'Aprovisionamiento SCIM' });
+  expect(within(scim.closest('article')).getByText(/nadie recibe una cuenta hasta que acepte la invitación/)).toBeInTheDocument();
+});
+
+it('explains and retries a failed status read in Spanish', async () => {
+  mock.language = 'es';
+  let fail;
+  mock.load.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  mount();
+
+  expect(screen.getByRole('heading', { name: 'Cargando configuración' })).toBeInTheDocument();
+  expect(screen.getByText('Cargando el estado actual de las conexiones.')).toBeInTheDocument();
+  expect(screen.queryByTestId('status-pill')).not.toBeInTheDocument();
+  await act(async () => fail(new Error('backend unavailable')));
+  expect(screen.getByRole('heading', { name: 'Configuración no disponible' })).toBeInTheDocument();
+  expect(screen.getByText('No se pudo cargar el estado de las conexiones. Inténtalo de nuevo.')).toBeInTheDocument();
+  mock.load.mockResolvedValueOnce(connected);
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  expect(await screen.findByRole('heading', { name: 'Configuración de la organización' })).toBeInTheDocument();
+  expect(mock.load).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['mfa required', 'Se requiere el inicio de sesión en dos pasos'],
+  ['not authorized', 'Solo para Administradores/as o la presidencia'],
+])('shows the %s restriction in Spanish without retry or provider cards', async (message, title) => {
+  mock.language = 'es';
+  mock.load.mockRejectedValueOnce({ code: '42501', message });
+  mount();
+
+  expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Claves de API' })).not.toBeInTheDocument();
+});
+
+it('shows the preview explanation in Spanish without loading statuses', () => {
+  mock.language = 'es';
+  mount(manager, false);
+
+  expect(screen.getByRole('heading', { name: 'Vista previa del catálogo' })).toBeInTheDocument();
+  expect(screen.getByText('Esta vista previa muestra el catálogo de conexiones. Aquí no se carga el estado actual.')).toBeInTheDocument();
+  expect(screen.queryByTestId('status-pill')).not.toBeInTheDocument();
+  expect(mock.load).not.toHaveBeenCalled();
+});
+
 it('hides provider cards while a live status read is in flight', async () => {
   let finish;
   mock.load.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
@@ -132,7 +254,7 @@ it.each([
   expect(screen.queryByText(/SCIM directory provisioning/)).not.toBeInTheDocument();
 });
 
-// Round 1 of #9064 (r1s2): Try again reads the release again, so a transient
+// Round 1 of #9064: Try again reads the release again, so a transient
 // failure does not keep a released card hidden until the screen remounts.
 it('reads the directory sync release again from Try again', async () => {
   mock.load.mockRejectedValueOnce(new Error('backend unavailable'));
@@ -177,8 +299,14 @@ it.each([
 
   await screen.findByRole('heading', { name: 'Webhooks' });
   for (const [index, [, name]] of cards.entries()) {
-    const card = screen.getByRole('heading', { name }).closest('article');
+    const spanishName = { 'Organization agreement uploads': 'Carga de convenios de la organización', 'API keys': 'Claves de API' }[name];
+    const card = screen.getByRole('heading', { name: language === 'es' ? spanishName ?? name : name }).closest('article');
     expect(within(card).getByTestId('status-pill').textContent).toBe(labels[index]);
+    if (name === 'Organization agreement uploads') {
+      expect(within(card).getByText(language === 'es'
+        ? 'Sube los convenios de tu organización a la biblioteca de conocimiento. Los borradores creados a partir de esos archivos deben revisarse antes de aparecer en las búsquedas.'
+        : 'Upload your organization’s own agreements to the Knowledge library. Drafts created from those files must be reviewed before they appear in search.')).toBeVisible();
+    }
   }
   // The contract-ingest card is left out of this edition; the revoked state is
   // read on another provider instead.

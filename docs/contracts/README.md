@@ -37,6 +37,7 @@ non-obvious decision was made, not what the next line does.
 | Mobile release | Building the native app and uploading to the stores, and the hand-dispatched iOS release workflow that keeps building apart from uploading | [`mobile-release.md`](mobile-release.md) |
 | Superseded role-grant RPCs | The two retired role-grant RPCs that must never return | [`superseded-role-grant-rpcs.md`](superseded-role-grant-rpcs.md) |
 | CI lanes and the required `check` | The parallel lanes of `ci.yml`, what the `check` aggregate means, what blocks a merge and what only reports, and the runner rule | [`ci.md`](ci.md) |
+| Design and interface standards | How every screen looks and behaves, where each rule applies and how it is checked | [`standards-index.md`](standards-index.md) |
 | Static public demo deploy | How the public demo deploys: the static-only build and package, the `deploy/demo` Root Directory, the Vercel settings, the watchers and rollback | [`demo-deploy.md`](demo-deploy.md) |
 | Visible-control honesty | Every visible control acts or says why it cannot; what a person is told when a control is blocked, limited or fails | [`visible-control-honesty.md`](visible-control-honesty.md) |
 | Time zones per group | Each group works in its own named time zone; how days, deadlines, clocks and send times are worked out, and the fixed-zone inventory | [`time-zones-per-group.md`](time-zones-per-group.md) |

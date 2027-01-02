@@ -135,7 +135,8 @@ const FIXED_22023 = new Map([
 
 // Resolves to { status: "created", organizationId, chapterId } or
 // { status } with one of name_unavailable, limit_reached, unavailable,
-// invalid-name, has-organization, not-permitted or error. A closed signup
+// invalid-name, has-organization, not-permitted, unanswered (it may have been
+// created) or error. A closed signup
 // period answers as unavailable. The raw database
 // message is never returned to the screen. The default chapter takes the
 // organization's name and is renamed later in the setup review.
@@ -147,11 +148,16 @@ export async function createMyOrganization(client, name, idempotencyKey) {
       p_idempotency_key: idempotencyKey,
     });
   } catch {
-    return { status: "error" };
+    return { status: "unanswered" };
   }
   const { data, error } = result || {};
   if (error) {
     if (missingFunction(error)) return { status: "unavailable" };
+    // The API refused the sign-in itself, before any function ran.
+    if (["PGRST301", "PGRST302", "PGRST303"].includes(error.code)) return { status: "not-permitted" };
+    // Only the database's own refusal proves that nothing was made: a dropped
+    // connection, a timeout or a gateway page may follow a created organization.
+    if (!/^[0-9A-Z]{5}$/.test(String(error.code ?? ""))) return { status: "unanswered" };
     if (error.code === "42501") return { status: "not-permitted" };
     if (error.code === "22023") return { status: FIXED_22023.get(String(error.message || "")) || "error" };
     return { status: "error" };
@@ -162,10 +168,6 @@ export async function createMyOrganization(client, name, idempotencyKey) {
   if (data?.status === "closed") return { status: "unavailable" };
   if (["name_unavailable", "limit_reached", "unavailable"].includes(data?.status)) return { status: data.status };
   return { status: "error" };
-}
-
-export function newIdempotencyKey(cryptoApi = globalThis.crypto) {
-  return cryptoApi.randomUUID();
 }
 
 // Mirrors the server name rule so an obvious mistake is caught before a

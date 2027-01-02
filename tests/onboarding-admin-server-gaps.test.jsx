@@ -5,6 +5,8 @@
 // Expected values are typed here, never worked out by the module.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { OnboardingRowFollowUp } from "../src/features/memberSupport/OnboardingAdminSide.jsx";
 import { MemberSupportView } from "../src/views/MemberSupportView.jsx";
 import { MEMBER_ONBOARDING_OVERSIGHT_RPCS, normalizeOnboardingOversight } from "../src/features/memberSupport/index.js";
 import {
@@ -123,6 +125,16 @@ describe("reminder and skip rules on the desk side", () => {
     expect(onboardingReminderState(row(1, { stalled: true, reminderSentAt: "2026-11-03T01:00:00Z" }), NOW)).toEqual({ state: "ready", nextAt: null });
   });
 
+  it.each([
+    ["en", "A reminder went out in the last day. The next one can go after Nov 4, 2026, 3:00 PM EST."],
+    ["es", "Se envió un recordatorio en el último día. El siguiente puede salir después de 4 nov 2026, 3:00 p. m. EST."],
+  ])("shows when the next reminder can go out with a named zone in %s", (lang, message) => {
+    const stalled = row(1, { stalled: true, reminderSentAt: "2026-11-03T20:00:00Z" });
+    render(<LanguageProvider lang={lang}><OnboardingRowFollowUp row={stalled} now={NOW} /></LanguageProvider>);
+    expect(screen.getByRole("button")).toBeDisabled();
+    expect(screen.getByRole("button")).toHaveAccessibleDescription(message);
+  });
+
   it("names the server's refusals and the skip reason problems", () => {
     expect(onboardingReminderFailure({ code: "54000" })).toBe("rateLimited");
     expect(onboardingReminderFailure({ code: "55000" })).toBe("optedOut");
@@ -170,7 +182,7 @@ async function openProgress(client) {
   render(<MemberSupportView actor={steward} client={client} guideSwitches={null} />);
   await screen.findByRole("heading", { name: "Emergency rights checklist" });
   fireEvent.click(screen.getByRole("button", { name: "Onboarding" }));
-  fireEvent.click(screen.getByText("Manage program and oversight"));
+  fireEvent.click(screen.getByText("Manage onboarding"));
   return screen.findByRole("region", { name: "Worker progress" });
 }
 
@@ -199,7 +211,10 @@ describe("Worker progress on the desk", () => {
     const progress = await openProgress(client);
     await waitFor(() => expect(within(progress).getByText("Skipped steps")).toBeInTheDocument());
     expect(within(progress).getByText("Step title 1").closest("li")).toHaveTextContent("Step title 1: Covered at orientation.");
+    // #13770's read: the held Skip step is described by the reason shown under Mark complete.
+    expect(within(progress).getByRole("button", { name: "Skip step" })).toHaveAccessibleDescription("Choose a step to continue.");
     fireEvent.change(within(progress).getByLabelText("Step for Person 01"), { target: { value: "step-2" } });
+    expect(within(progress).getByRole("button", { name: "Skip step" })).toHaveAccessibleDescription("");
     fireEvent.click(within(progress).getByRole("button", { name: "Skip step" }));
     const reason = within(progress).getByLabelText("Why skip Step title 2?");
     fireEvent.change(reason, { target: { value: "   " } });
@@ -233,7 +248,7 @@ describe("Worker progress on the desk", () => {
   });
 
   it("says plainly when the server rate-limits a reminder", async () => {
-    const client = clientFor(payload([row(1, { stalled: true })]), { remindError: { code: "54000", message: "onboarding reminder limit reached: 1 per worker per day" } });
+    const client = clientFor(payload([row(1, { stalled: true })]), { remindError: { code: "54000", message: "onboarding reminder limit reached: 1 per member per day" } });
     const progress = await openProgress(client);
     fireEvent.click(await within(progress).findByRole("button", { name: "Send Person 01 a reminder" }));
     expect(await screen.findByText("This worker already got a reminder in the last day.")).toBeInTheDocument();

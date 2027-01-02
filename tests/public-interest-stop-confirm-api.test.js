@@ -8,8 +8,8 @@ import {
 import { PORTAL_ORIGIN, SUPABASE_ORIGIN, SUPABASE_REF } from "./helpers/fictional-provider.js";
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
 
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25): the confirm endpoint forwards only the token digest and a
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+// the confirm endpoint forwards only the token digest and a
 // network rate scope, and every non-success reads the same to the caller.
 const SUPABASE = SUPABASE_ORIGIN;
 // A shape-valid, obviously non-secret token: 43 URL-safe characters.

@@ -2,6 +2,8 @@
 // account-free filesystem service in publicLearningDownloads.ts. This schema
 // cannot retain protected server records, evidence, ballots or queued writes.
 
+import { inStoreDemoSpace } from './deviceStoreSpace';
+
 export type OfflineScope = {
   accountID: string;
   organizationID: string;
@@ -15,9 +17,12 @@ export type OfflineDraft = {
   revision: number;
 };
 
+type ArchivedOfflineDraft = OfflineDraft & { archivedAt: number };
+
 export type OfflineAvailabilitySnapshot = {
   enabled: boolean;
   drafts: OfflineDraft[];
+  archived: ArchivedOfflineDraft[];
   bytes: number;
 };
 
@@ -33,10 +38,14 @@ export type PersistedOfflineRecord = {
   organizationID: string;
   enabled: boolean;
   drafts: OfflineDraft[];
+  // Keep the active version-1 list readable without exposing archived text
+  // to older clients. A write from an older client may drop this extension.
+  archived?: ArchivedOfflineDraft[];
 };
 
 export type OfflineLimits = {
   readonly maxDrafts: number;
+  readonly maxArchivedDrafts: number;
   readonly maxDraftBodyChars: number;
   readonly draftMaxAgeMs: number;
   readonly maxTotalBytes: number;
@@ -48,6 +57,7 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 
 export const OFFLINE_LIMITS: OfflineLimits = {
   maxDrafts: 4,
+  maxArchivedDrafts: 4,
   maxDraftBodyChars: 500,
   draftMaxAgeMs: 7 * DAY_MS,
   maxTotalBytes: 32_768,
@@ -101,6 +111,14 @@ const DISALLOWED_BODY_PATTERN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/
 const LONE_SURROGATE_PATTERN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 export const OFFLINE_STORAGE_PREFIX = 'org.unionground.app.offline.v1';
+// The store demo's own space (#11124): a demo persona's notes, note
+// authorization and scope registry never share a key with a member's, so
+// activating or purging the demo cannot reach the member's notes.
+export const STORE_DEMO_OFFLINE_STORAGE_PREFIX = 'org.unionground.app.store-demo.offline.v1';
+
+export function offlineStoragePrefix(): string {
+  return inStoreDemoSpace() ? STORE_DEMO_OFFLINE_STORAGE_PREFIX : OFFLINE_STORAGE_PREFIX;
+}
 
 function validScopeID(value: unknown): value is string {
   return typeof value === 'string'
@@ -136,7 +154,7 @@ export function sameOfflineScope(left: OfflineScope | null, right: OfflineScope 
  */
 export function offlineScopeKey(scope: OfflineScope): string {
   const validated = validateOfflineScope(scope);
-  return `${OFFLINE_STORAGE_PREFIX}.a-${validated.accountID}.o-${validated.organizationID}`;
+  return `${offlineStoragePrefix()}.a-${validated.accountID}.o-${validated.organizationID}`;
 }
 
 /**
@@ -210,7 +228,7 @@ function validDraft(value: unknown): value is OfflineDraft {
 }
 
 export function emptyOfflineSnapshot(): OfflineAvailabilitySnapshot {
-  return { enabled: false, drafts: [], bytes: 0 };
+  return { enabled: false, drafts: [], archived: [], bytes: 0 };
 }
 
 export function emptyOfflineRecord(scope: OfflineScope): PersistedOfflineRecord {
@@ -253,6 +271,11 @@ export function parseOfflineRecord(payload: string, scope: OfflineScope): Persis
   const drafts: OfflineDraft[] = Array.isArray(envelope.drafts)
     ? envelope.drafts.filter(validDraft)
     : [];
+  const activeIds = new Set(drafts.map(({ id }) => id));
+  const archived = Array.isArray(envelope.archived) ? dedupeByID(envelope.archived.filter(
+    (draft) => validDraft(draft) && finiteTimestamp(draft.archivedAt)
+      && draft.archivedAt >= draft.createdAt && !activeIds.has(draft.id),
+  )) : [];
 
   return {
     version: 1,
@@ -260,6 +283,7 @@ export function parseOfflineRecord(payload: string, scope: OfflineScope): Persis
     organizationID: scope.organizationID,
     enabled: envelope.enabled,
     drafts: dedupeByID(drafts),
+    ...(archived.length ? { archived } : {}),
   };
 }
 
@@ -281,17 +305,22 @@ export function pruneOfflineRecord(
   nowMs: number,
 ): PersistedOfflineRecord {
   if (!record.enabled) {
-    return { ...record, drafts: [] };
+    return { ...record, drafts: [], archived: undefined };
   }
   const horizon = nowMs + OFFLINE_LIMITS.clockSkewToleranceMs;
+  const isCurrent = (draft: OfflineDraft): boolean => draft.createdAt <= horizon
+    && draft.updatedAt <= horizon && draft.createdAt + OFFLINE_LIMITS.draftMaxAgeMs > nowMs;
 
   const drafts = record.drafts
-    .filter((draft) => draft.createdAt <= horizon && draft.updatedAt <= horizon)
-    .filter((draft) => draft.createdAt + OFFLINE_LIMITS.draftMaxAgeMs > nowMs)
+    .filter(isCurrent)
     .sort((left, right) => right.createdAt - left.createdAt)
     .slice(0, OFFLINE_LIMITS.maxDrafts);
+  const archived = (record.archived ?? [])
+    .filter((draft) => isCurrent(draft) && draft.archivedAt <= horizon)
+    .sort((left, right) => right.archivedAt - left.archivedAt)
+    .slice(0, OFFLINE_LIMITS.maxArchivedDrafts);
 
-  return { ...record, drafts };
+  return { ...record, drafts, archived: archived.length ? archived : undefined };
 }
 
 export function serializeOfflineRecord(record: PersistedOfflineRecord): string {
@@ -303,6 +332,7 @@ export function offlineSnapshot(record: PersistedOfflineRecord): OfflineAvailabi
   return {
     enabled: record.enabled,
     drafts: record.drafts.map((draft) => ({ ...draft })),
+    archived: (record.archived ?? []).map((draft) => ({ ...draft })),
     bytes: record.enabled ? serializeOfflineRecord(record).length : 0,
   };
 }
@@ -342,14 +372,14 @@ export function applyOfflineDraftSave(
     if (record.drafts.length >= OFFLINE_LIMITS.maxDrafts) {
       fail(
         'limit',
-        `This phone can hold ${OFFLINE_LIMITS.maxDrafts} learning notes. Delete one to write another.`,
+        `This phone can hold ${OFFLINE_LIMITS.maxDrafts} active learning notes. Archive one to save another.`,
       );
     }
     const id = generateID();
     if (!SAFE_ID_PATTERN.test(id) || id.length > 64) {
       fail('invalid', 'The learning note could not be given an identifier.');
     }
-    if (record.drafts.some((draft) => draft.id === id)) {
+    if (record.drafts.some((draft) => draft.id === id) || record.archived?.some((draft) => draft.id === id)) {
       fail('conflict', 'The learning note could not be given a unique identifier.');
     }
     const draft: OfflineDraft = {
@@ -395,9 +425,43 @@ function withDraft(
   return { record, draft };
 }
 
-export function applyOfflineDraftDelete(
+export function applyOfflineDraftLifecycle(
   record: PersistedOfflineRecord,
+  action: 'archive' | 'restore' | 'erase',
   id: string,
+  expectedRevision: number,
+  nowMs: number,
 ): PersistedOfflineRecord {
-  return { ...record, drafts: record.drafts.filter((draft) => draft.id !== id) };
+  if (!record.enabled) fail('disabled', 'Learning notes are turned off on this phone.');
+  const archived = record.archived ?? [];
+  const note = (action === 'archive' ? record.drafts : archived).find((draft) => draft.id === id);
+  if (!note || note.revision !== expectedRevision) {
+    fail('conflict', 'That learning note changed or expired. Refresh your notes and try again.');
+  }
+  if (action === 'erase') return { ...record, archived: archived.filter((draft) => draft.id !== id) };
+
+  const updatedAt = Math.max(nowMs, note.updatedAt);
+  // Revisions also change across archive and restore so an editor from before
+  // the move cannot overwrite the restored note.
+  const moved: OfflineDraft = {
+    id: note.id, body: note.body, createdAt: note.createdAt, updatedAt, revision: note.revision + 1,
+  };
+  if (action === 'archive') {
+    if (archived.length >= OFFLINE_LIMITS.maxArchivedDrafts) {
+      fail('limit', 'The learning note archive is full. Restore or erase an archived note first.');
+    }
+    return withDraft({
+      ...record,
+      drafts: record.drafts.filter((draft) => draft.id !== id),
+      archived: [{ ...moved, archivedAt: updatedAt }, ...archived],
+    }, moved).record;
+  }
+  if (record.drafts.length >= OFFLINE_LIMITS.maxDrafts) {
+    fail('limit', 'Archive an active note to make room before restoring.');
+  }
+  return withDraft({
+    ...record,
+    drafts: [moved, ...record.drafts].sort((left, right) => right.createdAt - left.createdAt),
+    archived: archived.filter((draft) => draft.id !== id),
+  }, moved).record;
 }

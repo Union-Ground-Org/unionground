@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from 'react';
 import { createRequire } from 'node:module';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A11Y-UG-NATIVE-STAFF-CASE-QUEUE-ROWS-SPEAK-ONLY-THE-REFERENCE-20261109:
 // a staff case queue row was announced only as "Open GR-2026-81524". The
@@ -15,13 +15,21 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/serve
 
 type HostProps = { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string; accessibilityHint?: string };
 
+const member = vi.hoisted(() => ({ memberLanguage: 'en' as 'en' | 'es' }));
+vi.mock('../state/AppProvider', () => ({ useApp: () => member }));
+
 vi.mock('react-native', () => ({
   Pressable: ({ children, accessibilityRole, accessibilityLabel, accessibilityHint }: HostProps) => createElement(
     'button',
     { 'data-role': accessibilityRole, 'aria-label': accessibilityLabel, 'data-hint': accessibilityHint },
     typeof children === 'function' ? null : children,
   ),
+  // CaseRowOpens (#12816) shares the module; these stand-ins only let it load.
+  StyleSheet: { create: <T,>(styles: T) => styles },
+  View: ({ children }: HostProps) => createElement('div', null, children),
 }));
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({ mutedForeground: '#5e6a64' }) }));
 
 const { CaseRowPressable } = await import('./CaseRowPressable');
 
@@ -30,6 +38,8 @@ function attribute(markup: string, name: string): string | undefined {
 }
 
 describe('issue queue row', () => {
+  beforeEach(() => { member.memberLanguage = 'en'; });
+
   it('is named by its visible reference, status, issue line and updated time', () => {
     const markup = renderToStaticMarkup(createElement(CaseRowPressable, {
       reference: 'GR-2026-81524',
@@ -48,5 +58,15 @@ describe('issue queue row', () => {
       onPress: () => undefined,
     }));
     expect(attribute(markup, 'aria-label')).toBe('GR-2026-41960, Pay · Step 1');
+  });
+
+  it('reads the default hint in Spanish and keeps a caller-specific hint', () => {
+    member.memberLanguage = 'es';
+    const props = { reference: 'GR-2026-81524', visible: ['Activo', 'Horarios · Recepción'] };
+    const markup = renderToStaticMarkup(createElement(CaseRowPressable, props));
+    expect(attribute(markup, 'aria-label')).toBe('GR-2026-81524, Activo, Horarios · Recepción');
+    expect(attribute(markup, 'data-hint')).toBe('Abre el asunto.');
+    const custom = renderToStaticMarkup(createElement(CaseRowPressable, { ...props, accessibilityHint: 'Abre la ficha.' }));
+    expect(attribute(custom, 'data-hint')).toBe('Abre la ficha.');
   });
 });

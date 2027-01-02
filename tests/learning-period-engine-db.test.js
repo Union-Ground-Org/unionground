@@ -6,7 +6,7 @@
 // only): one period per organization, only an active administrator with the
 // extra verification step starts or ends it, the journal records only the
 // caller's own registered actions while the period runs by the wall clock,
-// the practice marker follows the owner's Nov 3 ruling, closing is
+// the practice marker follows its rule, closing is
 // idempotent, and the audit trail only grows.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";

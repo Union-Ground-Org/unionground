@@ -26,12 +26,12 @@ describe('native appointment-history reader', () => {
   });
 
   it('separates upcoming from past or closed records and labels every lifecycle state', () => {
-    expect(feature).toContain('<Heading level={2}>Upcoming</Heading>');
-    expect(feature).toContain('<Heading level={2}>Past &amp; closed</Heading>');
-    expect(feature).toContain('appointmentStatusState(item.status)');
-    expect(feature).toContain('appointmentEventState(item.action)');
-    expect(feature).toContain('<StatusPill label={item.status.replaceAll');
-    expect(feature).toContain('<StatusPill label={item.action.replaceAll');
+    expect(feature).toContain("<Heading level={2}>{t('Upcoming')}</Heading>");
+    expect(feature).toContain("<Heading level={2}>{t('Past and closed')}</Heading>");
+    expect(feature).toContain('tone={appointmentStatusTone(displayStatus, canSupervise)}');
+    expect(feature).toContain('tone={appointmentEventTone(item.action)}');
+    expect(feature).toContain('<StatusPill label={statusLabel}');
+    expect(feature).toContain('<StatusPill label={eventLabel}');
     expect(feature).toContain('Latest meeting first');
   });
 });
@@ -39,7 +39,7 @@ describe('native appointment-history reader', () => {
 describe('one-on-one card structure', () => {
   const card = feature.slice(
     feature.indexOf('function appointmentCards(items: MobileAppointment[])'),
-    feature.indexOf('<Heading>Appointments</Heading>'),
+    feature.indexOf("<Heading>{catalogLabel('Appointments')}</Heading>"),
   );
   const historyControl = card.slice(card.indexOf('<Pressable'), card.indexOf('</Pressable>'));
   const calendarControl = card.slice(card.indexOf('</Pressable>'), card.indexOf('</Card>'));
@@ -47,7 +47,16 @@ describe('one-on-one card structure', () => {
   it('keeps Add to calendar outside the history button so a screen reader focuses it on its own', () => {
     expect(historyControl).not.toContain('Add to calendar');
     expect(historyControl).not.toContain('addToCalendar');
-    expect(calendarControl).toContain('<Button label="Add to calendar"');
+    expect(calendarControl).toContain("<Button label={t('Add to calendar')}");
+  });
+
+  // #13103 (ios-member-283, android-coordinator-229): the type, the time and
+  // the detail line sat on consecutive line boxes with no gap, because the
+  // pressable wrapper dropped the 8 pt gap Card gives its own children.
+  it('keeps the card line gap inside the history button', () => {
+    expect(historyControl).toContain('<View style={[styles.cardLines, { opacity: pressed ? 0.82 : 1 }]}>');
+    expect(feature).toContain('  cardLines: { gap: spacing.sm },');
+    expect(readFileSync(new URL('../components/ui.tsx', import.meta.url), 'utf8')).toMatch(/ {2}card: \{[^}]*gap: spacing\.sm \}/);
   });
 
   it('makes the card the outer element with the history control nested inside it', () => {
@@ -58,7 +67,7 @@ describe('one-on-one card structure', () => {
 
   it('keeps the one-on-one summary an operable button that opens the matching history', () => {
     expect(historyControl).toContain('accessibilityRole="button"');
-    expect(historyControl).toContain('onPress={() => { void openHistory(item.id); }}');
+    expect(historyControl).toContain('onPress={() => { if (expanded) closeHistory(); else void openHistory(item.id); }}');
     expect(historyControl).toContain('opacity: pressed ? 0.82 : 1');
   });
 
@@ -66,13 +75,19 @@ describe('one-on-one card structure', () => {
     // A labelled button hides its children from the iOS accessibility tree, so the
     // pill, eyebrow and heading inside it were unreachable; the name must carry them.
     expect(feature).toContain("from '../lib/appointmentCardAccessibility'");
-    expect(historyControl).toContain('accessibilityLabel={appointmentCardAccessibilityLabel(item, canSupervise, scheduleLabel)}');
-    expect(historyControl).toContain('accessibilityHint={APPOINTMENT_CARD_ACCESSIBILITY_HINT}');
+    expect(card).toContain('const labels = appointmentCardLabels({ ...item, status: displayStatus }, canSupervise, scheduleLabel, t);');
+    expect(card).toContain("const accessibilityLabel = today ? `${t('Today')}, ${labels.accessibilityLabel}` : labels.accessibilityLabel;");
+    expect(historyControl).toContain('accessibilityLabel={accessibilityLabel}');
+    expect(historyControl).toContain("accessibilityHint={t(expanded ? 'Hide history' : APPOINTMENT_CARD_ACCESSIBILITY_HINT)}");
     expect(historyControl).not.toContain('history`}');
     // The spoken appointment range is the painted one: a single formatted value feeds both.
-    expect(card).toContain("const scheduleLabel = appointmentRangeLabel(item.startsAt, item.endsAt, locale) ?? t('Time unavailable');");
-    expect(historyControl).toContain('<Heading level={3}>{scheduleLabel}</Heading>');
-    expect(historyControl).toContain('<Body muted>{appointmentCardDetailLine(item, canSupervise)} · View history</Body>');
+    expect(card).toContain("const scheduleLabel = appointmentRangeLabel(item.startsAt, item.endsAt, viewerZone, locale, regionalFormats) ?? t('Time unavailable');");
+    expect(historyControl).toContain('<Heading level={3}>{wrapMeta(scheduleLabel)}</Heading>');
+    expect(historyControl).toContain('<Body muted>{detailLine}</Body>');
+    // #12816 (android-advisor-271, android-member-263): the history action has its own
+    // line in the link colour with a chevron that turns, not a grey word after the names.
+    expect(historyControl).toContain("<Text style={[styles.historyLabel, { color: theme.primary }]}>{t(expanded ? 'Hide history' : 'View history')}</Text>");
+    expect(historyControl).toContain("name={expanded ? 'chevron-up' : 'chevron-down'}");
     // The card is still one 48 pt+ target: no second Pressable was introduced.
     expect(card.split('<Pressable').length - 1).toBe(1);
   });
@@ -86,8 +101,8 @@ describe('one-on-one card structure', () => {
 
 describe('rejected-appointments-load state', () => {
   it('does not show Loading one-on-ones beside a load error', () => {
-    expect(feature).not.toContain('appointments === null ? <StateMessage title="Loading one-on-ones"');
-    expect(feature).toContain('appointments === null && !loadFailed ? <StateMessage title="Loading one-on-ones"');
+    expect(feature).not.toContain("appointments === null ? <StateMessage title={t('Loading one-on-ones')}");
+    expect(feature).toContain("appointments === null && !loadFailed ? <StateMessage loading title={t('Loading one-on-ones')}");
   });
 
   it('marks a dedicated load failure in the one-on-ones effect catch and resets it before each request', () => {
@@ -108,11 +123,11 @@ describe('rejected-appointments-load state', () => {
   });
 
   it('keeps Try again wired to a fresh one-on-ones request', () => {
-    expect(feature).toContain('<Button label="Try again" onPress={() => setReload((value) => value + 1)} />');
+    expect(feature).toContain("<Button label={t('Try again')} onPress={() => setReload((value) => value + 1)} />");
   });
 
   it('keeps the authenticated FeatureScreen mount on the extracted live surface', () => {
     expect(screen).toContain("import { LiveAppointmentsFeature } from './LiveAppointmentsFeature';");
-    expect(screen).toContain("if (featureKey === 'appointments') return <LiveAppointmentsFeature />;");
+    expect(screen).toContain("if (featureKey === 'appointments') return <LiveAppointmentsFeature key={partnerScope} />;");
   });
 });

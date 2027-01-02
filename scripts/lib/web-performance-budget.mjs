@@ -15,8 +15,9 @@ export function relativeRange(values) {
 
 // appReadyMs is recorded, not enforced: the "ug:app-ready" mark
 // (src/lib/appReadyMark.js) when the first route content commits. Lighthouse's
-// LCP reads the static crawl fallback in index.html, which paints before the
-// app does (BUG-UG-WEB-PERFORMANCE-BUDGET-DORMANT-BUNDLE-OVER-CEILING-20261109).
+// LCP reads the page the visitor sees: the crawl fallback in index.html is
+// clipped while the app starts (#12783, #15794). Before that it read the
+// fallback (BUG-UNIONGROUND-WEB-PERFORMANCE-BUDGET-DORMANT-BUNDLE-OVER-CEILING-20261109).
 export function summarizeSamples(samples) {
   const metricNames = ["lcpMs", "fcpMs", "appReadyMs", "cls", "inpMs", "tbtMs", "transferBytes", "firstPaintRawBytes", "firstPaintGzipBytes"];
   return Object.fromEntries(metricNames.map((name) => {
@@ -77,13 +78,15 @@ export function isolatedWebPerformanceEnv(inheritedEnv, surface) {
     ...inheritedEnv,
     ...Object.fromEntries(SAMPLE_BACKEND_ENV_KEYS.map((name) => [name, ""])),
     VITE_E2E_HARNESS: "1",
-    VITE_SUPABASE_URL: "http://127.0.0.1:65535",
+    // The demo measures fixtures and names no live backend: a production build
+    // refuses a loopback one (src/lib/providerContract.js).
+    VITE_SUPABASE_URL: surface === "demo" ? "" : "http://127.0.0.1:65535",
     // The loopback development backend of api/_lib/providerBoundary.js. The
     // measurement serves a production build through `vite preview`
     // (NODE_ENV=production), so it opts in to that seam explicitly.
     UNIONGROUND_SUPABASE_PROJECT_REF: "local",
     UNIONGROUND_LOCAL_BACKEND: "1",
-    VITE_SUPABASE_PUBLISHABLE_KEY: "web-performance-local-public-key",
+    VITE_SUPABASE_PUBLISHABLE_KEY: surface === "demo" ? "" : "web-performance-local-public-key",
     VITE_APP_SURFACE: surface,
     VITE_VISUAL_AUDIT: surface === "demo" ? "1" : "0",
     // A production build needs a product name of its own
@@ -104,9 +107,24 @@ export function assertLoopbackApplicationRequests(urls) {
   }
 }
 
+// A line only the measured page has (scenario.shows). An error screen, a
+// sign-in or a loading screen is quick and light; its time must never count.
+const FAILED_PAGE = /(?:Union Ground|This page) didn.t load/i;
+export function assertRightPage(text, scenario, label) {
+  const words = String(text ?? "").replace(/\s+/g, " ");
+  if (!scenario?.shows) throw new Error(`${scenario?.id} (${label}): no line is configured that proves the right page`);
+  if (FAILED_PAGE.test(words)) throw new Error(`${scenario.id} (${label}): the page did not load: "${words.trim().slice(0, 80)}"`);
+  if (!words.includes(scenario.shows)) throw new Error(`${scenario.id} (${label}): the measured page does not show "${scenario.shows}" but "${words.trim().slice(0, 80)}"`);
+}
+
 const PROFILE_CEILINGS = ["lcpMs", "cls", "inpMs", "tbtMs"];
 const BUNDLE_CEILINGS = ["allJavaScriptAndCssRawBytes", "allJavaScriptAndCssGzipBytes"];
 const FIRST_PAINT_CEILINGS = ["rawBytes", "gzipBytes"];
+
+// A scenario's own ceiling for a time, per mode. It can only tighten what its
+// profile allows (#8040: over HTTP/2 every page measures faster than over the
+// old HTTP/1.1 queue, so the profile's ceiling alone would be an easier check).
+const TIME_CEILINGS = ["lcpMs"];
 
 function isCeiling(value) {
   return Number.isFinite(value) && value >= 0;
@@ -129,6 +147,10 @@ export function missingBudgetCeilings(config) {
   // October 27 (run 40523288130, "INP probe found no safe enabled button").
   for (const [index, scenario] of (config?.scenarios || []).entries()) {
     if (typeof scenario?.inpTarget !== "string" || !scenario.inpTarget.trim()) missing.push(`scenarios[${index}].inpTarget`);
+    if (typeof scenario?.shows !== "string" || !scenario.shows.trim()) missing.push(`scenarios[${index}].shows`);
+    for (const mode of ["cold", "warm"]) for (const metric of TIME_CEILINGS) {
+      if (!isCeiling(config?.timeCeilings?.scenarios?.[scenario?.id]?.[mode]?.[metric])) missing.push(`timeCeilings.scenarios.${scenario?.id}.${mode}.${metric}`);
+    }
     for (const ceiling of FIRST_PAINT_CEILINGS) {
       if (!isCeiling(config?.firstPaint?.scenarios?.[scenario?.id]?.[ceiling])) missing.push(`firstPaint.scenarios.${scenario?.id}.${ceiling}`);
     }
@@ -161,8 +183,8 @@ export function ratchetedCeiling(target, start, ratchet, today, { wholeUnits = f
   return Math.max(target, lowered);
 }
 
-// The bundle start values were re-measured on ratchet.bundleStartsOn (owner
-// ruling of November 10, 2026); the scenario start values keep ratchet.startsOn.
+// The bundle start values were re-measured on ratchet.bundleStartsOn;
+// the scenario start values keep ratchet.startsOn.
 export function effectiveBundleCeilings(config, today) {
   const ratchet = config?.ratchet && { ...config.ratchet, startsOn: config.ratchet.bundleStartsOn ?? config.ratchet.startsOn };
   return Object.fromEntries(BUNDLE_CEILINGS.map((name) => [
@@ -190,9 +212,15 @@ export function evaluateWebPerformanceBudget({ groups, bundles, config, today = 
   // A scenario start value is keyed by scenario and mode: it was measured in
   // one mode, so it relaxes only that mode's ceiling.
   const ceilings = {};
+  const measuredScenarios = new Set((config.scenarios ?? []).map((scenario) => scenario.id));
   const ceiling = (group, profile, metric) => {
-    const value = ratchetedCeiling(
+    const allowed = ratchetedCeiling(
       profile.budgets?.[metric], config.ratchet?.scenarios?.[group.id]?.[group.mode]?.[metric], config.ratchet, today);
+    const own = config.timeCeilings?.scenarios?.[group.id]?.[group.mode]?.[metric];
+    // A configured page without its own time ceiling fails (checkCeiling), as
+    // every other deleted ceiling does.
+    const required = measuredScenarios.has(group.id) && TIME_CEILINGS.includes(metric);
+    const value = isCeiling(own) && isCeiling(allowed) ? Math.min(own, allowed) : own === undefined && !required ? allowed : undefined;
     (ceilings[`${group.id}/${group.mode}`] ??= {})[metric] = value;
     return value;
   };
@@ -296,7 +324,7 @@ export function budgetSummaryMarkdown(summary) {
   const lines = [
     `## Web performance budgets: ${gate.passed ? "passed" : "FAILED"}`,
     "",
-    `Source ${summary.sourceSha}, ${summary.recordedAt}. Medians of ${summary.measurement.runsPerMode} runs; app ready is the \`ug:app-ready\` mark (first route content), LCP reads the static fallback page.`,
+    `Source ${summary.sourceSha}, ${summary.recordedAt}. Medians of ${summary.measurement.runsPerMode} runs; app ready is the \`ug:app-ready\` mark (first route content), LCP reads the largest thing the visitor sees.`,
     "",
   ];
   if (!gate.passed) lines.push("Failures:", "", ...gate.failures.map((failure) => `- ${failure}`), "");

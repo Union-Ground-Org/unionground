@@ -20,15 +20,15 @@ const base = 3_000_000_000 + randomInt(1, 900_000) * 1000;
 const runId = (offset) => base + offset;
 const mirrorId = (offset) => `cron:${runId(offset)}`;
 
-async function insertHistory(client, offset, { status = "succeeded", startedAgo = "0 seconds" } = {}) {
+async function insertHistory(client, offset, { status = "succeeded", startedAgo = "0 seconds", message = "proof" } = {}) {
   await client.query(`
     insert into cron.job_run_details (
       jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time
     )
-    select j.jobid, $1::bigint, 1, current_database(), current_user, 'select 1', $2::text, 'proof',
+    select j.jobid, $1::bigint, 1, current_database(), current_user, 'select 1', $2::text, $5::text,
       clock_timestamp() - $3::interval, clock_timestamp() - $3::interval + interval '10 milliseconds'
     from cron.job j where j.jobname = $4
-  `, [runId(offset), status, startedAgo, JOB]);
+  `, [runId(offset), status, startedAgo, JOB, message]);
 }
 
 async function mirrored(client, offset) {
@@ -145,6 +145,40 @@ live("cron job-health sync is incremental under the case-graph row trigger", () 
       failure_code: "cron_failed",
       redacted_summary: "Scheduled command failed.",
     });
+  });
+
+  it("mirrors a lock-timeout failure as a skipped lock_busy deferral and keeps every other failure failed (ledger 1141)", async () => {
+    await client.query("savepoint lock_busy");
+    // pg_cron's stored text for a run cancelled by lock_timeout, as read on
+    // Production on Dec 6, 2026 (the CONTEXT line names the waited lock).
+    await insertHistory(client, 8, {
+      status: "failed",
+      startedAgo: "3 minutes",
+      message: "ERROR:  canceling statement due to lock timeout\nCONTEXT:  SQL statement \"SELECT pg_catalog.pg_advisory_xact_lock(1)\"",
+    });
+    await insertHistory(client, 9, { status: "failed", startedAgo: "3 minutes", message: "ERROR:  deadlock detected" });
+    const { rows } = await client.query(SYNC);
+    expect(rows[0].changed).toBe(2);
+    expect(await mirrored(client, 8)).toEqual({ status: "skipped", failure_code: "lock_busy", redacted_summary: null });
+    expect(await mirrored(client, 9)).toEqual({
+      status: "failed",
+      failure_code: "cron_failed",
+      redacted_summary: "Scheduled command failed.",
+    });
+    // A run mirrored as failed before this rule is corrected by the upsert,
+    // and no part of the error text is stored.
+    await client.query(
+      "update public.organization_job_runs set status = 'failed', failure_code = 'cron_failed', redacted_summary = 'Scheduled command failed.' where run_id = $1 and organization_id is null",
+      [mirrorId(8)],
+    );
+    expect((await client.query(SYNC)).rows[0].changed).toBe(1);
+    expect(await mirrored(client, 8)).toEqual({ status: "skipped", failure_code: "lock_busy", redacted_summary: null });
+    const stored = await client.query(
+      "select count(*)::int as n from public.organization_job_runs where run_id = $1 and to_jsonb(organization_job_runs)::text like '%lock timeout%'",
+      [mirrorId(8)],
+    );
+    expect(stored.rows[0].n).toBe(0);
+    await client.query("rollback to savepoint lock_busy");
   });
 
   it("does not rescan history older than the two-hour look-back once the mirror is anchored", async () => {
@@ -1074,5 +1108,327 @@ live("cron job-health sync reads only a run-id slice of the history and mirrors 
     expect(Math.abs(generic.heap_tuples - small.heap_tuples)).toBeLessThan(10);
     expect(Math.abs(large.blocks - small.blocks)).toBeLessThan(10);
     await client.query("rollback to savepoint growth");
+  });
+});
+
+// OPS-UNIONGROUND-CRON-MIRROR-TRANSITION-EVIDENCE-20261216 (#14420): every
+// committed write to the mirror's one-row cursor state keeps an exact private
+// event. These proofs run in a transaction that is rolled back; the consumer
+// proofs below use separate sessions because commit status needs them.
+const HISTORY_MIGRATION = new URL("../supabase/migrations/20261218173000_cron_mirror_cursor_history.sql", import.meta.url);
+const HISTORY_ROLLBACK = new URL("../supabase/rollback/20261218173000_cron_mirror_cursor_history.sql", import.meta.url);
+const OWN_EVENTS = "select count(*)::int as n from private.cron_mirror_cursor_history where writer_xid = pg_current_xact_id()";
+const EVIDENCE = "select * from private.cron_mirror_cursor_transition_evidence($1, $2::timestamptz, $3::timestamptz)";
+
+// The migration or rollback body without its outer transaction lines, so a
+// savepoint can run it and undo it.
+function transactionBody(sql) {
+  return sql
+    .split("\n")
+    .filter((line) => !/^\s*(begin|commit);\s*$/iu.test(line))
+    .join("\n");
+}
+
+// The SQLSTATE a statement fails with, or null. Inside an open transaction a
+// savepoint keeps it usable; otherwise the statement runs in its own
+// transaction that is rolled back.
+async function sqlState(client, text, params = [], { inTransaction = true } = {}) {
+  const [open, undo, close] = inTransaction
+    ? ["savepoint expect_error", "rollback to savepoint expect_error", "release savepoint expect_error"]
+    : ["begin", "rollback", "rollback"];
+  await client.query(open);
+  try {
+    await client.query(text, params);
+  } catch (error) {
+    await client.query(undo);
+    return error.code;
+  } finally {
+    await client.query(close).catch(() => {});
+  }
+  return null;
+}
+
+async function openClient(name) {
+  const next = new pg.Client({
+    connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL),
+    ssl: false,
+    application_name: name,
+  });
+  await next.connect();
+  return next;
+}
+
+live("cron mirror cursor history keeps exact, private, bounded evidence", () => {
+  let client;
+
+  beforeAll(async () => {
+    client = await openClient("cron-mirror-cursor-history-proof");
+    await client.query("begin");
+    await client.query("set local statement_timeout = '30s'");
+    await client.query("set local lock_timeout = '15s'");
+    const { rows } = await client.query("select to_regclass('private.cron_mirror_cursor_history') is not null as present");
+    if (!rows[0].present) throw new Error(`${HISTORY_MIGRATION} must be applied for this proof`);
+  });
+
+  afterAll(async () => {
+    if (!client) return;
+    await client.query("rollback").catch(() => {});
+    await client.end();
+  });
+
+  it("is private storage: forced RLS, no policy, and no Data API access to the table, sequence or routines", async () => {
+    const { rows } = await client.query(`
+      select c.relrowsecurity and c.relforcerowsecurity as forced,
+        (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
+        (select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) as r(name)
+          where has_table_privilege(r.name, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege(r.name, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+            or has_sequence_privilege(r.name, 'private.cron_mirror_cursor_history_event_id_seq', 'USAGE,SELECT,UPDATE')
+            or has_function_privilege(r.name, 'private.capture_cron_mirror_cursor()', 'EXECUTE')
+            or has_function_privilege(r.name, 'private.reject_cron_mirror_history_change()', 'EXECUTE')
+            or has_function_privilege(r.name, 'private.cron_mirror_cursor_history_page(bigint, integer)', 'EXECUTE')
+            or has_function_privilege(r.name, 'private.cron_mirror_cursor_transition_evidence(text, timestamptz, timestamptz)', 'EXECUTE')
+        ) as roles_with_access
+      from pg_class c where c.oid = 'private.cron_mirror_cursor_history'::regclass
+    `);
+    expect(rows[0]).toEqual({ forced: true, policies: 0, roles_with_access: 0 });
+    await client.query("savepoint as_api_role");
+    await client.query("set local role service_role");
+    expect(await sqlState(client, "select count(*) from private.cron_mirror_cursor_history")).toBe("42501");
+    expect(await sqlState(client, "select * from private.cron_mirror_cursor_history_page(0, 1)")).toBe("42501");
+    await client.query("rollback to savepoint as_api_role");
+  });
+
+  it("records every write, a reset included, exactly and only with the write's own transaction", async () => {
+    // A fresh stack may not have ticked yet; make sure the row exists first.
+    await client.query("insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), 0) on conflict (singleton) do nothing");
+    await client.query("savepoint transitions");
+    const before = (await client.query("select coalesce(max(event_id), 0)::text as id from private.cron_mirror_cursor_history")).rows[0].id;
+    await client.query("delete from private.cron_job_health_mirror_state");
+    await client.query(`insert into private.cron_job_health_mirror_state (last_full_read_at, reconciled_at, checked_through)
+      values ('2026-01-02 03:04:05.123456+05:30', '2026-01-02 03:04:05.123457+05:30', 9007199254740993)`);
+    // The writer's full-read reset: an upsert that clears the reconciliation.
+    await client.query(`insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), 0)
+      on conflict (singleton) do update set last_full_read_at = excluded.last_full_read_at, reconciled_at = null, checked_through = 0`);
+    // An identical repeat write is still a write.
+    await client.query("update private.cron_job_health_mirror_state set last_full_read_at = now()");
+    // A statement that writes no row adds no event.
+    await client.query("update private.cron_job_health_mirror_state set last_full_read_at = now() where false");
+    const { rows } = await client.query(`
+      select operation,
+        old_last_full_read_at is null as old_full_null,
+        new_last_full_read_at = '2026-01-02 03:04:05.123456+05:30' as new_full_exact,
+        old_last_full_read_at = '2026-01-02 03:04:05.123456+05:30' as old_full_exact,
+        old_reconciled_at = '2026-01-02 03:04:05.123457+05:30' as old_reconciled_exact,
+        new_reconciled_at is null as new_reconciled_null,
+        new_last_full_read_at = now() as new_full_now,
+        old_checked_through::text as old_checked, new_checked_through::text as new_checked,
+        writer_xid = pg_current_xact_id() as own_xid, backend_pid = pg_backend_pid() as own_pid,
+        transaction_at = now() as own_transaction, statement_at <= observed_at as ordered_clocks
+      from private.cron_mirror_cursor_history where event_id > $1::bigint order by event_id
+    `, [before]);
+    expect(rows.map((row) => row.operation)).toEqual(["DELETE", "INSERT", "UPDATE", "UPDATE"]);
+    const [, inserted, reset, repeat] = rows;
+    expect(inserted).toMatchObject({ old_full_null: true, new_full_exact: true, old_checked: null, new_checked: "9007199254740993" });
+    expect(reset).toMatchObject({ old_full_exact: true, old_reconciled_exact: true, new_reconciled_null: true, new_full_now: true,
+      old_checked: "9007199254740993", new_checked: "0" });
+    expect(repeat).toMatchObject({ new_full_now: true, old_checked: "0", new_checked: "0" });
+    for (const row of rows) expect(row).toMatchObject({ own_xid: true, own_pid: true, own_transaction: true, ordered_clocks: true });
+    const columns = await client.query(`select string_agg(column_name, ',' order by ordinal_position) as names
+      from information_schema.columns where table_schema = 'private' and table_name = 'cron_mirror_cursor_history'`);
+    expect(columns.rows[0].names).not.toMatch(/free_runids|command|return_message|payload|user|email|organization/u);
+    // Undo the writes: their events go with them.
+    await client.query("rollback to savepoint transitions");
+    const after = await client.query("select coalesce(max(event_id), 0)::text as id from private.cron_mirror_cursor_history");
+    expect(after.rows[0].id).toBe(before);
+  });
+
+  it("fails the state write when its event cannot be appended", async () => {
+    await client.query("savepoint failed_append");
+    await client.query("insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), 5) on conflict (singleton) do update set checked_through = 5");
+    await client.query("alter table private.cron_mirror_cursor_history add constraint proof_refuses_appends check (false) not valid");
+    expect(await sqlState(client, "update private.cron_job_health_mirror_state set checked_through = 1000")).toBe("23514");
+    const { rows } = await client.query("select checked_through::text as checked from private.cron_job_health_mirror_state");
+    expect(rows[0].checked).toBe("5");
+    await client.query("rollback to savepoint failed_append");
+  });
+
+  it("adds exactly one event per state write across repeated ticks of the real routine, and none for a tick that writes nothing", async () => {
+    await client.query("savepoint ticks");
+    // A missing checked_through forces a full read, so the first tick writes.
+    await client.query("insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), null) on conflict (singleton) do update set checked_through = null");
+    let writes = 0;
+    for (let tick = 0; tick < 3; tick += 1) {
+      const state = "select ctid::text as version from private.cron_job_health_mirror_state";
+      const versionBefore = (await client.query(state)).rows[0].version;
+      const eventsBefore = (await client.query(OWN_EVENTS)).rows[0].n;
+      await client.query(SYNC);
+      const versionAfter = (await client.query(state)).rows[0].version;
+      const eventsAfter = (await client.query(OWN_EVENTS)).rows[0].n;
+      const wrote = versionAfter !== versionBefore;
+      if (tick === 0) expect(wrote).toBe(true);
+      writes += wrote ? 1 : 0;
+      expect(eventsAfter - eventsBefore).toBe(wrote ? 1 : 0);
+      if (wrote) {
+        const { rows } = await client.query(`select h.operation, h.new_last_full_read_at is not distinct from s.last_full_read_at
+            and h.new_reconciled_at is not distinct from s.reconciled_at
+            and h.new_checked_through is not distinct from s.checked_through as matches_state
+          from private.cron_mirror_cursor_history h cross join private.cron_job_health_mirror_state s
+          where h.writer_xid = pg_current_xact_id()
+          order by h.event_id desc limit 1`);
+        expect(rows[0]).toEqual({ operation: "UPDATE", matches_state: true });
+      }
+    }
+    expect(writes).toBeGreaterThan(0);
+    await client.query("rollback to savepoint ticks");
+  });
+
+  it("reads in bounded pages and refuses an unbounded one", async () => {
+    await client.query("savepoint pages");
+    const before = (await client.query("select coalesce(max(event_id), 0)::text as id from private.cron_mirror_cursor_history")).rows[0].id;
+    for (const value of [1, 2, 3]) {
+      await client.query("insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), $1) on conflict (singleton) do update set checked_through = $1", [value]);
+    }
+    const page = await client.query("select event_id::text as id, new_checked_through::text as checked from private.cron_mirror_cursor_history_page($1::bigint, 2)", [before]);
+    expect(page.rows.map((row) => row.checked)).toEqual(["1", "2"]);
+    const next = await client.query("select new_checked_through::text as checked from private.cron_mirror_cursor_history_page($1::bigint, 500)", [page.rows[1].id]);
+    expect(next.rows.map((row) => row.checked)).toEqual(["3"]);
+    expect(await sqlState(client, "select * from private.cron_mirror_cursor_history_page(0, 0)")).toBe("22023");
+    expect(await sqlState(client, "select * from private.cron_mirror_cursor_history_page(0, 501)")).toBe("22023");
+    expect(await sqlState(client, "select * from private.cron_mirror_cursor_history_page(0, null)")).toBe("22023");
+    await client.query("rollback to savepoint pages");
+  });
+
+  it("keeps 730 days: refuses every other change and prunes at most two expired events per write", async () => {
+    await client.query("savepoint retention");
+    // Ids below every real event: -4, -3 and -2 are 731 days old, -1 is 729.
+    await client.query(`insert into private.cron_mirror_cursor_history (event_id, operation, transaction_at)
+      overriding system value
+      select -n, 'TRUNCATE', now() - interval '731 days' from generate_series(2, 4) as n`);
+    await client.query("insert into private.cron_mirror_cursor_history (event_id, operation, transaction_at) overriding system value values (-1, 'TRUNCATE', now() - interval '729 days')");
+    const recent = (await client.query("select max(event_id)::text as id from private.cron_mirror_cursor_history")).rows[0].id;
+    expect(await sqlState(client, "delete from private.cron_mirror_cursor_history where event_id = -1")).toBe("55000");
+    expect(await sqlState(client, "delete from private.cron_mirror_cursor_history where event_id = $1::bigint", [recent])).toBe("55000");
+    expect(await sqlState(client, "update private.cron_mirror_cursor_history set operation = 'DELETE' where event_id = -3")).toBe("55000");
+    expect(await sqlState(client, "truncate private.cron_mirror_cursor_history")).toBe("55000");
+    const ids = "select coalesce(array_agg(event_id::int order by event_id), '{}') as ids from private.cron_mirror_cursor_history where event_id < 0";
+    const write = "insert into private.cron_job_health_mirror_state (last_full_read_at, checked_through) values (now(), 7) on conflict (singleton) do update set checked_through = excluded.checked_through + 1";
+    await client.query(write);
+    expect((await client.query(ids)).rows[0].ids).toEqual([-2, -1]);
+    // The oldest two are now -2 (expired, pruned) and -1 (729 days, kept).
+    await client.query(write);
+    expect((await client.query(ids)).rows[0].ids).toEqual([-1]);
+    await client.query(write);
+    expect((await client.query(ids)).rows[0].ids).toEqual([-1]);
+    const kept = await client.query("select count(*)::int as n from private.cron_mirror_cursor_history where event_id = $1::bigint", [recent]);
+    expect(kept.rows[0].n).toBe(1);
+    await client.query("rollback to savepoint retention");
+  });
+
+  it("rolls back to the original state row and writer, and applies again", async () => {
+    await client.query("savepoint rollback_file");
+    const objects = `select to_regclass('private.cron_mirror_cursor_history') is not null as history,
+      to_regprocedure('private.capture_cron_mirror_cursor()') is not null as capture,
+      to_regprocedure('private.cron_mirror_cursor_transition_evidence(text, timestamptz, timestamptz)') is not null as evidence,
+      (select count(*)::int from pg_trigger where tgrelid = 'private.cron_job_health_mirror_state'::regclass and not tgisinternal) as state_triggers,
+      (select count(*)::int from private.account_lifecycle_trigger_review where schema_name = 'private'
+        and object_name in ('cron_mirror_cursor_written', 'cron_mirror_cursor_truncated', 'cron_mirror_history_append_only',
+          'cron_mirror_history_no_truncate', 'capture_cron_mirror_cursor()', 'reject_cron_mirror_history_change()')) as reviews`;
+    const stateRow = "select row_to_json(s)::text as row from private.cron_job_health_mirror_state s";
+    const rowBefore = (await client.query(stateRow)).rows[0]?.row ?? null;
+    await client.query(transactionBody(readFileSync(HISTORY_ROLLBACK, "utf8")));
+    expect((await client.query(objects)).rows[0]).toEqual({ history: false, capture: false, evidence: false, state_triggers: 0, reviews: 0 });
+    expect((await client.query(stateRow)).rows[0]?.row ?? null).toBe(rowBefore);
+    await client.query(SYNC);
+    await client.query(transactionBody(readFileSync(HISTORY_MIGRATION, "utf8")));
+    expect((await client.query(objects)).rows[0]).toEqual({ history: true, capture: true, evidence: true, state_triggers: 2, reviews: 6 });
+    await client.query("update private.cron_job_health_mirror_state set checked_through = checked_through");
+    expect((await client.query(OWN_EVENTS)).rows[0].n).toBeGreaterThan(0);
+    await client.query("rollback to savepoint rollback_file");
+  });
+});
+
+live("the cursor transition consumer accepts only one committed transition", () => {
+  let writer;
+  let reader;
+  let original = null;
+
+  beforeAll(async () => {
+    writer = await openClient("cron-mirror-cursor-evidence-writer");
+    reader = await openClient("cron-mirror-cursor-evidence-reader");
+    for (const session of [writer, reader]) {
+      await session.query("set statement_timeout = '30s'");
+      await session.query("set lock_timeout = '15s'");
+    }
+    const { rows } = await reader.query("select reconciled_at::text as reconciled from private.cron_job_health_mirror_state");
+    original = rows[0] ?? null;
+  });
+
+  afterAll(async () => {
+    await writer?.query("rollback").catch(() => {});
+    // The committed proof moved reconciled_at; put it back (one more event).
+    if (writer && original) {
+      await writer.query("update private.cron_job_health_mirror_state set reconciled_at = $1::timestamptz", [original.reconciled]).catch(() => {});
+    } else if (writer) {
+      await writer.query("delete from private.cron_job_health_mirror_state").catch(() => {});
+    }
+    await writer?.end();
+    await reader?.end();
+  });
+
+  const touch = `insert into private.cron_job_health_mirror_state (last_full_read_at, reconciled_at, checked_through)
+    values (now(), clock_timestamp(), 0)
+    on conflict (singleton) do update set reconciled_at = clock_timestamp()`;
+
+  async function window(session) {
+    const { rows } = await session.query("select transaction_timestamp()::text as since, (transaction_timestamp() + interval '1 microsecond')::text as until");
+    return rows[0];
+  }
+
+  it("refuses a bad request and a window with no recorded transition", async () => {
+    expect(await sqlState(reader, EVIDENCE, ["heartbeat", "2000-01-01", "2000-01-01 01:00"], { inTransaction: false })).toBe("22023");
+    expect(await sqlState(reader, EVIDENCE, ["full_read", "2000-01-02", "2000-01-01"], { inTransaction: false })).toBe("22023");
+    expect(await sqlState(reader, EVIDENCE, ["full_read", "2000-01-01", "2000-01-03"], { inTransaction: false })).toBe("22023");
+    expect(await sqlState(reader, EVIDENCE, ["full_read", "2000-01-01", "2000-01-01 01:00"], { inTransaction: false })).toBe("P0002");
+  });
+
+  it("refuses an uncommitted transition, and another session cannot see it at all", async () => {
+    await writer.query("begin");
+    await writer.query(touch);
+    const span = await window(writer);
+    expect(await sqlState(writer, EVIDENCE, ["reconciliation", span.since, span.until])).toBe("55000");
+    expect(await sqlState(reader, EVIDENCE, ["reconciliation", span.since, span.until], { inTransaction: false })).toBe("P0002");
+    await writer.query("rollback");
+    expect(await sqlState(reader, EVIDENCE, ["reconciliation", span.since, span.until], { inTransaction: false })).toBe("P0002");
+  });
+
+  it("refuses more than one transition, and a deleted row, in the window as ambiguous", async () => {
+    await writer.query("begin");
+    await writer.query(touch);
+    await writer.query(touch);
+    const span = await window(writer);
+    expect(await sqlState(writer, EVIDENCE, ["reconciliation", span.since, span.until])).toBe("P0003");
+    await writer.query("rollback");
+    await writer.query("begin");
+    await writer.query(touch);
+    await writer.query("delete from private.cron_job_health_mirror_state");
+    const boundary = await window(writer);
+    expect(await sqlState(writer, EVIDENCE, ["full_read", boundary.since, boundary.until])).toBe("P0003");
+    await writer.query("rollback");
+  });
+
+  it("returns the one committed transition, with its writer's transaction, to a fresh session", async () => {
+    await writer.query("begin");
+    await writer.query(touch);
+    const span = await window(writer);
+    const { rows: own } = await writer.query(`select pg_current_xact_id()::text as xid, pg_backend_pid() as pid,
+      (select reconciled_at::text from private.cron_job_health_mirror_state) as reconciled`);
+    await writer.query("commit");
+    const { rows } = await reader.query(`select operation, writer_xid::text as xid, backend_pid as pid,
+        new_reconciled_at::text as reconciled, pg_xact_status(writer_xid) as status
+      from (${EVIDENCE}) evidence`, ["reconciliation", span.since, span.until]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ xid: own[0].xid, pid: own[0].pid, reconciled: own[0].reconciled, status: "committed" });
+    expect(["INSERT", "UPDATE"]).toContain(rows[0].operation);
   });
 });

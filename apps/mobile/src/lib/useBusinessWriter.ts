@@ -1,18 +1,28 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useApp } from '../state/AppProvider';
-import { captureSessionWriter } from '../services/supabase';
+import { captureSessionWriter, createCapturedSessionRpcClient } from '../services/supabase';
+import { sessionIDFromAccessToken } from './sessionLineage';
 import { useRequestGeneration } from './useRequestGeneration';
 import { resumeDraftOwnerFacts, type ResumeDraftOwner } from './resumeDraftOwnership';
 
 // Account proof cannot detect a retained card changing its subject, or an
 // unmount. A captured ticket covers those independent continuation boundaries.
-export function useBusinessRequestOwner() {
+function useConfirmedOwner(): ResumeDraftOwner {
   const app = useApp();
   const previous = useRef<ResumeDraftOwner | null>(null);
   const facts = resumeDraftOwnerFacts(app, previous.current);
   const confirmed = facts.checkingSamePerson && !facts.knownScopeChange ? previous.current! : facts;
   useLayoutEffect(() => { previous.current = confirmed; }, [confirmed]);
+  return confirmed;
+}
+export function useBusinessRequestOwner() {
+  const confirmed = useConfirmedOwner();
   return useMemo(() => ({ person: confirmed.person, workspace: confirmed.scope }), [confirmed.person, confirmed.scope]);
+}
+/** Whose an open window is. Without a chapter there is no workspace, so the organization is named too. */
+export function useOpenWindowOwner(): string {
+  const { person, organization, scope } = useConfirmedOwner();
+  return JSON.stringify([person, organization, scope]);
 }
 
 export function useBusinessRequests(_writer: object, scope: unknown = null) {
@@ -76,6 +86,38 @@ export function useBusinessWriter() {
   // binder checks their current token at dispatch; it does not reuse this one.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => captureSessionWriter(mode === 'authenticated' ? session : null), [mode, person, valid]);
+}
+
+// Use the session lineage rather than the rotating token to scope local state.
+export function useLoginID(): string | null {
+  const token = useApp().session?.access_token;
+  return typeof token === 'string' && token.length > 0 ? sessionIDFromAccessToken(token) : null;
+}
+
+// Operations tied to a particular login need more than the writer's person
+// check. Keep refreshes, but reject even a same-person replacement session.
+// Build the client from the exact checked read, not another Auth lookup.
+export function useLoginBoundWriter(scope: string) {
+  const { captureAccountSessionGuard } = useApp();
+  const writer = useBusinessWriter();
+  const login = useLoginID();
+  const owner = JSON.stringify([writer.userId, login, scope]);
+  const requests = useRequestGeneration(owner);
+  return useMemo(() => {
+    const ownsLogin = captureAccountSessionGuard(writer.userId);
+    const current = () => ownsLogin() && requests.capture().isCurrent();
+    const check = async () => {
+      if (!login || !current()) throw new Error('The account changed.');
+      const checked = await writer.session();
+      if (!current() || sessionIDFromAccessToken(checked.access_token) !== login) throw new Error('The account changed.');
+      return checked;
+    };
+    return {
+      owner, available: Boolean(login && writer.userId), current,
+      check: async () => { await check(); },
+      client: async () => createCapturedSessionRpcClient(await check()),
+    };
+  }, [captureAccountSessionGuard, login, owner, requests, writer]);
 }
 
 // A retained screen may render another account before an old request settles.

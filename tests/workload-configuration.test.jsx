@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
+import { workloadConfigurationEditorCatalogue } from "../src/lib/i18n/workloadConfigurationEditor.js";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { WorkloadConfigurationCard } from "../src/components/AdminWorkloadConfiguration.jsx";
 import { WorkloadConfiguredEntry } from "../src/components/WorkloadConfiguredEntry.jsx";
@@ -72,6 +73,48 @@ describe("administrator workload settings", () => {
     const api = { loadWorkloadConfiguration: load || vi.fn().mockResolvedValue(config()), saveWorkloadConfiguration: save || vi.fn().mockImplementation(async (d) => ({ ...config(d), version: 2 })) };
     const onNotice = vi.fn(); const view = render(<LanguageProvider lang={lang}><WorkloadConfigurationCard api={api} onNotice={onNotice} chapterScoped={chapterScoped} /></LanguageProvider>); return { ...view, api, onNotice };
   }
+  it.each([
+    ["en", "Configuration version history", "Nov 1, 2026, 12:30 AM EDT"],
+    ["es", "Historial de versiones", "1 nov 2026, 12:30 a. m. EDT"],
+  ])("shows the saved configuration version's time and zone in %s", async (lang, history, stamp) => {
+    const payload = config();
+    payload.history[0].createdAt = "2026-11-01T04:30:00Z";
+    admin({ lang, load: vi.fn().mockResolvedValue(payload) });
+    fireEvent.click(await screen.findByText(history));
+    const time = screen.getByText(stamp);
+    expect(time).toBeVisible();
+    expect(time).toHaveAttribute("datetime", payload.history[0].createdAt);
+  });
+
+  it.each([
+    ["en", "Type", ["Number", "Text", "Date", "Checkbox", "Single choice"]],
+    ["es", "Tipo", ["Número", "Texto", "Fecha", "Casilla", "Selección única"]],
+  ])("shows readable workload field types in %s without changing their values", async (lang, heading, labels) => {
+    admin({ lang });
+    const menu = await screen.findByRole("combobox", { name: `${heading}: 2. area` });
+    const types = ["number", "text", "date", "boolean", "select"];
+    expect(within(menu).getAllByRole("option").map((option) => [option.value, option.textContent])).toEqual(
+      types.map((type, index) => [type, labels[index]]),
+    );
+    fireEvent.change(menu, { target: { value: "select" } });
+    expect(menu).toHaveValue("select");
+    expect(within(menu.closest("li")).getByLabelText(t(lang, "workload.config.options"))).toHaveValue(t(lang, "workload.config.option"));
+  });
+
+  it.each([
+    ["en", "This form can have at most 32 fields."],
+    ["es", "Este formulario puede tener como máximo 32 campos."],
+  ])("explains why a full form cannot add another field (%s)", async (lang, reason) => {
+    const initial = { ...definition(), fields: Array.from({ length: 31 }, (_, index) => field(`custom_${index + 1}`)) };
+    admin({ lang, load: vi.fn().mockResolvedValue(config(initial)) });
+    const add = await screen.findByRole("button", { name: t(lang, "workload.config.add") });
+    expect(add).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(add);
+    await screen.findByLabelText(`${t(lang, "workload.config.label")}: 32. ${t(lang, "workload.config.newField")}`);
+    expectRefusedEveryWay(add, reason, () => Boolean(screen.queryByLabelText(`${t(lang, "workload.config.label")}: 33. ${t(lang, "workload.config.newField")}`)));
+    expect(workloadConfigurationEditorCatalogue[lang]["workloadEditor.fieldLimit"].replace("{fields}", "32")).toBe(reason);
+  });
+
   describe.each([
     ["en", "Preview your changes before applying them.", "Use 1 to 80 characters in the form title. Leave out angle brackets and control characters.",
       "Use each status only once.", "Use each choice only once for Shift.", "Workload configuration could not be loaded."],
@@ -97,7 +140,7 @@ describe("administrator workload settings", () => {
       const title = await screen.findByLabelText(label("formTitle"));
       // The polite region is in place before a problem appears, so the change is read out.
       const live = document.querySelector("[data-workload-problem]");
-      expect(live).toHaveAttribute("role", "status");
+      expect(live).toHaveAttribute("aria-live", "polite");
       expect(live).toHaveTextContent(/^$/);
       fireEvent.change(title, { target: { value: "<report>" } });
       expect(title).toHaveAccessibleDescription(titleReason);
@@ -130,7 +173,7 @@ describe("administrator workload settings", () => {
 
     it("identifies the hidden field needed by another visible field", async () => {
       admin({ lang, load: vi.fn().mockResolvedValue(config(defaultWorkloadDefinition())) });
-      const shown = await screen.findByLabelText(`${label("visible")} ptHours`);
+      const shown = await screen.findByLabelText(new RegExp(String.raw`^${label("visible")}: \d+\. ${t(lang, "workload.ptHours")}$`, "u"));
       const hours = t(lang, "workload.ptHours");
       const employment = label("default.employment");
       const reason = lang === "es" ? `Muestra ${hours} u oculta ${employment}.` : `Show ${hours} or hide ${employment}.`;
@@ -145,7 +188,7 @@ describe("administrator workload settings", () => {
       const initial = defaultWorkloadDefinition();
       initial.fields = initial.fields.filter((f) => f.key !== "ptHours");
       admin({ lang, load: vi.fn().mockResolvedValue(config(initial)) });
-      const employmentShown = await screen.findByLabelText(`${label("visible")} employment`);
+      const employmentShown = await screen.findByLabelText(new RegExp(String.raw`^${label("visible")}: \d+\. ${label("default.employment")}$`, "u"));
       const hours = t(lang, "workload.ptHours");
       const employment = label("default.employment");
       const reason = lang === "es" ? `Oculta ${employment}: necesita ${hours}, que no está en este formulario.` : `Hide ${employment}: it needs ${hours}, which is not in this form.`;
@@ -158,22 +201,22 @@ describe("administrator workload settings", () => {
 
     it("asks to clear Retired on part-time hours rather than to show it", async () => {
       admin({ lang, load: vi.fn().mockResolvedValue(config(defaultWorkloadDefinition())) });
-      const retired = await screen.findByLabelText(`${label("retired")} ptHours`);
+      const retired = await screen.findByLabelText(new RegExp(String.raw`^${label("retired")}: \d+\. ${t(lang, "workload.ptHours")}$`, "u"));
       const hours = t(lang, "workload.ptHours");
       const employment = label("default.employment");
       const reason = lang === "es" ? `Desmarca Retirado en ${hours} u oculta ${employment}.` : `Clear Retired on ${hours}, or hide ${employment}.`;
       fireEvent.click(retired);
       expect(retired).toHaveAttribute("aria-invalid", "true");
       expect(retired).toHaveAccessibleDescription(reason);
-      expect(screen.getByLabelText(`${label("visible")} ptHours`)).not.toHaveAttribute("aria-invalid");
+      expect(screen.getByLabelText(new RegExp(String.raw`^${label("visible")}: \d+\. ${t(lang, "workload.ptHours")}$`, "u"))).not.toHaveAttribute("aria-invalid");
       fireEvent.click(retired);
       expect(preview()).not.toHaveAttribute("aria-disabled");
     });
 
     it("asks to clear Retired and show part-time hours when it is both retired and hidden", async () => {
       admin({ lang, load: vi.fn().mockResolvedValue(config(defaultWorkloadDefinition())) });
-      const retired = await screen.findByLabelText(`${label("retired")} ptHours`);
-      const shown = screen.getByLabelText(`${label("visible")} ptHours`);
+      const retired = await screen.findByLabelText(new RegExp(String.raw`^${label("retired")}: \d+\. ${t(lang, "workload.ptHours")}$`, "u"));
+      const shown = screen.getByLabelText(new RegExp(String.raw`^${label("visible")}: \d+\. ${t(lang, "workload.ptHours")}$`, "u"));
       const hours = t(lang, "workload.ptHours");
       const employment = label("default.employment");
       const reason = lang === "es" ? `Desmarca Retirado en ${hours} y muéstralo, u oculta ${employment}.` : `Clear Retired on ${hours} and show it, or hide ${employment}.`;
@@ -196,7 +239,7 @@ describe("administrator workload settings", () => {
         ? "No se pueden leer los ajustes guardados de Fixture memo. Recarga la página para cargarlos de nuevo."
         : "The saved settings for Fixture memo cannot be read. Reload the page to load them again.";
       expect(screen.queryByLabelText(label("options"))).toBeNull();
-      expect(within(screen.getByText("(note)").closest("li")).getByText(reason)).toBeInTheDocument();
+      expect(within(screen.getByText("2. Fixture memo").closest("li")).getByText(reason)).toBeInTheDocument();
       expectRefusedEveryWay(preview(), reason, () => Boolean(screen.queryByRole("region", { name: label("preview") })));
       expect(api.saveWorkloadConfiguration).not.toHaveBeenCalled();
     });
@@ -210,6 +253,22 @@ describe("administrator workload settings", () => {
       expect(await screen.findByLabelText(label("formTitle"))).toHaveValue("Service report");
       expect(load).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it.each([
+    ["en", "Form title", "Label: 1. Visits completed", "Move down: 1. Visits completed"],
+    ["es", "Título del formulario", "Etiqueta: 1. Visits completed", "Bajar: 1. Visits completed"],
+  ])("uses the field name instead of its stored key in the %s editor", async (lang, title, label, moveDown) => {
+    const initial = { ...definition(), fields: [
+      field("visit_count", "number", { label: "Visits completed" }),
+      field("office_area", "text", { label: "Office area" }),
+    ] };
+    const { container } = admin({ lang, load: vi.fn().mockResolvedValue(config(initial)) });
+    await screen.findByLabelText(title);
+    const first = within(container.querySelector(".workload-definition-field"));
+    expect.soft(first.queryByText(/visit_count/)).not.toBeInTheDocument();
+    expect.soft(first.queryByRole("textbox", { name: label })).toHaveValue("Visits completed");
+    expect(first.getByRole("button", { name: moveDown })).toBeEnabled();
   });
 
   it("requires preview, invalidates it on edits, then applies with the observed version", async () => {
@@ -233,12 +292,12 @@ describe("administrator workload settings", () => {
   });
   it("edits labels, types, choices, units, flags and ordering", async () => {
     const { container } = admin(); await screen.findByLabelText("Form title");
-    change("Label volume", "Customers"); change("Reporting period", "quarter");
-    fireEvent.click(screen.getByRole("button", { name: "Add field" })); change("Type custom_1", "select");
+    change("Label: 1. volume", "Customers"); change("Reporting period", "quarter");
+    fireEvent.click(screen.getByRole("button", { name: "Add field" })); change("Type: 3. New field", "select");
     change("Choices (comma separated, up to 20)", "morning, night");
-    fireEvent.click(screen.getByRole("button", { name: "Move up custom_1" })); fireEvent.click(screen.getByRole("button", { name: "Move down custom_1" }));
-    fireEvent.click(screen.getByLabelText("Required custom_1")); fireEvent.click(screen.getByLabelText("Retired custom_1"));
-    fireEvent.click(screen.getByLabelText("Shown area"));
+    fireEvent.click(screen.getByRole("button", { name: "Move up: 3. New field" })); fireEvent.click(screen.getByRole("button", { name: "Move down: 2. New field" }));
+    fireEvent.click(screen.getByLabelText("Required: 3. New field")); fireEvent.click(screen.getByLabelText("Retired: 3. New field"));
+    fireEvent.click(screen.getByLabelText("Shown: 2. area"));
     const row = container.querySelector(".workload-definition-field");
     fireEvent.change(within(row).getByLabelText("Unit"), { target: { value: "people" } });
     fireEvent.change(within(row).getByLabelText("Summary"), { target: { value: "average" } });
@@ -247,13 +306,41 @@ describe("administrator workload settings", () => {
     change("Form title", ""); expect(screen.getByRole("button", { name: "Preview configuration" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Preview configuration" })); expect(screen.queryByRole("region", { name: "Preview configuration" })).toBeNull();
   });
+  // #12795 (U02-135, U02-142): 21 fields were 21 open 300 px cards. Each is
+  // now one summary row; its editor opens in place, and opens by itself for a
+  // new field or the field with the current problem.
+  it("shows each field as one closed summary row that opens its editor in place", async () => {
+    const initial = { ...definition(), fields: [
+      field("volume", "number", { label: "Visits", required: true, kind: "category" }),
+      field("area", "text", { label: "Area", visible: false }),
+      field("old_note", "text", { label: "Old note", retired: true }),
+    ] };
+    const { container } = admin({ load: vi.fn().mockResolvedValue(config(initial)) });
+    await screen.findByLabelText("Form title");
+    const rows = [...container.querySelectorAll(".workload-definition-field")];
+    expect(rows.map((row) => row.querySelector("details").open)).toEqual([false, false, false]);
+    expect(rows.map((row) => row.querySelector("summary").textContent)).toEqual([
+      "1. Visits Number · Category · Required", "2. Area Text · Hidden", "3. Old note Text · Retired",
+    ]);
+    expect(within(rows[0]).getByRole("button", { name: "Move down: 1. Visits" })).toBeEnabled();
+    const details = rows[1].querySelector("details");
+    await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
+    expect(details.open).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+    const added = [...container.querySelectorAll(".workload-definition-field")].at(-1).querySelector("details");
+    expect(added.open).toBe(true);
+    expect(rows[0].querySelector("details").open).toBe(false);
+    change("Label: 1. Visits", "");
+    expect(rows[0].querySelector("details").open).toBe(true);
+    expect(within(rows[0]).getByRole("textbox", { name: /^Label: 1\./u })).toHaveAttribute("aria-invalid", "true");
+  });
   it("keeps multiword statuses and choices typed one character at a time", async () => {
     const { api } = admin(); await screen.findByLabelText("Form title");
     const type = (input, text) => { fireEvent.change(input, { target: { value: "" } }); for (const ch of text) fireEvent.change(input, { target: { value: input.value + ch } }); };
     const statuses = screen.getByLabelText("Statuses (comma separated, up to 12)");
     type(statuses, "In progress, Done "); expect(statuses).toHaveValue("In progress, Done ");
     fireEvent.blur(statuses); expect(statuses).toHaveValue("In progress, Done");
-    fireEvent.click(screen.getByRole("button", { name: "Add field" })); change("Type custom_1", "select");
+    fireEvent.click(screen.getByRole("button", { name: "Add field" })); change("Type: 3. New field", "select");
     const choices = screen.getByLabelText("Choices (comma separated, up to 20)");
     type(choices, "Day shift ,Night shift"); expect(choices).toHaveValue("Day shift ,Night shift");
     fireEvent.blur(choices); expect(choices).toHaveValue("Day shift, Night shift");
@@ -265,7 +352,7 @@ describe("administrator workload settings", () => {
   });
   it("shows read/load/apply failures and omits chapter-only administration", async () => {
     const a = admin({ load: vi.fn().mockRejectedValue(new Error("offline")) }); await screen.findByRole("alert"); a.unmount();
-    const b = admin({ load: vi.fn().mockResolvedValue({ ...config(), canEdit: false }) }); await screen.findByText("An organization administrator manages workload configuration."); b.unmount();
+    const b = admin({ load: vi.fn().mockResolvedValue({ ...config(), canEdit: false }) }); await screen.findByText("An organization Admin manages workload configuration."); b.unmount();
     const c = admin({ chapterScoped: true }); expect(c.api.loadWorkloadConfiguration).not.toHaveBeenCalled(); c.unmount();
     const stale = admin({ save: vi.fn().mockRejectedValue(new Error("stale")) }); await screen.findByLabelText("Form title"); fireEvent.click(screen.getByRole("button", { name: "Preview configuration" })); fireEvent.click(screen.getByRole("button", { name: "Apply configuration" })); await screen.findByRole("alert");
     expect(screen.getByRole("button", { name: "Apply configuration" })).toHaveAttribute("aria-disabled", "true");
@@ -304,7 +391,7 @@ describe("configured member/staff entries, filters and reports", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit entry" }));
     const form = view.container.querySelector("form"); fireEvent.change(within(form).getByLabelText("volume * (visits)"), { target: { value: "6" } }); fireEvent.submit(form);
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ entryId: "one", configurationVersion: 1, values: { volume: 6, area: "East" } })));
-    change("Status", "complete"); expect(screen.getByText(/No submissions yet/)).toBeInTheDocument();
+    change("Status", "complete"); expect(screen.getByRole("button", { name: /Download/ })).toHaveAccessibleDescription(/No entries match these filters/);
   });
   it("wires the configured view into Submit, History and Stats without exposing collective custom metrics", () => {
     mount(<WorkloadView data={{ workload: { configuration: config(), entries: [] } }} onLogWork={vi.fn()} />);

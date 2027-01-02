@@ -82,7 +82,7 @@ live('shares and reads back a unit document only for staff who reach that unit, 
   });
 });
 
-live('keeps chapter-wide shares for an organization steward with carry-over coverage who also holds a narrowed unit office (gate stage 195 r1s1, r2s1)', async () => {
+live('keeps chapter-wide shares for an organization steward with carry-over coverage who also holds a narrowed unit office', async () => {
   await withClient(async (c) => {
     const { a, own, other, document, share, read, accept } = await exchange(c);
     const steward = await member(c, { org: a.org, chapter: a.chapter, role: 'steward' });

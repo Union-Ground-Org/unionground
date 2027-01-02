@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLang } from "./LanguageContext.jsx";
-import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
+import { readAccessEnded, reloadAccessEnded } from "./reloadAccess.js";
+import { ownsLoadDeadline, SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
 
 // The load/error/retry triple every role-gated staff plane needs.
 //
@@ -21,31 +22,85 @@ import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
 //
 // `pending` is true while a read is in flight, including a refresh or retry
 // that still shows the previous desk, so a panel whose content depends on the
-// read being current can hold back until it lands
-// (BUG-UG-SMALL-LOCAL-GUIDE-NAMES-HELD-SWITCHES-20261112).
-export function useDesk(api, errorKey = "app.loadFailed", pageKey = null, deadlineMs = SHELL_LOAD_DEADLINE_MS) {
+// read being current can hold back until it lands.
+// `lost` is true when a failed read leaves nothing to show: no desk was ever
+// read, or the answer ended this person's access. That answer drops the desk,
+// so a later read that only fails cannot bring its rows back. Any other failed
+// refresh says nothing about access, so a desk whose rows hold open windows
+// keeps them, with what is typed there, beside the error. `refused` tells the
+// two apart: it is true from that answer until the next good read. `stale` is
+// true from any failed read until the next good one, so also while Try again
+// reads, when `error` is already gone but the rows on screen are still the old ones.
+//
+// `keep(current, next)` decides what stays when a read answers with a part it
+// could not read (keepReadCaseload).
+//
+// `guard` is a desk's useAccessEnd (accessEnd.js), for a desk whose rows hold
+// forms: a refusal then ends what was typed there too, and `close` takes the
+// desk away. `endedIn(desk)` finds a refusal that a desk answers in its rows
+// instead of an error.
+//
+// Some desk readers return localized data. A reader with language-neutral
+// data can opt out of reloading and translate the failure at render time.
+export function useDesk(api, errorKey = "app.loadFailed", pageKey = null, deadlineMs = SHELL_LOAD_DEADLINE_MS,
+  { reloadOnLanguageChange = true, keep = null, guard = null, endedIn = null } = {}) {
   const { t } = useLang();
   const [desk, setDesk] = useState(null);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const [refused, setRefused] = useState(false);
+  const [stale, setStale] = useState(false);
+  const error = failure ? failure.message ?? t(failure.key) : "";
+  const translateAtRead = reloadOnLanguageChange ? t : null;
   const [pending, setPending] = useState(true);
   const loadGeneration = useRef(0);
   const errorRef = useRef("");
   errorRef.current = error;
   const shownPage = useRef(pageKey);
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
+  const endedInRef = useRef(endedIn);
+  endedInRef.current = endedIn;
+
+  const close = useCallback(() => {
+    setFailure({ key: errorKey, message: translateAtRead?.(errorKey) });
+    setStale(true);
+    setDesk(null);
+    setRefused(true);
+    setPending(false);
+  }, [errorKey, translateAtRead]);
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
+    const read = guard?.current.begin();
     // Cleared up front, like every original did: the retry button must not
     // leave the failure card on screen while the second attempt is in flight.
-    setError("");
+    setFailure(null);
     setPending(true);
     try {
-      const nextDesk = await withLoadDeadline(api.loadDesk(), deadlineMs);
-      if (generation === loadGeneration.current) { setDesk(nextDesk); setPending(false); }
-    } catch {
-      if (generation === loadGeneration.current) { setError(t(errorKey)); setPending(false); }
+      // A read that takes one started before this desk mounted brings its own
+      // deadlines, so a second clock here would cut its fallback short.
+      const work = api.loadDesk();
+      const nextDesk = await (ownsLoadDeadline(work) ? work : withLoadDeadline(work, deadlineMs));
+      if (read && endedInRef.current?.(nextDesk)) read.end();
+      else if (read && !read.allowed()) return;
+      if (generation === loadGeneration.current) {
+        setDesk((current) => (keepRef.current ? keepRef.current(current, nextDesk) : nextDesk));
+        // Also after `close` for a refusal inside this very answer: it did load.
+        setFailure(null);
+        setRefused(false);
+        setStale(false);
+        setPending(false);
+      }
+    } catch (cause) {
+      if (read && reloadAccessEnded(cause) && read.end()) return;
+      if (generation === loadGeneration.current) {
+        setFailure({ key: errorKey, message: translateAtRead?.(errorKey) });
+        setStale(true);
+        if (readAccessEnded(cause, cause?.status)) { setDesk(null); setRefused(true); }
+        setPending(false);
+      }
     }
-  }, [api, t, errorKey, deadlineMs]);
+  }, [api, translateAtRead, errorKey, deadlineMs, guard]);
 
   useEffect(() => {
     load();
@@ -66,5 +121,6 @@ export function useDesk(api, errorKey = "app.loadFailed", pageKey = null, deadli
     setDesk((current) => (current ? updater(current) : current));
   }, []);
 
-  return { desk, error, pending, load, patch };
+  const lost = Boolean(failure) && !desk;
+  return { desk, error, lost, refused, stale, pending, load, patch, close };
 }

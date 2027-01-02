@@ -52,7 +52,7 @@ describe("chapter leadership API", () => {
   it("names a title once when it repeats the role", () => {
     expect(leadershipRoleLine(ROSTER.people[0], tEn)).toBe("President");
     expect(leadershipRoleLine(ROSTER.people[1], tEn)).toBe("Secretary-Treasurer");
-    expect(leadershipRoleLine(ROSTER.people[2], tEn)).toBe("Campaign administrator · Organization administrator");
+    expect(leadershipRoleLine(ROSTER.people[2], tEn)).toBe("Admin · Organization Admin");
   });
 
   it("shows actual Treasurer access independently of a person's display title", async () => {
@@ -88,14 +88,14 @@ describe("Who runs this campaign card", () => {
     expect(rows.map((row) => row.textContent)).toEqual([
       "Dolores WhitcombePresident",
       "Samuel AdeyemiSecretary-Treasurer",
-      "Callum ReyesCampaign administrator · Organization administrator",
+      "Callum ReyesAdmin · Organization Admin",
     ]);
-    expect(within(card).getByText(/In this app, staff means anyone with a committee member, campaign lead, advisor, administrator or campaign chair role\. Your staff role is the one you are acting in/)).toBeInTheDocument();
+    expect(within(card).getByText(/In this app, staff means anyone with a committee member, campaign lead, advisor, administrator or campaign chair role\. Your staff role is the one you are acting in; everyone also has the Worker role\./)).toBeInTheDocument();
   });
 
   it("says when nobody is listed and when the roster could not be loaded, keeping the definition", async () => {
     const { unmount } = renderSettings({ chapterLeadershipApi: { load: async () => ({ ...ROSTER, people: [] }) } });
-    expect(await screen.findByText("No leaders or administrators are listed for this campaign yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No officers or Admins are listed for this campaign yet.")).toBeInTheDocument();
     unmount();
     renderSettings({ chapterLeadershipApi: { load: async () => { throw new Error("offline"); } } });
     expect(await screen.findByText(/could not be loaded/)).toHaveAttribute("role", "alert");
@@ -129,7 +129,7 @@ describe("search finds the chapter's officers by name", () => {
       { id: "seat-president", nodeKind: "role", label: "President", subtitle: "Dolores Whitcombe", chapterId: null },
     ] }] };
     const people = buildSearchIndex({ member, chapterLeadership: ROSTER, chapterStewards, memberOrgStructure }, tEn).filter((item) => item.type === "person");
-    expect(people.filter((item) => item.title === "Samuel Adeyemi")).toEqual([expect.objectContaining({ focus: { view: "today", path: "/m" } })]);
+    expect(people.filter((item) => item.title === "Samuel Adeyemi")).toEqual([expect.objectContaining({ focus: { view: "today", path: "/m#find-steward" } })]);
     expect(people.filter((item) => /Dolores Whitcombe/.test(`${item.title} ${item.snippet}`))).toEqual([expect.objectContaining({ title: "President", focus: expect.objectContaining({ view: "orgStructure" }) })]);
     expect(people.filter((item) => item.title === "Callum Reyes")).toHaveLength(1);
   });

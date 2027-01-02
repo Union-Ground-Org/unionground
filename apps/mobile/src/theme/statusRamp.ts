@@ -1,6 +1,6 @@
 import type { ThemeTokens } from './tokens';
 
-// The status state ramp required by triage P1-3/P1-4 and the visual-language
+// The status state ramp required by the triage and the visual-language
 // brief §C: "aubergine = active/in-progress, copper/gold = needs attention,
 // lavender = queued/new, muted ink = done/closed — same hue for row dot, column
 // header dot, chart segment."
@@ -32,16 +32,6 @@ export const STATUS_RAMP_TOKENS = {
   queued: 'statusQueued',
   done: 'statusDone',
 } as const satisfies Record<StatusState, keyof ThemeTokens>;
-
-/**
- * The attention state's second, non-colour channel (wave-2b finding w2b-2):
- * attention alone renders a larger dot with a 1px ring, so ~6px of copper is
- * no longer the whole cue at board glance and the state survives a
- * colour-vision difference. The ring is the step of the same hue that moves
- * away from the pill body — darker on the light body, lighter on the dark one
- * — which is why it is a mode-scoped palette token and not a component tint.
- */
-export const STATUS_ATTENTION_RING_TOKEN = 'statusAttentionRing' as const satisfies keyof ThemeTokens;
 
 /** Resolves the ramp against the active theme. */
 export function statusRamp(theme: ThemeTokens): Record<StatusState, string> {
@@ -129,3 +119,79 @@ export function statusStateForLabel(label: string): StatusState {
   if (QUEUED_LABELS.has(value)) return 'queued';
   return 'active';
 }
+
+// Record #12808 (UX-UNIONGROUND-AUDIT-APPS-STATUS-CHIP-UNCLEAR-20261207) and
+// standards 2.8: "Status is a word on its soft colour (ok, due, danger, info).
+// Red means late or wrong and nothing else. Never colour alone." Every status
+// pill used to share one khaki body with a 6px dot, so Confirmed, Cancelled,
+// Completed and No-show read alike. A pill now takes one of the promo
+// package's four soft tones (kit/brand/theme/tokens.json ok, due, danger,
+// info) or, for a record that simply ended, the neutral body.
+export type StatusTone = 'ok' | 'due' | 'danger' | 'info' | 'neutral';
+
+/** Palette keys for each tone: the soft surface and the ink drawn on it. */
+export const STATUS_TONE_TOKENS = {
+  ok: { surface: 'statusOkSoft', ink: 'statusOk' },
+  due: { surface: 'statusDueSoft', ink: 'statusDue' },
+  danger: { surface: 'statusDangerSoft', ink: 'statusDanger' },
+  info: { surface: 'statusInfoSoft', ink: 'statusInfo' },
+  // Grey is the fifth named tone, drawn as the theme's muted ink
+  // on its page colour, the exact pair of his drawing in the Union green light
+  // theme, and the same named tokens in every other theme (no new colour
+  // values); not the khaki `muted` body the Dec 7 check called
+  // disabled-looking. Its edge is the theme's light line, as
+  // drawn; decoration only, the word carries the meaning.
+  neutral: { surface: 'background', ink: 'mutedForeground', edge: 'line' },
+} as const satisfies Record<StatusTone, { surface: keyof ThemeTokens; ink: keyof ThemeTokens; edge?: keyof ThemeTokens }>;
+
+/** The tone a ramp state takes when nothing more specific is known. */
+export const STATUS_STATE_TONES = {
+  done: 'ok',
+  attention: 'due',
+  queued: 'neutral',
+  active: 'info',
+} as const satisfies Record<StatusState, StatusTone>;
+
+// Late or wrong: the only words that turn a pill red (2.8). "Overdue" stays an
+// attention state for the dot and chart ramp; only its pill turns red.
+const DANGER_LABELS = new Set([
+  'overdue', 'late', 'past due', 'missed', 'failed', 'expired', 'deadline passed',
+  'vencido', 'vencida', 'atrasado', 'atrasada', 'fallido', 'fallida', 'plazo vencido',
+]);
+
+// Ended without being done: these recede to the neutral body instead of the
+// done green, so a cancelled meeting never reads like a completed one.
+const NEUTRAL_LABELS = new Set([
+  'cancelled', 'canceled', 'declined', 'withdrawn', 'archived', 'ended', 'read-only',
+  'outcome not recorded',
+  'cancelada', 'cancelado', 'rechazada', 'rechazado', 'retirada', 'retirado', 'archivada', 'archivado',
+  'resultado sin registrar',
+]);
+
+/**
+ * The pill tone for a status word, given the ramp state its caller chose (or
+ * the one the word resolves to). Late or wrong words are always danger, and an
+ * ended-but-not-done word is always neutral, whatever the caller's state.
+ */
+export function statusToneFor(label: string, state?: StatusState): StatusTone {
+  const value = label.trim().toLowerCase();
+  if (DANGER_LABELS.has(value)) return 'danger';
+  if (NEUTRAL_LABELS.has(value)) return 'neutral';
+  return STATUS_STATE_TONES[state ?? statusStateForLabel(label)];
+}
+
+/**
+ * Resolves a tone against the active theme: the pill body, its word and its
+ * 1pt edge. Only grey draws a visible edge (the light line); every other tone,
+ * and grey in a theme with no line, edges in its own surface so every pill
+ * keeps one size.
+ */
+export function statusTonePair(theme: ThemeTokens, tone: StatusTone): { surface: string; ink: string; edge: string } {
+  const tokens: { surface: keyof ThemeTokens; ink: keyof ThemeTokens; edge?: keyof ThemeTokens } = STATUS_TONE_TOKENS[tone];
+  const surface = theme[tokens.surface] as string;
+  const edge = tokens.edge ? theme[tokens.edge] : undefined;
+  return { surface, ink: theme[tokens.ink] as string, edge: typeof edge === 'string' ? edge : surface };
+}
+
+/** The pill edge's width: one point, inside the pill's own height. */
+export const STATUS_PILL_EDGE_WIDTH = 1;

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { catalogue } from "../src/lib/i18n.js";
 import {
@@ -12,7 +12,12 @@ import {
 } from "../src/lib/publicPageMetadata.js";
 import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
 
-// Owner request 2026-09-29: the website and the apps tell AI crawlers, bots
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
+const TERMS_DECLARATION = "content/legal/pending/REQ-UNIONGROUND-ROBOTS-AI-ACCESS-NARROWED-TO-ADS-CRAWLER-20261112.json";
+
+// The website and the apps tell AI crawlers, bots
 // and agents not to collect them. The policy is published through every
 // channel such readers use, and this file pins each one so they cannot drift
 // apart: robots.txt (per-agent groups plus the Content Signals line), the
@@ -68,7 +73,7 @@ function groupFor(groups, token) {
 }
 
 // Vendor-published tokens of the general search engines and link-preview
-// fetchers (sources cited in robots.txt). Owner instruction 2026-10-19: every
+// fetchers (sources cited in robots.txt). Every
 // other automated agent is denied the whole site, even to fetch a page for
 // information, answers or summaries.
 const SEARCH_AGENTS = [
@@ -231,7 +236,8 @@ describe("AI crawler opt-out: HTML shells and page metadata", () => {
     expect(index).toContain("Notice to crawlers, bots, and AI agents");
     expect(index).toContain('not permitted. See <a href="/terms">Terms</a>.');
     expect(index.indexOf("Notice to crawlers")).toBeLessThan(index.indexOf("/src/main.jsx"));
-    for (const shell of ["public/404.html", "public/offline.html"]) {
+    // The build writes the not-found page from the same template (scripts/public-route-metadata.mjs).
+    for (const shell of ["public/offline.html"]) {
       const html = read(shell);
       expect(html, shell).toContain('<meta name="robots" content="noindex, nofollow, noarchive, noai, noimageai" />');
       expect(html, shell).toContain('<meta name="tdm-reservation" content="1" />');
@@ -288,5 +294,31 @@ describe("AI crawler opt-out: the Terms clause people read", () => {
     expect(catalogue.en["legal.terms.automated.body"]).toMatch(/Search engines may still index public pages/);
     expect(catalogue.es["legal.terms.automated.body"]).toMatch(/^No uses herramientas automatizadas para recopilar/);
     expect(read("src/views/LegalView.jsx")).toContain('["legal.terms.automated.title", "legal.terms.automated.body"]');
+  });
+});
+
+describe("AI crawler policy: the Terms clauses people read", () => {
+  it("declares the Terms change for the next legal release without editing the published text", () => {
+    if (!existsSync(resolve(process.cwd(), TERMS_DECLARATION))) return;
+    const declaration = JSON.parse(read(TERMS_DECLARATION));
+    expect(declaration.release).toBe("next");
+    const terms = declaration.instruments["terms-of-use"];
+    expect(terms.material).toBe(false);
+    for (const edit of terms.edits) {
+      expect(edit.kind).toBe("string");
+      for (const locale of ["en", "es"]) expect(edit.prior[locale], `${edit.identity} ${locale} prior is the published text`).toBe(catalogue[locale][edit.identity]);
+    }
+  });
+
+  it("declares the Terms change for the next legal release without editing the published text", () => {
+    if (!existsSync(resolve(process.cwd(), TERMS_DECLARATION))) return;
+    const declaration = JSON.parse(read(TERMS_DECLARATION));
+    expect(declaration.release).toBe("next");
+    const terms = declaration.instruments["terms-of-use"];
+    expect(terms.material).toBe(false);
+    for (const edit of terms.edits) {
+      expect(edit.kind).toBe("string");
+      for (const locale of ["en", "es"]) expect(edit.prior[locale], `${edit.identity} ${locale} prior is the published text`).toBe(catalogue[locale][edit.identity]);
+    }
   });
 });

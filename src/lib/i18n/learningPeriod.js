@@ -1,8 +1,7 @@
 import { learningPeriodCatalogueSpanish } from "./locales/es/namespaces/learningPeriod.js";
-// REQ-UG-LEARNING-PERIOD-BANNER-HISTORY-UNDO-UI-20261103:
-// the copy for the organization learning period, the person's practice
+// The copy for the organization learning period, the person's practice
 // history and Undo, on web and in the native app. The honest promise of
-// binds every line:
+// docs/operations/learning-period-undo-design-20261103.md binds every line:
 // undo puts things back, it never unsends anything that went out, and Union
 // Ground keeps its normal record of each action and each undo. Nothing here
 // may say or imply that undo erases history. Native keeps its copy in
@@ -39,7 +38,12 @@ export const learningPeriodCatalogue = {
     "learningPeriod.offer.verified": "Starting it needs a sign-in with two-step verification.",
     "learningPeriod.offer.start": "Start the learning period",
     "learningPeriod.offer.started": "The learning period has started. It ends {when}.",
-    "learningPeriod.offer.failed": "The learning period could not be started. Check that you signed in with two-step verification, then try again.",
+    "learningPeriod.offer.failed": "We couldn't confirm whether the learning period started. Check its status before trying again.",
+    "learningPeriod.offer.verifiedAdmin": "Only an organization Admin signed in with two-step verification can start the learning period.",
+    "learningPeriod.offer.unavailable": "The learning period is not available for this organization.",
+    "learningPeriod.offer.sharedDemo": "The learning period cannot be started from the shared demo.",
+    "learningPeriod.offer.signInExpired": "Your sign-in expired. Sign in again to start the learning period.",
+    "learningPeriod.offer.notPermitted": "You do not have permission to start the learning period.",
     "learningPeriod.offer.used": "Your organization has already used its learning period.",
     "learningPeriod.running.admin": "Your organization's learning period is running. It ends {when}.",
     "learningPeriod.history.title": "Your practice history",
@@ -70,6 +74,7 @@ export const learningPeriodCatalogue = {
     "learningPeriod.reason.stale": "Your history changed while you were looking. It has been refreshed; try again.",
     "learningPeriod.reason.noLonger": "This practice action can no longer be undone.",
     "learningPeriod.reason.notAllowed": "You no longer have permission to make this change, or a legal hold covers it. Nothing changed.",
+    "learningPeriod.reason.lastChapterAdmin": "Undoing this would leave the campaign with no Admin. Nothing changed. Make another worker of the campaign an Admin first, then try again.",
     "learningPeriod.reason.failed": "Undo did not go through. Nothing changed. Try again.",
     "learningPeriod.reason.alreadyUndone": "This was already undone.",
     "learningPeriod.confirm.title": "Undo this practice action?",
@@ -134,6 +139,10 @@ export const learningPeriodCatalogue = {
     "learningPeriod.kind.task_unwatch": "Stopped watching a task",
     "learningPeriod.kind.task_file_upload": "Uploaded a file to a task",
     "learningPeriod.kind.task_file_remove": "Removed a task file",
+    "learningPeriod.kind.task_link_restore": "Restored a task link",
+    "learningPeriod.kind.task_dependency_restore": "Restored a task dependency",
+    "learningPeriod.kind.task_subtask_restore": "Restored a subtask link",
+    "learningPeriod.kind.task_file_restore": "Restored a task file",
     "learningPeriod.kind.task_checkoff_create": "Created a check-off list",
     "learningPeriod.kind.task_checkoff_status": "Opened or closed a check-off list",
     "learningPeriod.kind.task_checkoff_entry_create": "Placed a worker on a check-off list",
@@ -155,6 +164,7 @@ export const learningPeriodCatalogue = {
     "learningPeriod.kind.case_outcome_kept": "Recorded an issue outcome that stays as recorded",
     "learningPeriod.kind.case_file_upload": "Uploaded a file to an issue",
     "learningPeriod.kind.case_file_remove": "Removed an issue file",
+    "learningPeriod.kind.case_file_restore": "Restored an issue file",
     "learningPeriod.kind.case_bulk_update": "Updated several issues at once",
     "learningPeriod.kind.case_intake_convert": "Turned a worker's intake report into an issue",
     "learningPeriod.kind.case_operations_import": "Created issues with an operations import",
@@ -168,6 +178,7 @@ export const learningPeriodCatalogue = {
     "learningPeriod.kind.casework_reminder_create": "Set an issue reminder",
     "learningPeriod.kind.casework_reminder_status": "Snoozed, completed or cancelled an issue reminder",
     "learningPeriod.kind.casework_step_advance": "Moved an issue to its next step",
+    "learningPeriod.kind.casework_step_take_back": "Took back an issue's last move",
     "learningPeriod.kind.casework_macro_save": "Saved an issue macro",
     "learningPeriod.kind.casework_macro_save_kept": "Saved an issue macro that stays as saved",
     "learningPeriod.kind.casework_checklists_change": "Changed an issue checklist",
@@ -203,10 +214,12 @@ export const learningPeriodCatalogue = {
     "learningPeriod.kind.message_unreact": "Took back a reaction to a message",
     "learningPeriod.kind.message_save": "Saved a message for yourself",
     "learningPeriod.kind.message_unsave": "Unsaved a message",
+    "learningPeriod.kind.message_later_move": "Moved a saved message to another part",
     "learningPeriod.kind.message_reminder_set": "Set a message reminder",
     "learningPeriod.kind.message_reminder_change": "Changed, snoozed, finished or cancelled a message reminder",
     "learningPeriod.kind.scheduled_message_create": "Scheduled a message",
     "learningPeriod.kind.scheduled_message_cancel": "Cancelled a scheduled message",
+    "learningPeriod.kind.scheduled_message_update": "Changed a scheduled message",
     "learningPeriod.kind.broadcast_publish": "Published a broadcast or notice",
     "learningPeriod.kind.broadcast_retract": "Retracted a published notice",
     "learningPeriod.kind.digital_action_join": "Took part in a digital action",

@@ -4,7 +4,7 @@
 // private.casework_macro_actions_valid exactly. The lane shipped it with no
 // test of its own; these cover every action kind, the add/remove path, the
 // empty and failed loads, and the two save outcomes. Union Ground issues
-// have no grievance procedure (owner decision, 2026-10-13), so the editor
+// have no grievance procedure, so the editor
 // offers no advance_step action and reads no procedure.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,10 @@ import { CaseMacroEditor } from "../src/components/CaseMacroEditor.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MemberApiError } from "../src/lib/memberApi.js";
 import { catalogue } from "../src/lib/i18n.js";
+import { mountStylesheets, declaredFor } from "./helpers/appStylesheet.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const t = (key, vars = {}) => {
   const value = catalogue.en[key];
@@ -48,9 +52,9 @@ const pickers = () => ({
   listProcedures: vi.fn(),
 });
 
-function mount(api, chapterId = "wor") {
+function mount(api, chapterId = "wor", lang = "en") {
   return render(
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <CaseMacroEditor api={api} chapterId={chapterId} onNotice={api.onNotice || (() => {})} />
     </LanguageProvider>,
   );
@@ -63,6 +67,17 @@ const chooseStatus = (value = "active") => fireEvent.change(screen.getByLabelTex
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("case macro editor", () => {
+  // Record 12881 (U07-19, U07-25): one action reads "1 action", never "1 actions".
+  it("counts a macro's actions in the singular and the plural", async () => {
+    const two = { ...SAVED, id: "macro-two", name: "Two-step macro", actions: [{ kind: "set_status" }, { kind: "add_note" }] };
+    mount({ ...pickers(), listMacros: vi.fn().mockResolvedValue([SAVED, two]) });
+    await screen.findByText("Two-step macro");
+    const metas = [...document.querySelectorAll(".case-macros__meta")].map((node) => node.textContent);
+    expect(metas).toContain("1 action");
+    expect(metas).toContain("2 actions");
+    expect(metas).not.toContain("1 actions");
+  });
+
   it("renders nothing at all when the plane does not expose the macro read", () => {
     const { container } = mount({});
     expect(container.querySelector(".case-macros")).toBeNull();
@@ -361,7 +376,7 @@ describe("case macro editor", () => {
     }
   });
 
-  // Codex review round 2 on PR #2337. The failure line used to store the
+  // #2337. The failure line used to store the
   // sentence resolved by the render that started the save, so a coordinator who
   // switched profile language while the write was in flight read the refusal in
   // the language they had just left, beside a screen in the new one.
@@ -773,5 +788,34 @@ describe("case macro editor", () => {
     fireEvent.click(screen.getByRole("button", { name: t("caseMacros.cancel") }));
     await waitFor(() => expect(screen.queryByLabelText(t("caseMacros.name"))).toBeNull());
     expect(screen.getByRole("button", { name: t("caseMacros.new") })).toBeInTheDocument();
+  });
+
+  // #12775 (U07-20, U07-26): a turned-off macro had the same weight and Edit
+  // as live ones, marked only by a faint "Not available". It now sits below
+  // the live macros under its own label, whatever order the read returns.
+  it("lists turned-off macros under their own label below the live ones", async () => {
+    const unmount = mountStylesheets();
+    try {
+      mount({
+        ...pickers(),
+        listMacros: vi.fn().mockResolvedValue([
+          { id: "macro-2", name: "Roster request (retired)", chapterId: null, active: false, actions: [{ kind: "add_note" }] },
+          SAVED,
+        ]),
+        saveMacro: vi.fn(),
+      });
+      await screen.findByText("Resolve and note");
+      const [live, off] = screen.getAllByRole("list");
+      expect(within(live).getAllByRole("listitem").map((row) => within(row).getByText(/./u, { selector: "b" }).textContent)).toEqual(["Resolve and note"]);
+      expect(off).toHaveAccessibleName(t("caseMacros.inactiveGroup"));
+      expect(within(off).getByText("Roster request (retired)")).toBeInTheDocument();
+      expect(within(off).getByText(t("caseMacros.inactive"))).toHaveClass("case-macros__off");
+      expect(within(live).queryByText(t("caseMacros.inactive"))).toBeNull();
+      expect(declaredFor(".case-macros__list--off .case-macros__name")).toMatch(/color: var\(--muted-foreground\)/u);
+      // A turned-off macro can still be opened to turn it back on.
+      expect(within(off).getByRole("button", { name: t("caseMacros.edit") })).toBeEnabled();
+    } finally {
+      unmount();
+    }
   });
 });

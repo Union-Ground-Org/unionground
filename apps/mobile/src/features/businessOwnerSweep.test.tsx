@@ -15,10 +15,19 @@ const app = vi.hoisted(() => ({
   chapterMemberships: [{ chapterID: 'chapter-a', selected: true }], authorizedRoles: ['admin'],
   assuranceUnavailable: false, resumeDraftReads: { dashboard: true, memberships: true, staff: true },
 }));
+vi.mock('react-native', () => ({ View: 'View' }));
+vi.mock('../components/ui', () => ({ Button: 'Button' }));
+vi.mock('../lib/useNativeUi', () => ({ useNativeUi: () => ({}) }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => app }));
 vi.mock('../services/supabase', () => ({ captureSessionWriter: () => ({ userId: app.session.user.id }) }));
 import * as business from '../lib/useBusinessWriter';
+import { useShareItems } from './conversationItems/ShareItemAction';
 import { useRequestGeneration } from '../lib/useRequestGeneration';
+import { useMemo } from 'react';
+import { runInNewContext } from 'node:vm';
+import { bindBusinessApi } from '../services/businessWriters';
+import { createMemberSupportAdapter } from '../../../../src/features/memberSupport/adapter.js';
+import { createHandshakeOperations } from './handshakeOperations';
 
 type Control = { path: string; component: string; state: string; initial: string };
 const controls: Control[] = [
@@ -101,6 +110,41 @@ describe('pending operational state remains held for the composing person', () =
     expect(value, 'its own settled write must release the composing person').toBe(idle);
     expect(host.querySelector('button')?.disabled).toBe(false);
   });
+});
+
+// Each return to the app checks the session. Its reads are confirmed one step
+// before the app is open again, and until then it shows no organization.
+it('keeps a page, its open window and its requests through a session check, and not through a lost organization', async () => {
+  let owner: ReturnType<typeof business.useBusinessRequestOwner> = { person: null, workspace: null };
+  let share = { offered: false, scopeKey: '' };
+  let requests: RequestGeneration;
+  function Probe() {
+    owner = business.useBusinessRequestOwner(); requests = business.useBusinessRequests({}); share = useShareItems();
+    return null;
+  }
+  const render = async () => { await act(async () => root.render(createElement(Probe))); };
+  await render();
+  const before = { owner, share }; const ticket = requests!.capture(); const ready = { ...app };
+  const checking = { mode: 'booting', organizationID: null, dashboard: null, chapterMemberships: [], authorizedRoles: [],
+    resumeDraftReads: { dashboard: false, memberships: false, staff: false } };
+  Object.assign(app, checking); await render(); expect({ owner, share }).toEqual(before);
+  Object.assign(app, ready, { mode: 'booting', organizationID: null }); await render(); expect({ owner, share }).toEqual(before);
+  Object.assign(app, ready); await render(); expect({ owner, share }).toEqual(before); expect(ticket.isCurrent()).toBe(true);
+  // Somebody else during that check is nobody's page but their own.
+  Object.assign(app, checking, { session: { user: { id: 'owner-b' }, access_token: 'fixture-b' } }); await render();
+  expect(owner.person).toBe('owner-b'); expect(share.scopeKey).not.toBe(before.share.scopeKey); expect(ticket.isCurrent()).toBe(false);
+  Object.assign(app, ready); await render(); const back = requests!.capture();
+  app.organizationID = null; await render(); expect(owner).not.toEqual(before.owner); expect(share.scopeKey).not.toBe(before.share.scopeKey); expect(back.isCurrent()).toBe(false);
+});
+
+it.each<[string, string | null]>([['another organization', 'org-b'], ['no organization any more', null]])('takes the open window of a person without a campaign away in %s', async (_name, next) => {
+  let share = { offered: false, scopeKey: '' };
+  function Probe() { share = useShareItems(); return null; }
+  const render = async () => { await act(async () => root.render(createElement(Probe))); };
+  Object.assign(app, { dashboard: { member: { chapterID: null } }, chapterMemberships: [] });
+  await render(); const before = share.scopeKey;
+  Object.assign(app, { mode: 'booting', organizationID: null }); await render(); expect(share.scopeKey).toBe(before);
+  Object.assign(app, { mode: 'authenticated', organizationID: next }); await render(); expect(share.scopeKey).not.toBe(before);
 });
 
 describe('every repaired request key ignores transport object renewal', () => {

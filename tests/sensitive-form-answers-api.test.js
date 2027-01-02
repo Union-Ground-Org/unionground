@@ -12,6 +12,9 @@ import { PORTAL_HOST } from "./helpers/fictional-provider.js";
 
 // The official service's hosts are not in this edition; the fictional provider stands in.
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+import { saveFormDraft } from "../src/lib/memberApi.js";
+import { endFormDraftSession, replayFormDraft } from "../src/lib/formDraftSessions.js";
+import { createMemoryStore, enqueueWrite, pendingCount, replayQueue } from "../src/lib/outbox.js";
 
 vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn() }));
 const organization = randomUUID(), formId = randomUUID(), caller = randomUUID();
@@ -109,7 +112,7 @@ describe("sealed FMLA form drafts", () => {
     expect(writes()).toEqual([]);
   });
 
-  // #6363 round 2: the draft's identity before any answers are sent.
+  // #6363: the draft's identity before any answers are sent.
   it("prepares a sealed draft and returns only its id", async () => {
     prepared = { formId, organizationId: organization, envelope: seal(ANSWERS) };
     const res = await call({ operation: "prepare_sealed_form", args: { templateKey: "fmla_family" } });
@@ -148,7 +151,7 @@ describe("sealed FMLA form drafts", () => {
     expect(writes()).toEqual([]);
   });
 
-  // #6363 r3s2: a save prepared against one draft is refused, not retargeted,
+  // #6363: a save prepared against one draft is refused, not retargeted,
   // when prepare now names another (the first was submitted in between).
   it("refuses a save whose prepared form id is no longer the caller's open draft", async () => {
     const stale = await call({ operation: "save_sealed_form_draft", args: { templateKey: "fmla_self", answers: ANSWERS, expectedDataVersion: null, formId: randomUUID() } });
@@ -161,6 +164,14 @@ describe("sealed FMLA form drafts", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it.each([[0, "", 503, "sensitive-data-write-unavailable"], [500, "57014", 503, "sensitive-data-write-unavailable"], [403, "42501", 403, "sensitive-data-write-refused"]])(
+    "answers a sealed save whose write gave status %i and code %s with %i", async (status, code, expected, error) => {
+      const original = client.rpc.getMockImplementation();
+      client.rpc.mockImplementation(async (operation, args) => operation === "write_sensitive_content"
+        ? { data: null, status, error: { code } } : original(operation, args));
+      expect(await call({ operation: "save_sealed_form_draft", args: { templateKey: "fmla_self", answers: ANSWERS, expectedDataVersion: null } })).toMatchObject({ code: expected, body: { error } });
+    });
+
   it("binds a new draft's empty version and reports a stale locked save as a retryable conflict", async () => {
     const original = client.rpc.getMockImplementation();
     client.rpc.mockImplementation(async (operation, args) => operation === "write_sensitive_content"
@@ -171,7 +182,94 @@ describe("sealed FMLA form drafts", () => {
     expect(writes()[0].p_arguments).toMatchObject({ p_expected_data_version: null, p_changed: true });
   });
 
-  // SEC-UG-FORM-DRAFT-RETRY-BASELINE-VERSION-CAS-20261027 (#6233): a
+  // Tooling ledger 650: a save whose reply was lost moved the version itself,
+  // so sending it again is refused. When the caller's own open draft holds
+  // exactly the answers sent, the answer is that they are already saved, with
+  // the stored version; anything else stays a conflict.
+  describe("a refused save whose answers are already stored (ledger 650)", () => {
+    // The database's locked compare: a write lands only when it names the
+    // stored version (refuseAll: every write is refused).
+    let storedVersion = null, refuseAll = false;
+    const stored = (answers, extra = {}) => {
+      const envelope = seal(answers);
+      storedVersion = envelope.dataVersion;
+      rows = [{ id: formId, template_key: "fmla_self", organization_id: organization, status: "draft", answers: { sealed: true }, encrypted_content: { answers: envelope }, ...extra }];
+      return envelope;
+    };
+    const conflict = () => {
+      refuseAll = false;
+      const original = client.rpc.getMockImplementation();
+      client.rpc.mockImplementation(async (operation, args) => (operation === "write_sensitive_content"
+        ? (!refuseAll && args.p_arguments?.p_expected_data_version === storedVersion ? { error: null, data: formId } : { error: { code: "PT409", message: "private detail" } })
+        : original(operation, args)));
+    };
+    const resend = (answers) => call({ operation: "save_sealed_form_draft", args: { templateKey: "fmla_self", answers, step: 1, expectedDataVersion: randomUUID(), formId } });
+
+    it("answers already saved, with the stored version, when the open draft holds exactly these answers", async () => {
+      const envelope = stored(ANSWERS);
+      prepared.envelope = envelope;
+      conflict();
+      const res = await resend({ notes: "", dates: ANSWERS.dates, reason: ANSWERS.reason });
+      expect(res.code).toBe(200);
+      expect(res.body).toEqual({ data: { formId, dataVersion: envelope.dataVersion, alreadySaved: true } });
+      expect(JSON.stringify(res.body)).not.toContain("Synthetic leave reason");
+      expect(client.from).toHaveBeenCalledWith("member_forms");
+      // Nothing more is written: the next ordinary save, on the stored
+      // version, stores the step (#12718).
+      expect(writes()).toHaveLength(1);
+    });
+
+    it("stays a conflict when the stored answers differ, the draft is no longer open, or it cannot be read or opened", async () => {
+      conflict();
+      stored({ reason: "Saved elsewhere C" });
+      expect((await resend(ANSWERS)).body).toEqual({ error: "sensitive-data-conflict" });
+      stored(ANSWERS, { status: "submitted" });
+      expect((await resend(ANSWERS)).code).toBe(409);
+      stored(ANSWERS, { organization_id: randomUUID() });
+      expect((await resend(ANSWERS)).code).toBe(409);
+      rows = [];
+      expect((await resend(ANSWERS)).code).toBe(409);
+      // An envelope bound to another record does not open for this one.
+      stored(ANSWERS, { encrypted_content: { answers: seal(ANSWERS, randomUUID()) } });
+      expect((await resend(ANSWERS)).code).toBe(409);
+      expect(JSON.stringify((await resend(ANSWERS)).body)).not.toContain("Synthetic leave reason");
+    });
+
+    // #12718 final: a late replay of an older save with the same answers is
+    // answered as saved and writes nothing, so it can never put an older step
+    // back over a newer one; any refusal of its one write is answered the same.
+    it("answers a late replay with the same answers as saved and writes no step", async () => {
+      const envelope = stored(ANSWERS);
+      prepared.envelope = envelope;
+      conflict();
+      refuseAll = true;
+      const late = await call({ operation: "save_sealed_form_draft", args: { templateKey: "fmla_self", answers: ANSWERS, step: 0, expectedDataVersion: randomUUID(), formId } });
+      expect(late.body).toEqual({ data: { formId, dataVersion: envelope.dataVersion, alreadySaved: true } });
+      expect(writes()).toHaveLength(1);
+      expect(writes()[0].p_arguments.p_step).toBe(0);
+    });
+
+    it("lets the outbox replay of the save count as done through the member client", async () => {
+      endFormDraftSession();
+      const envelope = stored(ANSWERS);
+      prepared.envelope = envelope;
+      conflict();
+      vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+        const res = await call(JSON.parse(init.body));
+        return { ok: res.code >= 200 && res.code < 300, status: res.code, json: async () => res.body };
+      }));
+      const member = { auth: { getSession: async () => ({ data: { session: { access_token: "caller-token", user: { id: caller } } } }) } };
+      const store = createMemoryStore();
+      await enqueueWrite(store, caller, { kind: "formDraft", key: "fmla_self",
+        args: { fields: { templateKey: "fmla_self", formId, answers: ANSWERS, step: 1, expectedDataVersion: randomUUID() } } });
+      const pass = await replayQueue(store, caller, { formDraft: (args) => replayFormDraft({ memberId: caller, fields: args.fields, save: (fields) => saveFormDraft(member, fields) }) });
+      expect(pass).toMatchObject({ replayed: 1, failed: [] });
+      expect(await pendingCount(store, caller)).toBe(0);
+      vi.unstubAllGlobals();
+    });
+  });
+
+  // #6233: a
   // retry names the version it was built on; prepare's fresher read must not
   // replace it, or the locked compare would pass against the newer answers.
   it("passes the caller's baseline version to the locked compare, not the version prepare reads", async () => {
@@ -284,8 +382,10 @@ describe("own sealed answers for the member data export", () => {
   it("refuses an unverified caller and an export past the bound, and logs no answer", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const info = vi.spyOn(console, "log").mockImplementation(() => {});
-    client.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: "invalid JWT" } });
+    client.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 403, message: "invalid JWT" } });
     expect((await call({ operation: "get_my_sealed_form_answers" })).code).toBe(401);
+    client.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { name: "AuthRetryableFetchError", status: 0, message: "fetch failed" } });
+    expect(await call({ operation: "get_my_sealed_form_answers" })).toMatchObject({ code: 503, body: { error: "sensitive-data-read-unavailable" } });
     rows = Array.from({ length: EXPORT_SEALED_FORM_LIMIT + 1 }, () => ownRow(ANSWERS, { id: randomUUID() }));
     const over = await call({ operation: "get_my_sealed_form_answers" });
     expect(over.code).toBe(503);

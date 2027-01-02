@@ -200,8 +200,7 @@ live("founder from a join row (live)", () => {
         .toEqual([{ invitation_id: issued.invitationId }]);
     });
   });
-  it.each(["intake", "cli"].flatMap((origin) => ["operator", "confirmed", "no-stop"].map((method) => ({ origin, method }))))
-    ("refuses a founder resend after accepting, stop and failed acceptance; no-stop control still sends ($origin / $method)", async ({ origin, method }) => {
+  it.each(["intake", "cli"].flatMap((origin) => ["operator", "confirmed", "no-stop"].map((method) => ({ origin, method }))))("refuses a founder resend after accepting, stop and failed acceptance; no-stop control still sends ($origin / $method)", async ({ origin, method }) => {
       await withCase(async (client) => {
         const who = await operator(client), row = await joinRow(client);
         const issued = origin === "intake" ? await invite(client, who, row.id)

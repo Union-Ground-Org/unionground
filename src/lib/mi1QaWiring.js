@@ -146,6 +146,8 @@ export function useQaScopedActorState(client, actor) {
 const QA_API_METHODS = Object.freeze([
   "list", "get", "search", "ask", "officialReply", "followUp", "toggleVote", "accept",
   "editQuestion", "deleteQuestion", "editReply", "deleteReply", "officerQueue",
+  "removeQuestion", "removeReply",
+  "listArchivedQuestions", "setQuestionArchived", "listArchivedReplies", "setReplyArchived",
 ]);
 
 export function useStableQaApi(client, api = null) {

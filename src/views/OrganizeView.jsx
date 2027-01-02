@@ -128,7 +128,7 @@ const COPY = {
     ladder: "Participation ladder",
     safeRecognition: "Eligible recognition",
     neverReward: "Never rewarded",
-    coalition: "Chapter Handshakes",
+    coalition: "Campaign handshakes",
     coalitionSub: "Shared interest, bridge lead, governance, commitments, actions, and confirmed outcomes.",
     bridgeLead: "Bridge lead",
     governance: "Governance",
@@ -471,7 +471,7 @@ const RESISTANCE_URGENCY_LABELS = {
 const RESISTANCE_SOURCE_LABELS = {
   en: {
     worker_report: "Worker report",
-    steward_report: "Steward report",
+    steward_report: "Committee member report",
     organizer_note: "Organizer note",
     bargaining_record: "Bargaining record",
     document: "Document",
@@ -479,7 +479,7 @@ const RESISTANCE_SOURCE_LABELS = {
   },
   es: {
     worker_report: "Informe de trabajador",
-    steward_report: "Informe de representante",
+    steward_report: "Informe del miembro del comité",
     organizer_note: "Nota de organizador",
     bargaining_record: "Registro de negociación",
     document: "Documento",

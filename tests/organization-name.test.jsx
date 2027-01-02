@@ -41,10 +41,10 @@ describe("organization name in the shell and member card", () => {
   });
 
   it("shows the organization on the desktop rail and never repeats the product wordmark", () => {
-    const rail = (value, roleLabel = null) => render(
+    const rail = (value) => render(
       <LanguageProvider lang="en">
         <OrganizationNameProvider value={value}>
-          <DesktopRail renderMode="desktop" active="today" onNavigate={() => {}} roleLabel={roleLabel} user={{ name: "Alex Example", initials: "AE", onProfile: () => {} }} />
+          <DesktopRail renderMode="desktop" active="admin" activeHat="admin" staffPlanes={[{ key: "admin", labelKey: "demo.hatAdmin", path: "/m/admin" }]} onNavigate={() => {}} user={{ name: "Alex Example", initials: "AE", onProfile: () => {} }} />
         </OrganizationNameProvider>
       </LanguageProvider>,
     );
@@ -53,9 +53,7 @@ describe("organization name in the shell and member card", () => {
     view.unmount();
     view = rail(null);
     expect(view.container.querySelector(".desktop-rail__org")).toBeNull();
-    view.unmount();
-    view = rail(null, "Admin");
-    expect(view.container.querySelector(".desktop-rail__org").textContent).toBe("Union Ground · Admin");
+    expect(screen.getByText("Working as Admin")).toBeInTheDocument();
     view.unmount();
   });
 
@@ -128,17 +126,17 @@ describe("desktop rail organization line", () => {
     return render(
       <LanguageProvider lang="en">
         <OrganizationNameProvider value={LONG}>
-          <DesktopRail renderMode="desktop" active="today" workspaceTheme={theme} onNavigate={() => {}} onNotifications={() => {}} roleLabel="Steward" user={{ name: "Alex Example", initials: "AE", onProfile: () => {} }} />
+          <DesktopRail renderMode="desktop" active="today" workspaceTheme={theme} onNavigate={() => {}} onNotifications={() => {}} user={{ name: "Alex Example", initials: "AE", onProfile: () => {} }} />
         </OrganizationNameProvider>
       </LanguageProvider>,
     );
   }
 
-  it("renders a long organization name in full, with the role, as the line's text", () => {
+  it("renders a long organization name in full as the line's text", () => {
     const { container } = renderRail();
     const org = container.querySelector(".desktop-rail__org");
-    expect(org.textContent).toBe(`${LONG} · Steward`);
-    expect(screen.getByText(`${LONG} · Steward`)).toBe(org);
+    expect(org.textContent).toBe(LONG);
+    expect(screen.getByText(LONG)).toBe(org);
     // No truncation: no clamp, ellipsis or hidden overflow on the line.
     const style = getComputedStyle(org);
     expect(style.textOverflow).not.toBe("ellipsis");
@@ -162,7 +160,7 @@ describe("desktop rail organization line", () => {
     expect(container.querySelector(".desktop-rail__bell")).not.toBeNull();
   });
 
-  // Union green is the only theme (owner ruling, November 3, 2026): the
+  // Union green is the only theme: the
   // retired Cobalt Signal brand-row exclusion is gone, so the wrapping row
   // holds in the identity.
   it.each(["union-ground"])("wraps the brand row the same way in %s", (theme) => {

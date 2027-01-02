@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyPageMetadata, canonicalUrlForPath, metadataForPath, PUBLIC_ORIGIN, SOCIAL_IMAGE_URL, usePageMetadata } from "../src/lib/pageMetadata.js";
+import { applyPageMetadata, canonicalUrlForPath, metadataForPath, PUBLIC_ORIGIN, SOCIAL_IMAGE_URL, usePageMetadata, setUnionsProfileTitle } from "../src/lib/pageMetadata.js";
 import { PUBLIC_ROUTE_METADATA, robotsForLocation } from "../src/lib/publicPageMetadata.js";
 import { useSignInPathMetadata } from "../src/lib/signInPathMetadata.js";
 
@@ -138,8 +138,8 @@ describe("public sign-in, invitation and app pages", () => {
   });
 
   it("follows the session on a sign-in path: workspace after sign-in, sign-in again after sign-out", () => {
-    // MemberApp keeps the /auth address across both transitions, and the
-    // route-level hook only reruns on a new pathname.
+    // Exercise metadata at a fixed pathname. The separate workspace
+    // address effect only mounts after the protected workspace opens.
     window.history.replaceState(null, "", "/login/");
     // The hook takes the screen MemberApp shows ("sign-in", "landing",
     // "workspace", or null while the session settles), not a signed-in flag.
@@ -180,6 +180,20 @@ describe("public sign-in, invitation and app pages", () => {
     const source = readFileSync(`${process.cwd()}/src/App.jsx`, "utf8");
     expect(source).toContain("useSignInPathMetadata(headScreen);");
     expect(source).toContain(': session ? "workspace" : showSignIn || demo ? "sign-in" : "landing";');
+  });
+
+  it("never names another page: a profile that opens or closes after the visitor has left /unions leaves that page's tab", () => {
+    setUnionsProfileTitle("General Workers Local 1");
+    window.history.pushState({}, "", "/privacy");
+    applyPageMetadata("/privacy");
+    expect(document.title).toBe("Privacy | Union Ground");
+    // The profile closes as the directory unmounts: the new page keeps its tab.
+    setUnionsProfileTitle(null);
+    expect(document.title).toBe("Privacy | Union Ground");
+    // And a profile name set while elsewhere does not take the tab either.
+    setUnionsProfileTitle("General Workers Local 2");
+    expect(document.title).toBe("Privacy | Union Ground");
+    setUnionsProfileTitle(null);
   });
 });
 

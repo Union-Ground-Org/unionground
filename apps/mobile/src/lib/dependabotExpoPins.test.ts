@@ -3,10 +3,10 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 
 // Dependabot must never bump a dependency the Expo SDK pins (
-//): the weekly minor-and-patch group would otherwise move react,
+// The weekly minor-and-patch group would otherwise move react,
 // react-dom or a community native module away from the SDK's tested version.
 // The ignore must name version-update types only, because a bare
-// dependency-name ignore also suppresses security updates (Codex on).
+// dependency-name ignore also suppresses security updates.
 // scripts/classify-ci-worklist-change.mjs runs this suite on a change to
 // .github/dependabot.yml alone.
 const require = createRequire(import.meta.url);

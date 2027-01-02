@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { advanceFormDraftLane, endFormDraftSession, forgetListedReplayedForms, forgetReplayedNewForm, formDraftLaneTurn, formDraftSessionGeneration, memberDraftSaves, mountFormEditor, newFormEditorToken, pageSessionId, replayedNewFormFor, replayFormDraft } from "../src/lib/formDraftSessions.js";
+import { advanceFormDraftLane, endFormDraftSession, forgetConfirmedQueuedSave, forgetListedReplayedForms, forgetQueuedFormDraft, forgetReplayedNewForm, formDraftLaneTurn, formDraftSessionGeneration, isConfirmedQueuedSave, memberDraftSaves, mountFormEditor, newFormEditorToken, pageSessionId, recoverQueuedLaneSave, replayedNewFormFor, replayFormDraft } from "../src/lib/formDraftSessions.js";
 import { createMemoryStore, enqueueWrite, OUTBOX_REPLAY_DEFERRED, pendingCount, replayQueue } from "../src/lib/outbox.js";
 
 describe("form-draft sessions", () => {
@@ -18,7 +18,7 @@ describe("form-draft sessions", () => {
 
   it("is ended by the shell whenever the session guard reports an identity change", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.jsx"), "utf8");
-    expect(app).toMatch(/import \{ endFormDraftSession(?:, replayFormDraft)? \} from "\.\/lib\/formDraftSessions\.js";/);
+    expect(app).toMatch(/import \{[^}]*\bendFormDraftSession\b[^}]*\} from "\.\/lib\/formDraftSessions\.js";/);
     const start = app.indexOf("const beginSessionGeneration = useCallback(");
     const branch = app.indexOf("if (guardRef.current.beginSession(nextUserId, options)) {", start);
     expect(start).toBeGreaterThan(-1);
@@ -122,7 +122,66 @@ describe("a lane moves only to a higher revision of its form (advanceFormDraftLa
 
 // The outbox's formDraft replay, follow-ups of #8770's final.
 describe("replaying a queued form-draft save", () => {
-  // #8935 (r5s1): the save committed but its reply was lost, so the replay is
+  // Tooling ledger 672: a unit save that committed while per-unit settings
+  // were released, and lost its reply, is refused on replay once they are held
+  // ("unit membership changed", 42501, before any revision is compared). The
+  // replay reads the stored draft as for form_saved_elsewhere.
+  describe("a unit save refused because unit settings are now held", () => {
+    const heldRefusal = () => Object.assign(new Error("Form: unit membership changed"), { code: "42501", details: null });
+    const unitEntry = { templateKey: "grievance", formId: "form-u", answers: B, baseRevision: 1, unitId: "unit-a", chapterId: "chapter-1", organizationId: "org-1", editorToken: TOKEN };
+    const committed = { id: "form-u", answers: { ...B }, revision: 2, settingsScope: { chapterId: "chapter-1", unitId: "unit-a", unitName: "Night shift" } };
+
+    it("counts as committed when the stored draft is the entry's own unit draft with its answers", async () => {
+      const readStored = vi.fn(async () => committed);
+      await expect(replayFormDraft({ memberId: "member-1", fields: unitEntry, save: async () => { throw heldRefusal(); }, readStored }))
+        .resolves.toEqual({ formId: "form-u", revision: 2 });
+      expect(readStored).toHaveBeenCalledOnce();
+    });
+
+    it("stays refused when the stored draft is another unit's or holds other answers", async () => {
+      const otherUnit = async () => ({ ...committed, settingsScope: { chapterId: "chapter-1", unitId: "unit-b" } });
+      const otherAnswers = async () => ({ ...committed, answers: { summary: "Another session" } });
+      for (const readStored of [otherUnit, otherAnswers]) {
+        await expect(replayFormDraft({ memberId: "member-1", fields: unitEntry, save: async () => { throw heldRefusal(); }, readStored }))
+          .rejects.toMatchObject({ code: "42501" });
+      }
+    });
+
+    // Ledger 1179: the refusal comes before any revision check, so a stored
+    // draft still at the entry's base revision is not the replay's own write.
+    // Ledger 1192: the revision rises only when the answers change, so a
+    // committed save that changed only the step stays at the base revision.
+    it("counts a step-only save at the base revision when the stored step is the entry's", async () => {
+      const stepEntry = { ...unitEntry, step: 3 };
+      const stepOnly = async () => ({ ...committed, revision: stepEntry.baseRevision, step: 3 });
+      await expect(replayFormDraft({ memberId: "member-1", fields: stepEntry, save: async () => { throw heldRefusal(); }, readStored: stepOnly }))
+        .resolves.toEqual({ formId: "form-u", revision: stepEntry.baseRevision });
+      const otherStep = async () => ({ ...committed, revision: stepEntry.baseRevision, step: 1 });
+      const noStep = async () => ({ ...committed, revision: stepEntry.baseRevision, step: null });
+      for (const readStored of [otherStep, noStep]) {
+        await expect(replayFormDraft({ memberId: "member-1", fields: stepEntry, save: async () => { throw heldRefusal(); }, readStored }))
+          .rejects.toMatchObject({ code: "42501" });
+      }
+    });
+
+    it("stays refused when the stored draft is still at the entry's base revision with another step", async () => {
+      const atBase = async () => ({ ...committed, revision: unitEntry.baseRevision, step: 9 });
+      await expect(replayFormDraft({ memberId: "member-1", fields: unitEntry, save: async () => { throw heldRefusal(); }, readStored: atBase }))
+        .rejects.toMatchObject({ code: "42501" });
+    });
+
+    it("does not read for a non-unit entry or another 42501 refusal", async () => {
+      const readStored = vi.fn(async () => committed);
+      await expect(replayFormDraft({ memberId: "member-1", fields: queuedB, save: async () => { throw heldRefusal(); }, readStored }))
+        .rejects.toMatchObject({ code: "42501" });
+      const otherRefusal = () => Object.assign(new Error("Form: not authorized"), { code: "42501" });
+      await expect(replayFormDraft({ memberId: "member-1", fields: unitEntry, save: async () => { throw otherRefusal(); }, readStored }))
+        .rejects.toThrow("not authorized");
+      expect(readStored).not.toHaveBeenCalled();
+    });
+  });
+
+  // #8935: the save committed but its reply was lost, so the replay is
   // refused against the revision it moved itself.
   it("counts a replay as committed at the stored revision when the stored draft holds exactly the queued answers", async () => {
     const queue = install();
@@ -138,7 +197,7 @@ describe("replaying a queued form-draft save", () => {
     expect(queue.confirmed).toMatchObject({ answers: B, revision: 2 });
   });
 
-  // #8939 (r6s1): a newer confirmation landed while the replay was in flight.
+  // #8939: a newer confirmation landed while the replay was in flight.
   it("leaves a newer confirmation in place when the replay's reply arrives late", async () => {
     const queue = install();
     const reply = deferred();
@@ -150,7 +209,7 @@ describe("replaying a queued form-draft save", () => {
     expect(queue.confirmed).toMatchObject({ answers: C, revision: 3 });
   });
 
-  // a review note (r6s2) and #8949 round 1 (r1s1, r2s1): the member
+  // a review note and #8949: the member
   // signed out or another member signed in while the replay was on its way.
   // After every await the app's client may speak for the next member, so
   // nothing more is sent or read and no lane is touched.
@@ -226,7 +285,7 @@ describe("replaying a queued form-draft save", () => {
     expect(executor).toContain("isCurrent: operation.isCurrent");
     // The save and the recovery read are pinned to that member: they send
     // nothing once another member is signed in, and carry that member's token
-    // (#8966 held-commit review; forms-api.test.js proves the pin itself).
+    // (#8966, forms-api.test.js proves the pin itself).
     expect(executor.indexOf("const asUser = ")).toBeLessThan(executor.indexOf("replayFormDraft({"));
     expect(executor).toContain("save: (fields) => saveFormDraft(supabase, fields, { asUser })");
     expect(executor).toMatch(/readStored: \(fields\) => readStoredFormDraft\(supabase, \{[^}]*\}, \{ asUser \}\)/);
@@ -276,7 +335,7 @@ describe("replaying a queued form-draft save", () => {
     expect(replayedNewFormFor("member:member-1", "grievance")).toBeUndefined();
   });
 
-  // #9457 round 1: the page drops the note once it learns the form is gone
+  // #9457: the page drops the note once it learns the form is gone
   // (only a note naming that form) or once a save of the template is
   // confirmed (any note of the template); another member's note stays.
   it("drops a note naming a form found gone, or any note of the template after a confirmed save", async () => {
@@ -308,7 +367,7 @@ describe("replaying a queued form-draft save", () => {
     endFormDraftSession();
   });
 
-  // R-8935: a lane at any revision other than the entry's base keeps it, so an
+  // #8935: a lane at any revision other than the entry's base keeps it, so an
   // editor showing other answers is refused rather than saved over the replay.
   it("moves a lane only while it holds exactly the revision the entry was based on", async () => {
     const queue = install({ confirmed: { answers: { summary: "Older" }, baseVersion: null, revision: 1 } });
@@ -334,7 +393,7 @@ describe("replaying a queued form-draft save", () => {
   // editor. It is sent as queued (save_form_draft, base answers), and its reply
   // is a bare form id: it moves no lane, so the editor's next save names what
   // it shows and is refused against B, never written over it (Main moves this
-  // base with no condition; R-9392D, the r1s1 ground, is safer than Main). Its
+  // base with no condition; R-9392D is safer than Main). Its
   // lost reply is still recognised: the entry goes without an error.
   it("moves no lane for an entry queued by the previous build, and recognises its lost reply", async () => {
     const queue = install();
@@ -350,7 +409,7 @@ describe("replaying a queued form-draft save", () => {
     expect(queue.confirmed).toMatchObject({ answers: A, revision: 1 });
   });
 
-  // #9392 round 1 (r2s2) and #9403 round 1 (r2s1): the recovery read must find
+  // #9392 and #9403: the recovery read must find
   // the very draft the entry was for, comparing only what the database stores.
   // An ordinary or unit row keeps organization_id null (only a sealed form sets
   // it); its settings_scope is the stamp {chapterId, unitId, unitName}.
@@ -376,7 +435,7 @@ describe("replaying a queued form-draft save", () => {
     await refused(stored({ chapterId: "chapter-1", unitId: "unit-a", unitName: "A" }), plain);
     await expect(replayFormDraft({ memberId: "member-1", fields: plain, save: async () => { throw elsewhere(); }, readStored: stored({}) }))
       .resolves.toEqual({ formId: "form-b", revision: 1 });
-    // #9403 final (r4s1): an entry with no unit (the legacy workflow) that
+    // #9403 final: an entry with no unit (the legacy workflow) that
     // names its form matches that exact form whatever stamp it kept; another
     // form, or a sealed-kind row of another organization, still never does.
     const named = { templateKey: "grievance", formId: "form-b", answers: B, baseRevision: 1 };
@@ -419,7 +478,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     return () => { queue.tail = null; return replayFormDraft({ memberId: "member-1", fields, save: db.save }); };
   };
 
-  it("r3s1, r4s1: the save ahead saved the same answers again (no new revision), then the replay's C lands", async () => {
+  it("the save ahead saved the same answers again (no new revision), then the replay's C lands", async () => {
     const ahead = deferred();
     const queue = install({ tail: ahead.promise, confirmed: { answers: B, baseVersion: null, revision: 2 } });
     const db = server(B, 2);
@@ -431,7 +490,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(queue.confirmed).toMatchObject({ answers: C, revision: 3 });
   });
 
-  it("r5s1, r6s1: the save ahead wrote the replay's base over other answers", async () => {
+  it("the save ahead wrote the replay's base over other answers", async () => {
     const ahead = deferred();
     const queue = install({ tail: ahead.promise });
     const db = server(A, 1);
@@ -443,7 +502,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(db.answers).toEqual(C);
   });
 
-  it("r7s1, r8s1: a reload during the wait only caught up with the save ahead", async () => {
+  it("a reload during the wait only caught up with the save ahead", async () => {
     const ahead = deferred();
     const queue = install({ tail: ahead.promise });
     const db = server(B, 2);
@@ -456,7 +515,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(queue.confirmed).toMatchObject({ answers: C, revision: 3 });
   });
 
-  it("r1s2: a reload during the request brought another session's answers, which stay", async () => {
+  it("a reload during the request brought another session's answers, which stay", async () => {
     const queue = install();
     const reply = deferred();
     const pending = replayFormDraft({ memberId: "member-1", fields: queuedB, save: () => reply.promise });
@@ -475,7 +534,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     return { pending, read };
   };
 
-  it("r9s1: a refresh caught up with B before the replay sent, then another device saved A back", async () => {
+  it("a refresh caught up with B before the replay sent, then another device saved A back", async () => {
     const queue = install();
     const db = server(B, 2);
     reload(queue, B, 2);
@@ -490,7 +549,7 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(db).toMatchObject({ answers: D, revision: 4 });
   });
 
-  it("r10s1: the editor resumed B during the replay, then another device saved A back and the editor resumed A", async () => {
+  it("the editor resumed B during the replay, then another device saved A back and the editor resumed A", async () => {
     const queue = install();
     const db = server(B, 2);
     const { pending, read } = lostReply(db);
@@ -506,11 +565,11 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(db.sent.filter((fields) => fields.answers === D)).toHaveLength(1);
   });
 
-  // r11s1, r12s1: the reload of A was equal to what the lane already held, so
+  // The reload of A was equal to what the lane already held, so
   // the old reconciliation counter stayed put and the late replay confirmed
   // B over it. The reload names revision 3, above the lane's 1, so the lane
   // takes it; the replay's revision 2 is below it and changes nothing.
-  it("r11s1, r12s1: an equal reload of the base, written back after the replay, is newer and stays", async () => {
+  it("an equal reload of the base, written back after the replay, is newer and stays", async () => {
     const queue = install();
     const db = server(A, 1);
     const reply = deferred();
@@ -544,10 +603,10 @@ describe("the #8949 sequences: the higher revision wins", () => {
     expect(db).toMatchObject({ answers: D, revision: 3 });
   });
 
-  // r12s2: the second base did not survive the offline outbox. There is one
+  // The second base did not survive the offline outbox. There is one
   // base now, the revision, and it is plain JSON in the queued entry: after a
   // page reload (no lane at all) the replay is still checked against it.
-  it("r12s2: an entry's base revision survives the outbox and a page reload", async () => {
+  it("an entry's base revision survives the outbox and a page reload", async () => {
     const entry = JSON.parse(JSON.stringify({ fields: { ...queuedB, baseRevision: 3, answers: D } }));
     expect(entry.fields.baseRevision).toBe(3);
     endFormDraftSession();
@@ -644,7 +703,7 @@ describe("the editor token", () => {
     expect(TOKEN.startsWith("an-earlier-page:")).toBe(false);
   });
 
-  // The final on #9392 (r4s1): a failed attempt, then a retry after another
+  // The final on #9392: a failed attempt, then a retry after another
   // editor took the lane, moves nothing.
   it("moves nothing on a retry after another editor took the lane during a failed attempt", async () => {
     const queue = install();
@@ -683,7 +742,7 @@ describe("the editor token", () => {
 });
 
 // #9403: the page-session id never uses Math.random (the scan) and is never a
-// clock value that two pages could share (round 1, r2s2). It takes the
+// clock value that two pages could share. It takes the
 // platform's randomUUID, else getRandomValues; with neither there is no id,
 // no editor token, and an entry such a page queues moves no lane.
 describe("the page-session id", () => {
@@ -729,5 +788,116 @@ describe("the page-session id", () => {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  });
+});
+
+// Tooling ledger 665 follow-up (#12692): a lane that confirmed
+// two queued saves before the outbox replayed either keeps both confirmations,
+// so each entry's replay counts as committed, not only the latest one's.
+describe("a lane's confirmations of its queued saves", () => {
+  it("prunes only the confirmation whose entry was removed, preserving a replacement", () => {
+    const queue = install();
+    const owner = { epoch: 0, owner: "member:member-1", templateKey: "grievance" };
+    queue.queuedSave = { formId: "form-1", answers: B, baseRevision: 1, epoch: 0, editorToken: TOKEN };
+    const old = recoverQueuedLaneSave(queue, { id: "form-1", answers: B, revision: 2 }, owner);
+    const replacement = { ...old };
+    const key = [...queue.confirmedEntries.keys()][0];
+    queue.confirmedEntries.set(key, replacement);
+    forgetConfirmedQueuedSave(queue, old);
+    expect(queue.confirmedEntries.get(key)).toBe(replacement);
+    forgetConfirmedQueuedSave(queue, replacement);
+    expect(queue.confirmedEntries.size).toBe(0);
+  });
+
+  it("does not identify a queued save at another step as the confirmed save", () => {
+    const queue = install();
+    queue.queuedSave = { formId: "form-1", answers: B, step: 2, baseRevision: 1, epoch: 0, editorToken: TOKEN };
+    const confirmed = recoverQueuedLaneSave(queue, { id: "form-1", answers: B, step: 2, revision: 2 },
+      { epoch: 0, owner: "member:member-1", templateKey: "grievance" });
+    expect(isConfirmedQueuedSave(confirmed, { formId: "form-1", baseRevision: 1, answers: B, step: 0 })).toBe(false);
+    expect(isConfirmedQueuedSave(confirmed, { formId: "form-1", baseRevision: 1, answers: B, step: 2 })).toBe(true);
+  });
+
+  it("keeps one per queued save, and each replay takes its own once", async () => {
+    const queue = install();
+    const owner = { epoch: 0, owner: "member:member-1", templateKey: "grievance" };
+    queue.queuedSave = { formId: "form-1", answers: B, baseRevision: 1, epoch: 0, editorToken: TOKEN };
+    expect(recoverQueuedLaneSave(queue, { id: "form-1", answers: B, revision: 2 }, owner)).toMatchObject({ baseRevision: 1, revision: 2 });
+    queue.queuedSave = { formId: "form-1", answers: C, baseRevision: 2, epoch: 0, editorToken: TOKEN };
+    expect(recoverQueuedLaneSave(queue, { id: "form-1", answers: C, revision: 3 }, owner)).toMatchObject({ baseRevision: 2, revision: 3 });
+    expect(queue.confirmed).toMatchObject({ answers: C, revision: 3 });
+
+    // The stored form now holds D, written past both.
+    const refused = async () => { throw elsewhere(); };
+    const stored = async () => ({ id: "form-1", answers: D, revision: 4, settingsScope: {}, organizationId: null });
+    const replay = (answers, baseRevision) => replayFormDraft({ memberId: "member-1", save: refused, readStored: stored,
+      fields: { templateKey: "grievance", formId: "form-1", answers, step: 0, baseRevision } });
+    expect(await replay(B, 1)).toEqual({ formId: "form-1", revision: 2 });
+    expect(await replay(C, 2)).toEqual({ formId: "form-1", revision: 3 });
+    // Taken once: a second replay of B is a refusal again.
+    await expect(replay(B, 1)).rejects.toMatchObject({ details: "form_saved_elsewhere" });
+    expect(queue.confirmed).toMatchObject({ answers: C, revision: 3 });
+  });
+
+  it("confirms nothing for a stored form that does not hold the queued answers", () => {
+    const queue = install();
+    queue.queuedSave = { formId: "form-1", answers: B, baseRevision: 1, epoch: 0, editorToken: TOKEN };
+    expect(recoverQueuedLaneSave(queue, { id: "form-1", answers: D, revision: 2 }, { epoch: 0, owner: "member:member-1", templateKey: "grievance" })).toBeNull();
+    expect(queue.confirmed).toMatchObject({ answers: A, revision: 1 });
+  });
+});
+
+describe("removing a recovered form's outbox entry", () => {
+  const operation = () => ({ userId: "member-1", isCurrent: () => true });
+  const seed = async () => {
+    const store = createMemoryStore();
+    await enqueueWrite(store, "member-1", { kind: "formDraft", key: "grievance", args: { fields: { formId: "form-1" } } });
+    await enqueueWrite(store, "member-1", { kind: "formDraft", key: "other", args: { fields: { formId: "form-2" } } });
+    return store;
+  };
+  const fields = (store, onPending, op = operation()) => ({ store, onPending, operation: op,
+    memberId: "member-1", templateKey: "grievance", matches: (queued) => queued.formId === "form-1" });
+
+  it("recounts the remaining entries immediately after deleting the recovered save", async () => {
+    const store = await seed();
+    const onPending = vi.fn();
+    expect(await forgetQueuedFormDraft(fields(store, onPending))).toBe(true);
+    expect(onPending).toHaveBeenCalledExactlyOnceWith(1);
+    expect(await pendingCount(store, "member-1")).toBe(1);
+  });
+
+  it("does not publish a count after the captured session ends during the recount", async () => {
+    const store = await seed();
+    const onPending = vi.fn();
+    let current = true;
+    const list = store.listEntries.bind(store);
+    store.listEntries = async (...args) => { const rows = await list(...args); current = false; return rows; };
+    expect(await forgetQueuedFormDraft(fields(store, onPending, { userId: "member-1", isCurrent: () => current }))).toBe(true);
+    expect(onPending).not.toHaveBeenCalled();
+  });
+
+  it("refuses a different or ended session before deleting anything", async () => {
+    const store = await seed();
+    const onPending = vi.fn();
+    expect(await forgetQueuedFormDraft(fields(store, onPending, { userId: "member-2", isCurrent: () => true }))).toBe(false);
+    expect(await forgetQueuedFormDraft(fields(store, onPending, { userId: "member-1", isCurrent: () => false }))).toBe(false);
+    expect(await pendingCount(store, "member-1")).toBe(2);
+    expect(onPending).not.toHaveBeenCalled();
+  });
+
+  it("keeps successful deletion confirmed if the pending-count read fails", async () => {
+    const store = await seed();
+    store.listEntries = async () => { throw new Error("storage read failed"); };
+    const onPending = vi.fn();
+    expect(await forgetQueuedFormDraft(fields(store, onPending))).toBe(true);
+    expect(onPending).not.toHaveBeenCalled();
+  });
+
+  it("does not recount or clear a replacement queued save", async () => {
+    const store = await seed();
+    const onPending = vi.fn();
+    expect(await forgetQueuedFormDraft({ ...fields(store, onPending), matches: () => false })).toBe(false);
+    expect(await pendingCount(store, "member-1")).toBe(2);
+    expect(onPending).not.toHaveBeenCalled();
   });
 });

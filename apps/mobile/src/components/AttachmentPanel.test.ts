@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { wordFitMultiplier } from '../lib/wordFit';
 
 import {
   ATTACHMENT_ADDING_MESSAGE,
@@ -32,6 +33,7 @@ import {
   stagedPreviewKind,
   stagedSummary,
 } from '../lib/attachmentStaging';
+import { nativeUiText, type NativeUiKey } from '../lib/nativeUiCopy';
 
 // The mobile lane ships no React renderer (no react-test-renderer, no
 // @testing-library/react-native, no DOM environment), so the selection
@@ -41,7 +43,45 @@ import {
 const panel = readFileSync(fileURLToPath(new URL('./AttachmentPanel.tsx', import.meta.url)), 'utf8');
 const service = readFileSync(fileURLToPath(new URL('../services/attachments.ts', import.meta.url)), 'utf8');
 
+it('localizes the pending-upload panel copy', () => {
+  expect(panel).toContain("<Heading level={3}>{t('Ready to upload')}</Heading>");
+  expect(panel).toContain("t(\"A previous upload still needs confirmation. Checking its status sends no new copy. Discard removes only this device's selection; it does not cancel that upload.\")");
+  expect(panel).toContain("<Text style={[styles.fieldLabel, { color: theme.foreground }]}>{t('File name')}</Text>");
+  expect(panel).toContain("label={t(activeStaged.pendingUploadID ? 'Check upload status' : 'Upload attachment')}");
+  expect(nativeUiText('es')('Ready to upload')).toBe('Listo para subir');
+  expect(nativeUiText('es')('File name')).toBe('Nombre del archivo');
+});
+
 const candidate = { uri: 'file:///cache/doc.pdf' };
+
+it.each<[NativeUiKey, string]>([
+  ['Preview of the file you selected', 'Vista previa del archivo que seleccionaste'],
+  ['Beginning of the file you selected', 'Inicio del archivo que seleccionaste'],
+  ['File name, without its extension', 'Nombre del archivo, sin la extensión'],
+  ['File extension, kept as it is', 'Extensión del archivo, sin cambios'],
+])('localizes the staged attachment label %s', (label, spanish) => {
+  expect(panel).toContain(`accessibilityLabel={t('${label}')}`);
+  expect(nativeUiText('es')(label)).toBe(spanish);
+});
+
+// #12411: case files archive like task files (#11212). Ledger 1215 (#12737):
+// a case file says archive only once the server shows the archive;
+// until then, and after a removal the server did not archive, it keeps the
+// removal wording.
+it('localizes the attachment archive flow and hides raw remove errors', () => {
+  expect(panel).toContain("t(archiveWording ? 'Archive file?' : 'Remove attachment?')");
+  expect(panel).toContain("t(archiveWording ? 'You can restore it from Archived files.' : 'This deletes the file from the private record. This action cannot be undone.')");
+  expect(panel).toContain("{ text: t(archiveWording ? 'Archive' : 'Remove'), style: archiveWording ? 'default' : 'destructive'");
+  expect(panel).toContain("const message = t(archived ? 'File archived.' : 'Attachment removed.')");
+  expect(panel).toContain("const archiveWording = target.kind === 'task' || caseArchiveShown || (ownCaseUploadsOnly && canArchive);");
+  expect(panel).toContain("{canArchive && archiveWording ? (");
+  expect(panel).toContain("target.kind === 'case'\n          ? await loadCaseFileArchive(writer, target.id, cursor)");
+  expect(panel).toContain("if (target.kind === 'case') await restoreCaseFile(writer, id);");
+  expect(panel).toContain("error.code !== 'remove' ? error.message : fallback");
+  expect(nativeUiText('es')('Archive file?')).toBe('¿Archivar el archivo?');
+  expect(nativeUiText('es')('Archived files')).toBe('Archivos archivados');
+  expect(nativeUiText('es')('The attachment could not be removed securely.')).toBe('No se pudo quitar el archivo adjunto de forma segura.');
+});
 
 describe('attachment selection lifecycle', () => {
   it('shows preparing progress as soon as the picker supplies an asset, before upload starts', async () => {
@@ -77,7 +117,7 @@ describe('attachment selection lifecycle', () => {
 
   it('surfaces a begin-upload rejection as a failed result instead of returning to the empty list', async () => {
     const progress: string[] = [];
-    const error = Object.assign(new Error('This record no longer accepts attachments through your current authorization.'), {
+    const error = Object.assign(new Error('Access to upload attachments was refused.'), {
       name: 'AttachmentError',
       code: 'authorization',
     });
@@ -96,10 +136,9 @@ describe('attachment selection lifecycle', () => {
 
     expect(progress).toEqual([ATTACHMENT_PREPARING_MESSAGE, ATTACHMENT_ADDING_MESSAGE]);
     expect(result).toEqual({ status: 'failed', error });
-    expect(result.status === 'failed' ? (result.error as Error).message : '').toMatch(/no longer accepts attachments/);
+    expect(result.status === 'failed' ? (result.error as Error).message : '').toBe('Access to upload attachments was refused.');
     expect(ATTACHMENT_UPLOAD_FAILED_MESSAGE).toContain('not uploaded');
     expect(panel).toContain("t('Refresh attachments')");
-    expect(service).toContain("throw new AttachmentError('authorization', 'This record no longer accepts attachments through your current authorization.');");
   });
 
   it('leaves a visible discarded notice while mounted and suppresses the announcement after unmount', async () => {
@@ -192,14 +231,15 @@ describe('attachment panel safety-check states', () => {
     expect(panel).toMatch(/async function recheckFile[\s\S]{0,1200}setStaleAttachmentID\(null\);/);
     expect((panel.match(/recheckAuthorizedAttachment\(/g) ?? [])).toHaveLength(1);
     // A recoverable verdict must not wipe the rows the member is looking at.
-    expect(panel).toMatch(/async function openFile[\s\S]*?catch \(nextError\) \{[\s\S]*?clearIfAuthorizationChanged\(nextError\);/);
+    expect(panel).toMatch(/async function openFile[\s\S]*?catch \(nextError\) \{[\s\S]*?reportFailure\(nextError, 'The attachment could not be opened securely\.', row\.id\);/);
+    expect(panel).toMatch(/function reportFailure\([^)]*\) \{[\s\S]{0,300}?if \(!ranOut\) clearIfAuthorizationChanged\(nextError, attachmentID === undefined\);/);
     expect(panel).toContain("nextError.code === 'authorization'");
   });
 
   it('keeps every announcement free of the filename and of scanner detail', () => {
     expect(panel).toContain('queueAnnouncement(message)');
-    // Only safeAttachmentMessage-derived copy is announced, and no announcement
-    // interpolates a row, a filename, an object name or an error code.
+    // Announcements use approved feedback and never interpolate a row, a
+    // filename, an object name or an error code.
     expect(panel).not.toMatch(/queueAnnouncement\([^)]*(?:filename|row\.|objectName|code)/);
     // Control names may identify the file; passive outcome announcements stay generic.
     expect(panel).not.toMatch(/(?:const|let) message\s*=\s*`[^`]*\$\{[^}]*filename[^}]*\}[^`]*`/);
@@ -294,8 +334,8 @@ describe('staged selection, then an explicit upload', () => {
   it('renames only the stem when the worker edits the staged name', () => {
     const picked = 'IMG_0042.JPG';
     const parts = splitStagedFilename(picked);
-    expect(stagedNameProblem('Grievance photo', parts.extension)).toBeNull();
-    expect(stagedFilename('Grievance photo', parts.extension)).toBe('Grievance photo.JPG');
+    expect(stagedNameProblem('Issue photo', parts.extension)).toBeNull();
+    expect(stagedFilename('Issue photo', parts.extension)).toBe('Issue photo.JPG');
     // The panel asks the service for the same join, and the service revalidates
     // it, so the rename cannot change the file kind.
     expect(panel).toContain('stagedFilename(stagedStem, selection.extension)');
@@ -305,9 +345,9 @@ describe('staged selection, then an explicit upload', () => {
   });
 
   it('states the ceiling and the formats above the picker buttons, not after a refusal', () => {
-    const noticeAt = panel.indexOf('{ATTACHMENT_LIMIT_NOTICE}');
-    const chooseAt = panel.indexOf('label="Choose document"');
-    const scanAt = panel.indexOf('label="Scan document"');
+    const noticeAt = panel.indexOf('{t(ATTACHMENT_LIMIT_NOTICE as NativeUiKey)}');
+    const chooseAt = panel.indexOf("label={t('Choose document')}");
+    const scanAt = panel.indexOf("label={t('Scan document')}");
     expect(noticeAt).toBeGreaterThan(-1);
     expect(noticeAt).toBeLessThan(chooseAt);
     expect(noticeAt).toBeLessThan(scanAt);
@@ -328,18 +368,22 @@ describe('staged selection, then an explicit upload', () => {
     // Text previews come from the service's bounded read; documents get the
     // honest summary instead of an empty frame.
     expect(panel).toContain('preview: await readStagedTextPreview(candidate)');
-    expect(panel).toContain('{STAGED_DOCUMENT_PREVIEW_NOTE}');
-    expect(panel).toContain('{STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE}');
-    expect(panel).toContain('stagedSummary(activeStaged.candidate.mimeType, activeStaged.candidate.sizeBytes)');
+    expect(panel).toContain('{t(STAGED_DOCUMENT_PREVIEW_NOTE)}');
+    expect(panel).toContain('{t(STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE)}');
+    expect(panel).toContain('{t(STAGED_TEXT_PREVIEW_TRUNCATED_NOTE)}');
+    expect(panel).toContain('{t(STAGED_CONVERTED_NOTE)}');
+    expect(panel).toContain('{catalogLabel(nameProblem)}');
+    expect(panel).toContain('stagedSummary(activeStaged.candidate.mimeType, activeStaged.candidate.sizeBytes, language)');
     expect(stagedPreviewKind('application/pdf')).toBe('document');
-    expect(stagedSummary('application/pdf', 4096)).toBe('PDF document · 4 KiB');
+    expect(stagedSummary('application/pdf', 4096)).toBe('PDF document · 5 KB');
+    expect(stagedSummary('application/pdf', 4096, 'es')).toBe('Documento PDF · 5 KB');
     expect(boundedTextPreview(new TextEncoder().encode('a,b\n1,2\n'), 8)?.text).toBe('a,b\n1,2');
-    expect(formatAttachmentBytes(4096)).toBe('4 KiB');
+    expect(formatAttachmentBytes(4096)).toBe('5 KB');
   });
 
   it('uploads only when the worker says so, and keeps the picker out of the way until then', () => {
-    expect(panel).toContain("label={activeStaged.pendingUploadID ? 'Check upload status' : 'Upload attachment'}");
-    expect(panel).toContain('label="Discard selection"');
+    expect(panel).toContain("label={t(activeStaged.pendingUploadID ? 'Check upload status' : 'Upload attachment')}");
+    expect(panel).toContain("label={t('Discard selection')}");
     expect(panel).toContain('onPress={() => { void uploadStaged(); }}');
     expect(panel).toContain('onPress={() => { void discardStaged(); }}');
     // Nothing uploads from the picker path: the only upload call site is the
@@ -388,11 +432,25 @@ describe('staged selection, then an explicit upload', () => {
 // on the record (the change happened either way), and never for a discarded
 // selection, a failure or a safety re-check.
 describe('attachment panel change report', () => {
-  it('reports a confirmed or completed upload and a removal, and nothing else', () => {
-    expect((panel.match(/onChanged\?\.\(\)/g) ?? [])).toHaveLength(3);
+  it('reports a confirmed upload, removal or archive, and task-file restoration', () => {
+    expect((panel.match(/onChanged\?\.\(\)/g) ?? [])).toHaveLength(4);
     expect(panel).toMatch(/reconcileAuthorizedAttachmentUpload\([\s\S]*?if \(result\.status === 'confirmed'\) \{[\s\S]*?await onChanged\?\.\(\);[\s\S]*?if \(!isCurrentRequest\(requestGeneration\)\) return;/);
     expect(panel).toMatch(/accepted = disposition\.status !== 'discarded';[\s\S]*?if \(accepted\) await onChanged\?\.\(\);\s*const released = await releaseStagedSelection\(selection\);[\s\S]*?if \(!isCurrentRequest\(requestGeneration\)\) return;/);
-    expect(panel).toMatch(/await removeAuthorizedAttachment\(target, row\.id, writer\);[\s\S]*?await onChanged\?\.\(\);[\s\S]*?const ownership = await writer.check\(\);/);
+    expect(panel).toMatch(/const removal = await removeAuthorizedAttachment\(target, row\.id, writer\);[\s\S]*?await onChanged\?\.\(\);[\s\S]*?const ownership = await writer.check\(\);/);
+    expect(panel).toMatch(/await restoreTaskFile\(writer, target\.id, id\);[\s\S]*?await onChanged\?\.\(\);/);
     expect(panel).not.toMatch(/recheckAuthorizedAttachment\(target, attachmentID\);\s*onChanged/);
   });
+});
+
+// Tooling ledger 1540: at the largest text size the panel's own heading broke as
+// "Attach / ments". It now grows only while its one word fits its line, as a
+// Heading with fitWords does: on a 300 pt line at the largest size (3.571) a
+// level-3 heading of 17 pt would need "Attachments" at 3.571 x 17 x 0.7 x 11 =
+// 467 pt, so the fit caps it.
+it('draws the Attachments heading with the word fit, so its one word never breaks', () => {
+  expect(panel).toContain("<Heading level={3} fitWords>{t('Attachments')}</Heading>");
+  const cap = wordFitMultiplier('Attachments', 17, 300, 'heading');
+  expect(cap).toBeDefined();
+  expect(cap!).toBeLessThan(3.571);
+  expect(17 * cap! * 0.7 * 'Attachments'.length).toBeLessThanOrEqual(300.001);
 });

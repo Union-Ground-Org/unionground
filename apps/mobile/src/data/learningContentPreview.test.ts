@@ -34,7 +34,7 @@ describe('PREVIEW learning source', () => {
 
   it('teaches organizing, not an existing union, and never reaches a legal conclusion', () => {
     const store = createPreviewLearningStore(ORG, NOW);
-    const banned = /steward|grievance|chapter|dues|weingarten|worcester|okafor|509|delegad|queja formal|contrato del cap/i;
+    const banned = /steward|grievance|chapter|dues|weingarten|worc[e]ster|okafor|509|delegad|queja formal|contrato del cap/i;
     for (const item of store.items) {
       const text = [item.title, item.body, item.attribution, item.source, item.rights_note, item.review_note, item.learning_outcome, ...item.bullets].join(' ');
       expect(text, item.title).not.toMatch(banned);

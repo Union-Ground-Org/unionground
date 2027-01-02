@@ -38,14 +38,17 @@ export {
   UNSET_CALCULATION_RULES,
 };
 
-export function createPayTools({ actor, catalog = createMemoryPayCatalog() }) {
+// `currency` is the organization's (limits.money.currency); the math is
+// currency-neutral and only the presented figures name it.
+export function createPayTools({ actor, catalog = createMemoryPayCatalog(), currency = "USD", locale = undefined }) {
   const organizationId = actor?.selectedOrganizationId ?? null;
+  const presentation = { currency, locale };
 
   return {
     catalog,
     persistence: PAY_PERSISTENCE_CONTRACT,
     calculate(input, rules) {
-      return calculatePay({ actor, catalog, organizationId, input, rules });
+      return calculatePay({ actor, catalog, organizationId, input, rules, currency });
     },
     query(filters) {
       return queryPayScale({ actor, catalog, organizationId, filters });
@@ -66,10 +69,10 @@ export function createPayTools({ actor, catalog = createMemoryPayCatalog() }) {
       });
     },
     presentCalculator(input, rules) {
-      return presentCalculation(calculatePay({ actor, catalog, organizationId, input, rules }));
+      return presentCalculation(calculatePay({ actor, catalog, organizationId, input, rules, currency }), presentation);
     },
     presentTables(filters) {
-      return presentCatalog(queryPayScale({ actor, catalog, organizationId, filters }));
+      return presentCatalog(queryPayScale({ actor, catalog, organizationId, filters }), presentation);
     },
     presentCompare(left, right, rules) {
       return presentComparison(comparePayScaleRecords({
@@ -79,7 +82,7 @@ export function createPayTools({ actor, catalog = createMemoryPayCatalog() }) {
         left,
         right,
         rules,
-      }));
+      }), presentation);
     },
     authorize(capability) {
       return authorizePay({ actor, organizationId, capability });

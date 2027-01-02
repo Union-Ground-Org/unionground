@@ -1,3 +1,4 @@
+import { groupTimeZone, zoneDay } from "../src/lib/zoneTime.js";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -7,12 +8,11 @@ import { LearningHomeCard } from "../src/features/learningContent/LearningHomeCa
 import { expectHeldWriteFocus, expectOneWriteFromOneTick, expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
 import { LearningLearnArea } from "../src/features/learningContent/LearningLearnArea.jsx";
 import {
-  learningDayKey, learningRotationSeed, learningRotationStorageKey, normalizeLearningItem, orderLearningItems, parseLearningRotationState,
+  learningRotationSeed, learningRotationStorageKey, normalizeLearningItem, orderLearningItems, parseLearningRotationState,
 } from "../src/features/learningContent/model.js";
 import { createLearningPreviewApi, createLearningPreviewStore } from "./fixtures/retired-pre-bot/src/features/learningContent/preview.js";
 import { learningSectionFromLocation, learningSectionPath } from "../src/features/learningContent/routes.js";
 import { learningContentCatalogue } from "../src/lib/i18n/learningContent.js";
-import { instantFromLocalInput } from "../src/features/learningContent/time.js";
 import { explicitHatAllowsView } from "../src/App.jsx";
 import { catalogue as appCatalogue, t as appT } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -113,7 +113,7 @@ describe("Home card", () => {
   it("rotates on Next without any request and keeps the day's position for this user, chapter and language", async () => {
     const rows = ["a", "b", "c"].map((id) => row({ id, title: `Quote ${id}` }));
     const client = createClient({ get_learning_policy: policy(), list_learning_content: page(rows) });
-    const seed = learningRotationSeed({ day: learningDayKey(new Date()), userId: "user-1", organizationId: ORG, chapterId: CHAPTER, locale: "en" });
+    const seed = learningRotationSeed({ day: zoneDay(new Date(), groupTimeZone()), userId: "user-1", organizationId: ORG, chapterId: CHAPTER, locale: "en" });
     const ordered = orderLearningItems(rows.map(normalizeLearningItem), seed);
     const view = render(card(client));
     expect(await screen.findByRole("heading", { name: ordered[0].title })).toBeInTheDocument();
@@ -130,13 +130,13 @@ describe("Home card", () => {
     expect(client.calls).toHaveLength(before);
 
     const key = learningRotationStorageKey({ userId: "user-1", organizationId: ORG, chapterId: CHAPTER, locale: "en" });
-    expect(parseLearningRotationState(window.localStorage.getItem(key), learningDayKey(new Date()))).toBe(1);
+    expect(parseLearningRotationState(window.localStorage.getItem(key), zoneDay(new Date(), groupTimeZone()))).toBe(1);
     view.unmount();
     render(card(createClient({ get_learning_policy: policy(), list_learning_content: page(rows) })));
     expect(await screen.findByRole("heading", { name: ordered[1].title })).toBeInTheDocument();
   });
 
-  it("reads only the policy while the member has hidden it, and renders nothing", async () => {
+  it("reads only the policy while the worker has hidden it, and renders nothing", async () => {
     const client = createClient({ get_learning_policy: policy({ homeHidden: true }), list_learning_content: page([row()]) });
     const view = render(card(client));
     await waitFor(() => expect(names(client)).toEqual(["get_learning_policy"]));
@@ -213,7 +213,7 @@ describe("Home card", () => {
     expect(screen.getByRole("heading", { name: "Cita en español" })).toBeInTheDocument();
   });
 
-  it("clears at once on a chapter or user change and never shows the previous scope's late answer", async () => {
+  it("clears at once on a campaign or user change and never shows the previous scope's late answer", async () => {
     const lists = { [CHAPTER]: deferred(), "chapter-2": deferred() };
     const client = createClient({
       get_learning_policy: (params) => policy({ chapterId: params.p_chapter_id }),
@@ -286,11 +286,11 @@ describe("Home card", () => {
   it("stops showing an item the moment it expires, with no request", async () => {
     const client = createClient({
       get_learning_policy: policy(),
-      list_learning_content: page([row({ title: "Short-lived quote", ends_at: new Date(Date.now() + 150).toISOString() })]),
+      list_learning_content: page([row({ title: "Short-lived quote", ends_at: new Date(Date.now() + 1_500).toISOString() })]),
     });
     render(card(client));
     expect(await screen.findByRole("heading", { name: "Short-lived quote" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText("Short-lived quote")).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText("Short-lived quote")).toBeNull(), { timeout: 6_000 });
     expect(names(client)).toEqual(["get_learning_policy", "list_learning_content"]);
   });
 
@@ -351,7 +351,7 @@ describe("Home card", () => {
     expect(unsigned.container).toBeEmptyDOMElement();
   });
 
-  it("asks nothing and shows nothing on Home without a selected organization and chapter", async () => {
+  it("asks nothing and shows nothing on Home without a selected organization and campaign", async () => {
     const client = createClient({ get_learning_policy: policy() });
     const view = render(card(client, { organizationId: null, chapterId: null }));
     await flush();
@@ -434,7 +434,7 @@ describe("Learn library", () => {
   it("says mini-lessons are not available without blaming the union or the chapter, in both languages", () => {
     expect(T("library.off")).toBe("Mini-lessons are not available.");
     expect(ES("library.off")).toBe("Las minilecciones no están disponibles.");
-    for (const text of [T("library.off"), ES("library.off")]) expect(text).not.toMatch(/union|chapter|officer|turned|sindicato|cap[ií]tulo|desactiv/i);
+    for (const text of [T("library.off"), ES("library.off")]) expect(text).not.toMatch(/union|Campaign|officer|turned|sindicato|cap[ií]tulo|desactiv/i);
     for (const locale of ["en", "es"]) expect(learningContentCatalogue[locale]["learningContent.library.offWho"]).toBeUndefined();
   });
 
@@ -944,7 +944,7 @@ describe("Settings entrance for every hat", () => {
     expect(names(client)).toEqual(["get_learning_policy"]);
   });
 
-  it("offers the entry to a platform owner with no tenant, in the member's language from the app catalogue", async () => {
+  it("offers the entry to a platform owner with no tenant, in the worker's language from the app catalogue", async () => {
     const client = createClient({ get_learning_policy: { organizationId: null, chapterId: null, quotesEnabled: false, lessonsEnabled: false, homeHidden: false, canManage: false, isPlatformOwner: true, version: "1" } });
     settings(client, { lang: "es", learningContent: { organizationId: null, chapterId: null } });
     expect(await screen.findByRole("button", { name: new RegExp(ES("library.manage")) })).toBeInTheDocument();
@@ -1006,25 +1006,6 @@ describe("recovered revisions, local times and the shared catalogue", () => {
     fireEvent.click(await screen.findByRole("button", { name: `${T("items.edit")} Recovered motto` }));
     fireEvent.click(screen.getByRole("button", { name: T("history.show") }));
     expect(await screen.findByText(T("history.entry", { revision: 1, action: T("history.action_recover_draft") }))).toBeInTheDocument();
-  });
-
-  it("refuses local times that would silently move instead of converting them", () => {
-    expect(instantFromLocalInput("")).toBeNull();
-    expect(instantFromLocalInput("2026-10-01T09:30")).toBe(new Date(2026, 9, 1, 9, 30).toISOString());
-    for (const text of ["2026-10-01T12:75", "2026-10-01T24:00", "2026-02-30T10:00", "2026-10-01T09:30:61", "0099-10-01T09:30", "tomorrow"]) {
-      expect(instantFromLocalInput(text), text).toBe("invalid");
-    }
-    // A wall time the device's zone skips at a daylight-saving change, if it has one.
-    const pad = (value) => String(value).padStart(2, "0");
-    let skipped = null;
-    for (let day = 0; day < 366 && !skipped; day += 1) {
-      const date = new Date(2026, 0, 1 + day);
-      for (let hour = 0; hour < 24 && !skipped; hour += 1) {
-        const text = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(hour)}:30`;
-        if (new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, 30).getHours() !== hour) skipped = text;
-      }
-    }
-    if (skipped) expect(instantFromLocalInput(skipped)).toBe("invalid");
   });
 
   it("registers the chunk in the app catalogue so every key resolves through t()", () => {
@@ -1473,7 +1454,7 @@ describe("learning content saves while they run", () => {
     expect(server.stored.get("new-1")).toMatchObject({ title: "Newer B", revision: 2 });
   });
 
-  // The Sol ruling's regression (G7-8435S13-SOL-RULING.md): a settings edit
+  // #8435: a settings edit
   // made while the save runs, then a refused press of the visibly pending Save.
   it("preserves the newer settings draft when the visibly pending second Save is refused", async () => {
     let answer;
@@ -1527,13 +1508,13 @@ describe("learning content saves while they run", () => {
     render(area(client));
     const extra = await screen.findByLabelText(/Extra quote/);
     const save = screen.getByRole("button", { name: T("settings.save") });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(extra);
     expect(save).toBeEnabled();
     expect(save).not.toHaveAttribute("aria-disabled");
     fireEvent.click(extra);
     expect(extra).not.toBeChecked();
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByText(T("editor.unsaved"))).toBeNull();
   });
 

@@ -15,7 +15,7 @@ import { catalogue } from "../src/lib/i18n.js";
 const EN = catalogue.en;
 const ES = catalogue.es;
 const PREVIEW = "Now the employer owes a written Step 2 answer.";
-const SUMMARY = "The member needs a written response.";
+const SUMMARY = "The worker needs a written response.";
 const ACTION_TITLE = "Track the Step 2 response";
 
 function makeData() {
@@ -39,7 +39,7 @@ function makeData() {
       }, {
         id: "member-source",
         sender_kind: "member",
-        sender_name: "Member",
+        sender_name: "Worker",
         body: "Please follow up on the written answer.",
         created_at: "2026-07-12T11:00:00.000Z",
         read_at: null,
@@ -131,7 +131,7 @@ async function renderBriefing(lang, { onNotice = vi.fn(), decideBehavior } = {})
   return { pane, onNotice, decide, labels };
 }
 
-describe("Compass briefing i18n and decision guards", () => {
+describe("Guide briefing i18n and decision guards", () => {
   let probe;
 
   beforeEach(() => {
@@ -165,7 +165,9 @@ describe("Compass briefing i18n and decision guards", () => {
     const onNotice = vi.fn();
     const { pane, labels } = await renderBriefing("es", { onNotice, decideBehavior: "reject" });
     fireEvent.click(within(pane).getByRole("button", { name: labels.create }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(labels.decisionFailed));
+    // Tooling ledger 739: said once, by the briefing's own alert.
+    expect(await within(pane).findByRole("alert")).toHaveTextContent(labels.decisionFailed);
+    expect(onNotice).not.toHaveBeenCalledWith(labels.decisionFailed);
     expect(within(pane).getByText(new RegExp(labels.prompt.replace("?", "\\?")))).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(probe.rejections).toEqual([]);
@@ -175,7 +177,9 @@ describe("Compass briefing i18n and decision guards", () => {
     const onNotice = vi.fn();
     const { pane, labels } = await renderBriefing("es", { onNotice, decideBehavior: "reject" });
     fireEvent.click(within(pane).getByRole("button", { name: labels.dismiss }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(labels.decisionFailed));
+    // Tooling ledger 739: said once, by the briefing's own alert.
+    expect(await within(pane).findByRole("alert")).toHaveTextContent(labels.decisionFailed);
+    expect(onNotice).not.toHaveBeenCalledWith(labels.decisionFailed);
     expect(within(pane).getByText(new RegExp(labels.prompt.replace("?", "\\?")))).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(probe.rejections).toEqual([]);

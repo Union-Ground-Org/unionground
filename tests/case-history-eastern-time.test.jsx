@@ -11,22 +11,22 @@ const winter = "2026-01-15T17:05:00Z";
 const summer = "2026-07-15T17:05:00Z";
 
 it.each(["America/Los_Angeles", "Asia/Tokyo"].flatMap((zone) => ["en", "es"].map((lang) => [zone, lang])))(
-  "labels case history fields, events and fallback notes Eastern in %s / %s", async (zone, lang) => {
+  "labels case history fields, events and fallback notes with the shared group clock in %s / %s", async (zone, lang) => {
     vi.stubEnv("TZ", zone);
     const NativeDateTimeFormat = Intl.DateTimeFormat;
     vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function(locale, options) {
       return new NativeDateTimeFormat(locale, { timeZone: zone, ...options });
     });
     expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
-    const expected = lang === "es" ? "15 ene 2026, 12:05 p. m. ET" : "Jan 15, 2026, 12:05 PM ET";
-    const summerExpected = lang === "es" ? "15 jul 2026, 1:05 p. m. ET" : "Jul 15, 2026, 1:05 PM ET";
+    const expected = lang === "es" ? "15 ene 2026, 12:05 p. m. EST" : "Jan 15, 2026, 12:05 PM EST";
+    const summerExpected = lang === "es" ? "15 jul 2026, 1:05 p. m. EDT" : "Jul 15, 2026, 1:05 PM EDT";
     const format = (value, key) => formatHistoryValue(value, { key, lang, t: (name, vars) => t(lang, name, vars) });
     for (const key of ["deadline", "due_at", "created_at", "decided_at", "custom_at"]) {
       expect(format(winter, key)).toBe(expected);
       expect(format(summer, key)).toBe(summerExpected);
     }
     expect(format(winter, "summary")).toBe(winter);
-    expect(format("Keep the member's words verbatim", "summary")).toBe("Keep the member's words verbatim");
+    expect(format("Keep the worker's words verbatim", "summary")).toBe("Keep the worker's words verbatim");
     expect(format("not-a-date", "due_at")).toBe("not-a-date");
     expect(format("2026-01-15", "deadline")).not.toMatch(/ET|EST|EDT/);
     const rows = [
@@ -44,7 +44,7 @@ it.each(["America/Los_Angeles", "Asia/Tokyo"].flatMap((zone) => ["en", "es"].map
     expect(document.querySelector(".case-history__changes")).toHaveTextContent(expected);
     expect(document.querySelector(".case-history__changes")).toHaveTextContent(summerExpected);
     cleanup();
-    const item = { id: "tamarack-case", reference: "TAM-1", title: "Tamarack schedule case", type: "Scheduling", status: "active", step: "Intake", deadlineValue: null, files: [],
+    const item = { id: "tamarack-case", reference: "TAM-1", title: "Tamarack schedule issue", type: "Scheduling", status: "active", step: "Intake", deadlineValue: null, files: [],
       updates: [winter, summer, null].map((created_at, id) => ({ id: `note-${id}`, body: `Tamarack fallback ${id}`, created_at })) };
     render(<LanguageProvider lang={lang}><CasesView data={{ cases: [item] }} focus={{ caseId: item.id }} /></LanguageProvider>);
     const dialog = await screen.findByRole("dialog", { name: item.title });
@@ -53,3 +53,20 @@ it.each(["America/Los_Angeles", "Asia/Tokyo"].flatMap((zone) => ["en", "es"].map
     expect(within(dialog).getByText("Tamarack fallback 2").closest("article").querySelector("time")).not.toHaveAttribute("datetime");
   },
 );
+
+// #9530: a member's own case history reads on the clock My cases passes; staff
+// desks pass none and keep the default group clock above.
+it.each([
+  ["en", "Jan 15, 2026, 9:05 AM PST", "Jan 15, 2026, 12:05 PM EST"],
+  ["es", "15 ene 2026, 9:05 a. m. PST", "15 ene 2026, 12:05 p. m. EST"],
+])("labels %s case history on the clock it is given, and on the default clock without one", async (lang, given, fallback) => {
+  const rows = [{ event_id: "note", kind: "note", at: winter, details: { body: "Zoned history note" } }];
+  const api = { loadCaseHistory: vi.fn().mockResolvedValue({ rows, nextBefore: null }) };
+  render(<LanguageProvider lang={lang}><CaseHistoryTimeline caseId="zoned-case" api={api} timeZone="America/Los_Angeles" /></LanguageProvider>);
+  await screen.findByText("Zoned history note");
+  expect(document.querySelector(".case-history__event-head time")).toHaveTextContent(given);
+  cleanup();
+  render(<LanguageProvider lang={lang}><CaseHistoryTimeline caseId="zoned-case" api={api} /></LanguageProvider>);
+  await screen.findByText("Zoned history note");
+  expect(document.querySelector(".case-history__event-head time")).toHaveTextContent(fallback);
+});

@@ -22,6 +22,10 @@ const standaloneShells = new Set([
   "src/components/AuthScreen.jsx",
   "src/components/MfaSettings.jsx",
   "src/components/PublicDocumentShell.jsx",
+  // #15757: shown instead of the shell when the site's settings did not arrive.
+  "src/components/SettingsRetryScreen.jsx",
+  // #12800: the not-found page draws the site header, its main and the footer itself.
+  "src/views/NotFoundView.jsx",
   "src/views/VerifyReceiptView.jsx",
   "src/views/InvitationAcceptView.jsx",
   "src/views/GetAppView.jsx",
@@ -36,9 +40,6 @@ const standaloneShells = new Set([
   "src/views/LearnView.jsx",
   "src/views/ConnectView.jsx",
   "src/views/RetiredLegacyView.jsx",
-  // Union Ground's top-level error boundary renders in place of the whole
-  // App (tests/App.test.jsx "top-level error boundary"), never inside it.
-  "src/components/ErrorBoundary.jsx",
 ]);
 // Union Ground's public landing, public chapter directory, organization claim
 // confirmation and dues page are left out of Union Ground; none may return
@@ -85,7 +86,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.matchMedia = realMatchMedia;
-  try { window.localStorage.removeItem("sg-lang"); } catch { /* jsdom always has storage */ }
+  try { window.localStorage.removeItem("unionground-lang"); } catch { /* jsdom always has storage */ }
 });
 
 describe("main landmark guard", () => {
@@ -181,7 +182,7 @@ describe("main landmark guard", () => {
   });
 
   it("names the authenticated main landmark from the Spanish catalogue", async () => {
-    window.localStorage.setItem("sg-lang", "es");
+    window.localStorage.setItem("unionground-lang", "es");
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m?demo=1");
     render(createElement(App));

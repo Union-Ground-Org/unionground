@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "apple": {
+    "modules": ["CoveredAlertsModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.coveredalerts.CoveredAlertsModule"]
+  }
+}

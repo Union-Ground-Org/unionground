@@ -34,6 +34,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
 import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { UNFLOORED_KPIS, floorKpis, installUnflooredKpis } from "./helpers/unfloored-coordinator-kpis.js";
 
 const sql = stripComments(loadMigrationSql("coordinator_kpis_restriction_gate"));
 const squash = (text) => text.replace(/\s+/g, " ").trim();
@@ -63,17 +64,21 @@ function coldCallRatio(runs) {
 // tuples read per table (pg_stat_xact_all_tables, sequential plus index). The
 // counters are keyed "function:schema.name" and "table:schema.name".
 //
-// Returns every counter that gained half a call or half a tuple, or more, per
-// case added to the sibling chapter; the scoped read gains none. The one
-// allowance is a single pass over the added rows of public.member_cases: the
-// tenant bound is a filter on that scan, so the scan reads the sibling rows it
-// then drops before any helper sees them.
-function siblingGrowthWork(baseline, grown, addedCases) {
+// An index can skip sibling cases in one phase and a sequential scan can
+// discard them in the next. Charge member_cases against one pass over the
+// actual table in EACH phase, not the difference between unlike plans. Keep
+// the same half-tuple per added case threshold for excess work as for every
+// other counter. Even a second pass over just the added cases fails.
+const CASES = "table:public.member_cases";
+function siblingGrowthWork(baseline, grown, addedCases, baseRows) {
   const grew = [];
   for (const key of new Set([...Object.keys(baseline), ...Object.keys(grown)])) {
-    const added = (grown[key] ?? 0) - (baseline[key] ?? 0);
-    const over = key === "table:public.member_cases" ? added > addedCases : added >= addedCases / 2;
-    if (over) grew.push({ key, baseline: baseline[key] ?? 0, grown: grown[key] ?? 0 });
+    const before = baseline[key] ?? 0;
+    const after = grown[key] ?? 0;
+    const excess = key === CASES
+      ? Math.max(before - baseRows, after - (baseRows + addedCases))
+      : after - before;
+    if (excess >= addedCases / 2) grew.push({ key, baseline: before, grown: after });
   }
   return grew;
 }
@@ -81,8 +86,8 @@ function siblingGrowthWork(baseline, grown, addedCases) {
 describe("coordinator KPI sibling-growth work counters", () => {
   // Measured on a disposable stack at the committed shape (503 cases in the
   // caller's chapter, 1,500 then 3,000 in the sibling chapter), one call per
-  // phase. The head: every per-case helper runs once per case in the caller's
-  // chapter, in both phases.
+  // phase. Before #10112, every per-case helper ran once per case in the
+  // caller's chapter, in both phases.
   const head = (siblingRows) => ({
     "function:private.case_scope_and_identity_allowed": 503,
     "function:private.actor_case_scope_and_identity_allowed": 503,
@@ -109,11 +114,19 @@ describe("coordinator KPI sibling-growth work counters", () => {
   });
 
   it("passes the head, whose only growth is the one scan that drops the sibling rows", () => {
-    expect(siblingGrowthWork(head(1500), head(3000), 1500)).toEqual([]);
+    expect(siblingGrowthWork(head(1500), head(3000), 1500, 2004)).toEqual([]);
+  });
+
+  it("allows a switch from chapter-only index reads to a table scan, but not a second sibling pass", () => {
+    const indexed = { ...head(1500), [CASES]: 503 };
+    expect(siblingGrowthWork(indexed, head(3000), 1500, 2004)).toEqual([]);
+    expect(siblingGrowthWork(head(1500), { ...head(3000), [CASES]: 3505 }, 1500, 2004)).toEqual([]);
+    const extra = { ...head(3000), [CASES]: 3504 + 1500 };
+    expect(siblingGrowthWork(indexed, extra, 1500, 2004)).toEqual([{ key: CASES, baseline: 503, grown: 5004 }]);
   });
 
   it("fails the unbounded-scope mutant on every per-case helper and on the chapter reads", () => {
-    const grew = siblingGrowthWork(unbounded(1500), unbounded(3000), 1500).map((row) => row.key);
+    const grew = siblingGrowthWork(unbounded(1500), unbounded(3000), 1500, 2004).map((row) => row.key);
     expect(grew).toEqual(expect.arrayContaining([
       "function:private.case_scope_and_identity_allowed",
       "function:private.steward_assignment_scopes",
@@ -124,9 +137,9 @@ describe("coordinator KPI sibling-growth work counters", () => {
 
   it("fails a second pass over the sibling rows and a helper that first appears with them", () => {
     const twice = { ...head(3000), "table:public.member_cases": 504 + 2 * 3000 };
-    expect(siblingGrowthWork(head(1500), twice, 1500).map((row) => row.key)).toEqual(["table:public.member_cases"]);
+    expect(siblingGrowthWork(head(1500), twice, 1500, 2004).map((row) => row.key)).toEqual(["table:public.member_cases"]);
     const fresh = { ...head(3000), "function:private.per_sibling_probe": 1500 };
-    expect(siblingGrowthWork(head(1500), fresh, 1500).map((row) => row.key)).toEqual(["function:private.per_sibling_probe"]);
+    expect(siblingGrowthWork(head(1500), fresh, 1500, 2004).map((row) => row.key)).toEqual(["function:private.per_sibling_probe"]);
   });
 });
 
@@ -254,9 +267,10 @@ describe("coordinator KPI restriction gate migration", () => {
     // #7593 composes the same read rule over statement-scoped authority sets;
     // its live proof compares full payloads and case ids with this predecessor.
     expect(entry.bodyForbids).toContain("private.casework_staff_can_read(");
-    // The five #2109 aggregates continue using the shared by-id helper.
+    // The five #2109 aggregates share one scope, which asks the by-id rule once
+    // for all its candidates (#15743).
     const scope = contract.functions.find((row) => row.sig === "private.casework_dashboard_open_cases()");
-    expect(scope.bodyContains).toContain("private.casework_staff_can_read(c.id)");
+    expect(scope.bodyContains).toContain("private.case_reads_for_caller(array(");
   });
 });
 
@@ -286,7 +300,15 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
     await client.query("set local role authenticated");
   };
 
-  const kpis = async () => (await client.query("select public.get_coordinator_kpis() as k")).rows[0].k;
+  // #13913: the live read floors its counts at the organization's small-group
+  // floor (never under 25), so these few fictional cases read its unfloored
+  // twin; every read also checks the live answer is the twin's, floored.
+  const kpis = async () => {
+    const unfloored = (await client.query(`select ${UNFLOORED_KPIS}() as k`)).rows[0].k;
+    const live = (await client.query("select public.get_coordinator_kpis() as k")).rows[0].k;
+    expect(live).toEqual(floorKpis(unfloored));
+    return unfloored;
+  };
 
   // The #2109 counterpart: tile 1 is the only dashboard aggregate that counts
   // the same population as openCases/byStep, and it is the tile the badge sits
@@ -330,6 +352,7 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
     await client.query("begin");
     await client.query("set local statement_timeout = '120s'");
     await client.query("set local lock_timeout = '15s'");
+    await installUnflooredKpis(client);
 
     const people = [
       [id.ownerA, id.ownerASession, chapterA],
@@ -459,23 +482,24 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
     await assertBadgeMatchesTile(after);
   });
 
-  it("counts restricted cases for an organization advisor holding no grant, and stops when the advisor hat is withdrawn", async () => {
+  it("counts no restricted case for an organization advisor holding no grant, with or without the advisor hat (#14655)", async () => {
+    // #14655: an Advisor gets restricted cases as counts on
+    // the Advisor desk only. On the Coordinator desk the same person counts as
+    // the coordinator they are, so the advisor hat adds no restricted case.
     await act(id.advisor, id.advisorSession);
     const kpi = await kpis();
-    expect(kpi.openCases).toBe(2);
-    expect(kpi.dueThisWeek).toBe(2);
-    expect(kpi.inArbitration).toBe(1);
-    expect(kpi.resolved).toBe(1);
-    expect(stepMap(kpi)).toEqual({ "Step 2": 1, "Step 4": 1 });
-    expect(articleMap(kpi)).toEqual({ "Article 5": 1, "Article 9": 1 });
-    // The advisor bypass is a RESTRICTION bypass, never a tenant bypass.
+    expect(kpi.openCases).toBe(1);
+    expect(kpi.dueThisWeek).toBe(1);
+    expect(kpi.inArbitration).toBe(0);
+    expect(kpi.resolved).toBe(0);
+    expect(stepMap(kpi)).toEqual({ "Step 2": 1 });
+    expect(articleMap(kpi)).toEqual({ "Article 5": 1 });
     expect(Object.keys(stepMap(kpi))).not.toContain("Step 5");
     await assertBadgeMatchesTile(kpi);
 
-    // The negative companion. "Present for an advisor" also held before this
-    // repair, so on its own it pins nothing: withdraw the advisor grant inside
-    // the transaction and the same caller -- now a plain organization
-    // coordinator with no casework_access_grants row -- must collapse to exactly
+    // Withdrawing the advisor grant inside the transaction leaves the same
+    // caller -- a plain organization coordinator with no
+    // casework_access_grants row -- with exactly
     // the ungranted coordinator's tallies.
     await client.query("reset role");
     await client.query(
@@ -562,7 +586,7 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
   // So the growth guard now counts the read's work instead of timing it.
   const SCALE = { chapterActive: 200, chapterResolved: 300, siblingChapterCases: 1500, budgetMs: runnerTimeout(4000), coldCallRatioLimit: 3 };
 
-  it("stays inside the coordinator desk latency budget over a chapter's whole case history", async () => {
+  it("stays inside the coordinator desk latency budget over a chapter's whole case history", async ({ task }) => {
     await client.query("reset role");
     await client.query("savepoint kpi_scale");
     try {
@@ -576,16 +600,27 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
           [owner, tag, id.org, chapter, count, status],
         );
       };
+      const protectSiblingCases = (tag) => client.query(
+        `insert into private.case_identity_privacy(case_id)
+         select id from public.member_cases where chapter_id = $1 and reference like $2`,
+        [chapterB, `${tag}%`],
+      );
       await seed(id.ownerA, chapterA, SCALE.chapterActive, "SCALE-A-ACTIVE-", "active");
       await seed(id.ownerA, chapterA, SCALE.chapterResolved, "SCALE-A-RESOLVED-", "resolved");
       await seed(id.ownerB, chapterB, SCALE.siblingChapterCases, "SCALE-B-", "active");
-      await client.query("analyze public.member_cases");
+      // The caller retains the assigned case's identity access. The marked
+      // sibling cases exercise the expensive path if the tenant bound moves.
+      await client.query("update public.member_cases set coordinator_user_id = $1 where id = $2", [id.coordinator, id.openCase]);
+      await client.query("insert into private.case_identity_privacy(case_id) values ($1)", [id.openCase]);
+      await protectSiblingCases("SCALE-B-");
+      await client.query("analyze public.member_cases, private.case_identity_privacy");
 
       // The population the helper is actually paid over: the chapter's whole
       // history, resolved rows included, plus the three base-fixture cases.
-      const chapterPopulation = (await client.query(
-        "select count(*)::int as n from public.member_cases where chapter_id = $1", [chapterA],
-      )).rows[0].n;
+      const { chapter_population: chapterPopulation, base_rows: baseRows } = (await client.query(
+        "select count(*) filter (where chapter_id = $1)::int as chapter_population, count(*)::int as base_rows from public.member_cases",
+        [chapterA],
+      )).rows[0];
       expect(chapterPopulation).toBe(SCALE.chapterActive + SCALE.chapterResolved + 3);
 
       // Three warm calls, median. The first call after a seed plans cold.
@@ -645,17 +680,18 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
       await client.query("reset role");
       await client.query("savepoint kpi_scale_growth");
       await seed(id.ownerB, chapterB, SCALE.siblingChapterCases, "SCALE-B-MORE-", "active");
-      await client.query("analyze public.member_cases");
+      await protectSiblingCases("SCALE-B-MORE-");
+      await client.query("analyze public.member_cases, private.case_identity_privacy");
       const grown = await measure();
       const grownWork = await work();
       await client.query("reset role");
       await client.query("rollback to savepoint kpi_scale_growth");
-      await client.query("analyze public.member_cases");
+      await client.query("analyze public.member_cases, private.case_identity_privacy");
       const rebase = await measure();
       const rebaseWork = await work();
       const growthRatio = grown.medianWallMs / ((base.medianWallMs + rebase.medianWallMs) / 2);
       const context = () => JSON.stringify({
-        SCALE, chapterPopulation, samples, grown: grown.runs, rebase: rebase.runs, growthRatio,
+        SCALE, chapterPopulation, baseRows, samples, grown: grown.runs, rebase: rebase.runs, growthRatio,
         work: { base: baseWork, grown: grownWork, rebase: rebaseWork },
       });
       if (process.env.KPI_TIMING_REPORT) appendFileSync(process.env.KPI_TIMING_REPORT, context()+"\n");
@@ -668,43 +704,47 @@ live("coordinator KPI counts describe exactly the cases the caller may read", ()
       // (BUG-UG-COORDINATOR-KPIS-CHAPTER-SCALE-TIMING-PROOF-FLAKE-20261021),
       // and the same-run ratio that replaced it tripped on noise once the read
       // became fast. growthRatio stays in the report for reading, not gating.
-      expect(siblingGrowthWork(baseWork, grownWork, SCALE.siblingChapterCases), context()).toEqual([]);
-      expect(siblingGrowthWork(rebaseWork, grownWork, SCALE.siblingChapterCases), context()).toEqual([]);
-      // Not vacuous: in every phase the per-case helper ran over the chapter's
-      // seeded history and over nothing past the chapter's own population (the
-      // two restricted base-fixture cases may be decided before it). The
-      // unbounded mutant runs it 2,004 times before the growth.
-      for (const phaseWork of [baseWork, grownWork, rebaseWork]) {
-        const perCase = phaseWork["function:private.case_scope_and_identity_allowed"];
-        expect(perCase, context()).toBeGreaterThanOrEqual(SCALE.chapterActive + SCALE.chapterResolved);
-        expect(perCase, context()).toBeLessThanOrEqual(chapterPopulation);
+      for (const [phase, baseline] of [["base", baseWork], ["rebase", rebaseWork]]) {
+        const grew = siblingGrowthWork(baseline, grownWork, SCALE.siblingChapterCases, baseRows);
+        if (grew.length) {
+          const { key, baseline: before, grown: after } = grew[0];
+          task.meta.kpiWork = { counter: key, phase, before, after };
+        }
+        expect(grew, `KPI ${phase} vs grown: ${JSON.stringify(grew)} baseRows=${baseRows}`).toEqual([]);
+      }
+      // Only the caller's one protected case needs the canonical scope check,
+      // regardless of the amount of marked sibling history.
+      const scope = "function:private.case_scope_and_identity_allowed";
+      for (const [phase, counts] of Object.entries({ base: baseWork, grown: grownWork, rebase: rebaseWork })) {
+        const calls = counts[scope] ?? 0;
+        if (calls !== 1) task.meta.kpiWork = { counter: scope, phase, before: 1, after: calls };
+        expect(calls, `KPI ${scope} ${phase}=${calls}`).toBe(1);
       }
       // The absolute ceiling only catches a gross regression.
-      expect(base.medianWallMs, context()).toBeLessThan(SCALE.budgetMs * 3);
+      expect(base.medianWallMs, "KPI base median ms").toBeLessThan(SCALE.budgetMs * 3);
       // Every measure() follows an ANALYZE, so each phase's first call plans
       // cold, and the median drops that call whenever it is the slowest. Bound
-      // it twice in every phase (TEST-UG-COORDINATOR-KPIS-COLD-CALL-
-      // CEILING-AND-REGISTRY-NOTE-20261021; gate round 1 on #5638
-      // and r1g2): relative to the same phase's two warm calls, so a cold-plan
+      // it twice in every phase (#5638):
+      // relative to the same phase's two warm calls, so a cold-plan
       // regression fails while the warm calls stay fast, and absolutely at
       // three budgets, so it also fails when the warm calls are slow. The
       // loaded Oct 21 runners' first calls topped out at 10,121 ms.
-      for (const phase of [base, grown, rebase]) {
-        expect(coldCallRatio(phase.runs), context()).toBeLessThan(SCALE.coldCallRatioLimit);
-        expect(phase.runs[0].wallMs, context()).toBeLessThan(SCALE.budgetMs * 3);
+      for (const [name, phase] of Object.entries({ base, grown, rebase })) {
+        expect(coldCallRatio(phase.runs), `KPI ${name} cold call ratio`).toBeLessThan(SCALE.coldCallRatioLimit);
+        expect(phase.runs[0].wallMs, `KPI ${name} cold call ms`).toBeLessThan(SCALE.budgetMs * 3);
       }
       for (const sample of [...grown.runs, ...rebase.runs]) {
-        expect(sample.openCases, context()).toBe(tile.total);
-        expect(sample.resolved, context()).toBe(SCALE.chapterResolved);
+        expect(sample.openCases, "KPI openCases").toBe(tile.total);
+        expect(sample.resolved, "KPI resolved").toBe(SCALE.chapterResolved);
       }
       for (const sample of samples) {
         // The scope, not just the clock: the badge still equals the tile.
-        expect(sample.openCases, context()).toBe(tile.total);
+        expect(sample.openCases, "KPI openCases").toBe(tile.total);
         // The seeded resolved history is counted -- it is inside the scope and
         // therefore inside the measured cost. The base fixture's own resolved
         // case is restricted and its grant was revoked two cases above, so it
         // contributes nothing here.
-        expect(sample.resolved, context()).toBe(SCALE.chapterResolved);
+        expect(sample.resolved, "KPI resolved").toBe(SCALE.chapterResolved);
       }
       // Exact, not a ceiling. +1 is CASE-KPI-OPEN from the base fixture, the only
       // other case in this chapter this caller may read; the sibling chapter's

@@ -11,13 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Admin hat's live groups (native hosts replaced, as in the other mobile render
 // tests), taps every Admin row and checks where each one goes.
 
-const runtime = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: 'en' }) }));
+const runtime = vi.hoisted(() => ({ push: vi.fn(), language: 'en' as 'en' | 'es' }));
+vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: runtime.language }) }));
 
 vi.mock('react-native', async () => {
-  const { createElement: h } = await import('react');
+  const h = (await import('react')).createElement;
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
+    Keyboard: { dismiss: () => {} },
     View: box,
     Text: box,
     ScrollView: box,
@@ -33,19 +34,20 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: runtime.push }) }));
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, setItemAsync: async () => undefined }));
 vi.mock('../services/haptics', () => ({ haptics: { select: async () => undefined, impact: async () => undefined } }));
+vi.mock('../services/memberSwitches', () => ({ useMemberNavigationLabels: () => ({}) }));
 vi.mock('../lib/quickActions', () => ({ PINNED_DESTINATIONS_STORE_PREFIX: 'test-shortcuts' }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#000000' }) }));
 vi.mock('./FontScaleRelayout', async () => {
-  const { createElement: h } = await import('react');
+  const h = (await import('react')).createElement;
   return { FontScaleRelayout: ({ children }: { children?: ReactNode }) => h('div', null, children) };
 });
 vi.mock('./RowHighlight', async () => {
-  const { createElement: h } = await import('react');
+  const h = (await import('react')).createElement;
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return { HighlightList: box, HighlightRow: box };
 });
 vi.mock('./ui', async () => {
-  const { createElement: h } = await import('react');
+  const h = (await import('react')).createElement;
   return {
     Body: ({ children }: { children?: ReactNode }) => h('div', null, children),
     SearchField: ({ accessibilityLabel }: { accessibilityLabel?: string }) => h('input', { 'aria-label': accessibilityLabel }),
@@ -61,6 +63,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   runtime.push.mockReset();
+  runtime.language = 'en';
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -86,11 +89,12 @@ function rowButton(label: string): HTMLButtonElement | undefined {
 const REMOVED_LABELS = ['Form templates', 'Contributions administration', 'Recent admin activity'];
 const ADMIN_ROW_KEYS = new Set(['admin', 'admin-access', 'admin-events']);
 
-describe('Admin rows in the native All features list', () => {
-  for (const [scope, groups] of [
+describe('Admin rows in the native All tools list', () => {
+  const adminScopes: [string, ReturnType<typeof featureGroupsForRoles>][] = [
     ['campaign administrator', featureGroupsForRoles(['admin'])],
     ['organization administrator', featureGroupsForRoles([], ['admin'])],
-  ] as const) {
+  ];
+  for (const [scope, groups] of adminScopes) {
     it(`opens each Admin row where its content is, for the ${scope}`, async () => {
       await mount([...groups]);
       const adminRows = groups.flatMap((group) => group.items).filter((item) => ADMIN_ROW_KEYS.has(item.key));
@@ -114,6 +118,15 @@ describe('Admin rows in the native All features list', () => {
     });
   }
 
+  it('opens the Meetings desk by its Spanish page name', async () => {
+    runtime.language = 'es';
+    await mount(featureGroupsForRoles(['admin']));
+    const button = rowButton('Reuniones y códigos de registro');
+    expect(button).toBeTruthy();
+    await act(async () => { button?.click(); });
+    expect(runtime.push).toHaveBeenCalledExactlyOnceWith('/feature/events-desk');
+  });
+
   it('links no Admin row other than Campaign admin to /feature/admin, in the list, in Work or on the desk', () => {
     const lists = [
       STAFF_HAT_FUNCTIONS.admin,
@@ -134,9 +147,9 @@ describe('Admin rows in the native All features list', () => {
     const access = STAFF_HAT_FUNCTIONS.admin.find((item) => item.key === 'admin-access');
     expect(access).toMatchObject({ label: 'Roles & access', href: '/feature/chapter-memberships', blurb: 'Grant or revoke a person\'s campaign roles.' });
     expect(access?.blurb).not.toMatch(/invit/i);
-    const feature = readFileSync(resolve('src/features/FeatureScreen.tsx'), 'utf8');
+    const feature = (readFileSync(resolve('src/features/PreviewFeatureScreen.tsx'), 'utf8') + readFileSync(resolve('src/features/FeatureScreen.tsx'), 'utf8'));
     const memberships = readFileSync(resolve('src/features/ChapterMembershipsScreen.tsx'), 'utf8');
-    expect(feature).toContain("if (featureKey === 'chapter-memberships') {\n    return <ChapterMembershipsScreen />;");
+    expect(feature).toContain("if (featureKey === 'chapter-memberships') return <KeptDraftsContext.Provider value={keptDrafts}><ChapterMembershipsScreen key={partnerScope} /></KeptDraftsContext.Provider>;");
     expect(memberships).toContain('<Heading level={3}>{copy.roleLabel}</Heading>');
     expect(memberships).toContain('copy.grantRole : copy.revokeRole');
     // Chapter admin's own row describes what Chapter admin shows (#7811).

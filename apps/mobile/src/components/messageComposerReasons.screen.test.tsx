@@ -11,7 +11,7 @@ type ConnectedWorkflowModule = typeof import('../lib/connectedWorkflows');
 
 const port = vi.hoisted(() => ({ context: vi.fn(), recipients: vi.fn(), send: vi.fn(), createTask: vi.fn(), organizerCandidates: vi.fn(), sequence: 0 }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => null }));
@@ -20,6 +20,7 @@ vi.mock('./ConnectedTaskEditor', () => ({ ConnectedTaskEditor: () => {
   const [value, onChangeText] = useState('');
   return h(TextInput, { accessibilityLabel: 'Task title', value, onChangeText });
 } }));
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
 vi.mock('./ReminderPicker', () => ({ ReminderPicker: ({ visible }: { visible: boolean }) => {
   const [value, onChangeText] = useState('');
@@ -41,6 +42,7 @@ const initialApp = () => ({ mode: 'authenticated', session: session as Session |
 let app = initialApp();
 vi.mock('../state/AppProvider', () => ({ useApp: () => { syncResumeDraftContext(app); return app; } }));
 import { WorkflowActions } from './WorkflowActions';
+import { ComposerLineAnnouncement } from './ConnectedRecordActions';
 
 const context = () => ({ available: true, canMessage: true, canRemind: false, canCreateTask: false,
   reference: { kind: 'task', id: 'task-a' }, linkedTask: null, sourceLinks: [], organizer: null, canManageOrganizer: false, canContactOptIn: false });
@@ -57,7 +59,7 @@ const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `person
 async function openComposer() {
   screen = await render(tree());
   await press(getExposed(screen.container, `${sourceKind === 'event' ? copy().eventActions : copy().taskActions}: Review notes`));
-  await press(getExposed(screen.container, 'Message…'));
+  await press(getExposed(screen.container, copy().message));
 }
 const sendButton = () => getExposed(screen!.container, copy().send);
 beforeEach(() => {
@@ -86,6 +88,50 @@ describe.each<'en' | 'es'>(['en', 'es'])('message composer reasons in %s', (lang
     expect(sendButton().getAttribute('aria-disabled')).not.toBe('true');
     await press(sendButton());
     expect(port.send).toHaveBeenCalledTimes(1);
+  });
+
+  // UX audit of the task composers: the counter counted the untrimmed text,
+  // Send read the trimmed text, and maxLength cut a long paste off silently.
+  // A task thread now counts what the server counts (code points of the
+  // trimmed text, the shared task message limit) in the counter, the reason
+  // line and the send guard alike, and keeps every pasted character.
+  it('counts a task message as Send and the server do, and keeps a paste past the limit whole', async () => {
+    await openComposer();
+    await press(getExposed(screen!.container, 'Alex'));
+    const field = getExposed(screen!.container, copy().messageBody) as HTMLTextAreaElement;
+    const text = () => screen!.container.textContent ?? '';
+    const tooLong = copy().sendTooLong.replace('{max}', '2000');
+    expect(field.getAttribute('maxlength')).toBeNull();
+    expect(text()).toContain('0/2000');
+
+    await type(field, '   \n  ');
+    expect(text()).toContain('0/2000');
+    expect(text()).toContain(copy().sendNeedsMessage);
+    expect(sendButton().getAttribute('aria-disabled')).toBe('true');
+
+    const long = 'a'.repeat(2050);
+    await type(field, long);
+    expect(field.value).toBe(long);
+    expect(text()).toContain('2050/2000');
+    expect(text()).toContain(tooLong);
+    expect(sendButton().getAttribute('aria-description')).toBe(tooLong);
+    expect(sendButton().getAttribute('aria-disabled')).toBe('true');
+    await press(sendButton());
+    expect(port.send).not.toHaveBeenCalled();
+
+    await type(field, `  ${'a'.repeat(2001)}  `);
+    expect(text()).toContain('2001/2000');
+    expect(text()).toContain(tooLong);
+
+    // 2000 emoji are 4000 UTF-16 units: the old maxLength stopped at 1000.
+    const emoji = '😀'.repeat(2000);
+    await type(field, `  ${emoji}  `);
+    expect(text()).toContain('2000/2000');
+    expect(text()).not.toContain(tooLong);
+    expect(sendButton().getAttribute('aria-disabled')).not.toBe('true');
+    await press(sendButton());
+    expect(port.send).toHaveBeenCalledTimes(1);
+    expect(port.send.mock.calls[0]?.[2]).toBe(emoji);
   });
 
   it('shows neither line nor a hint while an unknown send is held, and the retry sends the original once', async () => {
@@ -117,7 +163,7 @@ describe.each<'en' | 'es'>(['en', 'es'])('message composer reasons in %s', (lang
     expect(text()).toContain(line(11));
   });
 
-  // #9963 gate round 1, r2g1: the at-limit line told the person to remove
+  // #9963: the at-limit line told the person to remove
   // someone while a send or a More recipients read had the rows disabled.
   it('hides the limit line while a send is in flight and while more recipients load', async () => {
     let finishSend!: (value: object) => void;
@@ -141,7 +187,7 @@ describe.each<'en' | 'es'>(['en', 'es'])('message composer reasons in %s', (lang
     await act(async () => { finishSend({}); });
   });
 
-  // #9963 gate round 1, r1s1: VoiceOver does not read accessibilityLiveRegion,
+  // #9963: VoiceOver does not read accessibilityLiveRegion,
   // so on iOS each change of the two lines goes through the announcement queue,
   // once per change and never for the text the composer opened with.
   it('announces each change of the lines once on iOS, and never the text they open with', async () => {
@@ -186,5 +232,65 @@ describe.each<'en' | 'es'>(['en', 'es'])('message composer reasons in %s', (lang
     expect(android).not.toHaveBeenCalled();
     expect(screen!.container.textContent).toContain(copy().sendNeedsMessage);
     ios.mockRestore(); android.mockRestore();
+  });
+});
+
+// Tooling ledger 904: the two iOS cases the composer could not reach through
+// a fresh open. (a) A restored valid draft opens with no reason, so clearing
+// its message is the reason line's first change and is spoken. (b) A line
+// first seen while a held attempt pauses it takes that text as its first, so
+// the pause ending on another reason is spoken, and ending on the same is not.
+describe('composer line announcements on iOS (tooling ledger 904)', () => {
+  const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const line = (text: string, paused: boolean, primeEmpty = true) => h(ComposerLineAnnouncement, { owner: 'composer-reason:task:task-a', text, paused, primeEmpty });
+
+  it('speaks the reason when a restored valid draft loses its message', async () => {
+    setPlatform('ios');
+    const ios = vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    screen = await render(line('', false));
+    await flush();
+    await screen.rerender(line('Write a message to send.', false));
+    await flush();
+    expect(ios).toHaveBeenCalledTimes(1);
+    expect(String((ios.mock.calls as unknown[][])[0]?.[0])).toBe('Write a message to send.');
+    ios.mockRestore();
+  });
+
+  it('still says nothing when a limit line without primeEmpty first fills', async () => {
+    setPlatform('ios');
+    const ios = vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    screen = await render(line('', false, false));
+    await flush();
+    await screen.rerender(line('Up to 12 people. 0 chosen.', false, false));
+    await flush();
+    expect(ios).not.toHaveBeenCalled();
+    ios.mockRestore();
+  });
+
+  it('speaks a new reason when a held attempt ends, and not the reason it was held on', async () => {
+    setPlatform('ios');
+    const ios = vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    screen = await render(line('Choose at least one person.', true));
+    await flush();
+    await screen.rerender(line('Choose at least one person.', false));
+    await flush();
+    expect(ios).not.toHaveBeenCalled();
+    await screen.rerender(line('Choose at least one person.', true));
+    await screen.rerender(line('Write a message to send.', false));
+    await flush();
+    expect(ios).toHaveBeenCalledTimes(1);
+    expect(String((ios.mock.calls as unknown[][])[0]?.[0])).toBe('Write a message to send.');
+    ios.mockRestore();
+  });
+
+  it('speaks the first reason after a held attempt that opened the composer ends on a different one', async () => {
+    setPlatform('ios');
+    const ios = vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    screen = await render(line('Choose at least one person.', true));
+    await flush();
+    await screen.rerender(line('Write a message to send.', false));
+    await flush();
+    expect(ios).toHaveBeenCalledTimes(1);
+    ios.mockRestore();
   });
 });

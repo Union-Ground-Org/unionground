@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { BusyButton } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { useLang } from "../lib/LanguageContext.jsx";
@@ -30,20 +30,23 @@ const SNAPSHOT_TIMEOUT_MS = 15_000;
 // failed to load, with Try again, instead of "Loading the form…" forever.
 const FORM_LOAD_TIMEOUT_MS = 15_000;
 
-function kitCopy(t) {
-  const keys = ["region", "save", "email", "print", "saved", "shared", "shareCancelled", "shareFailed", "drafted", "draftBody", "restoreFailed", "pdfInApp", "profileFilled"];
-  return Object.fromEntries(keys.map((key) => [key, t(`orgForms.kit.${key}`)]));
+function kitCopy(t, lang) {
+  const keys = ["region", "save", "email", "print", "saved", "shared", "shareCancelled", "shareFailed", "drafted", "draftBody", "restoreFailed", "pdfInApp", "profileFilled", "answerCut", "answerLines", "answerLinesRest", "cutStatus", "lineStatus", "cutMore", "restTitle", "restPrinted", "restHelp", "restContinued", "ownPdfCut"];
+  return { ...Object.fromEntries(keys.map((key) => [key, t(`orgForms.kit.${key}`, { n: "{n}" })])), lang };
 }
+
+const boxNames = (labels) => (Array.isArray(labels) ? labels : []).map((label) => String(label || "").slice(0, 200)).filter(Boolean);
 
 let snapshotSequence = 0;
 
-export function OrganizationFormViewer({ html, title, saved = false, onClose, autofillApi = null, share = shareOrganizationFormHtml, download = downloadOrganizationFormHtml }) {
-  const { t } = useLang();
+export function OrganizationFormViewer({ html, title, documentSha256, saved = false, catalogForm = false, help = null, onClose, autofillApi = null, share = shareOrganizationFormHtml, download = downloadOrganizationFormHtml }) {
+  const { t, lang } = useLang();
   const frameRef = useRef(null);
   const pendingRef = useRef(new Map());
   // Built once per opened document: a language change must not reload the
   // frame and lose what the member has typed.
-  const [frameDocument] = useState(() => buildOrganizationFormFrameDocument(html, { copy: kitCopy(t) }));
+  const [frameDocument] = useState(() => buildOrganizationFormFrameDocument(html, { copy: kitCopy(t, lang), documentSha256, catalogForm }));
+  const waitId = useId();
   const [ready, setReady] = useState(false);
   // Each Try again mounts a fresh frame (the key) and starts a new timer.
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -56,7 +59,14 @@ export function OrganizationFormViewer({ html, title, saved = false, onClose, au
   // The frame's empty text fields ({ key, label, autocomplete }); null until listed.
   const [frameFields, setFrameFields] = useState(null);
   const [filledCount, setFilledCount] = useState(0);
-  const autofill = useFormAutofill(autofillApi, frameFields || [], {}, { enabled: Boolean(frameFields?.length) });
+  // The names of the boxes whose answer does not fit, as the frame says.
+  // Added needs an added page, lined goes on in the empty lines under it.
+  const [cutFields, setCutFields] = useState({ added: [], lined: [] });
+  const offer = useFormAutofill(autofillApi, frameFields || [], {}, { enabled: Boolean(frameFields?.length) });
+  // A standing yes applies to new forms only. Keep a standing no on both.
+  const autofill = saved && offer.preference === "always"
+    ? { ...offer, preference: "ask", status: offer.status === "always" ? "ask" : offer.status }
+    : offer;
   const autofillApiRef = useRef(autofillApi);
   autofillApiRef.current = autofillApi;
 
@@ -78,6 +88,8 @@ export function OrganizationFormViewer({ html, title, saved = false, onClose, au
           .map((field) => ({ key: field.ref, name: String(field.name || ""), label: String(field.label || ""), autocomplete: String(field.autocomplete || "") })));
       } else if (data.type === "ug-org-form:autofill-result") {
         setFilledCount(Array.isArray(data.filled) ? data.filled.length : 0);
+      } else if (data.type === "ug-org-form:answers-cut") {
+        setCutFields({ added: boxNames(data.labels), lined: boxNames(data.lined) });
       } else if (data.type === "ug-org-form:pdf-unavailable") {
         setStatus(t("orgForms.pdfInApp"));
       } else if (data.type === "ug-org-form:snapshot-result") {
@@ -173,6 +185,11 @@ export function OrganizationFormViewer({ html, title, saved = false, onClose, au
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autofill.status]);
 
+  const cutStatus = [[t("orgForms.kit.cutStatus"), cutFields.added], [t("orgForms.kit.lineStatus"), cutFields.lined]]
+    .filter(([, names]) => names.length)
+    .map(([words, names]) => `${words} ${names[0]}${names.length > 1 ? ` ${t("orgForms.kit.cutMore", { n: names.length - 1 })}` : ""}`)
+    .join(". ");
+
   function onPrint() {
     frameRef.current?.contentWindow?.postMessage({ type: "ug-org-form:print" }, "*");
     setStatus(t("orgForms.printStatus"));
@@ -181,15 +198,20 @@ export function OrganizationFormViewer({ html, title, saved = false, onClose, au
   return (
     <div className="ohf-viewer">
       <div className="ohf-toolbar" role="toolbar" aria-label={t("orgForms.toolbar", { title })}>
-        <BusyButton type="button" className="ftm-btn ftm-btn--primary ohf-btn" onClick={onSave} pending={Boolean(busy)} disabled={!ready}>{t(busy === "save" ? "orgForms.saving" : "orgForms.save")}</BusyButton>
-        <BusyButton type="button" className="ftm-btn ohf-btn" onClick={onEmail} pending={Boolean(busy)} disabled={!ready}>{t(busy === "email" ? "orgForms.preparing" : "orgForms.email")}</BusyButton>
-        <BusyButton type="button" className="ftm-btn ohf-btn" onClick={onPrint} pending={Boolean(busy)} disabled={!ready}>{t("orgForms.print")}</BusyButton>
+        {/* blocked-control: the toolbar’s loadingForm status or loadTimedOut alert below describes the wait. */}
+        <BusyButton type="button" className="ftm-btn ftm-btn--primary ohf-btn" onClick={onSave} pending={Boolean(busy)} disabled={!ready} aria-describedby={!ready ? waitId : undefined}>{t(busy === "save" ? "orgForms.saving" : "orgForms.save")}</BusyButton>
+        {/* blocked-control: the toolbar’s loadingForm status or loadTimedOut alert below describes the wait. */}
+        <BusyButton type="button" className="ftm-btn ohf-btn" onClick={onEmail} pending={Boolean(busy)} disabled={!ready} aria-describedby={!ready ? waitId : undefined}>{t(busy === "email" ? "orgForms.preparing" : "orgForms.email")}</BusyButton>
+        {/* blocked-control: the toolbar’s loadingForm status or loadTimedOut alert below describes the wait. */}
+        <BusyButton type="button" className="ftm-btn ohf-btn" onClick={onPrint} pending={Boolean(busy)} disabled={!ready} aria-describedby={!ready ? waitId : undefined}>{t("orgForms.print")}</BusyButton>
         <button type="button" className="ftm-btn ftm-btn--quiet ohf-btn" onClick={onClose}>{t("orgForms.close")}</button>
       </div>
-      <p className="ohf-help">{t(saved ? "orgForms.savedHelp" : "orgForms.viewerHelp")}</p>
-      <p className="ohf-status" role="status" aria-live="polite">{ready ? status : loadTimedOut ? "" : t("orgForms.loadingForm")}</p>
-      {!ready && loadTimedOut ? <p className="ohf-status" role="alert">{t("orgForms.loadTimedOut")} <button type="button" className="ftm-btn ohf-btn" onClick={retryLoad}>{t("orgForms.retryLoad")}</button></p> : null}
+      <p className="ohf-help">{help ?? t(saved ? "orgForms.savedHelp" : "orgForms.viewerHelp")}</p>
+      <p id={loadTimedOut ? undefined : waitId} className="ohf-status" role="status" aria-live="polite">{ready ? status : loadTimedOut ? "" : t("orgForms.loadingForm")}</p>
+      {!ready && loadTimedOut ? <p id={waitId} className="ohf-status" role="alert">{t("orgForms.loadTimedOut")} <button type="button" className="ftm-btn ohf-btn" onClick={retryLoad}>{t("orgForms.retryLoad")}</button></p> : null}
       <FormAutofillOffer offer={autofill} onAccept={fillFromProfile} onDecline={() => autofill.answer(false)} filledCount={filledCount} />
+      {/* Its own line, so "Saved" never wipes it; it stays in view while the page scrolls. */}
+      <p className="ohf-cut" aria-live="polite" aria-atomic="true">{ready ? cutStatus : ""}</p>
       {/* #9890: inert until the form reports ready, so a frame this page calls
           loading or failed takes no typing or focus that Try again would lose. */}
       <iframe

@@ -1,10 +1,17 @@
 import { prepareBusyWrite } from "../lib/busyWrite.js";
 import { BusyButton, BusyTextarea } from "./BusyControls.jsx";
+import { CaseNoteReaders } from "./CaseNoteReaders.jsx";
+import { markSave } from "./CaseworkWriteDisclosure.jsx";
+import { CaseNoteTemplatePicker } from "./CaseNoteTemplatePicker.jsx";
+import { CASE_NOTE_MAX_LENGTH } from "../features/casework/noteTemplates.js";
+import { useFormDoubts, useKeptForm } from "../lib/keptDrafts.jsx";
+import { earlierNoteKey, otherNotes, sendNote, storedAgainKey, unansweredNoteKey } from "../features/caseNotes/unansweredNote.js";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   activeMentionQuery, completeMention, filterMentionCandidates,
   matchMentionCandidates, mentionSegments, reconcileMentionSelections,
 } from "../lib/caseMentions.js";
+import { countKey } from "../lib/i18n.js";
 import { rpcErrorKeyStrict, rpcErrorTextAtRender } from "../lib/rpcErrorText.js";
 import "../lib/i18n/features/caseNotesStrings.js";
 
@@ -50,18 +57,38 @@ function CaseNoteDraft({
   caseId,
   candidates = [],
   onSubmit,
+  onStored = null,
   t,
   busy = false,
-  maxLength = 4000,
+  maxLength = CASE_NOTE_MAX_LENGTH,
+  enableTemplates = false,
+  handoffContext,
+  lang = "en",
   label = null,
   submitLabel = null,
+  // The name and the words for the draft keeper; without them nothing is kept.
+  keptName = null,
+  keptLabel = "",
 }) {
   const busyWriteRef = useRef(new Set());
+  const ownName = useId();
   const [body, setBody] = useState("");
   const [selectedMentions, setSelectedMentions] = useState([]);
   const [caret, setCaret] = useState(0);
   const [error, setError] = useState("");
-  const [working, setWorking] = useState(false);
+  const [posting, setWorking] = useState(false);
+  // The last send's key with its words and people: the same note sent again
+  // after a lost answer goes under the same key and is stored once.
+  const requestRef = useRef(null);
+  const doubts = useFormDoubts(keptName ?? ownName);
+  const kept = useKeptForm(keptName, {
+    read: () => (body ? { body, selectedMentions, request: requestRef.current } : null),
+    restore: (draft) => { requestRef.current = draft.request ?? null; setBody(draft.body); setSelectedMentions(draft.selectedMentions); },
+    label: () => keptLabel,
+    reset: () => { requestRef.current = null; setBody(""); setCaret(0); setSelectedMentions([]); },
+  });
+  // A save from an earlier visit to this case still runs: its answer comes first.
+  const working = posting || kept.saving;
   // One note at a time. The submit button stays focusable while a note posts
   // (aria-disabled): a disabled button loses focus at the next rendering
   // update, so a refused note would leave a keyboard user at the page top.
@@ -124,12 +151,21 @@ function CaseNoteDraft({
     setActiveIndex(0);
   };
 
-  const track = (event) => {
-    setSelectedMentions(reconcileMentionSelections(body, event.target.value, selectedMentions));
-    setBody(event.target.value);
-    setCaret(event.target.selectionStart ?? event.target.value.length);
+  const updateDraftBody = (nextBody, nextCaret = nextBody.length) => {
+    setBody(nextBody);
+    setCaret(nextCaret);
     setDismissed(false);
     setError("");
+  };
+  const editDraft = (nextBody, nextCaret) => {
+    setSelectedMentions(reconcileMentionSelections(body, nextBody, selectedMentions));
+    updateDraftBody(nextBody, nextCaret);
+  };
+  const appendTemplate = (nextBody) => {
+    // The picker only appends to a nonblank draft, so existing ranges still
+    // point to the same recipients even when the added text repeats a name.
+    pendingCaret.current = nextBody.length;
+    updateDraftBody(nextBody);
   };
 
   // Only the four keys the pattern owns are intercepted, and only while the
@@ -153,24 +189,37 @@ function CaseNoteDraft({
   };
 
   return (
-    <form className="case-note-composer" onSubmit={async (event) => {
+    <form className="case-note-composer" data-kept={keptName} data-waits={busy && !working} onSubmit={async (event) => {
       return prepareBusyWrite(busyWriteRef, "working", () => {
         event.preventDefault();
+        const form = event.currentTarget;
         const trimmed = body.trim();
-        if (!trimmed || postingRef.current || busy) return;
+        if (!trimmed || postingRef.current || busy || kept.saving) return;
       return async (releaseBusyWrite) => {
           postingRef.current = true;
           setWorking(true); setError("");
           try {
-            await onSubmit(caseId, trimmed, mentionIds);
+            markSave(form, "sending");
+            const request = requestRef.current = sendNote(doubts, requestRef.current, [trimmed, mentionIds]);
+            let answer;
+            await kept.save(async () => { answer = await onSubmit(caseId, trimmed, mentionIds, request.key); return answer; });
+            const again = storedAgainKey(request, answer);
+            requestRef.current = doubts.current = otherNotes(request);
+            kept.forget((draft) => draft.body === body);
+            // Stored: what the page reads again now (onStored) no longer
+            // holds a window with the note in it.
+            markSave(form, "saved");
+            await onStored?.(again);
             // Focus sat on the submit button, which the empty box now disables;
             // hand the caret back to the textarea for the next note. A refusal
             // skips this, so focus stays beside the alert the steward was sent.
             pendingCaret.current = 0;
             setBody(""); setCaret(0); setSelectedMentions([]);
           } catch (cause) {
-            setError(rpcErrorKeyStrict(cause, "caseMentions.failed"));
-          } finally { postingRef.current = false; setWorking(false);
+            const doubt = earlierNoteKey(requestRef.current, cause);
+            const key = unansweredNoteKey(cause) || rpcErrorKeyStrict(cause, "caseMentions.failed");
+            setError(!doubt ? key : key === "caseMentions.failed" ? doubt : [key, doubt]);
+          } finally { markSave(form, null); postingRef.current = false; setWorking(false);
           releaseBusyWrite();
         }
       };
@@ -181,6 +230,7 @@ function CaseNoteDraft({
         <BusyTextarea
           ref={inputRef}
           value={body}
+          data-unsaved={body !== ""}
           maxLength={maxLength}
           required
           pending={busy || working}
@@ -190,13 +240,15 @@ function CaseNoteDraft({
           aria-autocomplete="list"
           aria-controls={open ? listId : undefined}
           aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
-          onChange={track}
+          onChange={({ target }) => editDraft(target.value, target.selectionStart ?? target.value.length)}
           onKeyDown={navigate}
           onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
           onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
         />
       </label>
-      <p className="case-note-composer__audience">{t("caseNotes.noteAudience")}</p>
+      {enableTemplates && <CaseNoteTemplatePicker draft={body} onDraftChange={appendTemplate} inputRef={inputRef}
+        maxLength={maxLength} lang={lang} pending={busy || working} handoffContext={handoffContext} />}
+      <CaseNoteReaders t={t} />
       {/* The rows stay buttons so the pointer target and the 44px floor are
           the ones the PR1815 harness already measures; role="option" is what
           the listbox owns, and tabIndex -1 keeps Tab on its way to submit. */}
@@ -227,11 +279,11 @@ function CaseNoteDraft({
       <p className="case-note-composer__announcer visually-hidden" aria-live="polite" aria-atomic="true">{announcement}</p>
       {mentionIds.length > 0 && (
         <p className="case-note-composer__notify">
-          {t("caseMentions.willNotify", { count: mentionIds.length })}
+          {t(countKey("caseMentions.willNotify", mentionIds.length), { count: mentionIds.length })}
         </p>
       )}
-      {error && <p className="case-note-composer__error" role="alert">{rpcErrorTextAtRender(t, error)}</p>}
-      <BusyButton type="submit" pending={busy || working} disabled={!body.trim()}>
+      {[error].flat().filter(Boolean).map((line) => <p key={line} className="case-note-composer__error" role="alert">{rpcErrorTextAtRender(t, line)}</p>)}
+      <BusyButton type="submit" pending={busy || working} disabledReason={t("caseMentions.noteNeeded")} disabled={!body.trim()}>
         {working ? t("coordinator.saving") : (submitLabel || t("coordinator.addNote"))}
       </BusyButton>
     </form>

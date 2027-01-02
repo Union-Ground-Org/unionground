@@ -39,7 +39,7 @@ describe("mobile multi-chapter identity", () => {
     expect(switchBody).toContain("pg_catalog.pg_advisory_xact_lock");
     expect(switchBody).toContain("m.status = 'active'");
     expect(switchBody).toContain("set chapter_id = target.chapter_id");
-    expect(roleBody).toContain("public.member_role_chapters");
+    expect(roleBody).toContain("private.effective_chapter_roles");
     expect(roleBody).toContain("join public.chapters selected on selected.id = p.chapter_id");
     expect(roleBody).toContain("chapter_role.chapter_id = selected.id");
     expect(roleBody).not.toContain("rc.chapter_id");
@@ -62,21 +62,22 @@ describe("mobile multi-chapter identity", () => {
       provider.indexOf("const switchChapter"),
       provider.indexOf("const setChapterPinned"),
     );
-    // Union Ground carries no dues, so there is no dues context to clear;
-    // the chapter-scoped state it does hold (live channels, the dashboard and
-    // the staff scope) must all be dropped before the switched workspace loads.
-    expect(switchBlock).not.toContain("setDuesContext");
+    // The chapter-scoped state the app holds (live channels, the dashboard, the
+    // staff scope and whether the organization runs dues) must all be dropped
+    // before the switched workspace loads.
     const refresh = switchBlock.indexOf("await fetchDashboard(session)");
     expect(refresh).toBeGreaterThan(-1);
-    for (const reset of ["liveChannelStore.resetForSession()", "setDashboard(null)", "setOrganizationStaffScope(null)"]) {
+    for (const reset of ["liveChannelStore.resetForSession()", "setDashboard(null)", "setOrganizationStaffScope(null)", "setDuesContext(null)"]) {
       expect(switchBlock, reset).toContain(reset);
       expect(switchBlock.indexOf(reset), reset).toBeLessThan(refresh);
     }
   });
 
   it("reads the definitions in force, not the superseded 20260821010000 text", () => {
-    expect(liveSwitchChapter.name).toBe("20260822010000_mi1_organization_scope_foundation.sql");
-    expect(liveMemberHasRole.name).toBe("20260826158000_mi1_role_transition_and_contract_repairs.sql");
+    expect(definingMigrations("public", "switch_my_chapter").at(-2).name).toBe("20260822010000_mi1_organization_scope_foundation.sql");
+    expect(definingMigrations("public", "member_has_role").at(-2).name).toBe("20261125183900_case_scope_helpers_keep_their_plans.sql");
+    expect(liveSwitchChapter.name).toMatch(/_acting_officers\.sql$/);
+    expect(liveMemberHasRole.name).toBe(liveSwitchChapter.name);
     expect(liveHandleNewMember.name).toBe("20260925965000_member_recovery_and_chapter_grant_tenant_check.sql");
     for (const [schema, name] of [
       ["public", "switch_my_chapter"],

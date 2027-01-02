@@ -154,6 +154,12 @@ describe("usage digest governed wording", () => {
     expect(called(fetcher, "release_compass_ai_request")).toHaveLength(0);
   });
 
+  // #16388: the shared demo keeps no text on its accounts.
+  it("says practice when the database keeps nothing for a shared demo person", async () => {
+    install({ save_analytics_usage_digest_ai: response({ code: "42501", message: "Practice only", hint: "shared-demo-practice-only" }, 403) });
+    expect(await run()).toMatchObject({ status: 403, body: { code: "shared-demo-practice-only" } });
+  });
+
   it("persists a null caution and reports a persistence failure honestly", async () => {
     const fetcher = install({ save_analytics_usage_digest_ai: response({ code: "XX000", message: "unavailable" }, 500) });
     expect(await run()).toMatchObject({ status: 503, body: { code: "persistence_unavailable" } });

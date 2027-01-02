@@ -5,7 +5,7 @@
 // inside a quoted literal is DATA and a regex always eats it. Meanwhile
 // scripts/verify-migration-history.mjs carried `.replace(/--[^\n]*/g, "")` —
 // the exact naive form that helper's own header calls a false-negative
-// generator. An adversarial review on 2026-07-26 found the divergence.
+// generator. A review on 2026-07-26 found the divergence.
 //
 // The scanner now lives here and both consumers import it, so the two cannot
 // drift apart again.
@@ -62,6 +62,73 @@ function commentEnd(sql, start) {
   return i;
 }
 
+// The scanners below read a dollar-quoted body as
+// SQL on purpose (see stripSqlComments), but an apostrophe in its data, as in
+// $$Don't panic$$ or $q$won't$q$, opened a "literal" that ran past the closing
+// tag to the next quote anywhere in the file. Everything in between was then
+// kept as one string: a later comment survived as SQL, a later grant was
+// masked, and canonicaliseSql kept the spacing and case it should fold, a
+// false CONTENT mismatch. This tracks dollar-quoted regions only to bound that
+// scan: inside one, a quote whose literal would not close before the region
+// does is plain text, and no comment runs past the closing tag. A body whose
+// quotes balance reads exactly as before.
+const DOLLAR_TAG = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/y;
+
+function dollarQuotes(sql) {
+  // Open regions, innermost last: where each closing tag starts, and its length.
+  const open = [];
+  return {
+    // Length of the dollar tag that opens or closes a region at i, else 0.
+    tagAt(i) {
+      const inner = open.at(-1);
+      if (inner && i === inner.close) {
+        open.pop();
+        return inner.length;
+      }
+      if (i > 0 && /[A-Za-z0-9_$]/.test(sql[i - 1])) return 0;
+      DOLLAR_TAG.lastIndex = i;
+      const tag = DOLLAR_TAG.exec(sql)?.[0];
+      if (!tag) return 0;
+      const close = sql.indexOf(tag, i + tag.length);
+      // No closing tag, or one past the enclosing region's end: not a region.
+      if (close === -1 || (inner && close + tag.length > inner.close)) return 0;
+      open.push({ close, length: tag.length });
+      return tag.length;
+    },
+    // Where a construct that starts inside a region must stop at the latest.
+    limit() {
+      return open.at(-1)?.close ?? Infinity;
+    },
+  };
+}
+
+// Only these characters can start a comment, a quoted literal or a dollar
+// tag; every other character is plain, and the scanners take it directly.
+const MAY_START_PIECE = new Set(["-", "/", "'", "$"]);
+// A whole run of plain characters. Copying it in one step instead of one
+// character at a time matters over the full migration history (#16791).
+const PLAIN_RUN = /[^-/'$]+/y;
+
+function plainRun(sql, i) {
+  PLAIN_RUN.lastIndex = i;
+  return PLAIN_RUN.exec(sql)[0];
+}
+
+// The next piece of SQL at i: a comment, a quoted literal, a dollar tag, or
+// one plain character. Comments and literals stay inside their region.
+function nextPiece(sql, i, dollar) {
+  const limit = dollar.limit();
+  const comment = commentEnd(sql, i);
+  if (comment !== -1) return { kind: "comment", end: Math.min(comment, limit) };
+  const tag = dollar.tagAt(i);
+  if (tag > 0) return { kind: "plain", end: i + tag };
+  if (sql[i] === "'") {
+    const end = literalEnd(sql, i);
+    if (end <= limit) return { kind: "literal", end };
+  }
+  return { kind: "plain", end: i + 1 };
+}
+
 /**
  * Remove SQL comments and nothing else.
  *
@@ -73,22 +140,23 @@ function commentEnd(sql, start) {
  * roughly thirty negative pins in the suite depend on comments inside a body
  * being stripped like any other comment ("this function must not still grant").
  * Treating a body as one opaque literal would silently disarm every one of them.
+ * A quote in a body's data no longer runs past the body (dollarQuotes
+ * above).
  */
 export function stripSqlComments(sql) {
+  const dollar = dollarQuotes(sql);
   let out = "";
   let i = 0;
   while (i < sql.length) {
-    const comment = commentEnd(sql, i);
-    if (comment !== -1) {
-      i = comment;
+    if (!MAY_START_PIECE.has(sql[i])) {
+      const run = plainRun(sql, i);
+      out += run;
+      i += run.length;
       continue;
     }
-    if (sql[i] === "'") {
-      out += sql.slice(i, (i = literalEnd(sql, i)));
-      continue;
-    }
-    out += sql[i];
-    i += 1;
+    const { kind, end } = nextPiece(sql, i, dollar);
+    if (kind !== "comment") out += sql.slice(i, end);
+    i = end;
   }
   return out;
 }
@@ -98,27 +166,23 @@ export function stripSqlComments(sql) {
  * (newlines kept), so each offset still points at the same place in the
  * original text. A scanner that must see only executable statements (a
  * `drop function` inside a comment or a string is not one) matches against
- * this. Like stripSqlComments it is not dollar-quote aware.
+ * this. Like stripSqlComments it reads a dollar-quoted body as SQL.
  */
 export function maskSqlCommentsAndLiterals(sql) {
   const blank = (text) => text.replace(/[^\n]/g, " ");
+  const dollar = dollarQuotes(sql);
   let out = "";
   let i = 0;
   while (i < sql.length) {
-    const comment = commentEnd(sql, i);
-    if (comment !== -1) {
-      out += blank(sql.slice(i, comment));
-      i = comment;
+    if (!MAY_START_PIECE.has(sql[i])) {
+      const run = plainRun(sql, i);
+      out += run;
+      i += run.length;
       continue;
     }
-    if (sql[i] === "'") {
-      const end = literalEnd(sql, i);
-      out += blank(sql.slice(i, end));
-      i = end;
-      continue;
-    }
-    out += sql[i];
-    i += 1;
+    const { kind, end } = nextPiece(sql, i, dollar);
+    out += kind === "plain" ? sql.slice(i, end) : blank(sql.slice(i, end));
+    i = end;
   }
   return out;
 }
@@ -164,28 +228,26 @@ function dollarQuoteEnd(sql, start) {
 // quote or `--` inside it (JSON fixtures, function bodies) cannot change how
 // the text after it is read. The default keeps the historical behaviour that
 // the database contract's stored canonical forms were computed with.
-export function canonicaliseSql(sql, { dollarQuotes = false } = {}) {
+export function canonicaliseSql(sql, { dollarQuotes: keepBodies = false } = {}) {
+  const dollar = dollarQuotes(sql);
   let out = "";
   let i = 0;
   while (i < sql.length) {
-    const comment = commentEnd(sql, i);
-    if (comment !== -1) {
-      i = comment;
+    const kept = keepBodies ? dollarQuoteEnd(sql, i) : -1;
+    if (kept !== -1) {
+      out += sql.slice(i, (i = kept));
       continue;
     }
-    const dollar = dollarQuotes ? dollarQuoteEnd(sql, i) : -1;
-    if (dollar !== -1) {
-      out += sql.slice(i, (i = dollar));
+    if (!MAY_START_PIECE.has(sql[i])) {
+      const char = sql[i];
+      i += 1;
+      if (char !== ";" && !/\s/.test(char)) out += char.toLowerCase();
       continue;
     }
-    if (sql[i] === "'") {
-      out += sql.slice(i, (i = literalEnd(sql, i)));
-      continue;
-    }
-    const char = sql[i];
-    i += 1;
-    if (char === ";" || /\s/.test(char)) continue;
-    out += char.toLowerCase();
+    const { kind, end } = nextPiece(sql, i, dollar);
+    if (kind === "literal") out += sql.slice(i, end);
+    else if (kind === "plain") out += sql.slice(i, end).replace(/[;\s]/g, "").toLowerCase();
+    i = end;
   }
   return out;
 }

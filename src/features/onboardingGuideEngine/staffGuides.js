@@ -35,7 +35,7 @@ const sf = (key) => `guideEngine.sf.${key}`;
 const guide = (role, feature, entry) => Object.freeze({ role, feature, stepId: `${role}.${feature}`, doneOnPrimary: false, ...entry });
 
 const messages = (role, path, can, never) => guide(role, "messages", {
-  path, nativeHref: "/messages", nameKey: "guideEngine.feature.messages", can, never, firstKey: sf("first.messages"),
+  path, nativeHref: "/messages", nameKey: role === "steward" ? "staffnav.stewardMessages" : "nav.inbox", can, never, firstKey: sf("first.messages"),
 });
 // REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109 (#7674): the chapter lead's
 // units step. It finishes from the facts the server reads for the selected
@@ -51,7 +51,7 @@ const units = (role, firstKey, partPaths, partLabels, can, never) => guide(role,
   firstKey, about: [sf("units.private"), sf("units.shared"), sf("units.noUnit")], fromChapter: true,
 });
 const settings = (role) => guide(role, "settings", {
-  path: "/m/settings", nativeHref: "/account", nameKey: "guideEngine.feature.settings",
+  path: "/m/settings", nativeHref: "/account", nameKey: "nav.settings",
   can: [fg("default.settings")], never: [fg("member.neverSignIn")], firstKey: sf("first.settings"),
 });
 
@@ -64,7 +64,7 @@ const settings = (role) => guide(role, "settings", {
 export const STAFF_FEATURE_GUIDES = Object.freeze({
   steward: Object.freeze([
     guide("steward", "casework", {
-      path: "/m/steward/requests", nativeHref: "/work", nameKey: "guideEngine.feature.casework",
+      path: "/m/steward/requests", nativeHref: "/work", nameKey: "steward.requestsTitle",
       can: [fg("steward.canTake"), fg("steward.canSecond"), fg("steward.canMeet")],
       never: [fg("steward.neverPromise"), fg("steward.neverShare"), fg("steward.neverNotes")],
       firstKey: sf("first.steward.casework"),
@@ -74,9 +74,9 @@ export const STAFF_FEATURE_GUIDES = Object.freeze({
   ]),
   coordinator: Object.freeze([
     guide("coordinator", "casework", {
-      path: "/m/coordinator/cases", nativeHref: "/work", nameKey: "guideEngine.feature.casework",
-      can: [fg("coordinator.canAssign"), fg("coordinator.canDeadlines"), fg("coordinator.canBoard")],
-      never: [fg("coordinator.neverOther"), fg("coordinator.neverReassign"), fg("coordinator.neverExport")],
+      path: "/m/coordinator/cases", nativeHref: "/work", nameKey: "coordinator.casesTitle",
+      can: [fg("coordinator.canAssign"), fg("coordinator.canDeadlines"), fg("coordinator.canOutcome")],
+      never: [fg("coordinator.neverOther"), fg("coordinator.neverReassign"), fg("coordinator.neverShareExport")],
       firstKey: sf("first.coordinator.casework"),
     }),
     messages("coordinator", "/m/messages", [fg("default.messages")], [fg("coordinator.neverPost")]),
@@ -94,7 +94,7 @@ export const STAFF_FEATURE_GUIDES = Object.freeze({
   ]),
   admin: Object.freeze([
     guide("admin", "people", {
-      path: "/m/admin/access", nativeHref: "/work", nameKey: "guideEngine.feature.people",
+      path: "/m/admin/access", nativeHref: "/work", nameKey: "admin.rolesTitle",
       can: [fg("admin.canRoles"), fg("admin.canInvite"), fg("admin.canResets")],
       never: [fg("admin.neverRole"), fg("admin.neverReset"), fg("admin.neverData")],
       firstKey: sf("first.admin.people"),
@@ -105,7 +105,7 @@ export const STAFF_FEATURE_GUIDES = Object.freeze({
   ]),
   vp: Object.freeze([
     guide("vp", "leadership", {
-      path: "/m/vp/attention", nativeHref: "/work", nameKey: "guideEngine.feature.leadership",
+      path: "/m/vp/attention", nativeHref: "/work", nameKey: "vp.attentionTitle",
       can: [sf("can.vp.attention"), fg("vp.canTurnout")],
       never: [fg("vp.neverVote"), fg("vp.neverRecords"), fg("vp.neverSpeak")],
       firstKey: sf("first.vp.leadership"),

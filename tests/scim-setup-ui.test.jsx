@@ -7,6 +7,9 @@ import { ScimSetup } from "../src/features/integrations/ScimSetup.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick, expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const actor = { userId: "u", selectedOrganizationId: "org" };
 
 function control(overrides = {}) {
@@ -94,12 +97,12 @@ describe("SCIM setup tab", () => {
     expect(screen.getByText("Example Workers Local 1 North")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Emitir token SCIM" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByText(/Liderazgo de campaña/)).toBeInTheDocument();
+    expect(screen.getByText(/Líder de campaña/)).toBeInTheDocument();
   });
 
   it("keeps a failed load to a status line", async () => {
     renderSetup(storeWith(control(), { getScimControl: vi.fn(async () => ({ ok: false, reason: "persistence_unavailable" })) }));
-    expect(await screen.findByRole("status")).toHaveTextContent("SCIM setup could not be loaded. Try again.");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("SCIM setup could not be loaded. Try again.");
   });
 });
 

@@ -1,21 +1,25 @@
-import { readCompassContext, compassContextMatches, compassScopeNotices } from "./_lib/compassContext.js";
+import { readCompassContext, compassContextMatches, compassGroundingSources, compassJurisdictionSources, compassScopeNotices, validRetrievalRow } from "./_lib/compassContext.js";
+import { COMPASS_SUGGESTION_CHECK_LIMIT, compassGroundedSuggestions } from "./_lib/compassSuggestionCheck.js";
 import { scheduleCompassTraining } from "./_lib/compassTraining.js";
-import { CASE_HELP_QUESTIONS, COMPASS_PAGE_LABELS, FIELD_NOTES_PACKET_INSTRUCTION, buildAutomationDraftMessages, buildCaseHelpMessages, buildFieldNotesPacketMessages, fieldNotesPacketRetrievalQuery, buildGuideMessages, buildIssueDigestMessages, buildPollDraftMessages, buildUsageDigestMessages, buildMessageBriefingMessages, buildStaffDataMessages, compassNoSourceAnswer, compassRetrievalQuery, minimizedCompassSourceIndexes } from "./_lib/compassPrompts.js";
+import { CASE_HELP_QUESTIONS, COMPASS_PAGE_LABELS, FIELD_NOTES_PACKET_INSTRUCTION, buildAutomationDraftMessages, buildCaseHelpMessages, buildFieldNotesPacketMessages, fieldNotesPacketRetrievalQuery, buildGuideMessages, buildIssueDigestMessages, buildPollDraftMessages, buildUsageDigestMessages, buildMessageBriefingMessages, buildStaffDataMessages, COMPASS_WITHHELD_REASONS, compassNoSourceAnswer, compassRetrievalQuery, minimizedCompassSourceIndexes } from "./_lib/compassPrompts.js";
+import { compassIntroduction } from "./_lib/compassIntroduction.js";
 import { buildCaseFacts } from "./_lib/compassCaseHelp.js";
 import { COMPASS_QUESTION_WITHHELD_ERROR, productGuideSources } from "./_lib/compassProductGuide.js";
 import { compassCitedSources, splitCompassAnswerSources } from "./_lib/compassCitedSources.js";
+import { answerKeepsLanguage, questionLanguage } from "./_lib/compassLanguage.js";
+import { copiesCompassInstructions } from "./_lib/compassInstructionEcho.js";
 import { buildFieldNotesPacketFacts } from "./_lib/compassFieldNotes.js";
 import { readOrganizationSettings } from "./_lib/organizationSettings.js";
-import { buildStaffDataFacts, restorePlaceholderNames } from "./_lib/compassStaffData.js";
-import { classifyDataTopics, validDataTopics } from "../src/features/compass/dataTopics.js";
+import { buildStaffDataFacts, caseFigureAccess, restorePlaceholderNames } from "./_lib/compassStaffData.js";
+import { CASE_FIGURE_TOPICS, asksCaseFigures, classifyDataTopics, namesCaseFigures, validDataTopics } from "../src/features/compass/dataTopics.js";
 export { buildAutomationDraftMessages, buildGuideMessages, buildPollDraftMessages, buildMessageBriefingMessages, CLIENT_HISTORY_ROLE } from "./_lib/compassPrompts.js";
 import { normalizeAutomationProposal } from "../src/features/automation/proposals.js";
-import { authenticate, bearerToken, json, methodGuard, unionGroundProvider, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
-import { completeWithMeshFailover } from "./_lib/compassFailover.js";
+import { authenticateCaller, bearerToken, json, methodGuard, unionGroundProvider, requireEnv, SHARED_DEMO_PRACTICE_ONLY_HINT, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
+import { completeWithMesh } from "./_lib/compassCompletion.js";
 import { embedCompassQuestion, hybridRetrievalEnabled } from "./_lib/compassEmbeddings.js";
+import { COMPASS_NO_SOURCE_KEYS, compassAssistantCatalogue } from "../src/lib/i18n/compassAssistant.js";
 import {
   COMPASS_AI_CONFIG,
-  FIREWORKS_GATEWAY,
   attestedDigestFromEvidence,
   connectorModelMatches,
   meshEnvironmentTag,
@@ -71,7 +75,7 @@ function governanceRpcArgs(provider) {
   };
 }
 
-// Platform resolution selects mesh; a separately authorized outage may use Fireworks.
+// Platform resolution selects Union Ground's own mesh, the only Compass provider.
 async function resolveProvider(supabaseUrl, serviceRoleKey, userId) {
   const row = await supabaseRpc(supabaseUrl, serviceRoleKey, serviceRoleKey, "resolve_compass_ai_provider", { p_user_id: userId });
   const provider = normalizeResolvedProvider(row);
@@ -103,8 +107,9 @@ async function recordOutcome(supabaseUrl, serviceRoleKey, reservationId, userId,
 }
 
 // Missing primary credentials are a configuration refusal, not an outage.
-async function resolveAndReserve(supabaseUrl, serviceRoleKey, userId, mesh) {
-  const provider = await resolveProvider(supabaseUrl, serviceRoleKey, userId);
+// A caller that has already started the provider lookup passes it in.
+async function resolveAndReserve(supabaseUrl, serviceRoleKey, userId, mesh, providerRead = resolveProvider(supabaseUrl, serviceRoleKey, userId)) {
+  const provider = await providerRead;
   if (!provider.connector && !mesh?.configured) throw Object.assign(new Error("mesh-unconfigured"), { cause: "mesh_unconfigured" });
   const reservation = await reserveWithCause(supabaseUrl, serviceRoleKey, userId, provider);
   return { provider, reservation };
@@ -118,6 +123,15 @@ async function resolveAndReserve(supabaseUrl, serviceRoleKey, userId, mesh) {
 // the same check every staff desk makes, as the caller) counts too. The
 // highest role held wins. Never a client field; any refusal or failure reads
 // as a member, which is today's framing.
+// The fixed no-verified-source reply, in either language, is a refusal
+// whatever its "Used:" line says.
+const COMPASS_NO_SOURCE_REPLIES = new Set(Object.values(compassAssistantCatalogue)
+  .flatMap((catalogue) => Object.values(COMPASS_NO_SOURCE_KEYS).map((key) => catalogue[key]))
+  .filter((text) => typeof text === "string" && text));
+function isCompassNoSourceReply(answer) {
+  return COMPASS_NO_SOURCE_REPLIES.has(String(answer || "").trim());
+}
+
 const READER_ROLE_PRECEDENCE = ["admin", "vp", "coordinator", "advisor", "steward"];
 async function readerRole(supabaseUrl, publishableKey, token, reservationRole) {
   const held = new Set(READER_ROLE_PRECEDENCE.includes(reservationRole) ? [reservationRole] : []);
@@ -129,6 +143,30 @@ async function readerRole(supabaseUrl, publishableKey, token, reservationRole) {
   }
   return READER_ROLE_PRECEDENCE.find((role) => held.has(role)) ?? "member";
 }
+
+// #14158: an answer Compass cannot verify sends a member to
+// their Steward only when their chapter lists one who can be reached. Read as
+// the caller, with the two reads and the rule Home uses: the roster, and whether
+// any Steward could read a message now (#6876; a paused one cannot). Only yes or
+// no is kept, so no name or contact detail reaches the prompt, the reply or a
+// log. Staff need no such read. An unread roster is no contact, and the answer
+// names a page instead; an unread message check leaves the roster to decide.
+async function memberStewardAvailable(supabaseUrl, publishableKey, token, readerRead) {
+  if (await readerRead !== "member") return false;
+  const read = (name) => supabaseRpc(supabaseUrl, publishableKey, token, name, {}, { timeoutMs: 3000 }).then((value) => value, () => null);
+  const [roster, messageAvailable] = await Promise.all([read("get_member_chapter_stewards"), read("get_member_steward_message_available")]);
+  return Array.isArray(roster) && roster.length > 0 && messageAvailable !== false;
+}
+
+// #16169: the language an answer is in, for the client: what it adds to the
+// answer (a scope note, a fixed line) follows it, and a fixed reply is not
+// translated again. A question whose words do not say its language carries
+// none, and the client uses the reader's own.
+const answerLanguage = (language) => (language ? { answer_language: language } : {});
+
+// A read started early is awaited where its answer is used; this handler only
+// keeps a rejection that lands before then from counting as unhandled.
+function awaitedLater() {}
 
 function notConfigured(response) {
   return json(response, 503, { error: "Union Ground Guide is not configured." });
@@ -147,36 +185,19 @@ async function completeWithProvider({ supabaseUrl, serviceRoleKey, userId, reser
   }
   let result;
   try {
-    result = await completeWithMeshFailover({
-      messages, access, attestedDigest: attestedDigestFromEvidence(dispatch?.evidence_ref),
-      authorizeFailover: async (cause) => {
-        const authorization = await supabaseRpc(supabaseUrl, serviceRoleKey, serviceRoleKey,
-          "authorize_compass_ai_failover", { p_request_id: reservationId, p_user_id: userId, p_cause: cause });
-        // A context-bound request fails over only inside the same isolation
-        // scope: the reservation's organization (or the member when none).
-        if (contextEnvelope && authorization?.authorized === true
-            && authorization.isolation_scope !== (contextEnvelope.organization_id ?? userId)) {
-          return { authorized: false, cause: "governance_unavailable" };
-        }
-        return authorization;
-      },
-    });
+    result = await completeWithMesh({ messages, access, attestedDigest: attestedDigestFromEvidence(dispatch?.evidence_ref) });
   } catch (error) {
     // Every structured mode shares this path, so the outage alert lives here.
     const outage = answerPathOutage(error, access.provider);
     if (outage) schedulePlatformAlert({ kind: "answer_path_down", environment: meshEnvironmentTag(access.surface), route: "guide", ...outage, reservationId });
     throw error;
   }
-  if (result.provider?.gateway === FIREWORKS_GATEWAY) {
-    schedulePlatformAlert({ kind: "fireworks_takeover", environment: meshEnvironmentTag(access.surface), route: "guide",
-      cause: result.failoverCause, gateway: result.provider.gateway, model: result.provider.model, reservationId });
-  }
   return { content: result.content, meta: publicGuideMeta(result.completion, result.provider), provider: result.provider };
 }
 
 // A completed reply the structured mode could not use leaves the member with
 // a 502: an outage for the operator, attributed to the provider that produced
-// the reply (Fireworks after a takeover, whose own alert has already posted).
+// the reply.
 function scheduleInvalidResultAlert(completion, access, reservationId) {
   schedulePlatformAlert({
     kind: "answer_path_down", environment: meshEnvironmentTag(access.surface), route: "guide", cause: "invalid_result",
@@ -259,12 +280,6 @@ function exactKeys(value, keys) {
 
 function boundedText(value, maximum) {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maximum;
-}
-
-function validRetrievalRow(row) {
-  return row && !Array.isArray(row) && typeof row === "object"
-    && ["source_id", "kind", "title", "ref", "snippet"]
-      .every((key) => typeof row[key] === "string" && row[key].trim().length > 0);
 }
 
 // Echo back only the markers the server itself put in the prompt, with the
@@ -404,6 +419,19 @@ function engagementStaffRefused(error) {
   return error?.code === "42501" || error?.status === 401 || error?.status === 403;
 }
 
+// #15805: briefing a message thread has a gate of its own, which also accepts a
+// live staff role in the caller's chapter; poll drafts and delivery keep the
+// engagement studio's gate. The thread is still read as the caller. A database
+// without the new gate yet (PGRST202) answers with the former one, as before.
+async function authorizeMessageBriefing(supabaseUrl, publishableKey, token) {
+  try {
+    await supabaseRpc(supabaseUrl, publishableKey, token, "authorize_message_briefing");
+  } catch (error) {
+    if (error?.status !== 404 || error?.code !== "PGRST202") throw error;
+    await supabaseRpc(supabaseUrl, publishableKey, token, "authorize_engagement_staff");
+  }
+}
+
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // REQ-UG-COMPASS-STAFF-DATA-ANSWERS-20261001. Staff ask about their own
@@ -411,17 +439,51 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 // the staff-only, switch-gated aggregate context AS THE CALLER, keeps numbers
 // and closed labels only, and dispatches through the same governed path with
 // the context's organization bound to the dispatch organization.
+//
+// #15855: an Advisor, Admin or President gets no case figure, whatever its
+// size. The role is checked before any figure is read and the case topics are
+// never requested for them, so no case figure exists here to reach the prompt,
+// the reply or the saved conversation. The sentences are the English catalogue
+// lines; the website shows them in the reader's language (src/lib/guideApi.js).
+const NO_CASE_FIGURES = Object.freeze({
+  refused: compassAssistantCatalogue.en["compass.numbers.no_case_figures"],
+  unconfirmed: compassAssistantCatalogue.en["compass.numbers.case_role_unconfirmed"],
+});
 async function staffDataAnswer({ request, response, supabaseUrl, publishableKey, serviceRoleKey, token, user, mesh }) {
   const question = String(request.body?.question || "").trim();
   if (!question || question.length > 1200) return json(response, 400, { error: "Ask a question between 1 and 1,200 characters." });
-  const topics = [...new Set([...classifyDataTopics(question), ...validDataTopics(request.body?.topics)])];
-  if (!topics.length) {
+  const named = validDataTopics(request.body?.topics);
+  let topics = [...new Set([...classifyDataTopics(question), ...named])];
+  // caseWithheld: no case topic is read. caseRefused: and the reply says so,
+  // because case figures were asked for or nothing else is left to answer.
+  let caseWithheld = false;
+  let caseRefused = false;
+  let noCaseFigures = "";
+  if (asksCaseFigures(question, topics)) {
+    let access;
+    try {
+      access = await caseFigureAccess((roles) => supabaseRpc(supabaseUrl, publishableKey, token, "member_has_role", { p_roles: roles }));
+    } catch {
+      return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
+    }
+    if (access !== "allowed") {
+      caseWithheld = true;
+      noCaseFigures = NO_CASE_FIGURES[access];
+      topics = topics.filter((topic) => !CASE_FIGURE_TOPICS.includes(topic));
+      caseRefused = !topics.length || namesCaseFigures(question) || named.some((topic) => CASE_FIGURE_TOPICS.includes(topic));
+    }
+  }
+  if (!topics.length && !caseRefused) {
     return json(response, 400, { code: "no_data_topic", error: "Ask about issue outcomes, issue load, participation, campaign health or bargaining." });
   }
   let contextEnvelope;
   let facts;
   try {
-    contextEnvelope = await supabaseRpc(supabaseUrl, publishableKey, token, "get_compass_staff_data_context", { p_topics: topics });
+    contextEnvelope = await supabaseRpc(supabaseUrl, publishableKey, token, "get_compass_staff_data_context", {
+      // Nothing left to answer: one topic without cases still has the database
+      // decide the staff role and the switch first. Its figures are not used.
+      p_topics: topics.length ? topics : ["bargaining"],
+    });
   } catch (error) {
     if (error?.code === "55000") return json(response, 403, { code: "feature_disabled", error: "Answers from your organization's figures are turned off." });
     if (error?.code === "42501" || error?.status === 401 || error?.status === 403) {
@@ -431,22 +493,43 @@ async function staffDataAnswer({ request, response, supabaseUrl, publishableKey,
   }
   try {
     if (!UUID.test(String(contextEnvelope?.organization_id || ""))) throw new Error("staff-data-scope");
+    // Withheld: nothing but the topics asked for goes on, even if the read
+    // returned more.
+    if (caseWithheld && topics.length) contextEnvelope = { ...contextEnvelope, topics };
     facts = buildStaffDataFacts(contextEnvelope);
   } catch {
     return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
+  }
+  // A question whose words do not say its language is answered in the reader's.
+  const language = questionLanguage(question) ?? (request.body?.lang === "es" ? "es" : null);
+  if (caseRefused && (!topics.length || !facts.available)) {
+    return json(response, 200, {
+      code: "no_case_figures",
+      answer: topics.length ? `${compassAssistantCatalogue.en["compass.numbers.no_figures"]}\n${noCaseFigures}` : noCaseFigures,
+      ...answerLanguage(language),
+      sources: [],
+      figures: { topics },
+      meta: { model: "data-gate", usage: null },
+    });
   }
   if (!facts.available) {
     // Nothing to summarize: no provider call and no quota spent.
     return json(response, 200, {
       code: "no_figures",
       answer: "None of those figures are available to you right now. Ask an administrator if you expected to see them.",
+      ...answerLanguage(language),
       sources: [],
       figures: { topics: facts.topics },
       meta: { model: "data-gate", usage: null },
     });
   }
   let messages;
-  try { messages = buildStaffDataMessages(question, facts); }
+  try {
+    // A question that also asks for case figures is not sent: the model gets
+    // the canonical request for the other topics, and the server adds the
+    // refusal below, so the model never comments on cases.
+    messages = buildStaffDataMessages(caseRefused ? "" : question, facts, language);
+  }
   catch { return privacyFailure(response); }
 
   let reservation;
@@ -472,11 +555,20 @@ async function staffDataAnswer({ request, response, supabaseUrl, publishableKey,
       error: paused ? "Union Ground Guide is paused by an administrator." : "Union Ground Guide could not complete that request right now.",
     });
   }
+  // #16169: figures told in two languages, or not in the question's, are not
+  // shown, and neither is an answer that copies its instructions. There is no
+  // fixed reply for them, so the person asks again.
+  const copied = copiesCompassInstructions(completion.content);
+  if (copied || !answerKeepsLanguage(completion.content, language)) {
+    console.error("[guide] answer replaced", { cause: copied ? "instructions" : "answer_language" });
+    return json(response, 502, { code: "invalid_ai_result", error: "Union Ground Guide could not complete that request right now." });
+  }
   await recordOutcome(supabaseUrl, serviceRoleKey, reservation.id, user.id, "answered");
-  // The provider never saw which custom step was asked about, so the server
-  // adds that step's figures (BUG-UG-COMPASS-STAFF-QUESTION-NAMES-PLACEHOLDER-STEP-20261013).
+  const generated = restorePlaceholderNames(completion.content, facts.legend);
   return json(response, 200, {
-    answer: restorePlaceholderNames(completion.content, facts.legend),
+    ...(caseRefused ? { code: "no_case_figures" } : {}),
+    answer: caseRefused ? `${generated}\n${noCaseFigures}` : generated,
+    ...answerLanguage(language),
     sources: [],
     figures: { topics: facts.topics },
     meta: completion.meta,
@@ -533,9 +625,9 @@ async function caseHelpAnswer({ request, response, supabaseUrl, publishableKey, 
       await releaseReservation(supabaseUrl, serviceRoleKey, reservation.id);
       return json(response, 503, { code: "governance_unavailable", error: "Your organization context changed. Try again." });
     }
-    grounded = (Array.isArray(retrieval.data) ? retrieval.data : [])
-      .filter((row) => validRetrievalRow(row) && row.kind !== "case" && !String(row.source_id).startsWith("case:"))
-      .slice(0, 4);
+    const candidates = (Array.isArray(retrieval.data) ? retrieval.data : [])
+      .filter((row) => validRetrievalRow(row) && row.kind !== "case" && !String(row.source_id).startsWith("case:"));
+    grounded = (await compassJurisdictionSources(supabaseUrl, publishableKey, token, retrieval.organization_id, candidates)).slice(0, 4);
   } catch {
     grounded = [];
   }
@@ -558,7 +650,7 @@ async function caseHelpAnswer({ request, response, supabaseUrl, publishableKey, 
   try {
     completion = await governedStructuredCompletion({
       supabaseUrl, serviceRoleKey, userId: user.id, reservation, messages, contextEnvelope: caseEnvelope,
-      access: { ...mesh, provider, cacheIsolation: "request" },
+      access: { ...mesh, provider },
     });
   } catch (error) {
     const paused = error?.cause === "disabled";
@@ -566,6 +658,10 @@ async function caseHelpAnswer({ request, response, supabaseUrl, publishableKey, 
       code: paused ? "compass_paused" : "gateway_unavailable",
       error: paused ? "Union Ground Guide is paused by an administrator." : "Union Ground Guide could not answer right now. Try again shortly.",
     });
+  }
+  if (copiesCompassInstructions(completion.content)) {
+    console.error("[guide] answer replaced", { cause: "instructions" });
+    return json(response, 502, { code: "invalid_ai_result", error: "Union Ground Guide could not answer right now. Try again shortly." });
   }
   await recordOutcome(supabaseUrl, serviceRoleKey, reservation.id, user.id, "answered");
   return json(response, 200, { answer: completion.content, sources, meta: completion.meta });
@@ -652,9 +748,9 @@ async function fieldNotesPacket({ request, response, supabaseUrl, publishableKey
       await releaseReservation(supabaseUrl, serviceRoleKey, reservation.id);
       return json(response, 503, { code: "governance_unavailable", error: "Your organization context changed. Try again." });
     }
-    grounded = (Array.isArray(retrieval.data) ? retrieval.data : [])
-      .filter((row) => validRetrievalRow(row) && row.kind !== "case" && !String(row.source_id).startsWith("case:"))
-      .slice(0, 4);
+    const candidates = (Array.isArray(retrieval.data) ? retrieval.data : [])
+      .filter((row) => validRetrievalRow(row) && row.kind !== "case" && !String(row.source_id).startsWith("case:"));
+    grounded = (await compassJurisdictionSources(supabaseUrl, publishableKey, token, retrieval.organization_id, candidates)).slice(0, 4);
   } catch {
     grounded = [];
   }
@@ -678,7 +774,7 @@ async function fieldNotesPacket({ request, response, supabaseUrl, publishableKey
   try {
     completion = await governedStructuredCompletion({
       supabaseUrl, serviceRoleKey, userId: user.id, reservation, messages, contextEnvelope,
-      access: { ...mesh, provider, cacheIsolation: "request" },
+      access: { ...mesh, provider },
     });
   } catch (error) {
     const paused = error?.cause === "disabled";
@@ -725,14 +821,33 @@ export default async function handler(request, response) {
   const token = bearerToken(request);
   if (!token) return json(response, 401, { error: "Sign in to use Union Ground Guide." });
 
-  const user = await authenticate(supabaseUrl, publishableKey, token).catch(() => null);
+  const caller = await authenticateCaller(supabaseUrl, publishableKey, token);
+  if (caller.outcome === "unavailable") return json(response, 503, { error: "Union Ground Guide is unavailable right now." });
+  const user = caller.user;
   if (!user?.id) return json(response, 401, { error: "Your session expired. Sign in again." });
 
   // No PIN step-up gate: Union Ground has no member PIN or restricted PIN
-  // session (owner decision, 2026-10-13), so every signed-in caller is a full
+  // session, so every signed-in caller is a full
   // password session and the database authorizes each mode below.
 
   const mode = String(request.body?.mode || "question");
+  // #14106: which suggested questions this member's question path
+  // would ground, so the website and the apps offer only those. Read-only: the
+  // same query, lexical read and grounding rule as a question, with no
+  // reservation, provider or model; a member can already make this read
+  // through get_compass_ai_context.
+  if (mode === "suggestion_check") {
+    const questions = request.body?.questions;
+    if (!Array.isArray(questions) || questions.length > COMPASS_SUGGESTION_CHECK_LIMIT
+      || questions.some((question) => typeof question !== "string" || !question.trim() || question.length > 1200)) {
+      return json(response, 400, { error: "Unsupported Guide request." });
+    }
+    try {
+      return json(response, 200, { grounded: await compassGroundedSuggestions(supabaseUrl, publishableKey, token, questions) });
+    } catch {
+      return json(response, 503, { code: "retrieval_unavailable", error: "Union Ground Guide could not reach your campaign's verified sources just now. Try again in a moment." });
+    }
+  }
   if (mode === "automation_draft") {
     let messages;
     try {
@@ -843,8 +958,8 @@ export default async function handler(request, response) {
       return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
     }
     // The digest names the organization it belongs to. Governed completion
-    // dispatches only if the reservation is still bound to that organization
-    // (primary and failover), so a workspace switch between this read and the
+    // dispatches only if the reservation is still bound to that organization,
+    // so a workspace switch between this read and the
     // hand-off cannot send organization A's aggregate under B's reservation.
     const { organizationId, ...digestPayload } = payload && typeof payload === "object" ? payload : {};
     if (typeof organizationId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(organizationId)) {
@@ -896,7 +1011,8 @@ export default async function handler(request, response) {
         p_model: model,
       });
       return json(response, 200, { digest, meta: completion.meta });
-    } catch {
+    } catch (error) {
+      if (error?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT) return json(response, 403, { code: SHARED_DEMO_PRACTICE_ONLY_HINT, error: "Practice only. The demo did not keep this." });
       return json(response, 503, { code: "persistence_unavailable", error: "The summary could not be saved." });
     }
   }
@@ -922,7 +1038,7 @@ export default async function handler(request, response) {
       return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
     }
     // The digest names the organization it belongs to; the governed dispatch is
-    // bound to it for both the primary and the failover provider, so a
+    // bound to it, so a
     // workspace switch between this read and the hand-off cannot send
     // organization A's aggregate under B's reservation.
     const { organizationId, ...digestPayload } = payload && typeof payload === "object" ? payload : {};
@@ -975,7 +1091,8 @@ export default async function handler(request, response) {
         p_model: model,
       });
       return json(response, 200, { digest, meta: completion.meta });
-    } catch {
+    } catch (error) {
+      if (error?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT) return json(response, 403, { code: SHARED_DEMO_PRACTICE_ONLY_HINT, error: "Practice only. The demo did not keep this." });
       return json(response, 503, { code: "persistence_unavailable", error: "The wording could not be saved." });
     }
   }
@@ -1005,7 +1122,7 @@ export default async function handler(request, response) {
         return json(response, 400, { error: "Choose a valid message thread." });
       }
       try {
-        await supabaseRpc(supabaseUrl, publishableKey, token, "authorize_engagement_staff");
+        await authorizeMessageBriefing(supabaseUrl, publishableKey, token);
       } catch (error) {
         if (!engagementStaffRefused(error)) return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
         return json(response, 403, { error: "A staff role is required to brief a message thread." });
@@ -1016,7 +1133,8 @@ export default async function handler(request, response) {
           p_target_id: targetId,
         });
         context = contextEnvelope.data;
-      } catch {
+      } catch (error) {
+        if (withoutVerdict(error)) return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
         return json(response, 404, { error: "That message thread is unavailable." });
       }
       try { messages = buildMessageBriefingMessages(context); }
@@ -1079,7 +1197,15 @@ export default async function handler(request, response) {
         p_action_items: structured.actionItems,
       });
       return json(response, 200, { briefing, meta: completion.meta });
-    } catch {
+    } catch (error) {
+      // #16388: the shared demo keeps no text on its accounts. The visitor reads
+      // the briefing once, and nothing is stored.
+      if (error?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT) {
+        return json(response, 200, {
+          briefing: { id: null, sourceKind: context.sourceKind, targetId: context.targetId, summary: structured.summary, actionItems: structured.actionItems, createdAt: new Date().toISOString() },
+          meta: completion.meta,
+        });
+      }
       return json(response, 503, { code: "persistence_unavailable", error: "The briefing could not be saved." });
     }
   }
@@ -1087,19 +1213,32 @@ export default async function handler(request, response) {
   if (mode === "case_help") return caseHelpAnswer({ request, response, supabaseUrl, publishableKey, serviceRoleKey, token, user, mesh });
   if (mode !== "question") return json(response, 400, { error: "Unsupported Union Ground Guide request." });
 
-  const question = String(request.body?.question || "").trim();
-  if (!question || question.length > 1200) return json(response, 400, { error: "Ask a question between 1 and 1,200 characters." });
-  // BUG-UG-COMPASS-GUIDE-503-PRODUCTION-20261003: the wording the
+  const raw = String(request.body?.question || "").trim();
+  if (!raw || raw.length > 1200) return json(response, 400, { error: "Ask a question between 1 and 1,200 characters." });
+  const question = raw;
+  // BUG-UNIONGROUND-COMPASS-GUIDE-503-PRODUCTION-20261003: the wording the
   // minimizer cannot send is the member's to change, not an outage. Refuse it
   // with the same minimizer buildGuideMessages applies, before any context
   // read, reservation or dispatch, so it spends nothing and reads as a 422.
   // Retrieval then searches only the wording the model will see.
+  // #12562: the refusal names the kind of detail to remove (a category from
+  // COMPASS_WITHHELD_REASONS, never the member's words) so the panel can say it.
+  // #16899: Compass says who it is in fixed words. Nothing is searched or sent to
+  // a model, so that filter does not apply here either, and it is not counted as
+  // unanswered. The pause and the hourly limit still come first.
+  const introduction = compassIntroduction(question);
   let retrievalQuery;
-  try { retrievalQuery = compassRetrievalQuery(question); }
-  catch {
+  try {
+    retrievalQuery = introduction ? "" : compassRetrievalQuery(question);
+  }
+  catch (error) {
+    // every kind found, so one refusal names all of them;
+    // "reason" stays the first for older clients.
+    const reasons = Array.isArray(error?.reasons) ? error.reasons.filter((kind) => COMPASS_WITHHELD_REASONS.includes(kind)) : [];
     return json(response, 422, {
       code: "question_withheld",
       error: COMPASS_QUESTION_WITHHELD_ERROR,
+      ...(reasons.length ? { reason: reasons[0], reasons } : {}),
     });
   }
 
@@ -1109,11 +1248,20 @@ export default async function handler(request, response) {
   let reservation;
   let provider;
   try {
-    portalEnvelope = await readCompassContext(supabaseUrl, publishableKey, token, "portal");
+    // #14765: two reads run together here, and nothing that counts waits less than
+    // before: the provider lookup (a policy read) beside the portal read, then
+    // the page-aware setting read beside the reservation. The reservation is
+    // still taken only after the portal read succeeds, and a failed portal
+    // read still answers first; pageAwareContext never rejects.
+    const portalRead = readCompassContext(supabaseUrl, publishableKey, token, "portal");
+    const providerRead = resolveProvider(supabaseUrl, serviceRoleKey, user.id);
+    providerRead.catch(awaitedLater); // swallow-ok: awaited by resolveAndReserve below; a portal failure answers before it
+    portalEnvelope = await portalRead;
     portalContext = portalEnvelope.data;
-    const page = request.body?.page ? await pageAwareContext(supabaseUrl, serviceRoleKey, portalEnvelope, String(request.body.page)) : null;
+    const pageRead = request.body?.page ? pageAwareContext(supabaseUrl, serviceRoleKey, portalEnvelope, String(request.body.page)) : null;
+    ({ provider, reservation } = await resolveAndReserve(supabaseUrl, serviceRoleKey, user.id, mesh, providerRead));
+    const page = await pageRead;
     if (page) portalContext = { ...(portalContext && typeof portalContext === "object" ? portalContext : {}), page };
-    ({ provider, reservation } = await resolveAndReserve(supabaseUrl, serviceRoleKey, user.id, mesh));
   } catch (error) {
     if (error?.cause === "mesh_unconfigured") return notConfigured(response);
     return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
@@ -1142,6 +1290,19 @@ export default async function handler(request, response) {
     }
     return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
   }
+  if (introduction) {
+    return json(response, 200, {
+      answer: introduction.answer, ...answerLanguage(introduction.language), sources: [],
+      meta: { model: "compass-introduction", usage: null },
+    });
+  }
+  const language = questionLanguage(question);
+  // The reader's role (#7434) is the caller's own read and needs only the
+  // reservation's role, so it runs while retrieval and the dispatch check do;
+  // both replies below wait for it exactly where they read it before.
+  // readerRole never rejects (any refusal or failure reads as a member).
+  const readerRead = readerRole(supabaseUrl, publishableKey, token, reservation.role);
+  const stewardRead = memberStewardAvailable(supabaseUrl, publishableKey, token, readerRead);
 
   // Hybrid retrieval, when switched on: the minimized question is embedded
   // through the mesh and search_member_kb_hybrid fuses semantic recall with
@@ -1213,17 +1374,18 @@ export default async function handler(request, response) {
       error: "Union Ground Guide could not reach your campaign's verified sources just now. Try again in a moment.",
     });
   }
-  // REQ-UG-COMPASS-REFUSES-GENERAL-HOW-TO-QUESTIONS-20261030: a
+  // REQ-UNIONGROUND-COMPASS-REFUSES-GENERAL-HOW-TO-QUESTIONS-20261030: a
   // how-to question about Union Ground itself is also grounded in the
   // product's own public guide, after the organization's sources.
-  const grounded = [...retrieved
-    .filter((item) => item?.kind !== "case" && !String(item?.source_id || "").startsWith("case:")
-      && String(item?.source_id || "").trim()
-      && String(item?.title || "").trim()
-      && String(item?.ref || "").trim()
-      && String(item?.snippet || "").trim())
-    .slice(0, 6), ...productGuideSources(retrievalQuery)]
-    .slice(0, 6);
+  const organizationSources = await compassGroundingSources(supabaseUrl, publishableKey, token, retrievalEnvelope);
+  const grounded = [...organizationSources, ...productGuideSources(retrievalQuery)].slice(0, 6);
+  const scopeNotices = compassScopeNotices(retrievalEnvelope);
+  const publicSource = (item) => ({
+    id: String(item.source_id || ""),
+    kind: String(item.kind || ""),
+    title: String(item.title || "").slice(0, 160),
+    ref: String(item.ref || "").slice(0, 80),
+  });
   if (!grounded.length) {
     // Retrieval answered; nothing survived the grounding filter. Never refund
     // this: release_member_ai_request DELETEs the row that
@@ -1234,21 +1396,18 @@ export default async function handler(request, response) {
     // three retrieval scans, and one more compass_no_source tick on the
     // organization's published usage aggregate. Counted, the member's own role
     // cap bounds all of it.
-    const reader = await readerRole(supabaseUrl, publishableKey, token, reservation.role);
+    const reader = await readerRead;
+    const stewardAvailable = await stewardRead;
     await recordOutcome(supabaseUrl, serviceRoleKey, reservationId, user.id, "no_source");
     return json(response, 200, {
-      answer: compassNoSourceAnswer(reader),
-      ...(compassScopeNotices(retrievalEnvelope).length ? { scope_notices: compassScopeNotices(retrievalEnvelope) } : {}),
+      answer: compassNoSourceAnswer(reader, { stewardAvailable, language }),
+      ...answerLanguage(language),
+      ...(scopeNotices.length ? { scope_notices: scopeNotices } : {}),
       sources: [],
       meta: { model: "grounding-gate", usage: null },
     });
   }
-  const sources = grounded.map((item) => ({
-    id: String(item.source_id || ""),
-    kind: String(item.kind || ""),
-    title: String(item.title || "").slice(0, 160),
-    ref: String(item.ref || "").slice(0, 80),
-  }));
+  const sources = grounded.map(publicSource);
 
   // A reservation is not permission forever. Re-check the kill switch,
   // attestation, exact provider configuration, and current role cap under the
@@ -1274,7 +1433,8 @@ export default async function handler(request, response) {
     return json(response, 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." });
   }
 
-  const reader = await readerRole(supabaseUrl, publishableKey, token, reservation.role);
+  const reader = await readerRead;
+  const stewardAvailable = await stewardRead;
   // The minimized source set is fixed before the network hand-off and shared
   // by the answer and by the search-only degraded reply below.
   let safeSources = [];
@@ -1283,69 +1443,59 @@ export default async function handler(request, response) {
     // it implicitly across a workspace switch, including from older clients.
     // The reader's role is the server's own read for the active organization,
     // never a client field (#7434).
-    const messages = buildGuideMessages(question, portalContext, [], grounded, reader);
+    const messages = buildGuideMessages(question, portalContext, [], grounded, reader, { stewardAvailable });
     const access = { ...mesh, provider };
     const sourceIndexes = minimizedCompassSourceIndexes(messages);
     safeSources = sourceIndexes.map((index) => sources[index]);
-    const result = await completeWithMeshFailover({
-      messages, access, attestedDigest: attestedDigestFromEvidence(dispatch?.evidence_ref),
-      authorizeFailover: (cause) => supabaseRpc(supabaseUrl, serviceRoleKey, serviceRoleKey,
-        "authorize_compass_ai_failover", { p_request_id: reservationId, p_user_id: user.id, p_cause: cause }),
-    });
+    const result = await completeWithMesh({ messages, access, attestedDigest: attestedDigestFromEvidence(dispatch?.evidence_ref) });
     // #7535: the model's "Used:" line names the sources it relied on; it is
     // removed here, before the answer reaches the reader, history or training.
-    const { answer: modelAnswer, used } = splitCompassAnswerSources(result.content);
+    const { answer: candidateAnswer, used: candidateUsed } = splitCompassAnswerSources(result.content);
+    // An answer that mixes English and Spanish, or is not in the question's
+    // language, is never shown: the fixed reply stands in for it.
+    const keepsLanguage = answerKeepsLanguage(candidateAnswer, language,
+      sourceIndexes.flatMap((index) => [grounded[index]?.title, grounded[index]?.ref]));
+    // Neither is an answer that copies Compass's own instructions.
+    const copied = copiesCompassInstructions(candidateAnswer);
+    if (copied || !keepsLanguage) console.error("[guide] answer replaced", { cause: copied ? "instructions" : "answer_language" });
+    const { answer: modelAnswer, used } = keepsLanguage && !copied ? { answer: candidateAnswer, used: candidateUsed } : { answer: "", used: [] };
     // Attribution alone is not an answer. Reuse the grounding gate's reply,
     // with no cited sources or training pair, and count it as a non-answer.
-    const answer = modelAnswer || compassNoSourceAnswer(reader);
+    const answer = modelAnswer || compassNoSourceAnswer(reader, { stewardAvailable, language });
     await recordOutcome(supabaseUrl, serviceRoleKey, reservationId, user.id, modelAnswer ? "answered" : "no_source");
-    if (modelAnswer) {
+    if (modelAnswer && (!Array.isArray(used) || used.length > 0)
+      && !isCompassNoSourceReply(modelAnswer)) {
       void scheduleCompassTraining({ supabaseUrl, serviceRoleKey, userId: user.id, requestId: reservationId,
         kind: "question", question, answer });
-    }
-    if (result.provider?.gateway === FIREWORKS_GATEWAY) {
-      // Operator signal only: a takeover is a 200 to the member and invisible
-      // to every monitor. Scheduled after the response; metadata only.
-      schedulePlatformAlert({ kind: "fireworks_takeover", environment: meshEnvironmentTag(mesh.surface), route: "guide",
-        cause: result.failoverCause, gateway: result.provider.gateway, model: result.provider.model, reservationId });
     }
     // #7503: list only the sources the answer relies on: the ones its "Used:"
     // line names, or else the ones it names by title or article, matched on
     // the full title and reference the model saw (the public copies are trimmed).
-    const cited = new Set(compassCitedSources(modelAnswer, sourceIndexes.map((index) => ({
+    const citationSources = sourceIndexes.map((index) => ({
       index, kind: String(grounded[index]?.kind || ""), title: String(grounded[index]?.title || ""), ref: String(grounded[index]?.ref || ""),
-    })), used).map(({ index }) => index));
+    }));
+    const cited = new Set(compassCitedSources(modelAnswer, citationSources, used).map(({ index }) => index));
     const citedSources = sourceIndexes.filter((index) => cited.has(index)).map((index) => sources[index]);
-    return json(response, 200, { answer, ...(compassScopeNotices(retrievalEnvelope).length ? { scope_notices: compassScopeNotices(retrievalEnvelope) } : {}), sources: citedSources, meta: publicGuideMeta(result.completion, result.provider) });
+    return json(response, 200, { answer, ...answerLanguage(language), ...(scopeNotices.length ? { scope_notices: scopeNotices } : {}), sources: citedSources, meta: publicGuideMeta(result.completion, result.provider) });
   } catch (error) {
-    // Operator signal for every outage shape, including a refused fallback
-    // after a mesh failure; a deliberate pause and a privacy refusal are not
-    // outages. Scheduled after the response; metadata only. The outcome
-    // follows the branch below: a refused fallback is a 503 with an error and
-    // no sources, so only the gateway-failure tail is the search-only reply.
+    // Operator signal for every outage shape; a deliberate pause and a
+    // privacy refusal are not outages. Scheduled after the response; metadata
+    // only. A gateway failure degrades to the search-only reply below.
     const outage = answerPathOutage(error, provider);
-    if (outage) schedulePlatformAlert({ kind: "answer_path_down", environment: meshEnvironmentTag(mesh.surface), route: "guide", outcome: error?.failoverRefused ? "error" : "search_only", ...outage, reservationId });
-    if (error?.failoverRefused) {
-      await releaseReservation(supabaseUrl, serviceRoleKey, reservationId);
-      const paused = error.cause === "disabled";
-      return json(response, 503, { code: paused ? "compass_paused" : "governance_unavailable",
-        error: paused ? "Union Ground Guide is paused by an administrator." : "Union Ground Guide is unavailable right now." });
-    }
+    if (outage) schedulePlatformAlert({ kind: "answer_path_down", environment: meshEnvironmentTag(mesh.surface), route: "guide", outcome: "search_only", ...outage, reservationId });
     if (error?.code === "compass_privacy_unavailable") {
       await releaseReservation(supabaseUrl, serviceRoleKey, reservationId);
       return privacyFailure(response);
     }
     const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
     const cause = timedOut ? "gateway_timeout" : error?.gatewayCause || "gateway_error";
-    // After an authorized takeover the failing provider is Fireworks.
-    const failedProvider = error?.provider?.gateway ? error.provider : provider;
     // Deliberately no exception message and no upstream body. Either may
     // reflect prompts, retrieved source content, credentials, or generated
     // answers. This bounded object is the entire provider diagnostic surface.
     console.error("[guide] gateway failure", safeGatewayDiagnostic(
       error?.gatewayResponse,
       cause,
-      { metadataPresent: error?.metadataPresent, model: failedProvider?.model },
+      { metadataPresent: error?.metadataPresent, model: provider?.model },
     ));
     await releaseReservation(supabaseUrl, serviceRoleKey, reservationId);
     // Search-only degraded mode (REQ-UG-COMPASS-OUTAGE-DEGRADED-MODE-20260929):
@@ -1358,7 +1508,7 @@ export default async function handler(request, response) {
       code: timedOut ? "gateway_timeout" : "gateway_unavailable",
       error: "Union Ground Guide could not answer right now. Try again shortly.",
       degraded: "search_only",
-      sources: safeSources, ...(compassScopeNotices(retrievalEnvelope).length ? { scope_notices: compassScopeNotices(retrievalEnvelope) } : {}),
+      sources: safeSources, ...(scopeNotices.length ? { scope_notices: scopeNotices } : {}),
     });
   }
 }

@@ -1,6 +1,7 @@
 import { authorizePay } from "./authorization.js";
 import { gradeKey, normalizePayScaleGrade, normalizePayScaleStep, stepKey } from "./catalog.js";
 import { payFailure } from "./errors.js";
+import { currencyRpcArgs } from "../../lib/money.js";
 
 // In-memory organization catalog used by the pure calculation engine and
 // explicit fixture tests. Live clients hydrate it only from session-scoped
@@ -145,6 +146,7 @@ export function createPayRpcAdapter(client) {
         p_effective_on: step.effectiveOn,
         p_step_number: step.stepNumber,
         p_hourly_rate_cents: step.hourlyRateCents,
+        ...currencyRpcArgs(record?.currency),
       });
     },
   });

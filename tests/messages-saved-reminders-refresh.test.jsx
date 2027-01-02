@@ -74,7 +74,7 @@ it("refreshes only for the four actions that change saved and reminder rows", ()
 it("the App's message action wiring calls the refresh with its loader (source check)", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
-  const wiring = source.slice(source.indexOf("messageAction: (sourceKind, messageId, action, value) => memberOperation.run("));
+  const wiring = source.slice(source.indexOf("messageAction: (sourceKind, messageId, action, value, operationKey) => memberOperation.run("));
   expect(wiring.slice(0, 2000)).toMatch(/refreshMessageActivityAfter\(loader, action\);/);
 });
 

@@ -89,6 +89,10 @@ async function ledger(c, org) {
   return (await c.query('select action, domain, entity_type, entity_id, actor_user_id, idempotency_key, metadata from public.organization_audit_ledger where organization_id=$1 and event_type=$2 order by idempotency_key', [org, EVENT])).rows;
 }
 
+async function placementKey(c, org, key) {
+  return (await c.query("select storage_key as key from private.scoped_operation_keys where namespace='catalog-placement' and scope_key=$1::text and request_key=$2::uuid", [org, key])).rows[0].key;
+}
+
 async function placementRow(c, org) {
   return (await c.query('select * from private.organization_catalog_placements where organization_id=$1', [org])).rows[0] ?? null;
 }
@@ -244,7 +248,7 @@ live('6. set with an active parent key writes one self_reported row and one allo
     expect(await placementRow(c, admin.org)).toMatchObject({ parent_catalog_key: ACTIVE_KEY, verification_status: 'self_reported', identity_unlisted: false });
     const rows = await ledger(c, admin.org);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ action: 'update', domain: 'administration', entity_type: 'organization', entity_id: admin.org, actor_user_id: admin.user, idempotency_key: idem });
+    expect(rows[0]).toMatchObject({ action: 'update', domain: 'administration', entity_type: 'organization', entity_id: admin.org, actor_user_id: admin.user, idempotency_key: await placementKey(c, admin.org, idem) });
     expect(rows[0].metadata).toEqual({ entityType: 'catalog_organization', entityId: ACTIVE_KEY, fromStatus: 'unset', toStatus: 'self_reported', reasonCode: 'parent_set' });
     // An unlisted parent and "the catalog does not list us" never put the
     // free-text name or state into audit metadata.
@@ -258,9 +262,9 @@ live('6. set with an active parent key writes one self_reported row and one allo
       expect(JSON.stringify(row.metadata)).not.toMatch(/Example Regional Council|"WA"/);
     }
     // Rows written in one transaction share occurred_at, so find them by key.
-    const byKey = (key) => all.find((row) => row.idempotency_key === key).metadata;
-    expect(byKey(unlistedIdem)).toEqual({ entityType: 'unlisted', fromStatus: 'self_reported', toStatus: 'self_reported', reasonCode: 'parent_set' });
-    expect(byKey(identityIdem)).toEqual({ entityType: 'unlisted', fromStatus: 'self_reported', toStatus: 'self_reported', reasonCode: 'identity_unlisted' });
+    const byKey = async (key) => { const stored = await placementKey(c, admin.org, key); return all.find((row) => row.idempotency_key === stored).metadata; };
+    expect(await byKey(unlistedIdem)).toEqual({ entityType: 'unlisted', fromStatus: 'self_reported', toStatus: 'self_reported', reasonCode: 'parent_set' });
+    expect(await byKey(identityIdem)).toEqual({ entityType: 'unlisted', fromStatus: 'self_reported', toStatus: 'self_reported', reasonCode: 'identity_unlisted' });
     expect(await placementRow(c, admin.org)).toMatchObject({ parent_catalog_key: null, unlisted_parent_name: null, unlisted_parent_state: null, identity_unlisted: true });
     // A change refreshes updated_at and keeps placed_at; one transaction has
     // one now(), so the row is backdated first.
@@ -330,7 +334,7 @@ live('8. unlisted names carrying an email, link or phone number are refused, and
   });
 });
 
-live('9. an idempotent replay returns the current state and writes one ledger row; the same key elsewhere is refused', async () => {
+live('9. own replays keep one ledger row and another organization may use the same key without changing it', async () => {
   await withClient(async (c) => {
     await catalogRows(c);
     const admin = await organization(c);
@@ -353,17 +357,19 @@ live('9. an idempotent replay returns the current state and writes one ledger ro
     await c.query('reset role');
     expect((await placementRow(c, admin.org)).parent_catalog_key).toBe(UG_KEY);
     expect(await ledger(c, admin.org)).toHaveLength(3);
+    const before = await ledger(c, admin.org);
     await as(c, other);
-    await expectRefusal(setPlacement(c, other.org, { key: ACTIVE_KEY, idem }), '22023', 'idempotency key reused');
-    await expectRefusal(clearPlacement(c, other.org, idem), '22023', 'idempotency key reused');
-    // A key another ledger event already used is refused too.
+    expect((await setPlacement(c, other.org, { key: ACTIVE_KEY, idem })).placement.parentCatalogKey).toBe(ACTIVE_KEY);
+    expect(await clearPlacement(c, other.org, clearIdem)).toEqual({ placement: null });
+    expect(await ledger(c, admin.org)).toEqual(before);
+    // A key this organization spent on another ledger event is still refused.
     await c.query('reset role');
     const foreignIdem = randomUUID();
     await c.query("insert into public.organization_audit_ledger(organization_id,domain,event_type,action,entity_type,entity_id,idempotency_key) values ($1::uuid,'administration','proof_other_event','update','organization',$2::text,$3::uuid)", [other.org, other.org, foreignIdem]);
     await expectRefusal(setPlacement(c, other.org, { key: ACTIVE_KEY, idem: foreignIdem }), '22023', 'idempotency key reused');
     await expectRefusal(clearPlacement(c, other.org, foreignIdem), '22023', 'idempotency key reused');
     expect(await placementRow(c, other.org)).toBeNull();
-    expect(await ledger(c, other.org)).toEqual([]);
+    expect(await ledger(c, other.org)).toHaveLength(2);
   });
 });
 
@@ -413,7 +419,8 @@ live('11. clear deletes the row and writes a cleared ledger row; clearing nothin
     expect(await placementRow(c, admin.org)).toBeNull();
     const rows = await ledger(c, admin.org);
     expect(rows).toHaveLength(2);
-    const cleared = rows.find((row) => row.idempotency_key === idem);
+    const storedIdem = await placementKey(c, admin.org, idem);
+    const cleared = rows.find((row) => row.idempotency_key === storedIdem);
     expect(cleared).toMatchObject({ action: 'update', entity_type: 'organization', entity_id: admin.org, actor_user_id: admin.user });
     expect(cleared.metadata).toEqual({ fromStatus: 'self_reported', toStatus: 'cleared', reasonCode: 'cleared' });
   });

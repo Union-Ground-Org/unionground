@@ -1,4 +1,4 @@
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (project decision
 // 2026-09-25, SINGLE-USE EMAIL CONFIRMATION): the public "stop contacting me"
 // request suppresses nothing until the requester opens a single-use,
 // 24-hour link mailed to the submitted address. This module owns the secret's
@@ -8,6 +8,7 @@
 // transport the member invitation flow uses. The raw token is never stored.
 import { createHash, randomBytes } from "node:crypto";
 import { brandText } from "./brand.js";
+import { languageForCopy } from "./languageCopy.js";
 
 // 32 random bytes, base64url: the same shape and entropy as an invitation
 // secret, and the same fragment-only delivery (`/stop-updates#confirm=`) so
@@ -49,7 +50,7 @@ function escapeHtml(value) {
 }
 
 export function stopConfirmationEmail(locale, link) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(COPY, locale);
   const copy = brandText(COPY[lang]);
   const safeLink = escapeHtml(link);
   return {

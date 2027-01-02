@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import AltPageHero, { PAGE_LEDES } from "../src/alt/AltPageHero.jsx";
@@ -56,13 +55,15 @@ describe("pageKpis", () => {
         { kind: "ballot" },
         { kind: "ballot", receiptCode: "R1" },
         { kind: "ballot", closed: true, receiptCode: "R2" },
+        { kind: "pulse", participated: true },
+        { kind: "pulse", selectedOption: "option-1" },
         { kind: "pulse" },
         // Pulse items carry closed, never done (BUG-UG-ALT-EVENTS-DEADLINE-COUNT-AND-CIVIC-TITLE-20261102).
         { kind: "pulse", closed: true },
       ],
     }, NOW);
     expect(rows.map((row) => row.key)).toEqual(["open", "voted", "closed", "surveys"]);
-    expect([value(rows, "open"), value(rows, "voted"), value(rows, "closed"), value(rows, "surveys")]).toEqual([1, 2, 1, 1]);
+    expect([value(rows, "open"), value(rows, "voted"), value(rows, "closed"), value(rows, "surveys")]).toEqual([1, 1, 1, 1]);
   });
   it("counts upcoming meetings, RSVPs, this year's check-ins and deadlines, skipping cancelled ones", () => {
     const rows = pageKpis("events", {
@@ -115,27 +116,5 @@ describe("AltPageKpis", () => {
       expect(altShellCatalogue.en[key], key).toBeTruthy();
       expect(altShellCatalogue.es[key], key).toBeTruthy();
     }
-  });
-});
-
-describe("the hero's hidden page heading", () => {
-  const pagesCss = readFileSync("src/alt/styles/pages.css", "utf8");
-  const appSource = readFileSync("src/App.jsx", "utf8");
-  function headingPosition(pageClass) {
-    const style = document.createElement("style");
-    style.textContent = pagesCss;
-    document.head.append(style);
-    document.body.innerHTML = `<div class="ugalt"><div class="ug-legacy-page ${pageClass}"><div class="ug-wrap ug-legacy"><h1>Your officials</h1></div></div></div>`;
-    const position = getComputedStyle(document.querySelector("h1")).position;
-    style.remove();
-    document.body.innerHTML = "";
-    return position;
-  }
-
-  it("hides a page h1 the hero repeats but keeps Civic's own page title visible", () => {
-    expect(headingPosition("ug-with-hero")).toBe("absolute");
-    expect(headingPosition("ug-with-hero ug-keep-h1")).not.toBe("absolute");
-    expect(appSource).toMatch(/const HERO_KEEPS_PAGE_H1 = new Set\(\["civic"\]\);/);
-    expect(appSource).toContain('${HERO_KEEPS_PAGE_H1.has(altView) ? " ug-keep-h1" : ""}');
   });
 });

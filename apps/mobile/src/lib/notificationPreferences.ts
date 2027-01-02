@@ -1,15 +1,18 @@
 // Notification topics, Do not disturb and quiet hours for the native Account
 // screen. They are written to the same member_profiles columns as web Settings
 // (src/lib/memberApi.js updateMemberSettings), and claim time and enqueue
-// enforce those columns for every channel. Catalogue-free, like
-// messageInboxCopy: the web catalogue must not enter the native bundle.
+// enforce those columns for every channel. Destination names use the native
+// catalogue; the web catalogue must not enter the native bundle.
 // UX-UG-NATIVE-ACCOUNT-ONLY-TOGGLES-THIS-DEVICE-PUSH-TOPIC-PREFS-DND-QUIET-HOURS-20260921.
+
+import { FEATURE_TITLES } from './featureCatalog';
+import { nativeCatalogLabel } from './nativeUiCopy';
 
 // The same list, in the same order, as memberApi.js NOTIFICATION_TOPIC_KEYS; a
 // test pins the two together. A key missing here would be written as TRUE
 // (absent-means-enabled), never silently turned off.
-// No 'dues' topic: Union Ground leaves dues out (owner decision,
-// 2026-10-13), and the web list has none, so neither does the native one.
+// No 'dues' topic: Union Ground leaves dues out,
+// and the web list has none, so neither does the native one.
 export type NotificationTopic = 'deadlines' | 'cases' | 'forms' | 'votes' | 'events' | 'tasks' | 'appointments' | 'workload' | 'messages';
 export const NOTIFICATION_TOPIC_KEYS: readonly NotificationTopic[] = ['deadlines', 'cases', 'forms', 'votes', 'events', 'tasks', 'appointments', 'workload', 'messages'];
 
@@ -32,14 +35,17 @@ export const QUIET_HOURS_TIME_ZONES = [
   'America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles',
   'America/Anchorage', 'Pacific/Honolulu', 'America/Puerto_Rico', 'America/Detroit', 'America/Indiana/Indianapolis',
 ] as const;
-const DEFAULT_TIME_ZONE = 'America/New_York';
 
 export type NotificationPreferences = {
   topics: Record<NotificationTopic, boolean>;
   engagementEmail: Record<EngagementEmailKey, boolean>;
+  onboardingReminderEnabled: boolean;
   dndEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+  // Empty: no zone of the person's own, so quiet hours follow their group's
+  // zone (REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 part 5). It is saved as
+  // null and never shown or written as New York in its place.
   quietHoursTimezone: string;
   urgentNotificationsEnabled: boolean;
 };
@@ -54,11 +60,11 @@ export type NotificationPreferencesRow = {
 };
 
 export type NotificationPreferencesPatch = {
-  notification_prefs: Record<NotificationTopic, boolean> & Partial<Record<EngagementEmailKey, boolean>>;
+  notification_prefs: Record<NotificationTopic, boolean> & Partial<Record<EngagementEmailKey | 'onboarding', boolean>>;
   dnd_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
-  quiet_hours_timezone: string;
+  quiet_hours_timezone: string | null;
   urgent_notifications_enabled: boolean;
 };
 
@@ -80,10 +86,11 @@ export function notificationPreferencesFromRow(row: NotificationPreferencesRow):
   return {
     topics,
     engagementEmail,
+    onboardingReminderEnabled: prefs.onboarding !== false,
     dndEnabled: row.dnd_enabled === true,
     quietHoursStart: clockValue(row.quiet_hours_start),
     quietHoursEnd: clockValue(row.quiet_hours_end),
-    quietHoursTimezone: row.quiet_hours_timezone || DEFAULT_TIME_ZONE,
+    quietHoursTimezone: row.quiet_hours_timezone || '',
     urgentNotificationsEnabled: row.urgent_notifications_enabled !== false,
   };
 }
@@ -120,11 +127,19 @@ export function engagementEmailPatch(
   return { notification_prefs: { ...topicsPatch(topics).notification_prefs, [key]: enabled } };
 }
 
+// Like web Settings, send the onboarding key only when its switch changes.
+export function onboardingReminderPatch(
+  topics: Record<NotificationTopic, boolean>,
+  enabled: boolean,
+): Pick<NotificationPreferencesPatch, 'notification_prefs'> {
+  return { notification_prefs: { ...topicsPatch(topics).notification_prefs, onboarding: enabled } };
+}
+
 export function quietHoursPatch(preferences: NotificationPreferences): Pick<NotificationPreferencesPatch, 'quiet_hours_start' | 'quiet_hours_end' | 'quiet_hours_timezone' | 'urgent_notifications_enabled'> {
   return {
     quiet_hours_start: preferences.quietHoursStart || null,
     quiet_hours_end: preferences.quietHoursEnd || null,
-    quiet_hours_timezone: preferences.quietHoursTimezone || DEFAULT_TIME_ZONE,
+    quiet_hours_timezone: preferences.quietHoursTimezone || null,
     urgent_notifications_enabled: preferences.urgentNotificationsEnabled,
   };
 }
@@ -138,9 +153,13 @@ type Copy = {
   saved: string;
   saving: string;
   topics: Record<NotificationTopic, string>;
+  topicDescriptions: Partial<Record<NotificationTopic, string>>;
   unionEmail: string;
   unionEmailBody: string;
   engagementEmail: Record<EngagementEmailKey, string>;
+  onboardingReminder: string;
+  onboardingReminderBody: string;
+  onboardingReminderPractice: string;
   dnd: string;
   dndBody: string;
   quietTitle: string;
@@ -149,6 +168,9 @@ type Copy = {
   quietEnd: string;
   quietInvalid: string;
   timezone: string;
+  yourGroupsZone: (zone: string) => string;
+  searchZones: string;
+  timezoneTypeExample: string;
   zones: Record<(typeof QUIET_HOURS_TIME_ZONES)[number], string>;
   allowUrgent: string;
   saveQuiet: string;
@@ -164,12 +186,19 @@ export const notificationPreferencesCopy: Record<'en' | 'es', Copy> = {
     saved: 'Notification choices saved.',
     saving: 'Saving…',
     topics: {
-      deadlines: 'Deadlines', cases: 'Issue updates', forms: 'Form updates', votes: 'Votes & polls', events: 'Meetings',
-      tasks: 'Campaign work', appointments: 'One-on-ones', workload: 'Workplace log', messages: 'Channel mentions',
+      deadlines: 'Deadlines', cases: 'Issue updates', forms: 'Form updates', votes: 'Votes & polls', events: 'Meetings: campaign meetings, RSVPs and collective actions',
+      tasks: FEATURE_TITLES.tasks, appointments: 'One-on-ones', workload: FEATURE_TITLES.workload,
+      messages: 'Messages, channel mentions and official replies to your questions',
+    },
+    topicDescriptions: {
+      cases: 'Movement on your issues and changes to your committee member',
     },
     unionEmail: 'Email from your campaign',
     unionEmailBody: 'The unsubscribe link in these emails turns the matching switch off. Open surveys stay in the app either way.',
     engagementEmail: { announcements: 'Announcements', surveys: 'Survey invitations and reminders', welcome: 'Welcome messages' },
+    onboardingReminder: 'Onboarding reminders',
+    onboardingReminderPractice: 'Practice only. This choice stays in this demo visit.',
+    onboardingReminderBody: "Lets your organization's staff send you at most one reminder a day when your onboarding checklist has stalled.",
     dnd: 'Do not disturb',
     dndBody: 'Pause routine outbound notifications until you turn this off.',
     quietTitle: 'Quiet hours',
@@ -178,6 +207,9 @@ export const notificationPreferencesCopy: Record<'en' | 'es', Copy> = {
     quietEnd: 'Quiet hours end',
     quietInvalid: 'Enter times as HH:MM in 24-hour time, like 22:00.',
     timezone: 'Time zone',
+    yourGroupsZone: (zone) => `Your group's zone (${zone})`,
+    searchZones: 'Search time zones',
+    timezoneTypeExample: 'Enter a time zone, such as Europe/Berlin',
     zones: {
       'America/New_York': 'Eastern — New York', 'America/Chicago': 'Central — Chicago', 'America/Denver': 'Mountain — Denver',
       'America/Phoenix': 'Mountain — Phoenix (no DST)', 'America/Los_Angeles': 'Pacific — Los Angeles', 'America/Anchorage': 'Alaska — Anchorage',
@@ -196,12 +228,19 @@ export const notificationPreferencesCopy: Record<'en' | 'es', Copy> = {
     saved: 'Opciones de notificación guardadas.',
     saving: 'Guardando…',
     topics: {
-      deadlines: 'Plazos', cases: 'Novedades de asuntos', forms: 'Novedades de formularios', votes: 'Votaciones y encuestas', events: 'Reuniones',
-      tasks: 'Trabajo de la campaña', appointments: 'Reuniones individuales', workload: 'Registro del trabajo', messages: 'Menciones en canales',
+      deadlines: 'Plazos', cases: 'Novedades de asuntos', forms: 'Novedades de formularios', votes: 'Votaciones y encuestas', events: 'Reuniones: reuniones de la campaña, confirmaciones y acciones colectivas',
+      tasks: nativeCatalogLabel('es', FEATURE_TITLES.tasks), appointments: nativeCatalogLabel('es', FEATURE_TITLES.appointments), workload: nativeCatalogLabel('es', FEATURE_TITLES.workload),
+      messages: 'Mensajes, menciones en canales y respuestas oficiales a tus preguntas',
+    },
+    topicDescriptions: {
+      cases: 'Avances en tus asuntos y cambios de tu miembro del comité',
     },
     unionEmail: 'Correo de tu campaña',
     unionEmailBody: 'El enlace para cancelar la suscripción en estos correos desactiva la opción correspondiente. Las encuestas abiertas siguen en la app de todos modos.',
     engagementEmail: { announcements: 'Anuncios', surveys: 'Invitaciones y recordatorios de encuestas', welcome: 'Mensajes de bienvenida' },
+    onboardingReminder: 'Recordatorios de bienvenida',
+    onboardingReminderPractice: 'Solo para practicar. Tu elección se mantiene durante esta visita de demostración.',
+    onboardingReminderBody: 'El personal de tu organización puede enviarte como máximo un recordatorio al día cuando tu lista de bienvenida se detiene.',
     dnd: 'No molestar',
     dndBody: 'Pausa las notificaciones rutinarias hasta que lo desactives.',
     quietTitle: 'Horario de silencio',
@@ -210,6 +249,9 @@ export const notificationPreferencesCopy: Record<'en' | 'es', Copy> = {
     quietEnd: 'Fin del horario de silencio',
     quietInvalid: 'Escribe las horas como HH:MM en formato de 24 horas, como 22:00.',
     timezone: 'Zona horaria',
+    yourGroupsZone: (zone) => `La zona de tu grupo (${zone})`,
+    searchZones: 'Buscar zonas horarias',
+    timezoneTypeExample: 'Escribe una zona horaria, como Europe/Berlin',
     zones: {
       'America/New_York': 'Este — Nueva York', 'America/Chicago': 'Centro — Chicago', 'America/Denver': 'Montaña — Denver',
       'America/Phoenix': 'Montaña — Phoenix (sin horario de verano)', 'America/Los_Angeles': 'Pacífico — Los Ángeles', 'America/Anchorage': 'Alaska — Anchorage',

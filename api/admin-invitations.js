@@ -1,4 +1,5 @@
 import { waitUntil } from "@vercel/functions";
+import { isShippedLanguage } from "../src/lib/languages.js";
 import { accountEmailDomainBlocked, EMAIL_DOMAIN_BLOCKED } from "./_lib/accountEmailDomains.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { signupPosture } from "./_lib/signupPosture.js";
@@ -47,7 +48,7 @@ function createFields(body) {
     return code < 32 || code === 127;
   });
   if (!EMAIL.test(email) || email.length > 254 || !CHAPTER.test(chapterId)
-      || !["en", "es"].includes(locale)) return null;
+      || !isShippedLanguage(locale)) return null;
   // A roster row is a plain-member invitation from the CSV import: no former
   // member, no starting access.
   const roster = body?.source === "roster";
@@ -70,7 +71,9 @@ function createFields(body) {
   const unitValue = body?.unitId == null || body.unitId === "" ? null : String(body.unitId).toLowerCase();
   if (unitValue !== null && (roster || !UUID.test(unitValue))) return null;
   if (initialRole === "steward" && unitValue === null) return null;
-  return { email, fullName, chapterId, initialRole, locale, formerMember: false, roster, unitId: unitValue };
+  // #14531: a roster officer's row, sent by the server for them.
+  if (body?.office !== undefined && (body.office !== true || !roster)) return null;
+  return { email, fullName, chapterId, initialRole, locale, formerMember: false, roster, office: body?.office === true, unitId: unitValue };
 }
 
 //: a member invites someone into their own home chapter. The server
@@ -84,11 +87,10 @@ function memberSendFields(body) {
     return code < 32 || code === 127;
   });
   // The first word becomes the stored first name, which the table holds to 80
-  // characters; refusing it here gives every address the same answer (Sol
-  // final, r3s1; the database checks it again before any address branch).
+  // characters; refusing it here gives every address the same answer (the database checks it again before any address branch).
   const firstName = fullName.split(/\s+/u)[0] || "";
   if (!EMAIL.test(email) || email.length > 254 || fullName.length < 2 || fullName.length > 120 || hasControl
-      || [...firstName].length > 80 || !["en", "es"].includes(locale)) return null;
+      || [...firstName].length > 80 || !isShippedLanguage(locale)) return null;
   return { email, fullName, locale, memberSent: true };
 }
 
@@ -108,17 +110,25 @@ function rosterLimit(error) {
 }
 
 function mapRpcFailure(error, response) {
+  if (error?.hint === "admin-approval-required") return json(response, 403, { error: "admin-approval-required" });
   const status = Number(error?.status || 0);
   const limited = rosterLimit(error);
-  if (limited) json(response, 429, { error: "rate-limited", ...limited });
+  // The ordinary officer RPC can name the refusal without giving a retry time.
+  if (limited || error?.knownRefusal) json(response, 429, { error: "rate-limited", ...limited });
   else if (status === 401 || status === 403) json(response, 403, { error: "not-permitted" });
   else if (status === 400 || status === 422) json(response, 400, { error: "request-unavailable" });
   else json(response, 503, { error: "service-unavailable" });
 }
 
-async function recordDelivery(config, token, result, outcome, memberId = null) {
+async function recordDelivery(config, token, result, outcome, memberId = null, officerId = null) {
   const fields = { p_invitation_id: result.invitationId, p_delivery_version: result.deliveryVersion, p_outcome: outcome };
-  //: a member's own invitation is recorded by the server for the member
+  // #14531: a roster officer's invitation is recorded by the
+  // server for the officer it verified, as a member's is.
+  if (officerId) {
+    return supabaseRpc(config.supabaseUrl, config.serviceKey, config.serviceKey,
+      "record_roster_officer_invitation_delivery", { p_actor: officerId, ...fields });
+  }
+  // #8171: a member's own invitation is recorded by the server for the member
   // it verified; the member cannot call that function.
   return memberId
     ? supabaseRpc(config.supabaseUrl, config.serviceKey, config.serviceKey,
@@ -146,6 +156,29 @@ async function verifiedMember(config, token) {
   return String(session || "").toLowerCase() === id ? { id } : { error: "not-permitted", status: 403 };
 }
 
+// #14531: the roster officer behind this bearer, verified twice:
+// the Auth gateway names the user, and the officer's own session passes
+// public.roster_officer_invitation_session (a full session at aal2 with a
+// second factor, the office in the selected chapter, the switch on) and names
+// the same user and the chapter the row is for. Only then does the server
+// create the invitation under the service role, so a direct call by the
+// officer never reads whether an address has an account.
+async function verifiedRosterOfficer(config, token, chapterId) {
+  const caller = await authenticateCaller(config.supabaseUrl, config.publishableKey, token);
+  if (caller.outcome === "unavailable") return { error: "service-unavailable", status: 503 };
+  const id = String(caller.user?.id || "").toLowerCase();
+  if (caller.outcome !== "resolved" || !UUID.test(id)) return { error: "not-permitted", status: 403 };
+  let session;
+  try {
+    session = await supabaseRpc(config.supabaseUrl, config.publishableKey, token, "roster_officer_invitation_session");
+  } catch (error) {
+    const status = Number(error?.status || 0);
+    return status === 401 || status === 403 ? { error: "not-permitted", status: 403 } : { error: "service-unavailable", status: 503 };
+  }
+  return String(session?.userId || "").toLowerCase() === id && session?.chapterId === chapterId
+    ? { id } : { error: "not-permitted", status: 403 };
+}
+
 async function deliver(config, token, result, recipient) {
   if (!result?.send) return { accepted: true };
   if (!invitationRecipientAllowed(config, recipient.email)) return { error: "not-permitted", status: 403 };
@@ -169,7 +202,7 @@ async function deliver(config, token, result, recipient) {
     sent = false;
   }
   try {
-    await recordDelivery(config, token, result, sent ? "sent" : "failed", recipient.memberId ?? null);
+    await recordDelivery(config, token, result, sent ? "sent" : "failed", recipient.memberId ?? null, recipient.officerId ?? null);
   } catch {
     return { error: "delivery-status-unavailable", status: 503 };
   }
@@ -249,7 +282,23 @@ export default async function handler(request, response) {
       }
       if (!invitationRecipientAllowed(config, fields.email)) return json(response, 403, { error: "not-permitted" });
       recipient = { ...fields, secret };
-      result = fields.requestId
+      if (fields.office) {
+        if (requireEnv([config.serviceKey], () => json(response, 503, { error: "not-configured" }))) return;
+        const officer = await verifiedRosterOfficer(config, token, fields.chapterId);
+        if (officer.error) return json(response, officer.status, { error: officer.error });
+        recipient = { ...fields, secret, officerId: officer.id };
+        result = await supabaseRpc(config.supabaseUrl, config.serviceKey, config.serviceKey,
+          "create_roster_officer_invitation", {
+            p_actor: officer.id,
+            p_chapter_id: fields.chapterId,
+            p_email: fields.email,
+            p_full_name: fields.fullName,
+            p_locale: fields.locale,
+            p_token_hash: tokenHash,
+          // An unverified organization's founding cap is a
+          // limit too, answered 429 so the officer's rows wait instead of failing.
+          }, { knownRefusal: { code: "P0001", message: "invitation rate limited" } });
+      } else result = fields.requestId
         // A member's suggestion: approved and invited in one transaction, so
         // a request someone already decided creates no invitation.
         ? await supabaseRpc(config.supabaseUrl, config.publishableKey, token,
@@ -288,7 +337,7 @@ export default async function handler(request, response) {
               p_locale: fields.locale,
               p_token_hash: tokenHash,
               p_unit_id: fields.unitId,
-            });
+            }, { knownRefusal: { code: "P0001", message: "invitation rate limited" } });
     } else if (action === "member-send") {
       //: no administrator. create_member_sent_invitation decides whether
       // this member may send (the organization switch, an active membership,
@@ -330,7 +379,7 @@ export default async function handler(request, response) {
       recipient = {
         email: String(result?.normalizedEmail || ""),
         fullName: String(result?.fullName || ""),
-        locale: result?.locale === "es" ? "es" : "en",
+        locale: result?.locale,
         secret,
       };
       if (result?.send && !EMAIL.test(recipient.email)) throw Object.assign(new Error("bad-rpc-shape"), { status: 502 });
@@ -359,6 +408,16 @@ export default async function handler(request, response) {
     // the same 202, in the same time, and a failed send is never a different
     // status for the member. The outcome is still recorded on the invitation
     // (sent, or delivery failed), where its administrators see it in the list.
+    json(response, 202, { accepted: true });
+    deliverAfterAnswer(config, token, result, recipient);
+    return;
+  }
+  // #14531: a roster officer cannot read the invitation list, so their roster
+  // send is answered like a member's: 202 at once for every address, and the
+  // email goes after the answer. A new address and one that already has an
+  // account or a live invitation get the same answer in the same time; the
+  // outcome is still recorded on the invitation for its administrators.
+  if (action === "create" && recipient?.officerId) {
     json(response, 202, { accepted: true });
     deliverAfterAnswer(config, token, result, recipient);
     return;

@@ -1,0 +1,1280 @@
+{
+  "schema": "union-ground/pay-practice-rights-cards/v1",
+  "as_of": "2026-12-14",
+  "disclaimer": {
+    "en": "General information about federal workplace rules, not legal advice. Talk to your committee member or a qualified attorney about how the law applies to your situation.",
+    "es": "Información general sobre las normas laborales federales, no asesoría legal. Habla con tu miembro del comité o con un abogado calificado sobre cómo se aplica la ley a tu situación."
+  },
+  "cards": [
+    {
+      "id": "wage-theft",
+      "title": {
+        "en": "Wage theft (unpaid wages)",
+        "es": "Robo de salarios (salarios no pagados)"
+      },
+      "what_it_is": {
+        "en": "Wage theft happens when an employer does not pay you all the wages you earned. That includes paying less than the legal minimum wage, skipping pay for hours or shifts you completed, failing to pay final wages on time, or withholding tips or promised earned pay.",
+        "es": "El robo de salarios ocurre cuando un empleador no te paga todo el salario que ganaste. Esto incluye pagar menos del salario mínimo legal, omitir el pago de horas o turnos que trabajaste, no pagar tu último sueldo a tiempo o retener propinas o pagos ganados que te prometieron."
+      },
+      "signs": {
+        "en": [
+          "Your pay stub shows fewer hours or shifts than you actually worked.",
+          "Your hourly pay works out to less than the federal, state, or contract minimum wage after counting all your work time.",
+          "Paychecks arrive late, bounce, or leave out earned shift differentials, bonuses, or final pay after you leave a job."
+        ],
+        "es": [
+          "Tu talón de pago muestra menos horas o turnos de los que realmente trabajaste.",
+          "Tu pago por hora queda por debajo del salario mínimo federal, estatal o del contrato sindical cuando cuentas todo el tiempo trabajado.",
+          "Los pagos llegan tarde, son rechazados por el banco o dejan fuera diferenciales de turno, bonos ganados o tu pago final al dejar un empleo."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Save copies or screenshots of every pay stub, direct-deposit record, and shift confirmation.",
+          "Keep your own daily log of the dates, start times, end times, and breaks you actually worked.",
+          "Save your offer letter, wage notice, union contract pay scale, and any messages with a manager about missing pay."
+        ],
+        "es": [
+          "Guarda copias o capturas de pantalla de todos tus talones de pago, comprobantes de depósito directo y confirmaciones de turnos.",
+          "Lleva tu propio registro diario con fechas, horas de entrada, horas de salida y descansos que realmente tomaste.",
+          "Guarda tu carta de oferta, aviso salarial, escala salarial del contrato sindical y cualquier mensaje con un supervisor sobre pagos faltantes."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "Under the Fair Labor Standards Act (FLSA), federal back-wage claims generally cover 2 years back from each underpaid payday, or 3 years for a willful violation. Filing an administrative complaint with the U.S. Department of Labor Wage and Hour Division (WHD, 1-866-487-9243) is free and confidential, though it does not automatically pause the statutory clock for a private lawsuit. Federal law also bars retaliation for filing a wage complaint.",
+          "es": "Bajo la Ley de Normas Justas de Trabajo (FLSA), los reclamos federales por salarios atrasados generalmente cubren hasta 2 años hacia atrás desde cada día de pago incompleto, o 3 años si la infracción fue intencional. Presentar una queja ante la División de Horas y Salarios (WHD) del Departamento de Trabajo de EE. UU. (1-866-487-9243) es gratuito y confidencial, aunque no detiene automáticamente el plazo legal para una demanda privada. La ley federal también prohíbe las represalias por presentar una queja salarial."
+        },
+        "state_and_contract": {
+          "en": "Your state may have its own wage laws, higher pay floors, and filing deadline (some shorter, some longer), and your union contract may set a shorter grievance deadline.",
+          "es": "Tu estado puede tener sus propias leyes salariales, pisos más altos y su propio plazo para presentar un reclamo (algunos más cortos y otros más largos), y tu contrato sindical puede fijar un plazo más corto de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Send a message to your committee member with the dates and amounts that look short. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Envía un mensaje a tu miembro del comité con las fechas y los montos que parecen faltar. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Open an issue in Union Ground to keep your timeline, notes, and pay stubs in one place. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Abre un asunto en Union Ground para guardar tu cronología, notas y talones de pago en un solo lugar. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-3b56832913687ef75cbbc9cfacf814e065a4fa846c204597fd7e8a8282304a5b",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Wage theft (unpaid wages)",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "f1b1cbf2c315502b392471a118de371e7ac810f40c7a1f6598d6164a56d1453b",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-9c02e8da474ff27648b735ebb7c7fb1d72e9fd338f6601c0cfb1981dde99774a",
+          "prov-e63ef3b0656f28115155b1ce5e5bdb751d93bc59c44104ad856d48d4e75d1a34",
+          "prov-3ca9c84a83fed71885fcf89bab6767aab9ceeff4040fa0d989f5834673ed92b1"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "unpaid-overtime",
+      "title": {
+        "en": "Unpaid overtime",
+        "es": "Horas extra no pagadas"
+      },
+      "what_it_is": {
+        "en": "Under federal law, most hourly and many salaried employees (called \"non-exempt\" employees) must be paid at least 1.5 times their regular hourly rate for every hour worked past 40 hours in a single workweek. Calling someone \"salaried\" or giving a title like \"lead\" does not by itself remove the right to overtime.",
+        "es": "Bajo la ley federal, la mayoría de las personas empleadas por hora y muchas personas con sueldo fijo (llamadas personal \"no exento\") deben recibir al menos 1.5 veces su tarifa regular por hora por cada hora trabajada por encima de 40 horas en una misma semana laboral. Que te paguen un sueldo fijo o te den un título como \"líder\" no elimina por sí solo el derecho a horas extra."
+      },
+      "signs": {
+        "en": [
+          "You work more than 40 hours in a week and get paid your normal straight-time rate for the extra hours.",
+          "Your employer averages hours across two weeks (for example, 46 hours one week and 34 the next) so your total looks like 80 hours with no overtime.",
+          "Overtime pay leaves out nondiscretionary shift differentials or performance bonuses when calculating your regular rate, or you are offered unpaid \"comp time\" in a private-sector job instead of overtime pay."
+        ],
+        "es": [
+          "Trabajas más de 40 horas en una semana y te pagan esas horas extra a tu tarifa normal sencilla.",
+          "Tu empleador promedia tus horas entre dos semanas (por ejemplo, 46 horas una semana y 34 la siguiente) para que parezcan 80 horas sin horas extra.",
+          "El cálculo de horas extra deja fuera diferenciales de turno o bonos no discrecionales al sacar tu tarifa regular, o te ofrecen \"tiempo compensatorio\" sin pago en un empleo del sector privado en lugar de pagarte horas extra."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Track your exact hours week by week using your employer’s defined seven-day workweek, not just by two-week pay period.",
+          "Save pay stubs showing regular hours, overtime hours, and any shift differentials or bonuses.",
+          "Save schedules, timecard summaries, and any message where a manager asks you to work extra hours or says overtime is not paid."
+        ],
+        "es": [
+          "Anota tus horas exactas semana por semana usando la semana laboral de siete días que fija tu empleador, no solo el total de la quincena.",
+          "Guarda talones de pago donde aparezcan las horas regulares, las horas extra y cualquier diferencial de turno o bono.",
+          "Guarda horarios, resúmenes de registro de tiempo y cualquier mensaje donde un gerente te pida trabajar horas extra o diga que no pagan horas extra."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "Under the FLSA, unpaid overtime claims generally reach 2 years back from each underpaid payday, or 3 years for a willful violation. You can file a free, confidential complaint with DOL WHD (1-866-487-9243); an agency complaint does not automatically pause the clock for a private lawsuit.",
+          "es": "Bajo la FLSA, los reclamos por horas extra no pagadas generalmente cubren hasta 2 años desde cada día de pago incompleto, o 3 años si la infracción fue intencional. Puedes presentar una queja gratuita y confidencial ante DOL WHD (1-866-487-9243); una queja ante la agencia no detiene automáticamente el plazo para una demanda privada."
+        },
+        "state_and_contract": {
+          "en": "Your state may have its own overtime rules (such as daily overtime or double time) and its own filing deadline, and your union contract may set a separate grievance deadline.",
+          "es": "Tu estado puede tener sus propias reglas de horas extra (como horas extra diarias o pago doble) y su propio plazo para presentar un reclamo, y tu contrato sindical puede fijar un plazo distinto de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Message your committee member to check whether your job is eligible for overtime under your contract and the law. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Escribe a tu miembro del comité para revisar si tu puesto tiene derecho a horas extra según tu contrato y la ley. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground and attach your weekly hour log and pay stubs so your committee member can track deadlines with you. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground y adjunta tu registro semanal de horas y tus talones de pago para que tu miembro del comité pueda dar seguimiento a los plazos contigo. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-c160bd3ea58b2e0d424a7637140229d4c9fc1146bc8b92e38370f52245ad9003",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Unpaid overtime",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "a8ec56fe574afdd7dc4f7530859ceca6c4fe45409d737e6040ce9b5352be0d67",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-9c02e8da474ff27648b735ebb7c7fb1d72e9fd338f6601c0cfb1981dde99774a",
+          "prov-e63ef3b0656f28115155b1ce5e5bdb751d93bc59c44104ad856d48d4e75d1a34"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "off-the-clock",
+      "title": {
+        "en": "Off-the-clock work",
+        "es": "Trabajo fuera de horario registrado"
+      },
+      "what_it_is": {
+        "en": "Off-the-clock work is any job task you do before clocking in, after clocking out, or during an unpaid meal break. Under federal law, if an employer requires work — or knows or has reason to know you are working — that time counts as paid work time, even if nobody asked you in writing.",
+        "es": "El trabajo fuera de horario registrado es cualquier tarea laboral que haces antes de marcar tu entrada, después de marcar tu salida o durante un descanso de comida sin pago. Bajo la ley federal, si un empleador exige trabajo —o sabe o tiene motivos para saber que estás trabajando— ese tiempo cuenta como tiempo trabajado que debe pagarse, aunque nadie te lo haya pedido por escrito."
+      },
+      "signs": {
+        "en": [
+          "You are expected to put on required safety gear, boot up software, hand off shift notes, or clean up before your paid shift starts or after it ends.",
+          "An automatic timekeeping system deducts a 30-minute meal break even on days when you stay on duty or get called back to work.",
+          "A manager tells you to clock out on time to avoid overtime, while still expecting you to finish charting, messages, or closing tasks."
+        ],
+        "es": [
+          "Se espera que te pongas equipo de seguridad obligatorio, enciendas sistemas, entregues reportes de turno o limpies antes de que empiece tu turno pagado o después de que termine.",
+          "Un sistema automático descuenta 30 minutos de comida incluso en días en los que sigues de guardia o te llaman de regreso a trabajar.",
+          "Un gerente te pide marcar salida a tiempo para evitar horas extra, pero aun así espera que termines notas clínicas, mensajes o tareas de cierre."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Write down the date, the task, and the exact minutes you worked before punch-in, after punch-out, or during unpaid breaks.",
+          "Take screenshots of clock-in and clock-out times, work messages sent outside shift hours, or timecard edits made after you punched out.",
+          "Save any written instructions about clocking out early, unpaid training, or automatic meal deductions."
+        ],
+        "es": [
+          "Anota la fecha, la tarea y los minutos exactos que trabajaste antes de marcar entrada, después de marcar salida o durante descansos sin pago.",
+          "Toma capturas de pantalla de tus registros de entrada y salida, mensajes laborales fuera de turno o cambios hechos a tu tarjeta de tiempo después de salir.",
+          "Guarda cualquier instrucción escrita sobre marcar salida antes de terminar, capacitaciones sin pago o descuentos automáticos de comida."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "Unpaid off-the-clock hours that reduce your pay below federal minimum wage or cause unpaid overtime follow the FLSA 2-year window (3 years if willful), counted from each affected payday. File confidentially with DOL WHD (1-866-487-9243).",
+          "es": "Las horas trabajadas fuera de registro que reducen tu pago por debajo del salario mínimo federal o dejan horas extra sin pagar siguen el plazo de 2 años de la FLSA (3 años si fue intencional), contado desde cada día de pago afectado. Puedes presentar una queja confidencial ante DOL WHD (1-866-487-9243)."
+        },
+        "state_and_contract": {
+          "en": "Your state may have its own wage laws requiring payment for every unpaid minute — even when your average pay stays above federal minimum wage and under 40 hours — along with its own filing deadline, and your union contract may have a shorter grievance deadline.",
+          "es": "Tu estado puede tener sus propias leyes salariales que exigen el pago de cada minuto no pagado —incluso cuando tu promedio sigue por encima del mínimo federal y por debajo de 40 horas— junto con su propio plazo para reclamar, y tu contrato sindical puede tener un plazo más corto de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Let your committee member know what off-the-clock tasks are happening and whether coworkers face the same expectation. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Cuéntale a tu miembro del comité qué tareas fuera de horario están ocurriendo y si tus compañeros enfrentan la misma exigencia. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to log each unpaid day and preserve your screenshots and notes. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para registrar cada día sin pago y conservar tus capturas y notas. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-6097ceee6f509751cdafa5212dfe0b7aa919656e9b9c3775626bed574e504e87",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Off-the-clock work",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "52fe561be7877f936ebbdd5ca84d78cf70a655ad0dd5875497db0b2f9a8baf2e",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-84e77e6200ef78fca954f1293e0df63ef4422684704ffe8feb45ccd0aa7fbe51",
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-e63ef3b0656f28115155b1ce5e5bdb751d93bc59c44104ad856d48d4e75d1a34"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "misclassification",
+      "title": {
+        "en": "Misclassification as a contractor",
+        "es": "Clasificación errónea como contratista independiente"
+      },
+      "what_it_is": {
+        "en": "Misclassification happens when a company or app treats you like an employee in day-to-day work but labels you an \"independent contractor\" (often paying you on a 1099 tax form). A contract label alone does not decide your legal status — agencies and courts look at how the work actually operates. Misclassification can strip away minimum wage, overtime, unemployment, workers’ compensation, and federal union protections.",
+        "es": "La clasificación errónea ocurre cuando una empresa o una aplicación te trata como persona empleada en el trabajo diario, pero te etiqueta como \"contratista independiente\" (a menudo pagándote con un formulario fiscal 1099). El nombre que aparece en el contrato no decide por sí solo tu estatus legal: las agencias y los tribunales analizan cómo funciona realmente el trabajo. Una clasificación errónea puede quitarte el salario mínimo, las horas extra, el seguro de desempleo, la compensación laboral y las protecciones federales para organizarte."
+      },
+      "signs": {
+        "en": [
+          "The company or app sets your pay rates, dress code, rules, or how you perform each step of the job, with little real room to negotiate.",
+          "You are penalized, locked out, or deactivated if you turn down shifts, cancel work, or do not follow platform rules, even though you are called \"independent.\"",
+          "You perform the same core day-to-day work as the company’s regular employees, using its systems or schedule, rather than running your own independent business."
+        ],
+        "es": [
+          "La empresa o la aplicación fija tus tarifas de pago, código de vestimenta, reglas o la forma en que haces cada paso del trabajo, sin margen real para negociar.",
+          "Recibes sanciones, bloqueos o desactivación de cuenta si rechazas turnos, cancelas trabajo o no sigues las reglas de la plataforma, aunque te llamen \"independiente\".",
+          "Realizas el mismo trabajo central diario que el personal regular de la empresa, usando sus sistemas o su horario, en lugar de operar tu propio negocio independiente."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Save your onboarding agreement, terms of service, and every 1099 or payment summary.",
+          "Screenshot app rules, shift instructions, rating or penalty warnings, and any message telling you when, where, or how to do the work.",
+          "Note any costs you pay out of pocket (licensing, equipment, mileage, insurance) and whether you are allowed to set your own rates or send a substitute."
+        ],
+        "es": [
+          "Guarda tu contrato de ingreso, los términos de servicio y cada formulario 1099 o resumen de pagos.",
+          "Toma capturas de pantalla de las reglas de la aplicación, instrucciones de turno, advertencias por calificaciones o sanciones, y cualquier mensaje que te diga cuándo, dónde o cómo trabajar.",
+          "Anota los gastos que pagas de tu bolsillo (licencias, equipo, kilometraje, seguro) y si realmente puedes fijar tus propias tarifas o enviar a alguien en tu lugar."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "Different federal agencies use different tests and windows. For FLSA wages and overtime (DOL WHD, 1-866-487-9243), back-wage claims generally cover 2 years (3 years if willful) from each payday, weighing the actual economic reality of the relationship over contract labels (including DOL’s published rule at 29 CFR Part 795, effective January 22, 2027). For private-sector organizing and pay-talk claims (NLRB, 1-844-762-6572), you have 6 months to file and serve a charge. For federal taxes, workers can request a status determination from the IRS using Form SS-8.",
+          "es": "Distintas agencias federales aplican criterios y plazos distintos. Para salarios y horas extra bajo la FLSA (DOL WHD, 1-866-487-9243), los reclamos generalmente cubren 2 años (3 años si fue intencional) desde cada día de pago, evaluando la realidad económica del trabajo por encima de la etiqueta del contrato (incluida la regla final del DOL en 29 CFR Parte 795, que entra en vigor el 22 de enero de 2027). Para organización y conversación sobre pago en el sector privado (NLRB, 1-844-762-6572), tienes 6 meses para presentar y notificar un cargo. Para impuestos federales, puedes pedir una determinación de estatus al IRS con el Formulario SS-8."
+        },
+        "state_and_contract": {
+          "en": "Your state may apply stricter worker-status tests (such as an \"ABC\" test) and have its own filing deadline; federal FLSA rules do not override stricter state laws.",
+          "es": "Tu estado puede aplicar pruebas más estrictas de clasificación laboral (como la prueba \"ABC\") y tener su propio plazo para reclamar; las reglas federales de la FLSA no anulan leyes estatales más estrictas."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Message your committee member to review how your work is controlled day to day and which federal or state rules may apply. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Envía un mensaje a tu miembro del comité para revisar cómo se controla tu trabajo día a día y qué reglas federales o estatales pueden aplicarse. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to collect your agreement, payment statements, and screenshots of control or penalties in one place. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para reunir tu acuerdo, comprobantes de pago y capturas de control o sanciones en un solo lugar. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-d33310c8810f3535294932fb8659c5c741f36daf5fad25463552baf6f355b188",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Misclassification as a contractor",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-30T18:15:00.000Z",
+        "content_sha256": "89a8f2dca980709ddbb71ee3d3a406573c4d27061cd48b0891495a23541cd21d",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-30",
+        "derived_from": [
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-9c02e8da474ff27648b735ebb7c7fb1d72e9fd338f6601c0cfb1981dde99774a",
+          "prov-ea12e6d8c32550701031b56bab1324d1be46b5e455c43430c54958de795223a9",
+          "prov-846331b0d5d2c93fa472de512bd1b2a32b666ba740d2a60e6c52ca69d9a62615",
+          "prov-149c5d52dc10dc1646659af3498b4148fed96349670aa956518588f8dc68ea9d",
+          "prov-1120537072f5b51b7fd901e6412a703d2a32a2ef4d7227c1367599dbcb77ea62"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "illegal-deductions",
+      "title": {
+        "en": "Illegal pay deductions",
+        "es": "Descuentos ilegales del pago"
+      },
+      "what_it_is": {
+        "en": "Outside of taxes, court-ordered garnishments, and authorized benefit or dues deductions, employers face strict limits on taking money out of your paycheck. Under federal law, an employer may not deduct costs that mainly benefit the employer — such as required uniforms, tools, breakage, or register shortages — if the deduction drops your pay below the federal minimum wage or cuts into your overtime pay. Many state laws ban those deductions even when you earn well above minimum wage.",
+        "es": "Aparte de los impuestos, embargos ordenados por un tribunal y descuentos autorizados para beneficios o cuotas sindicales, los empleadores tienen límites estrictos para descontar dinero de tu cheque. Bajo la ley federal, un empleador no puede descontar costos que benefician principalmente al empleador —como uniformes obligatorios, herramientas, roturas o faltantes de caja— si ese descuento deja tu pago por debajo del salario mínimo federal o recorta tus horas extra. Muchas leyes estatales prohíben esos descuentos incluso cuando ganas muy por encima del salario mínimo."
+      },
+      "signs": {
+        "en": [
+          "Money is taken out of your check for a cash shortage, damaged equipment, a customer walk-out, or a mistake at work.",
+          "You are charged for required uniforms, uniform cleaning, badges, background checks, or mandatory work tools and apps.",
+          "A deduction appears on your pay stub that you never agreed to in writing, or it is not clearly itemized."
+        ],
+        "es": [
+          "Te descuentan dinero del cheque por un faltante de caja, equipo dañado, un cliente que se fue sin pagar o un error en el trabajo.",
+          "Te cobran por uniformes obligatorios, limpieza de uniformes, credenciales, verificaciones de antecedentes o herramientas y aplicaciones obligatorias para trabajar.",
+          "Aparece en tu talón un descuento que nunca autorizaste por escrito o que no está desglosado con claridad."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Save the pay stubs showing every deduction line, gross pay, hours worked, and net pay.",
+          "Keep receipts for any required work gear, uniforms, software fees, or supplies you had to buy yourself.",
+          "Save any policy, handbook page, or message explaining why the deduction was taken."
+        ],
+        "es": [
+          "Guarda los talones de pago que muestran cada línea de descuento, el pago bruto, las horas trabajadas y el pago neto.",
+          "Conserva los recibos de cualquier uniforme, equipo, tarifa de aplicación o insumo obligatorio que tuviste que comprar por tu cuenta.",
+          "Guarda cualquier política, página del manual o mensaje que explique por qué hicieron el descuento."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "Under the FLSA, if a deduction cuts your pay below federal minimum wage or into required overtime pay, back-wage claims generally cover 2 years (3 years if willful) from each affected payday. File confidentially with DOL WHD (1-866-487-9243).",
+          "es": "Bajo la FLSA, si un descuento reduce tu pago por debajo del salario mínimo federal o recorta horas extra debidas, los reclamos por salarios atrasados generalmente cubren 2 años (3 años si fue intencional) desde cada día de pago afectado. Puedes presentar una queja confidencial ante DOL WHD (1-866-487-9243)."
+        },
+        "state_and_contract": {
+          "en": "Federal law only sets a floor at federal minimum wage and overtime. Your state may forbid unauthorized deductions from any earned pay and have its own filing deadline, and your union contract may set a shorter grievance deadline.",
+          "es": "La ley federal solo fija un piso en el salario mínimo federal y las horas extra. Tu estado puede prohibir descuentos no autorizados sobre cualquier salario ganado y tener su propio plazo para reclamar, y tu contrato sindical puede fijar un plazo más corto de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Send your committee member a note about the deduction line so they can check it against your union contract and state wage rules. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Envía a tu miembro del comité una nota sobre la línea de descuento para revisarla frente a tu contrato sindical y las leyes salariales estatales. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to attach your pay stubs and receipts and track a wage-recovery or contract grievance deadline. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para adjuntar tus talones y recibos y llevar el control de un plazo de reclamo salarial o queja contractual. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-c58840502c53566317d59e127cd08a6af61dd2b29214d62a8d795523d225464d",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Illegal pay deductions",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "44aad492eead6c054b69030a82139faac80ccf0df51ccd4bec3652c5d2b560af",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-9c02e8da474ff27648b735ebb7c7fb1d72e9fd338f6601c0cfb1981dde99774a",
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-e63ef3b0656f28115155b1ce5e5bdb751d93bc59c44104ad856d48d4e75d1a34"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "schedule-manipulation",
+      "title": {
+        "en": "Schedule manipulation",
+        "es": "Manipulación de horarios"
+      },
+      "what_it_is": {
+        "en": "Schedule manipulation includes last-minute shift cancellations, sudden schedule changes without notice, unpaid \"on-call\" waiting time, splitting shifts to dodge overtime, or cutting a worker’s hours to punish them for speaking up. Federal law does not require advance schedule notice for most adult workers, so protection often comes from your union contract, state or city fair-workweek laws, or federal rules against unpaid work time and retaliation.",
+        "es": "La manipulación de horarios incluye cancelaciones de turnos a último minuto, cambios repentinos sin aviso previo, tiempo de espera o guardia (\"on-call\") sin pago, dividir turnos para evitar horas extra o recortar tus horas como castigo por hablar. La ley federal no exige aviso anticipado de cambios de horario para la mayoría de las personas adultas, así que la protección suele venir de tu contrato sindical, de leyes estatales o municipales de semana laboral justa, o de las normas federales contra trabajo sin pago y represalias."
+      },
+      "signs": {
+        "en": [
+          "Your shifts are repeatedly cut, moved, or canceled right after you raise a pay, safety, or union concern.",
+          "You are told to stay ready or wait on-site (or tightly restricted on-call) without being paid for that waiting time.",
+          "Management edits schedules or sends you home mid-shift to avoid paying overtime you already worked, or breaks your contract’s posting and seniority rules."
+        ],
+        "es": [
+          "Te recortan, mueven o cancelan turnos repetidamente justo después de plantear una queja sobre pago, seguridad o actividad sindical.",
+          "Te piden permanecer disponible o esperar en el lugar de trabajo (o de guardia con restricciones fuertes) sin pagarte ese tiempo de espera.",
+          "La gerencia altera horarios o te manda a casa a mitad del turno para evitar pagarte horas extra ya trabajadas, o incumple las reglas de publicación y antigüedad de tu contrato."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Screenshot every posted schedule as soon as it goes up, and screenshot every change with the date and time you were notified.",
+          "Write down any unpaid waiting time, show-up time, or on-call restrictions (how fast you must respond and whether you can use the time freely).",
+          "Note the dates of any workplace complaints or union activity that happened shortly before your hours were cut."
+        ],
+        "es": [
+          "Toma capturas de pantalla de cada horario en cuanto se publique y de cada cambio, anotando la fecha y hora en que te avisaron.",
+          "Anota cualquier tiempo de espera sin pago, tiempo tras presentarte a un turno cancelado o restricciones de guardia (qué tan rápido debes responder y si puedes usar ese tiempo libremente).",
+          "Anota las fechas de cualquier queja laboral o actividad sindical que ocurrió poco antes de que te recortaran horas."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "The FLSA does not set a general federal predictive-scheduling or advance-notice rule. Federal windows still apply when schedule practices cross other lines: 2 years (3 years if willful) for unpaid waiting/on-call work or overtime under the FLSA (DOL WHD, 1-866-487-9243); 6 months to file and serve a private-sector retaliation charge for union or concerted activity under NLRA Section 8 (NLRB, 1-844-762-6572); 30 days for private-sector safety-complaint retaliation under OSH Act Section 11(c) (OSHA, 1-800-321-6742 — a union grievance does not pause this clock); and 180 or 300 calendar days for scheduling retaliation or bias based on a protected trait (EEOC, 1-800-669-4000).",
+          "es": "La FLSA no establece una regla federal general de horarios predecibles o aviso anticipado. Aun así, aplican plazos federales cuando el manejo del horario cruza otras líneas: 2 años (3 años si fue intencional) por tiempo de espera o guardia sin pago u horas extra bajo la FLSA (DOL WHD, 1-866-487-9243); 6 meses para presentar y notificar un cargo por represalias en el sector privado por actividad sindical o concertada bajo la Sección 8 de la NLRA (NLRB, 1-844-762-6572); 30 días por represalias tras quejas de seguridad en el sector privado bajo la Sección 11(c) de la Ley OSH (OSHA, 1-800-321-6742 — una queja sindical no detiene este plazo); y 180 o 300 días calendario por represalias o trato desigual basado en un rasgo protegido (EEOC, 1-800-669-4000)."
+        },
+        "state_and_contract": {
+          "en": "Your state or city may have its own predictive-scheduling (\"fair workweek\") or reporting-pay law and its own filing deadline, and your union contract may have short grievance deadlines.",
+          "es": "Tu estado o ciudad puede tener su propia ley de horario predecible (\"semana laboral justa\") o pago por presentación y su propio plazo para reclamar, y tu contrato sindical puede tener plazos cortos de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Message your committee member as soon as a schedule change hits — especially if it broke contract posting rules or followed a workplace complaint. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Escribe a tu miembro del comité en cuanto ocurra un cambio de horario, especialmente si rompió las reglas de aviso del contrato o siguió a una queja laboral. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to keep before-and-after schedule screenshots in a dated timeline so you can track contract and agency deadlines. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para guardar las capturas del antes y después en una cronología con fechas y dar seguimiento a los plazos contractuales y de agencias. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-6d829e8896dcfe69b86bf9c54452ec0ee4694c3218c3ef1fd869d42a483975f5",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Schedule manipulation",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "b73a8bda3da6d5fda30d442d8d5ef9e35e8afe68d5913fdc90289233282b3b3f",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-84e77e6200ef78fca954f1293e0df63ef4422684704ffe8feb45ccd0aa7fbe51",
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-ea12e6d8c32550701031b56bab1324d1be46b5e455c43430c54958de795223a9",
+          "prov-28b56c5340e44cfebdf1710d45041eb14c3bda9f6f6e1aada2a495d20d627f50",
+          "prov-cd895ce8deab63d98455c1af9615a1d040685f42b1fda85439c64ce194df5940",
+          "prov-bd5e006c16d6f637b70e433c4ad124abfc470006459250ba79cd925a45d3123a",
+          "prov-8ae63dba9cb193eed9b8e523c7173ed72da47585536f15c7b9b0fe08d530ec90"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "algorithmic-pay",
+      "title": {
+        "en": "Algorithmic pay (app-set pay)",
+        "es": "Pago algorítmico (pago fijado por una aplicación)"
+      },
+      "what_it_is": {
+        "en": "Algorithmic pay — sometimes called dynamic or personalized pay — is when a software platform or app uses automated formulas or personal data to offer different workers different pay rates for the exact same shift, route, or task. Right now, no federal statute bans individualized algorithmic pay rates on their own, but existing wage, anti-discrimination, pay-discussion, and anti-deception laws still apply depending on what the system does.",
+        "es": "El pago algorítmico —a veces llamado pago dinámico o personalizado— ocurre cuando una plataforma o aplicación usa fórmulas automáticas o datos personales para ofrecer distintos pagos a distintas personas por exactamente el mismo turno, ruta o tarea. Hoy no existe una ley federal que prohíba por sí sola las tarifas algorítmicas individualizadas, pero las leyes vigentes de salarios, no discriminación, conversación sobre pago y contra prácticas engañosas siguen aplicándose según lo que haga el sistema."
+      },
+      "signs": {
+        "en": [
+          "Two workers with similar credentials see different hourly or shift pay offers in the same app for the same workplace, date, and shift.",
+          "Your offered pay drops over time based on your personal acceptance history, login habits, or urgent need for shifts, with no clear pay scale or written explanation.",
+          "The app promises an advertised pay range or bonus, hides how individual rates are set, or threatens deactivation when workers compare offer screens."
+        ],
+        "es": [
+          "Dos personas con credenciales similares ven ofertas de pago por hora o por turno distintas en la misma aplicación para el mismo lugar, fecha y turno.",
+          "Las tarifas que te ofrece la aplicación bajan con el tiempo según tu historial de aceptación, hábitos de conexión o necesidad urgente de turnos, sin una escala salarial clara ni explicación escrita.",
+          "La aplicación promete un rango de pago o bono anunciado, oculta cómo calcula cada tarifa individual o amenaza con desactivar cuentas cuando el personal compara pantallas de oferta."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Take timestamped screenshots of shift offers before you accept them (showing the facility, shift time, role, base rate, and bonus) and again on your final pay statement.",
+          "If coworkers choose to compare offers for the same shift, write down the date, shift details, and offered rates side by side.",
+          "Save any terms of service, pay-rate promises, app messages, or warnings you receive about sharing screenshots or comparing pay."
+        ],
+        "es": [
+          "Toma capturas de pantalla con fecha y hora de las ofertas de turno antes de aceptarlas (mostrando el centro de trabajo, horario del turno, puesto, tarifa base y bono) y otra vez en tu comprobante de pago final.",
+          "Si tú y tus compañeros deciden comparar ofertas para el mismo turno, anoten lado a lado la fecha, los detalles del turno y las tarifas ofrecidas.",
+          "Guarda los términos de servicio, promesas de pago, mensajes de la aplicación y cualquier advertencia sobre compartir capturas o comparar salarios."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "There is no single federal ban on algorithmic pay differences, so which federal agency and window apply depends on the facts: 2 years (3 years if willful) for FLSA minimum wage, overtime, or unpaid time (DOL WHD, 1-866-487-9243 — FLSA pay rules still apply regardless of software); 180 or 300 calendar days for an EEOC pay-discrimination charge under Title VII, ADA, or ADEA (1-800-669-4000), or 2 years (3 years if willful) directly in court under the Equal Pay Act (an EEOC filing does not pause the Equal Pay Act court clock); 6 months to file and serve an NLRA Section 8 charge with the NLRB (1-844-762-6572) if a covered private-sector employee is punished for comparing pay (independent contractors and supervisors are generally excluded from the NLRA); and FTC Act Section 5 bars deceptive earnings claims or unfair practices (workers can submit tips at reportfraud.ftc.gov, though the FTC does not resolve individual wage claims).",
+          "es": "No existe una prohibición federal única sobre diferencias de pago fijadas por algoritmos, así que la agencia federal y el plazo dependen de los hechos: 2 años (3 años si fue intencional) por salario mínimo, horas extra o tiempo no pagado bajo la FLSA (DOL WHD, 1-866-487-9243 — las reglas de pago de la FLSA aplican sin importar qué software se use); 180 o 300 días calendario para un cargo ante la EEOC por discriminación salarial bajo el Título VII, ADA o ADEA (1-800-669-4000), o 2 años (3 años si fue intencional) directo en tribunal bajo la Ley de Igualdad Salarial (presentar ante la EEOC no detiene el plazo judicial de la Ley de Igualdad Salarial); 6 meses para presentar y notificar un cargo bajo la Sección 8 de la NLRA ante la NLRB (1-844-762-6572) si una persona empleada cubierta del sector privado es castigada por comparar pagos (los contratistas independientes y supervisores generalmente están excluidos de la NLRA); y la Sección 5 de la Ley FTC prohíbe promesas engañosas de ingresos o prácticas desleales (puedes enviar reportes en reportfraud.ftc.gov, aunque la FTC no resuelve reclamos salariales individuales)."
+        },
+        "state_and_contract": {
+          "en": "Your state may have its own pay-transparency, anti-deception, or automated-decision rules and its own filing deadline, and union contracts often require transparent, uniform wage scales.",
+          "es": "Tu estado puede tener sus propias leyes de transparencia salarial, contra prácticas engañosas o sobre decisiones automatizadas y su propio plazo para reclamar, y los contratos sindicales suelen exigir escalas salariales transparentes y uniformes."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Message your committee member with your shift-offer details so they can check whether a pattern is affecting your campaign or unit. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Envía a tu miembro del comité los detalles de tus ofertas de turno para revisar si un patrón está afectando a tu campaña o unidad. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to keep your offer screenshots, notes, and pay statements organized in one place. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para mantener tus capturas de ofertas, notas y comprobantes de pago organizados en un solo lugar. Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-ed7f5007cb3ec8204708f8470fa3908ac6442ef850310b8998bf8dcd88d0aa8c",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Algorithmic pay (app-set pay)",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-30T18:15:00.000Z",
+        "content_sha256": "8de01a998d41d888c6669fe906618db14643d9b888dc059acf6beb163a1bb324",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-30",
+        "derived_from": [
+          "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+          "prov-8ae63dba9cb193eed9b8e523c7173ed72da47585536f15c7b9b0fe08d530ec90",
+          "prov-00d44f4a9bd4a9cff3e3224f9cb101bac7b6c389cf9fa213a7ce916fdcdbeb53",
+          "prov-ea12e6d8c32550701031b56bab1324d1be46b5e455c43430c54958de795223a9",
+          "prov-7570aeabc9a0fccb7a45c7ae19150c3aee7f7108b84db15aba569c90efc865f5",
+          "prov-5e830a0435cb686799856de07440112f1b77767feab1d082091ee23063b5c090"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    },
+    {
+      "id": "talking-about-pay",
+      "title": {
+        "en": "Talking about pay with coworkers",
+        "es": "Hablar sobre el pago con compañeros de trabajo"
+      },
+      "what_it_is": {
+        "en": "Under Section 7 of the National Labor Relations Act (NLRA), most private-sector employees — whether or not you are in a union — have the federal right to talk about wages, shift rates, and working conditions with coworkers, in person or online. Employers may not punish, threaten, interrogate, or maintain rules that ban covered employees from comparing pay. Important coverage limits: federal NLRA protection does not cover true independent contractors, supervisors, public-sector employees, agricultural or domestic workers, or air/rail workers under the Railway Labor Act — though public employees and many workers have separate state or contract protections, and a company’s \"contractor\" label does not control if you are actually an employee.",
+        "es": "Bajo la Sección 7 de la Ley Nacional de Relaciones Laborales (NLRA), la mayoría de las personas empleadas del sector privado —estén o no en un sindicato— tienen el derecho federal de hablar sobre salarios, tarifas de turno y condiciones de trabajo con sus compañeros, en persona o por internet. Un empleador no puede castigar, amenazar, interrogar ni mantener reglas que prohíban al personal cubierto comparar su pago. Límites importantes de cobertura: la protección federal de la NLRA no cubre a contratistas independientes genuinos, supervisores, personal del sector público, trabajadores agrícolas o domésticos ni personal aéreo o ferroviario bajo la Ley de Trabajo Ferroviario —aunque el personal público y muchas personas trabajadoras tienen protecciones estatales o contractuales aparte, y la etiqueta de \"contratista\" no decide si en realidad eres persona empleada."
+      },
+      "signs": {
+        "en": [
+          "A handbook rule, contract clause, or app terms say you must keep your pay rate confidential or may not share offer screenshots with coworkers.",
+          "A manager warns you not to discuss wages, questions you about who you talked to, or sends a legal threat after workers compare pay.",
+          "Your shifts are cut, you are disciplined, or your account is deactivated shortly after you talk with coworkers about pay differences."
+        ],
+        "es": [
+          "Una regla del manual, una cláusula contractual o los términos de una aplicación dicen que debes mantener confidencial tu tarifa o que no puedes compartir capturas de ofertas con compañeros.",
+          "Un gerente te advierte que no hables de salarios, te interroga sobre con quién hablaste o envía una amenaza legal después de que el personal compara pagos.",
+          "Te recortan turnos, te aplican una sanción disciplinaria o desactivan tu cuenta poco después de hablar con compañeros sobre diferencias salariales."
+        ]
+      },
+      "record_now": {
+        "en": [
+          "Save copies or screenshots of the pay-secrecy policy, contract clause, warning email, or legal threat.",
+          "Write down who spoke to you, the exact words used, the date and time, and any witnesses who heard it.",
+          "Save proof of any action taken against you right afterward (schedule cuts, write-ups, firing, or account deactivation)."
+        ],
+        "es": [
+          "Guarda copias o capturas de pantalla de la política de confidencialidad salarial, cláusula contractual, correo de advertencia o amenaza legal.",
+          "Anota quién habló contigo, las palabras exactas que usó, la fecha, la hora y qué testigos lo escucharon.",
+          "Guarda pruebas de cualquier medida tomada contra ti justo después (recortes de horario, actas disciplinarias, despido o desactivación de cuenta)."
+        ]
+      },
+      "filing_window": {
+        "federal": {
+          "en": "For covered private-sector employees, an unfair labor practice charge under NLRA Section 8 must be filed with the NLRB and served on the employer within 6 months of the threat, rule enforcement, or retaliation (1-844-762-6572; online at apps.nlrb.gov/chargeandpetition/).",
+          "es": "Para personal empleado cubierto del sector privado, un cargo por práctica laboral desleal bajo la Sección 8 de la NLRA debe presentarse ante la NLRB y notificarse al empleador dentro de los 6 meses desde la amenaza, aplicación de la regla o represalia (1-844-762-6572; en línea en apps.nlrb.gov/chargeandpetition/)."
+        },
+        "state_and_contract": {
+          "en": "Public-sector workers are covered by state or federal-sector labor laws instead of the NLRA. Your state may have its own pay-transparency or pay-discussion law (including for workers excluded from the NLRA) and its own filing deadline, and your union contract may have a shorter grievance deadline.",
+          "es": "Quienes trabajan en el sector público están cubiertos por leyes laborales estatales o del sector federal en lugar de la NLRA. Tu estado puede tener su propia ley de transparencia o conversación sobre pagos (incluso para personas excluidas de la NLRA) y su propio plazo para reclamar, y tu contrato sindical puede tener un plazo más corto de queja."
+        }
+      },
+      "next_steps": {
+        "tell_steward": {
+          "en": "Message your committee member the same day if you are warned against talking about pay, threatened, or deactivated — especially so they can help check whether federal or state law applies to you. You and the committee members who cover you can read your committee messages. Your employer cannot see them.",
+          "es": "Envía un mensaje a tu miembro del comité el mismo día si te advierten que no hables de pago, te amenazan o te desactivan, especialmente para revisar si te cubre la ley federal o la estatal. Tú y quienes te cubren como miembros del comité pueden leer tus mensajes con el comité. Tu empleador no puede verlos."
+        },
+        "start_case": {
+          "en": "Start an issue in Union Ground to preserve the policy wording, messages, and exact dates before the 6-month federal window (or a shorter contract deadline) runs out. You, the committee member assigned to your issue and campaign leads who cover you can read an issue, its notes and its documents. Unless campaign leadership turns off committee member access to issues, so can committee members who cover you: Committee members who cover your whole campaign, committee members of your unit or campaign committee, and committee members in other campaigns of your organization whose campaign lets them see issues across the organization. People with the Advisor, Admin or campaign chair role in the organization and the issue's campaign lead can see the issue's details and history, even when it is restricted (the Advisor role only while it is not restricted). If the organization lets the Union Ground Guide read issue notes, they can also see the issue's three latest notes (the Advisor role only while it is not restricted). If a campaign lead restricts the issue, those committee members lose access. A campaign lead who covers you keeps it only as the issue's campaign lead, with the Admin or campaign chair role, or with access given to this issue. If your issue is listed as overdue in the campaign overview, your campaign's Admin and campaign chair can see its reference, step and deadline, but not its title or your name. Your employer cannot see it.",
+          "es": "Inicia un asunto en Union Ground para guardar el texto de la política, los mensajes y las fechas exactas antes de que venza el plazo federal de 6 meses (o un plazo más corto del contrato). Tú, quien tenga tu asunto asignado como miembro del comité y cada líder de campaña que te cubre pueden leer un asunto, sus notas y sus documentos. Salvo que la dirección de la campaña desactive el acceso de miembros del comité a los asuntos, también pueden hacerlo quienes te cubren como miembros del comité: quienes cubren toda tu campaña, quienes lo son de tu unidad o comité de campaña y quienes lo son en otras campañas de tu organización que les permiten ver los asuntos de toda la organización. Las personas con el rol de Asesor/a, Administrador/a o presidencia de campaña en la organización y quien sea líder de campaña del asunto pueden ver los datos y el historial del asunto, aunque esté restringido (con el rol de Asesor/a, solo mientras no esté restringido). Si la organización permite que la Guía de Union Ground lea las notas de los asuntos, también pueden ver las tres notas más recientes del asunto (con el rol de Asesor/a, solo mientras no esté restringido). Si cualquier líder de campaña restringe el asunto, quienes te cubren como miembros del comité pierden ese acceso. Cada líder de campaña que te cubre solo lo conserva si es líder de campaña del asunto, si tiene el rol de Administrador/a o presidencia de campaña o si recibió acceso a este asunto. Si tu asunto figura en la lista de plazos vencidos del resumen de la campaña, quienes tienen el rol de Administrador/a o la presidencia de tu campaña pueden ver la referencia, el paso y la fecha límite, pero no el título ni tu nombre. Tu empleador no puede verlo."
+        }
+      },
+      "provenance": {
+        "provenance_id": "prov-5999e4ee28663c168136fa91f19efa321233c97e159302229847850b67f7752d",
+        "source": {
+          "url": "https://unionground.org/",
+          "publisher": "Union Ground platform content (authored draft)",
+          "title": "Talking about pay with coworkers",
+          "document_date": "2026-12-14"
+        },
+        "retrieved_at": "2026-12-24T04:21:00.000Z",
+        "content_sha256": "ed513b76830f2902968f040cce84077ac0e86deeb88d36d7c257e818d98c41c9",
+        "capture": {
+          "method": "authored"
+        },
+        "as_of": "2026-12-23",
+        "derived_from": [
+          "prov-6cb4313c7ed12e680969e7563af23d3c8e010488b5f77aaa24cdfe3587ce8b5d",
+          "prov-ea12e6d8c32550701031b56bab1324d1be46b5e455c43430c54958de795223a9",
+          "prov-846331b0d5d2c93fa472de512bd1b2a32b666ba740d2a60e6c52ca69d9a62615",
+          "prov-a5023a145ba0509ef14b6ae1a967ab7a2e46d014cd5299a90c505df61f72922b"
+        ],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Pending counsel review after launch. Federal rules, filing windows, and app permission statements verified 2026-12-14."
+        },
+        "reuse": {
+          "basis": "owner-authored",
+          "note": "Original plain-language member rights card drafted for Union Ground; federal statutes, regulations, and agency pages are cited and paraphrased."
+        }
+      }
+    }
+  ],
+  "source_records": [
+    {
+      "provenance": {
+        "provenance_id": "prov-7505471c62d76bf9564c691ef40817e47a6cb479dfd070ae2d7129da92c05a0a",
+        "source": {
+          "url": "https://uscode.house.gov/us/usc/t29/s255/",
+          "publisher": "Office of the Law Revision Counsel, U.S. House of Representatives",
+          "title": "29 U.S.C. § 255 — Statute of limitations",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "00f6d1d82a5a35d8d268bc750f7c2a423a44ee1090747ffae1825a0bcb0a476c",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-9c02e8da474ff27648b735ebb7c7fb1d72e9fd338f6601c0cfb1981dde99774a",
+        "source": {
+          "url": "https://www.dol.gov/agencies/whd/compliance-assistance/handy-reference-guide-flsa",
+          "publisher": "U.S. Department of Labor — Wage and Hour Division",
+          "title": "Handy Reference Guide to the Fair Labor Standards Act",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:00:30.000Z",
+        "content_sha256": "1dd2dc5c7234edce68726ea222b7d141fb83ca9826821d7fd9abef054cc22622",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-e63ef3b0656f28115155b1ce5e5bdb751d93bc59c44104ad856d48d4e75d1a34",
+        "source": {
+          "url": "https://www.dol.gov/agencies/whd/contact/complaints",
+          "publisher": "U.S. Department of Labor — Wage and Hour Division",
+          "title": "How to File a Complaint",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:00:30.000Z",
+        "content_sha256": "173e55e179a7d196dd3a3bbbc70a4139b3873b9701e48bac1b5dec64fc181eff",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-3ca9c84a83fed71885fcf89bab6767aab9ceeff4040fa0d989f5834673ed92b1",
+        "source": {
+          "url": "https://www.dol.gov/agencies/whd/fact-sheets/77a-flsa-prohibiting-retaliation",
+          "publisher": "U.S. Department of Labor — Wage and Hour Division",
+          "title": "Fact Sheet #77A: Prohibiting Retaliation Under the Fair Labor Standards Act (FLSA)",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:30.000Z",
+        "content_sha256": "e7cf47bf51b85ef98c6a4dfcb18d3338050e41c91504b9a5728fd7697d77f3c8",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-84e77e6200ef78fca954f1293e0df63ef4422684704ffe8feb45ccd0aa7fbe51",
+        "source": {
+          "url": "https://www.dol.gov/agencies/whd/fact-sheets/22-flsa-hours-worked",
+          "publisher": "U.S. Department of Labor — Wage and Hour Division",
+          "title": "Fact Sheet #22: Hours Worked Under the Fair Labor Standards Act (FLSA)",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:30.000Z",
+        "content_sha256": "520333555708e982a9dc87104f063ef5a24caa6f5d64b6ce68564f52bb474c4f",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-6cb4313c7ed12e680969e7563af23d3c8e010488b5f77aaa24cdfe3587ce8b5d",
+        "source": {
+          "url": "https://uscode.house.gov/us/usc/t29/s157/",
+          "publisher": "Office of the Law Revision Counsel, U.S. House of Representatives",
+          "title": "29 U.S.C. § 157 — Right of employees as to organization, collective bargaining, etc. (NLRA § 7)",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:15.000Z",
+        "content_sha256": "27ce888222c6208075bbe11b383e6e49e779afb66ef28525eb5c36d12c95dc26",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-ea12e6d8c32550701031b56bab1324d1be46b5e455c43430c54958de795223a9",
+        "source": {
+          "url": "https://uscode.house.gov/us/usc/t29/s160/",
+          "publisher": "Office of the Law Revision Counsel, U.S. House of Representatives",
+          "title": "29 U.S.C. § 160 — Prevention of unfair labor practices (NLRA § 10(b))",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:15.000Z",
+        "content_sha256": "aeedce26ef1d5d13448e276d7f6b01de20a81d8f0953333c8014b858bec1ad46",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-846331b0d5d2c93fa472de512bd1b2a32b666ba740d2a60e6c52ca69d9a62615",
+        "source": {
+          "url": "https://www.nlrb.gov/about-nlrb/rights-we-protect/the-law/employees/are-you-covered",
+          "publisher": "National Labor Relations Board",
+          "title": "Are You Covered?",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "d751f04e4ecfae382934aef60172e20863803cc4a0e85ba961008d6c6bf993cb",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-a5023a145ba0509ef14b6ae1a967ab7a2e46d014cd5299a90c505df61f72922b",
+        "source": {
+          "url": "https://www.nlrb.gov/about-nlrb/rights-we-protect/your-rights/your-rights-to-discuss-wages",
+          "publisher": "National Labor Relations Board",
+          "title": "Your Right to Discuss Wages",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T23:14:00.000Z",
+        "content_sha256": "0cd818f6ac7f1f4b791af1db5af643ffa5b03b413a46d4650c7e37c2cf61c72a",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-28b56c5340e44cfebdf1710d45041eb14c3bda9f6f6e1aada2a495d20d627f50",
+        "source": {
+          "url": "https://uscode.house.gov/us/usc/t29/s660/",
+          "publisher": "Office of the Law Revision Counsel, U.S. House of Representatives",
+          "title": "29 U.S.C. § 660(c) — Discharge or discrimination against employee for exercise of rights under OSH Act",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "0947273585cb77cb4c737aa6bc3341134611fa37e33ffa4525335551c0b72686",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-cd895ce8deab63d98455c1af9615a1d040685f42b1fda85439c64ce194df5940",
+        "source": {
+          "url": "https://www.ecfr.gov/current/title-29/section-1977.15",
+          "publisher": "Office of the Federal Register (NARA) and U.S. Government Publishing Office",
+          "title": "29 CFR § 1977.15 — Filing of complaint for discrimination",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:30.000Z",
+        "content_sha256": "ffc53cafee9b44676a697f227878917685e9f7770d35156eaaec3a45a764fac7",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-bd5e006c16d6f637b70e433c4ad124abfc470006459250ba79cd925a45d3123a",
+        "source": {
+          "url": "https://www.whistleblowers.gov/complaint_page",
+          "publisher": "U.S. Department of Labor — Occupational Safety and Health Administration",
+          "title": "How to File a Whistleblower Complaint",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "3bdd0d0315fe8994e3f77d63c58726924457ae3d78b59d5caf7cfcac4535e68a",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-8ae63dba9cb193eed9b8e523c7173ed72da47585536f15c7b9b0fe08d530ec90",
+        "source": {
+          "url": "https://www.eeoc.gov/time-limits-filing-charge",
+          "publisher": "U.S. Equal Employment Opportunity Commission",
+          "title": "Time Limits For Filing A Charge",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "b2a0faa8d2e7f924a03f91b5c5480f95b549af5443c09d69980163fd8323d499",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-00d44f4a9bd4a9cff3e3224f9cb101bac7b6c389cf9fa213a7ce916fdcdbeb53",
+        "source": {
+          "url": "https://www.eeoc.gov/equal-paycompensation-discrimination",
+          "publisher": "U.S. Equal Employment Opportunity Commission",
+          "title": "Equal Pay/Compensation Discrimination",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:00.000Z",
+        "content_sha256": "4f72789ed9eae45110c0b4f2e82b895f8f225e2a930b2890acde2e42868160c9",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-7570aeabc9a0fccb7a45c7ae19150c3aee7f7108b84db15aba569c90efc865f5",
+        "source": {
+          "url": "https://uscode.house.gov/us/usc/t15/s45/",
+          "publisher": "Office of the Law Revision Counsel, U.S. House of Representatives",
+          "title": "15 U.S.C. § 45 — Unfair methods of competition unlawful; prevention by Commission (FTC Act § 5)",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:02:30.000Z",
+        "content_sha256": "e78e1b8e7c8869d1267cc87e436b9a9f564f464a36d050028b49ff16c0dbac05",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-149c5d52dc10dc1646659af3498b4148fed96349670aa956518588f8dc68ea9d",
+        "source": {
+          "url": "https://www.irs.gov/businesses/small-businesses-self-employed/independent-contractor-self-employed-or-employee",
+          "publisher": "Internal Revenue Service",
+          "title": "Independent Contractor (Self-Employed) or Employee?",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-14T22:01:30.000Z",
+        "content_sha256": "c171087505835f415e43e048cc319d7c742358c1cc5e6627a0d51958a07b47b7",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-record",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-1120537072f5b51b7fd901e6412a703d2a32a2ef4d7227c1367599dbcb77ea62",
+        "source": {
+          "url": "https://www.federalregister.gov/documents/full_text/html/2026/11/23/2026-23777.html",
+          "publisher": "Office of the Federal Register (NARA) — U.S. Department of Labor, Wage and Hour Division",
+          "title": "91 FR 75646 — Employee or Independent Contractor Status Under the Fair Labor Standards Act, Family and Medical Leave Act, and Migrant and Seasonal Agricultural Worker Protection Act (29 CFR Part 795)",
+          "document_date": "2026-11-23"
+        },
+        "retrieved_at": "2026-12-14T23:14:00.000Z",
+        "content_sha256": "b813ddc249fba43c9525545db055694e91543e159f7a0c5228eec22d2db20c46",
+        "capture": {
+          "method": "http-get"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-14",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-14; pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official Federal Register final rule cited and paraphrased."
+        }
+      }
+    },
+    {
+      "provenance": {
+        "provenance_id": "prov-5e830a0435cb686799856de07440112f1b77767feab1d082091ee23063b5c090",
+        "source": {
+          "url": "https://reportfraud.ftc.gov/faq",
+          "publisher": "Federal Trade Commission",
+          "title": "ReportFraud.ftc.gov — Frequently Asked Questions: What happens to my report?",
+          "document_date": null
+        },
+        "retrieved_at": "2026-12-30T18:11:50Z",
+        "content_sha256": "a22cb3648baa9e89d0cdf718c7723263acbeac66afefa640f2606b722a7879dd",
+        "capture": {
+          "method": "browser"
+        },
+        "extraction": {
+          "method": "verbatim",
+          "quote_binding": "exact-substring"
+        },
+        "as_of": "2026-12-30",
+        "derived_from": [],
+        "review": {
+          "status": "unreviewed",
+          "reviewed_at": null,
+          "reviewer_role": null,
+          "note": "Verified 2026-12-30: \"The FTC can’t resolve reports on behalf of individuals.\" Pending counsel review after launch."
+        },
+        "reuse": {
+          "basis": "public-domain",
+          "note": "Official federal source cited and paraphrased."
+        }
+      }
+    }
+  ]
+}

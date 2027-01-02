@@ -601,11 +601,11 @@ async function selectHat(page, hat, label, expectedPath, restartTargetRuntimeCap
 }
 
 async function selectMemberHat(page, restartTargetRuntimeCapture) {
-  await selectHat(page, "member", "Member", "/m", restartTargetRuntimeCapture);
+  await selectHat(page, "member", "Worker", "/m", restartTargetRuntimeCapture);
 }
 
 async function selectCoordinatorHat(page, restartTargetRuntimeCapture) {
-  await selectHat(page, "coordinator", "Coordinator", "/m/coordinator", restartTargetRuntimeCapture);
+  await selectHat(page, "coordinator", "Campaign lead", "/m/coordinator", restartTargetRuntimeCapture);
 }
 
 async function assertSelectedHat(page, hat, label) {
@@ -762,7 +762,7 @@ async function navigateToAuditSurface(page, url, route, restartTargetRuntimeCapt
       // load-bearing desk batch finish before starting Member's own boot; this
       // prevents two organization-wide read bursts from competing for the
       // database timeout while still failing honestly on a broken front door.
-      if (await selectedHatMatches(page, "steward", "Steward")) {
+      if (await selectedHatMatches(page, "steward", "Committee")) {
         try {
           await waitForInitialStewardDesk(page);
         } finally {
@@ -797,7 +797,7 @@ async function navigateToAuditSurface(page, url, route, restartTargetRuntimeCapt
   const documentProof = await navigateAndAttest(page, auditUrl("/m"));
   await waitForAuditShell(page);
   await dismissWelcome(page);
-  if (await selectedHatMatches(page, "steward", "Steward")) {
+  if (await selectedHatMatches(page, "steward", "Committee")) {
     try {
       await waitForInitialStewardDesk(page);
     } finally {
@@ -806,7 +806,7 @@ async function navigateToAuditSurface(page, url, route, restartTargetRuntimeCapt
   } else {
     await finalizeInitialStewardDeskCapture();
   }
-  if (!await selectedHatMatches(page, "coordinator", "Coordinator")) {
+  if (!await selectedHatMatches(page, "coordinator", "Campaign lead")) {
     await selectCoordinatorHat(page, restartTargetRuntimeCapture);
   }
   const taskLink = page.locator('a[href^="/m/tasks"]').first();

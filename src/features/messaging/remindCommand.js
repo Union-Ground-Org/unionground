@@ -5,21 +5,23 @@
 // (src/views/ProductHubView.jsx) and native (apps/mobile/app/channel/[id].tsx)
 // share this file, so both clients accept exactly the same grammar:
 //
-//   /remind here in <N><m|h|d> <text>          /remind here in 20m stand-down review
-//   /remind here tomorrow [time] <text>        /remind here tomorrow 9am file the report
-//   /remind here on YYYY-MM-DD [time] <text>   /remind here on 2026-07-01 14:30 contract vote
-//   /remind me ...                             same time grammar, a personal reminder
-//   /remind help                               usage
+// /remind here in <N><m|h|d> <text> /remind here in 20m stand-down review
+// /remind here tomorrow [time] <text> /remind here tomorrow 9am file the report
+// /remind here on YYYY-MM-DD [time] <text> /remind here on 2026-07-01 14:30 contract vote
+// /remind me ... same time grammar, a personal reminder
+// /remind help usage
 //
 // Time tokens accept `9am`, `12pm`, `9:30am`, `14:30`, `09:00`. The tomorrow
-// and on-date forms default to 9:00 local time. The parser runs on the
-// member's device, so wall-clock times resolve in the member's own time zone
-// (the JS engine applies the real UTC offset, DST included, for that date) and
-// the resolved instant is what the server receives. The server re-checks the
-// instant against its own clock and bounds.
+// and on-date forms default to 9:00. The website reads them on the clock of the
+// chapter whose channel it is and refuses them while that clock is not
+// known; the phones pass no zone yet and still read the phone's own. An hour a
+// clock skips moves forward. The resolved instant is what the server receives,
+// and it re-checks the instant against its own clock and bounds.
 //
 // Any draft that starts with `/remind` returns a structured result and must
 // never be sent as a chat message.
+
+import { addDays, zoneDay, zoneWallClockInstant } from "../../lib/zoneTime.js";
 
 export const REMIND_MAX_NOTE_LENGTH = 500;
 
@@ -89,26 +91,39 @@ function noteOrError(raw, target, remindAt, now) {
   return { kind: "reminder", target, remindAt, note };
 }
 
-function parseTomorrow(afterTarget, target, now) {
+// A clock time on a calendar day: on the zone's clock, or with no zone given the device's.
+function clockTime(year, month, day, time, zone) {
+  return zone === undefined
+    ? new Date(year, month - 1, day, time.hour, time.minute, 0, 0)
+    : zoneWallClockInstant(Date.UTC(year, month - 1, day, time.hour, time.minute), zone);
+}
+
+function parseTomorrow(afterTarget, target, now, zone) {
   const token = takeTimeToken(afterTarget.replace(TOMORROW_RE, "").trim());
   if ("error" in token) return error("invalid_time", token.error);
   const time = token.time ?? DEFAULT_TIME;
-  const remindAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, time.hour, time.minute, 0, 0);
+  if (zone === null) return error("no_zone");
+  const [year, month, day] = zone === undefined
+    ? [now.getFullYear(), now.getMonth() + 1, now.getDate() + 1]
+    : addDays(zoneDay(now, zone), 1).split("-").map(Number);
+  const remindAt = clockTime(year, month, day, time, zone);
   return noteOrError(token.rest, target, remindAt, now);
 }
 
-function parseOnDate(afterTarget, onMatch, target, now) {
+function parseOnDate(afterTarget, onMatch, target, now, zone) {
   const year = Number(onMatch[1]);
   const month = Number(onMatch[2]);
   const day = Number(onMatch[3]);
   const token = takeTimeToken(afterTarget.slice(onMatch[0].length).trim());
   if ("error" in token) return error("invalid_time", token.error);
   const time = token.time ?? DEFAULT_TIME;
-  const remindAt = new Date(year, month - 1, day, time.hour, time.minute, 0, 0);
   // Calendar overflow (2026-02-30 rolls into March) is refused, not shifted.
-  if (remindAt.getFullYear() !== year || remindAt.getMonth() !== month - 1 || remindAt.getDate() !== day) {
+  const civil = new Date(Date.UTC(year, month - 1, day));
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) {
     return error("invalid_date", `${onMatch[1]}-${onMatch[2]}-${onMatch[3]}`);
   }
+  if (zone === null) return error("no_zone");
+  const remindAt = clockTime(year, month, day, time, zone);
   return noteOrError(token.rest, target, remindAt, now);
 }
 
@@ -117,13 +132,14 @@ function parseOnDate(afterTarget, onMatch, target, now) {
  *
  * @param {string} input the composer draft
  * @param {Date} now the device clock
+ * @param {string | null} [zone] the group clock a typed time is read on; null while it is not known; left out, the device's
  * @returns {null
  *   | { kind: 'help' }
  *   | { kind: 'reminder', target: 'here' | 'me', remindAt: Date, note: string }
  *   | { kind: 'error', code: string, detail: string | null }}
  *   null when the draft is not a /remind command and should be sent normally.
  */
-export function parseRemindCommand(input, now = new Date()) {
+export function parseRemindCommand(input, now = new Date(), zone = undefined) {
   const trimmed = String(input ?? "").trim();
   if (!COMMAND_RE.test(trimmed)) return null;
   const rest = trimmed.replace(/^\/remind\s*/i, "").trim();
@@ -141,9 +157,9 @@ export function parseRemindCommand(input, now = new Date()) {
     const remindAt = new Date(now.getTime() + amount * UNIT_MS[unitKey(inMatch[2])]);
     return noteOrError(afterTarget.slice(inMatch[0].length), target, remindAt, now);
   }
-  if (TOMORROW_RE.test(afterTarget)) return parseTomorrow(afterTarget, target, now);
+  if (TOMORROW_RE.test(afterTarget)) return parseTomorrow(afterTarget, target, now, zone);
   const onMatch = ON_RE.exec(afterTarget);
-  if (onMatch) return parseOnDate(afterTarget, onMatch, target, now);
+  if (onMatch) return parseOnDate(afterTarget, onMatch, target, now, zone);
   return error("missing_time");
 }
 
@@ -163,6 +179,7 @@ const ERROR_TEXT_EN = Object.freeze({
   too_far: "Reminders can be set up to a year ahead.",
   invalid_time: "That time is not valid.",
   invalid_date: "That date is not valid.",
+  no_zone: "Your group's time zone is not available yet, so a time can't be saved. Reload and try again.",
   me_not_here: 'In a channel, "/remind here" reminds the channel staff. To remind only yourself, use "Remind me…" on a message.',
 });
 

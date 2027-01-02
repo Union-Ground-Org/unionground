@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-// #9227 round 1 (r1s1): a screen keys its content by who is signed in and
+// #9227: a screen keys its content by who is signed in and
 // where (organization, chapter), so another person or place never inherits it.
 // Every return to the foreground re-checks the session (AppProvider's resume),
 // and while it does the app is 'booting' with the dashboard and organization

@@ -1,19 +1,40 @@
-import { organizationSurveysFromSnapshot } from "./voiceAvailability.js";
-import { eventModelFields, eventModelLabels, eventIsPast, compareEventSchedule } from "./eventModel.js";
+import { currencyRpcArgs } from "./money.js";
+import { joinChapterTopic } from "./chapterTopic.js";
+import { requiresRosterPreview } from "./rosterRoleRemoval.js";
+import { ballotMaxSelections } from "./campaignOptions.js";
+import { eventModelFields, eventModelLabels, eventIsPast, eventOnGroupClock, eventTimingStatus, sortEventsBySchedule } from "./eventModel.js";
 import { LEGACY_EVENT_COLUMNS, readEventSchema, retryAfterProbe } from "./eventSchemaCompatibility.js";
-import { uploadSensitiveCaseFile, downloadSensitiveCaseFile, downloadSensitiveFormFile, removeSensitiveFormFile, sensitiveContentRpc, uploadSensitiveFormFile } from "./sensitiveContentApi.js";
-import { LEGAL_HOLD_REASONS, channelUnreadCount, projectMessagePreview } from "../features/messaging/index.js";
+import { INTAKE_REPORT_COLUMNS, readIntakeReports } from "./intakeReports.js";
+import { formTemplateScopeField, missingTemplateScopeColumn, rememberTemplateScopeAbsent, templateScopeKnownAbsent } from "./formTemplateScope.js";
+import { belongsToReader } from "./belongsToReader.js";
+import { recordMemberFileOpening } from "./memberFileOpening.js";
+import { uploadSensitiveCaseFile, downloadSensitiveCaseFile, deleteArchivedSensitiveFormFile, downloadSensitiveFormFile, removeSensitiveFormFile, sensitiveContentRpc, uploadSensitiveFormFile } from "./sensitiveContentApi.js";
+import { rightsFallback } from "./rightsFallback.js";
+import { isStepUpRequired } from "./sessionRestriction.js";
+import { POSTGREST_MAX_ROWS, boundedRows, cappedLimit } from "./boundedPage.js";
+import { SHELL_LOAD_DEADLINE_MS, createLoadTimeoutError, withLoadDeadline } from "./loadDeadline.js";
+import { MEMBER_ANNOUNCEMENT_LIMIT } from "./memberHomeBootstrap.js";
+import { COMPASS_HISTORY_LIMITS } from "../features/compass/historyLimits.js";
+import { LEGAL_HOLD_REASONS, channelUnreadCount, isRedactedMessage, projectMessagePreview } from "../features/messaging/index.js";
+import { noticeSenderParts } from "../features/messaging/systemLabels.js";
+import { directUnreadCount } from "../features/messaging/unread.js";
 import { messageActionRequest } from "../features/messaging/actions.js";
 import { normalizeChannelReminders } from "../features/messaging/remindHere.js";
 import { callPeerMessageRpc } from "../features/messaging/peerMessageRpc.js";
+import { sendWithVersion } from "./versionedRpc.js";
+import { CASE_NAMES_DEADLINE_MS, loadCaseMemberNames } from "./caseDeskApi.js";
 import { channelWindow, channelWindowRead } from "../features/messaging/channelHistory.js";
+import { loadChannelUnreadOutsideWindow } from "../features/messaging/channelUnread.js";
+import { memberChannelBlocks, withholdChannelPosts } from "../features/messaging/blockedChannelPosts.js";
 import { PRIVATE_MESSAGE_WINDOW, conversationsWithOlderMessages, privateMessageWindow } from "../features/messaging/privateHistory.js";
-import { loadChapterStandingWithRetry } from "./chapterStandingRead.js";
+import { loadChapterStandingWithRetry, readSoftRpcWithRetry } from "./chapterStandingRead.js";
 import { loadChapterLifecycleAdmin } from "./chapterLifecycleApi.js";
 import { currentFormTemplateRows, resolveFormTemplates, templateFromDbRow } from "./formTemplates.js";
 import { normalizeUploadFile } from "./heicNormalization.js";
 import { validatePrivateUploadFile } from "./privateUploadValidation.js";
-import { t as translate, dateTimeFormat, formatDateWithYear, localeFor } from "./i18n.js";
+import { t as translate, localeFor } from "./i18n.js";
+import { formatCalendarDay, formatGroupMoment } from "./i18n/zonedDates.js";
+import { zoneForGroup } from "./groupTimeZoneModel.js";
 import {
   PrivateFileError,
   downloadPrivateFileBlob,
@@ -28,23 +49,46 @@ import {
 // the `label: message` shape across four call sites and a toast reads it; the
 // machine-readable fields ride alongside it instead of replacing it.
 export { MemberApiError } from "./memberApiError.js";
-import { MemberApiError, withSoftRpcDeadline } from "./memberApiError.js";
-import { requireRow } from "./apiResult.js";
-
-import { RIGHTS_FALLBACK } from "./rightsFallback.js";
-import { OPEN_STEP_DEADLINE_STATUSES, withNextDeadlines } from "./caseNextDeadline.js";
+import { MemberApiError, MessageWriteRefusal, provesRefusal, withSoftRpcDeadline } from "./memberApiError.js";
+import { askedAgain, readAccessEnded, readAtOnceSignedIn, reloadAccessEnded } from "./reloadAccess.js";
+import { isActiveCase } from "./caseBoard.js";
+import { mergeCaseUlpSummary } from "./ulpDeadline.js";
+import { caseNextDeadline, deadlineDayText, OPEN_STEP_DEADLINE_STATUSES, withNextDeadlines } from "./caseNextDeadline.js";
 import { missingTimeZoneColumn, withoutTimeZoneColumn } from "./timeZoneColumn.js";
 import { loadOfficerRemovalDetails } from "./governanceApi.js";
-import { openMemberCase } from "../features/caseIntake/api.js";
-import { carriesSpanishEdit, spanishValue } from "./bilingualContent.js";
-import { UNSET_GROUP_TIME_ZONE, isTimeZone, zoneDay } from "./zoneTime.js";
+import { openMemberCase, scopedIntakeInstalled } from "../features/caseIntake/api.js";
+import { carriesSpanishEdit, inReaderLanguage, spanishValue } from "./bilingualContent.js";
+import { DEFAULT_LANGUAGE, SHIPPED_LANGUAGES, isShippedLanguage } from "./languages.js";
+
+import { UNKNOWN_TIME_ZONE, UNSET_GROUP_TIME_ZONE, addDays, formatZoneInstant, groupTimeZone, isTimeZone, zoneDay } from "./zoneTime.js";
+import { meetingRepeatRpcArgs } from "./meetingRepeat.js";
+import { insertOnce } from "./keyedInsert.js";
+import { organizationSurveysFromSnapshot } from "./voiceAvailability.js";
 import { withoutRowsBesideHeldSwitches } from "./heldSettingCompanions.js";
 import { signatureRpcArgs } from "./typedSignature.js";
+import { CASE_TYPE_CATALOG_COLUMNS, normalizeCaseTypeCatalog } from "./caseTypes.js";
 import { publishNoticeOnce } from "./noticePublishKey.js";
-import { POSTGREST_MAX_ROWS } from "./boundedPage.js";
+import { isUnknownCall, sendExpecting, seenIn } from "./expectedSave.js";
+import { withoutItsKey } from "./keyedInsert.js";
+import { offeredChapterOfficeRoles } from "./chapterOfficeRoles.js";
+
+// The points economy is retired: its tables do not exist in this edition. Its
+// old places in the boot list answer empty, so every later place keeps its number.
+const RETIRED_READ = Object.freeze({ data: [], error: null });
+
+// The language a member-data builder works in: the reader's when it ships,
+// otherwise the default (the shared list).
+const languageOrDefault = (lang) => (isShippedLanguage(lang) ? lang : DEFAULT_LANGUAGE);
+// One value per shipped language, in the list's order.
+const perLanguage = (build) => Object.fromEntries(SHIPPED_LANGUAGES.map((code) => [code, build(code)]));
+const hasText = (value) => typeof value === "string" && value.trim() !== "";
+// A lesson column in the reader's language, else the fallback when it is
+// missing, blank or only spaces; steps need at least one step with text.
+const lessonColumn = (value, fallback) => (hasText(value) ? value : value == null || typeof value === "string" ? fallback : value);
+const lessonSteps = (steps, fallback) => (Array.isArray(steps) ? (steps.some(hasText) ? steps : fallback) : steps ?? fallback);
 
 function requireData(result, label) {
-  if (result.error) throw new MemberApiError(label, result.error);
+  if (result.error) throw Object.assign(new MemberApiError(label, result.error), { status: result.status ?? null });
   return result.data ?? [];
 }
 
@@ -83,10 +127,43 @@ export function mergeSelectedMembershipRoles(legacyRoles = [], memberships = [])
     .filter((role) => typeof role === "string" && role.length > 0))];
 }
 
+// Stable catalog keys are part of the reward and fulfillment contract, but a
+// retired product name must not leak back into the UI while the corresponding
+// server-owned row is awaiting a separately authorized data migration. Keep
+// this display-only alias narrow: writes and grants continue to use sg-hoodie.
+const REWARD_DISPLAY_LABELS = Object.freeze({
+  "sg-hoodie": Object.freeze({
+    labelEn: "Hoodie",
+    labelEs: "Sudadera",
+  }),
+});
+
+
+
+// The alias stands in only for a retired product name, or for a
+// row that carries no name at all. An organization that renames its own item,
+// and a grant that kept the name its item had when it was granted, show that
+// name; a blank Spanish name stays blank, so Rewards borrows or falls back as
+// it does for every other item.
+const RETIRED_PRODUCT_NAME = /\b(?:union base|solid ground)\b/iu;
+
+function approvedRewardLabel(key, field, label) {
+  const approved = REWARD_DISPLAY_LABELS[key]?.[field];
+  if (!approved) return label;
+  return typeof label !== "string" || RETIRED_PRODUCT_NAME.test(label) ? approved : label;
+}
+
+function rewardDisplayLabels(row) {
+  return {
+    labelEn: approvedRewardLabel(row.key, "labelEn", row.labelEn ?? row.label_en),
+    labelEs: approvedRewardLabel(row.key, "labelEs", row.labelEs ?? row.label_es),
+  };
+}
+
 // The template registry is read WHOLE, in deterministic (sort, key, version)
 // order, by walking 500-row pages until a short one — a registry past 500
 // versions used to truncate silently, and without an order-by the dropped
-// rows were whichever 500 the planner felt like (sol  F8). Any page
+// rows were whichever 500 the planner felt like (sol PR #734 F8). Any page
 // failing surfaces the error with no rows, so the callers' additive contract
 // falls back to the static FORM_TEMPLATES array instead of rendering a
 // partial registry that could miss a draft's pinned version.
@@ -108,6 +185,8 @@ async function fetchAllFormTemplates(client, columns, startableOnly = false) {
 // path to one bounded request; the staff-only review picker loads the complete
 // lifecycle collection through list_knowledge_review_articles_snapshot instead.
 const MEMBER_KNOWLEDGE_LIMIT = 100;
+const MEMBER_CHAPTER_DOCUMENT_LIMIT = 200;
+const MEMBER_CHAPTER_THREAD_LIMIT = 200;
 const MEMBER_KNOWLEDGE_COLUMNS = "id,slug,chapter_id,kind,title,article_ref,body,keywords,order_index,status,is_sample,version,created_by,updated_by,verified_by,verified_at,created_at,updated_at";
 // RLS intentionally exposes both the caller's own submissions and accepted
 // alliance grievances they co-signed. Walk the deterministic result — newest
@@ -122,20 +201,19 @@ const MEMBER_KNOWLEDGE_COLUMNS = "id,slug,chapter_id,kind,title,article_ref,body
 // one desk's live queue.
 export const MEMBER_FORM_PAGE = 200;
 export const MEMBER_FORM_MAX_PAGES = 10;
-// BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110:
-// every open step deadline on the given cases, in due order. PostgREST caps one
+// Every open step deadline on the given cases, in due order. PostgREST caps one
 // response (supabase/config.toml max_rows), so the read pages until a short
 // page; any failed page fails the whole read, and the caller then keeps each
 // case on its own deadline rather than choosing from a partial set.
 export const STEP_DEADLINE_PAGE = 1000;
 const STEP_DEADLINE_MAX_PAGES = 20;
-// Each step deadline's zone  rides along; before its migration
+// Each step deadline's zone rides along; before its migration
 // applies the read runs once without it (src/lib/timeZoneColumn.js).
 const STEP_DEADLINE_COLUMNS = "case_id,id,label,due_at,status,time_zone";
-export async function readOpenStepDeadlines(client, caseIds) {
+export async function readOpenStepDeadlines(client, caseIds, { includeKind = false, requireComplete = false } = {}) {
   if (!caseIds.length) return { data: [], error: null };
   const rows = [];
-  let columns = STEP_DEADLINE_COLUMNS;
+  let columns = includeKind ? `${STEP_DEADLINE_COLUMNS},kind` : STEP_DEADLINE_COLUMNS;
   for (let page = 0; page < STEP_DEADLINE_MAX_PAGES; page++) {
     const from = page * STEP_DEADLINE_PAGE;
     const read = () => client.from("casework_deadlines").select(columns)
@@ -151,6 +229,9 @@ export async function readOpenStepDeadlines(client, caseIds) {
     }
     const { data, error } = result;
     if (error) return { data: null, error };
+    if (requireComplete && (result.refreshFailure || !Array.isArray(data))) {
+      return { data: null, error: result.refreshFailure || { message: "Incomplete step deadlines" } };
+    }
     const pageRows = Array.isArray(data) ? data : [];
     rows.push(...pageRows);
     if (pageRows.length < STEP_DEADLINE_PAGE) return { data: rows, error: null };
@@ -158,7 +239,12 @@ export async function readOpenStepDeadlines(client, caseIds) {
   return { data: null, error: { message: "Too many open step deadlines to read" } };
 }
 
-async function fetchAllAccessibleMemberForms(client) {
+// The session loader keeps its user object across projections,
+// while creating a new scoped client (and auth facade) each time. Remember
+// the column capability for that identity alongside the per-client memory,
+// never member rows or browser storage.
+const withoutMemberFormTemplateScope = new WeakSet();
+async function fetchAllAccessibleMemberForms(client, user) {
   const rows = [];
   for (let page = 0; page < MEMBER_FORM_MAX_PAGES; page++) {
     const from = page * MEMBER_FORM_PAGE;
@@ -173,7 +259,15 @@ async function fetchAllAccessibleMemberForms(client) {
       .select(fields)
       .order("updated_at", { ascending: false }).order("id", { ascending: false })
       .range(from, from + pageLimit - 1);
-    let result = await read(`${columns},settings_scope`);
+    // Each form's template scope, once the server sends it; before
+    // that migration the read runs once without it.
+    const skipTemplateScope = templateScopeKnownAbsent(client) || withoutMemberFormTemplateScope.has(user);
+    let result = await read(skipTemplateScope ? `${columns},settings_scope` : `${columns},settings_scope,template_scope`);
+    if (missingTemplateScopeColumn(result.error)) {
+      rememberTemplateScopeAbsent(client);
+      withoutMemberFormTemplateScope.add(user);
+      result = await retryAfterProbe(result, () => read(`${columns},settings_scope`));
+    }
     if (["42703", "PGRST204"].includes(result.error?.code) && /\bsettings_scope\b/.test([result.error.message, result.error.details].join(" "))) {
       result = await retryAfterProbe(result, () => read(columns));
     }
@@ -193,12 +287,16 @@ async function fetchAllAccessibleMemberForms(client) {
       if (import.meta.env.DEV) console.warn("[memberApi] Forms degraded mid-walk:", error.message);
       return { data: rows, error: null, truncated: true };
     }
+    // A draft its author archived is not one of their forms; it is
+    // listed apart (listArchivedFormDrafts) and restored from there. Paging
+    // and the sentinel row count every row read, archived ones included.
     const pageRows = data || [];
+    const shown = (list) => list.filter((row) => row?.status !== "archived");
     if (page === MEMBER_FORM_MAX_PAGES - 1) {
-      rows.push(...pageRows.slice(0, MEMBER_FORM_PAGE));
+      rows.push(...shown(pageRows.slice(0, MEMBER_FORM_PAGE)));
       return { data: rows, error: null, truncated: pageRows.length > MEMBER_FORM_PAGE };
     }
-    rows.push(...pageRows);
+    rows.push(...shown(pageRows));
     if (pageRows.length < MEMBER_FORM_PAGE) return { data: rows, error: null, truncated: false };
   }
   return { data: rows, error: null, truncated: false };
@@ -243,11 +341,87 @@ async function readMemberEvents(query) {
   });
 }
 
+const LEGACY_WORKLOAD_COLUMNS = "id,priority,pending,unread_docs,todos,referrals,ce_activities,assistance_requests,aged_cases,weekly_assigned,employment,pt_hours,on_plan,ot_worked,ot_hours,leave_type,leave_timing,half_day,no_intake,note,sub_details,receipt_code,created_at";
+const MEMBER_WORKLOAD_HISTORY_PAGE = 100;
+async function readMemberWorkload(client, userId, before = null) {
+  const query = (columns) => {
+    let read = client.from("member_workload_logs").select(columns).eq("user_id", userId)
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(MEMBER_WORKLOAD_HISTORY_PAGE + 1);
+    if (before) {
+      const at = JSON.stringify(before.createdAt);
+      const id = JSON.stringify(before.id);
+      read = read.or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${id})`);
+    }
+    return read;
+  };
+  let result = await query(`${LEGACY_WORKLOAD_COLUMNS},workload_configuration,workload_values,workload_status,settings_scope`);
+  const missingColumn = () => ["42703", "PGRST204"].includes(result.error?.code) ? [result.error.message, result.error.details, result.error.hint].join(" ") : "";
+  if (/\bsettings_scope\b/.test(missingColumn())) result = await retryAfterProbe(result, () => query(`${LEGACY_WORKLOAD_COLUMNS},workload_configuration,workload_values,workload_status`));
+  const missing = missingColumn();
+  if (!/\b(?:workload_configuration|workload_values|workload_status)\b/.test(missing)) return result;
+  const legacy = await retryAfterProbe(result, () => query(LEGACY_WORKLOAD_COLUMNS));
+  return { ...legacy, data: legacy.data?.map(row => ({ ...row, workload_configuration: null, workload_values: null, workload_status: null })) ?? null };
+}
+
+function withLanguageFields(build, lang, sources) {
+  const languageFields = { ...perLanguage(build), ...sources };
+  return { ...languageFields[languageOrDefault(lang)], languageFields };
+}
+
+function memberWorkloadEntry(item, lang) {
+  const parts = workloadSummaryParts(item);
+  return {
+    id: item.id,
+    createdAt: item.created_at,
+    configurationSnapshot: item.workload_configuration,
+    unitId: item.settings_scope?.unitId ?? null,
+    unitName: item.settings_scope?.unitName ?? null,
+    // The row's own unit binding, stamped on its first unit-aware save
+    // even when its older snapshot carries no unit.
+    unitPinned: Boolean(item.settings_scope?.chapterId),
+    values: item.workload_values,
+    status: item.workload_status,
+    receipt: item.receipt_code,
+    counts: {
+      priority: item.priority, pending: item.pending, unread_docs: item.unread_docs,
+      todos: item.todos, referrals: item.referrals, ce_activities: item.ce_activities,
+      assistance_requests: item.assistance_requests, aged_cases: item.aged_cases,
+    },
+    note: item.note || "",
+    ...withLanguageFields((language) => ({
+      meta: localizedLabelParts(parts, language),
+      dateLabel: eventDateLabel(item.created_at, language),
+    }), lang, { parts: { meta: parts } }),
+    // The day the work was done and its hours, when the member gave them.
+    workedOn: typeof item.sub_details?.workedOn === "string" ? item.sub_details.workedOn : null,
+    hoursWorked: Number.isFinite(Number(item.sub_details?.hoursWorked)) && item.sub_details?.hoursWorked != null ? Number(item.sub_details.hoursWorked) : null,
+  };
+}
+
+function memberWorkloadPage(rows, lang = "en") {
+  const first = rows.slice(0, MEMBER_WORKLOAD_HISTORY_PAGE);
+  const last = first.at(-1);
+  return {
+    entries: first.map((row) => memberWorkloadEntry(row, lang)),
+    historyCursor: rows.length > MEMBER_WORKLOAD_HISTORY_PAGE
+      ? { createdAt: last.created_at, id: last.id }
+      : null,
+  };
+}
+
+export async function loadMemberWorkloadPage(client, userId, before) {
+  if (!userId) throw new Error("The workload history account is unavailable.");
+  const { data, error } = await readMemberWorkload(client, userId, before);
+  if (error) throw error;
+  const { entries, historyCursor } = memberWorkloadPage(data ?? []);
+  return { entries, nextCursor: historyCursor };
+}
 
 // Exact source navigation must not depend on the bounded discovery window.
 // All three reads retain their ordinary RLS and the attendance reads are scoped
 // to the signed-in member; an RSVP is never interpreted as contact permission.
-// BUG-UG-COMPASS-ANSWER-ABOVE-QUESTION-20261107: one Compass exchange
+// One Compass exchange
 // saves the question and its answer in a single insert, so both rows carry
 // the same created_at and the newest-first read leaves their order to the
 // database. Oldest first, and within one moment the question before the answer.
@@ -264,54 +438,56 @@ export function orderGuideMessages(rows) {
 export async function loadAuthorizedCalendarEvent(client, eventId, userId, lang = "en") {
   const { data: row, error } = await readMemberEvents((columns) => client.from("member_events").select(columns).eq("id", eventId).maybeSingle());
   if (error) throw error;
-  if (!row || !userId) throw new Error("Event unavailable");
+  if (!row || !userId) throw Object.assign(new Error("Event unavailable"), { code: "source_unavailable" });
   const [rsvp, checkin] = await Promise.all([
     client.from("member_event_rsvps").select("status").eq("event_id", eventId).eq("user_id", userId).maybeSingle(),
     client.from("member_event_checkins").select("event_id").eq("event_id", eventId).eq("user_id", userId).maybeSingle(),
   ]);
   if (rsvp.error || checkin.error) throw rsvp.error || checkin.error;
+  const schedule = { startsAt: row.starts_at, ...eventModelFields(row) };
+  const nowMs = Date.now();
   return {
-    id: row.id, title: row.title, startsAt: row.starts_at,
-    ...eventModelFields(row), ...eventModelLabels({ ...eventModelFields(row), startsAt: row.starts_at }, lang),
+    id: row.id, title: row.title, ...schedule, ...eventModelLabels(schedule, lang),
     location: row.location, summary: row.summary, chapterId: row.chapter_id, chapterName: row.chapter_id,
     checkInOffered: row.check_in_offered === true,
     rsvpOpen: row.rsvp_open !== false,
     cancelledAt: row.cancelled_at ?? null, cancelledReason: row.cancelled_reason ?? null,
     isPublic: Boolean(row.is_public), isPublicAcrossAgencies: Boolean(row.is_public_across_agencies),
     rsvpStatus: rsvp.data?.status || null, checkedIn: Boolean(checkin.data),
-    isPast: eventIsPast({ ...eventModelFields(row), startsAt: row.starts_at }),
+    isPast: eventIsPast(schedule, nowMs),
+    timingStatus: eventTimingStatus(schedule, nowMs),
   };
 }
 
 async function fetchChapterEventArchive(client, chapterId) {
   const rows = [];
+  let refreshFailure;
   for (let from = 0; ; from += EVENT_PAGE) {
-    const { data, error } = await readMemberEvents((columns, legacy) => client.from("member_events").select(columns)
+    const { data, error, refreshFailure: pageFailure } = await readMemberEvents((columns, legacy) => client.from("member_events").select(columns)
       .eq("chapter_id", chapterId)
       .order(legacy ? "starts_at" : "sort_at").order("id")
       .range(from, from + EVENT_PAGE - 1));
     if (error) return { data: null, error };
+    refreshFailure ??= pageFailure;
     rows.push(...(data || []));
-    if (!data || data.length < EVENT_PAGE) return { data: rows, error: null };
+    if (!data || data.length < EVENT_PAGE) return { data: rows, error: null, ...(refreshFailure && { refreshFailure }) };
   }
 }
 
 async function fetchOrganizationWideEventArchive(client, chapterId) {
   const rows = [];
+  let refreshFailure;
   for (let from = 0; ; from += EVENT_PAGE) {
-    const { data, error } = await readMemberEvents((columns, legacy) => client.from("member_events").select(columns)
+    const { data, error, refreshFailure: pageFailure } = await readMemberEvents((columns, legacy) => client.from("member_events").select(columns)
       .eq("is_public_across_agencies", true)
       .neq("chapter_id", chapterId)
       .order(legacy ? "starts_at" : "sort_at").order("id")
       .range(from, from + EVENT_PAGE - 1));
     if (error) return { data: null, error };
+    refreshFailure ??= pageFailure;
     rows.push(...(data || []));
-    if (!data || data.length < EVENT_PAGE) return { data: rows, error: null };
+    if (!data || data.length < EVENT_PAGE) return { data: rows, error: null, ...(refreshFailure && { refreshFailure }) };
   }
-}
-
-function eventRowOrder(a, b) {
-  return compareEventSchedule(a, b);
 }
 
 export async function fetchMemberEventsForChapter(client, chapterId, activeFloor = Date.now() - 6 * 3600000) {
@@ -359,7 +535,8 @@ export async function fetchMemberEventsForChapter(client, chapterId, activeFloor
   ]) {
     if (row?.id != null) byId.set(row.id, row);
   }
-  return { data: [...byId.values()].sort(eventRowOrder), error: null };
+  const refreshFailure = archive.refreshFailure ?? organizationWide.error ?? organizationWide.refreshFailure ?? discovery.error ?? discovery.refreshFailure;
+  return { data: sortEventsBySchedule([...byId.values()]), error: null, ...(refreshFailure && { refreshFailure }) };
 }
 
 // The pinned option sets. Constructing an Intl.DateTimeFormat is the expensive
@@ -374,8 +551,6 @@ export async function fetchMemberEventsForChapter(client, chapterId, activeFloor
 // are asserted byte-for-byte.
 const DAY_OPTIONS = { month: "short", day: "numeric" };
 const WEEKDAY_OPTIONS = { weekday: "short", month: "short", day: "numeric" };
-const DAY_YEAR_OPTIONS = { month: "short", day: "numeric", year: "numeric" };
-const TIME_OPTIONS = { hour: "numeric", minute: "2-digit" };
 
 const formatterCache = new Map();
 
@@ -388,11 +563,7 @@ function formatterFor(options, lang) {
   const locale = localeFor(lang);
   let formatter = byLocale.get(locale);
   if (!formatter) {
-    // TIME_OPTIONS renders a clock, so it has to come from the shared helper
-    // the three date-only sets stay on the plain tag.
-    formatter = options === TIME_OPTIONS
-      ? dateTimeFormat(lang, options)
-      : new Intl.DateTimeFormat(locale, options);
+    formatter = new Intl.DateTimeFormat(locale, options);
     byLocale.set(locale, formatter);
   }
   return formatter;
@@ -419,35 +590,225 @@ function dateLabel(value, lang = "en") {
   return conversationDateLabel(value, lang);
 }
 
-function closesLabel(value, lang = "en") {
+function closesLabel(value, lang, timeZone, regionalFormats) {
   if (!value) return translate(lang, "date.open");
-  const closes = new Date(value);
-  const sameYear = closes.getFullYear() === new Date().getFullYear();
-  const options = sameYear ? WEEKDAY_OPTIONS : DAY_YEAR_OPTIONS;
-  return translate(lang, "date.closes", { date: formatterFor(options, lang).format(closes) });
+  const when = formatGroupMoment(value, lang, timeZone, regionalFormats);
+  return when ? translate(lang, "date.closes", { date: when }) : translate(lang, "date.closeTimeUnavailable");
 }
 
-export function deriveWeekDays(actions, now = new Date()) {
-  const labels = ["M", "T", "W", "T", "F", "S", "S"];
-  const monday = new Date(now);
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  const activeDays = new Set(
-    actions.map((item) => {
-      const at = new Date(item.occurred_at);
-      return `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;
-    }),
-  );
-  return labels.map((label, index) => {
-    const day = new Date(monday);
-    day.setDate(monday.getDate() + index);
-    const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
+// A ballot or pulse row carries both languages (title/title_es, body/body_es,
+// option label/label_es). loadMemberApp picks one with the saved profile
+// language; the screens pick again with the language the reader is viewing,
+// which on the demo is the visitor's own choice, not the shared person's saved
+// one (seed walk 28: Spanish chrome over English questions). An empty Spanish
+// field falls back to English. Items without `languageSource` pass unchanged.
+const SPANISH_OPTION_LABEL = (option) => option.labelEs ?? option.label_es;
+function optionInLanguage(option, lang) {
+  return { ...option, label: inReaderLanguage(lang, option.labelEn ?? option.label, SPANISH_OPTION_LABEL(option)) };
+}
+export function planItemInLanguage(item, lang, zones, regionalFormats) {
+  const source = item?.languageSource;
+  if (!source) return item;
+  if (item.kind === "lesson") {
     return {
-      label,
-      dayNumber: day.getDate(),
-      active: activeDays.has(key),
-      today: day.toDateString() === now.toDateString(),
+      ...item,
+      title: translate(lang, "data.knowYourRights", { lesson: source.label }),
+      meta: inReaderLanguage(lang, source.description, source.descriptionEs),
+      action: translate(lang, item.started ? "data.continue" : "data.start"),
     };
+  }
+  if (item.kind !== "ballot" && item.kind !== "pulse") return item;
+  const closedWord = translate(lang, "data.closed");
+  const timeZone = item.timeZone || zoneForGroup(zones, { chapterId: item.chapterId });
+  const closing = closesLabel(source.closesAt, lang, timeZone, regionalFormats);
+  const localized = {
+    ...item,
+    title: inReaderLanguage(lang, source.title, source.titleEs),
+    body: inReaderLanguage(lang, source.body || "", source.bodyEs),
+    options: (item.options ?? []).map((option) => optionInLanguage(option, lang)),
+  };
+  if (item.kind === "ballot") {
+    localized.meta = item.closed ? `${closing} · ${closedWord}` : closing;
+    localized.action = item.participated ? translate(lang, "data.voted") : item.closed ? closedWord : translate(lang, "data.vote");
+    localized.results = Array.isArray(item.results) ? item.results.map((option) => optionInLanguage(option, lang)) : item.results;
+  } else {
+    localized.meta = `${translate(lang, "data.pulseMeta")} · ${closing}${item.closed ? ` · ${closedWord}` : ""}`;
+    localized.action = item.participated ? translate(lang, "data.answered") : item.closed ? closedWord : translate(lang, "data.answer");
+  }
+  return localized;
+}
+
+export function planItemsInLanguage(data, lang, zones, regionalFormats) {
+  if (!Array.isArray(data?.planItems) || !data.planItems.some((item) => item?.languageSource)) return data;
+  return { ...data, planItems: data.planItems.map((item) => planItemInLanguage(item, lang, zones, regionalFormats)) };
+}
+
+// The rights lessons in the language on screen. loadMemberApp builds them in
+// the saved profile language, which a demo visitor who picks Español never
+// changes; each record and the Weingarten summary carry both languages.
+export function rightsInLanguage(rights, lang) {
+  const source = rights?.languageSource;
+  if (!source) return rights;
+  const language = languageOrDefault(lang);
+  return {
+    ...rights,
+    ...source[language],
+    eyebrow: translate(language, "data.rightsEyebrow", { lesson: source.label }),
+    lessonRecords: (rights.lessonRecords || []).map((record) => (record.languageSource ? { ...record, ...record.languageSource[language] } : record)),
+  };
+}
+
+// The member data a view reads, in the language on screen.
+// Lists whose items carry languageFields (labels, dates, deadlines built for
+// both languages by loadMemberApp).
+const LANGUAGE_FIELD_LISTS = ["conversations", "broadcasts", "cases", "events"];
+
+// Each list memberDataInLanguage rebuilds, mapped to the loaded list it came
+// from. A language switch or an unrelated update makes a new list from the
+// same loaded one, so a view that treats a new loaded list as a refresh (the
+// Messages announcement history) reads languageListSource instead of the
+// list's own identity.
+const languageListSources = new WeakMap();
+
+export function languageListSource(list) {
+  return (list && typeof list === "object" && languageListSources.get(list)) || list;
+}
+
+function localizedLabelParts(parts, language) {
+  return parts.map(({ key, vars, text }) => key ? translate(language, key, vars) : text).filter(Boolean).join(" · ");
+}
+
+function languageFieldText(fields, key, language) {
+  const parts = fields.parts?.[key];
+  if (parts) return localizedLabelParts(parts, language);
+  const textKey = fields.keys?.[key];
+  return textKey ? translate(language, textKey) : fields[language]?.[key];
+}
+
+export function memberDataInLanguage(data, lang, zones, regionalFormats) {
+  const withPlans = planItemsInLanguage(data, lang, zones, regionalFormats);
+  if (!withPlans || typeof withPlans !== "object") return withPlans;
+  const language = languageOrDefault(lang);
+  // A form template's whole text is in languageSource. Anything that updates
+  // a template in place must update its languageSource too, or this puts the
+  // loaded copy back.
+  const bilingual = (list) => Array.isArray(list) && list.some((item) => item?.languageSource);
+  const inLanguage = (list) => list.map((item) => (item?.languageSource ? { ...item.languageSource[language], languageSource: item.languageSource } : item));
+  const hasFields = (list) => Array.isArray(list) && list.some((item) => item?.languageFields);
+  // A field still holding one of the two loaded wordings switches to the one
+  // on screen; a field the app has since updated in place (a sent message's
+  // preview, a refreshed date) keeps its newer value.
+  const withFields = (list) => {
+    const rebuilt = list.map((item) => {
+      const fields = item?.languageFields;
+      if (!fields) return item;
+      const next = { ...item };
+      for (const key of Object.keys(fields[language] || {})) {
+        // A notice preview switches only while it still stands for the same
+        // latest message it was loaded for (previewLanguageAnchor).
+        if (key === "preview" && "previewLanguageAnchor" in item
+          && (item.messages?.at(-1)?.id ?? null) !== item.previewLanguageAnchor) continue;
+        // The Spanish bundle may not have loaded when the snapshot was built.
+        // Resolve catalog copy now and recognize it when switching back.
+        if (SHIPPED_LANGUAGES.some((code) => item[key] === fields[code]?.[key]
+          || (code !== language && item[key] === languageFieldText(fields, key, code)))) {
+          next[key] = languageFieldText(fields, key, language);
+        }
+      }
+      return next;
+    });
+    languageListSources.set(rebuilt, languageListSource(list));
+    return rebuilt;
+  };
+  const changes = {};
+  if (withPlans.rights?.languageSource) changes.rights = rightsInLanguage(withPlans.rights, lang);
+  if (bilingual(withPlans.formTemplates)) changes.formTemplates = inLanguage(withPlans.formTemplates);
+  if (bilingual(withPlans.formTemplateVersions)) changes.formTemplateVersions = inLanguage(withPlans.formTemplateVersions);
+  for (const key of LANGUAGE_FIELD_LISTS) {
+    if (hasFields(withPlans[key])) changes[key] = withFields(withPlans[key]);
+  }
+  if (zones?.released && withPlans.events?.length) {
+    const nowMs = Date.now();
+    const events = changes.events ?? withPlans.events;
+    changes.events = sortEventsBySchedule(events.map((row) => eventOnGroupClock(row, zones, nowMs)));
+    languageListSources.set(changes.events, languageListSource(events));
+  }
+  if (hasFields(withPlans.workload?.entries)) changes.workload = { ...withPlans.workload, entries: withFields(withPlans.workload.entries) };
+  return Object.keys(changes).length ? { ...withPlans, ...changes } : withPlans;
+}
+
+const WORKLOAD_LEAVE_LABEL_KEYS = new Map([
+  ["sick_leave", "workload.leaveSick"], ["annual_leave", "workload.leaveAnnual"],
+  ["lwop", "workload.leaveLwop"], ["fmla", "workload.leaveFmla"],
+  ["admin_leave", "workload.leaveAdmin"], ["comp_time", "workload.leaveComp"],
+  ["planned", "workload.planned"], ["unplanned", "workload.unplanned"],
+]);
+
+function workloadSummaryParts(item) {
+  const leave = (value) => {
+    const key = WORKLOAD_LEAVE_LABEL_KEYS.get(value);
+    return key ? { key } : { text: value };
+  };
+  return [
+    item.weekly_assigned != null && { key: "workload.metaNewThisWeek", vars: { count: item.weekly_assigned } },
+    item.employment === "full_time" && { key: "workload.metaFullTime" },
+    item.employment === "part_time" && (item.pt_hours == null
+      ? { key: "workload.partTime" } : { key: "workload.metaPartTime", vars: { hours: item.pt_hours } }),
+    item.ot_worked && item.ot_hours != null && { key: "workload.metaOt", vars: { hours: item.ot_hours } },
+    item.on_plan && { key: "workload.metaOnPlan" },
+    item.half_day && { key: "workload.metaHalfDay" },
+    item.no_intake && { key: "workload.metaNoIntake" },
+    item.leave_type && leave(item.leave_type),
+    item.leave_type && item.leave_timing && leave(item.leave_timing),
+  ].filter(Boolean);
+}
+
+// A list built in both languages, in `lang`, each item keeping both
+// (languageSource) when the two lists line up item for item by key.
+function withBothLanguages(build, lang) {
+  const builds = SHIPPED_LANGUAGES.map((code) => build(code));
+  const [first] = builds;
+  // The static templates are keyed copy that t() translates at render; the
+  // same list (or item) in every language needs no second copy.
+  if (builds.every((built) => built === first)) return first;
+  const chosen = builds[SHIPPED_LANGUAGES.indexOf(languageOrDefault(lang))];
+  const aligned = builds.every((built) => Array.isArray(built) && built.length === first.length
+    && first.every((item, index) => item?.key === built[index]?.key && item?.version === built[index]?.version));
+  if (!aligned) return chosen;
+  return chosen.map((item, index) => (builds.every((built) => built[index] === first[index])
+    ? item
+    : { ...item, languageSource: Object.fromEntries(SHIPPED_LANGUAGES.map((code, n) => [code, builds[n][index]])) }));
+}
+
+const unavailableBundledRights = () => ({ bundledLessonsUnavailable: true, lessons: [], lessonRecords: [] });
+
+export function memberDataWithSavedRegionalFormats(data, organizationId, regionalFormats) {
+  if (!organizationId || data?.organizationConfiguration?.organizationId !== organizationId) return data;
+  return {
+    ...data,
+    organizationConfiguration: { ...data.organizationConfiguration, regionalFormats },
+    ...(regionalFormats?.country === "US" ? {} : {
+      rights: unavailableBundledRights(),
+      planItems: data.planItems.filter((item) => item.kind !== "lesson"),
+    }),
+  };
+}
+
+export function deriveWeekDays(actions, now = new Date(), timeZone) {
+  const labels = ["M", "T", "W", "T", "F", "S", "S"];
+  const zone = groupTimeZone(timeZone);
+  const today = zoneDay(now, zone);
+  const monday = addDays(today, -((new Date(today).getUTCDay() + 6) % 7));
+  const counts = new Map();
+  for (const action of actions) {
+    if (action.action_kind === "seed") continue;
+    const day = zoneDay(action.occurred_at, zone);
+    if (day) counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  return labels.map((label, index) => {
+    const day = addDays(monday, index);
+    const count = counts.get(day) ?? 0;
+    return { label, dayNumber: Number(day?.slice(-2)), active: count > 0, count, today: day === today };
   });
 }
 
@@ -459,15 +820,17 @@ export function deadlineLabel(value, lang = "en") {
 // A case is overdue once its deadline DAY has fully passed — the deadline is a
 // date-only column, so it expires at the end of that day, not at
 // midnight-start. The day is the one in the zone the deadline was set in
-// (member_cases.time_zone,), as Home and the database readers count it,
+// (member_cases.time_zone), as Home and the database readers count it,
 // and New York's for a row without one; never the browser's. Both loaders call
 // this so the two planes can never disagree about the same case; the result
 // is always a boolean, because the field is snapshotted offline and indexed
 // for search, where a null and a false would count differently.
 function isOverdue(item, now = new Date()) {
-  if (item.status !== "active" || !item.deadline) return false;
-  const zone = isTimeZone(item.time_zone) ? item.time_zone : UNSET_GROUP_TIME_ZONE;
-  return String(item.deadline).slice(0, 10) < zoneDay(now, zone);
+  const deadline = item.nextDeadline?.dueOn ?? item.deadline;
+  if (!isActiveCase(item) || !deadline) return false;
+  const storedZone = item.nextDeadline?.timeZone ?? item.time_zone;
+  const zone = isTimeZone(storedZone) ? storedZone : UNSET_GROUP_TIME_ZONE;
+  return String(deadline).slice(0, 10) < zoneDay(now, zone);
 }
 
 const MEMBER_CASE_COLUMNS = [
@@ -475,8 +838,7 @@ const MEMBER_CASE_COLUMNS = [
   "created_at", "updated_at", "steward_name", "coordinator_name", "time_zone",
 ].join(",");
 
-// occurred_on: the date a note is about, carried into the case packet
-// (BUG-UG-CASE-NOTE-DATE-MISSING-FROM-EXPORTS-20261102).
+// occurred_on: the date a note is about, carried into the case packet.
 const MEMBER_CASE_UPDATE_COLUMNS = ["id", "case_id", "user_id", "body", "occurred_on", "created_at"].join(",");
 
 const CHAPTER_TASK_COLUMNS = [
@@ -502,10 +864,41 @@ const CHAPTER_TASK_TEMPLATE_DETAIL_COLUMNS = [
 
 export const CHAPTER_TASK_DEPENDENCY_LIMIT = 4000;
 
+// Itemized points ledger page size (UB-RWD-03). Every read fetches one row
+// past the page so "more exists" is proven by an overflow row, never inferred
+// from an exactly-full page.
+export const POINTS_LEDGER_PAGE = 30;
 
+function pointsLedgerEntry(row) {
+  return {
+    id: row.id,
+    actionKind: row.action_kind,
+    actionKey: row.action_key,
+    points: row.points,
+    occurredAt: row.occurred_at,
+  };
+}
+
+// Older ledger pages, keyset-paged on (occurred_at desc, id desc) — the shape
+// member_point_events_user_occurred_idx serves. RLS scopes rows to the caller;
+// the cursor is the last rendered entry.
+export async function loadPointsLedgerPage(client, cursor) {
+  let query = client.from("member_point_events").select("id,action_kind,action_key,points,occurred_at");
+  if (cursor?.occurredAt && cursor?.id) {
+    query = query.or(`occurred_at.lt.${cursor.occurredAt},and(occurred_at.eq.${cursor.occurredAt},id.lt.${cursor.id})`);
+  }
+  const result = await query
+    .order("occurred_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(POINTS_LEDGER_PAGE + 1);
+  const rows = requireData(result, "Points ledger");
+  return {
+    entries: rows.slice(0, POINTS_LEDGER_PAGE).map(pointsLedgerEntry),
+    hasMore: rows.length > POINTS_LEDGER_PAGE,
+  };
+}
 // The chapter each of the member's broadcasts and own cases names, for the
-// alternate shell's All updates chapter filter
-// (REQ-UG-ALT-MEMBER-PAGES-SERVER-DATA-20261030). The cold-Home reads
+// alternate shell's All updates chapter filter. The cold-Home reads
 // stay as get_member_home_bootstrap serves them; this pair runs only when the
 // page opens, under the same RLS and bounds as those reads (the newest 50
 // unretracted broadcasts, the member's own cases). A broadcast's chapter is
@@ -513,7 +906,7 @@ export const CHAPTER_TASK_DEPENDENCY_LIMIT = 4000;
 // stores its publisher's chapter, so the page places it by its audience.
 export async function loadRecordChapters(client, userId) {
   const [broadcasts, cases] = await Promise.all([
-    client.from("member_broadcasts").select("id,chapter_id").is("retracted_at", null).order("published_at", { ascending: false }).limit(50),
+    client.from("member_broadcasts").select("id,chapter_id").is("retracted_at", null).order("published_at", { ascending: false }).limit(MEMBER_ANNOUNCEMENT_LIMIT),
     userId
       ? client.from("member_cases").select("id,chapter_id").eq("user_id", userId).order("updated_at", { ascending: false })
       : Promise.resolve({ data: [], error: null }),
@@ -533,8 +926,7 @@ export function easternYearStart(now = new Date()) {
 // The member's point-earning actions this year, counted the way the rewards
 // summary counts actionsYtd (member_point_events since the Eastern year
 // start; RLS returns only the caller's rows). The alternate shell's Account
-// figures read it when the summary carries no count
-// (REQ-UG-ALT-MEMBER-PAGES-SERVER-DATA-20261030).
+// figures read it when the summary carries no count.
 export async function countMemberActionsThisYear(client, now = new Date()) {
   const result = await client.from("member_point_events")
     .select("id", { count: "exact", head: true })
@@ -546,7 +938,6 @@ export async function countMemberActionsThisYear(client, now = new Date()) {
 const CHAPTER_TASK_SUBTASK_COLUMNS = [
   "id", "chapter_id", "parent_task_id", "subtask_id", "created_at",
 ].join(",");
-
 // The chapter-wide assignment read's row bound.
 const CHAPTER_TASK_ASSIGNMENT_LIMIT = 6000;
 // #9125: the server returns at most POSTGREST_MAX_ROWS rows whatever the
@@ -632,12 +1023,12 @@ async function fetchAllCaseFiles(queryPage) {
 const MEMBER_FORM_FILE_COLUMNS = "id,form_id,bucket_id,object_name,filename,mime_type,size_bytes,confirmed_at,created_at";
 const FORM_FILE_FORMS_PER_QUERY = 100;
 
-// Chunks of form ids read at once): an account with
+// Chunks of form ids read at once (tooling ledger 217 (3)): an account with
 // many forms waits for a few round trips, not one per hundred forms in turn.
 const FORM_FILE_PARALLEL_CHUNKS = 4;
 
 // One chunk's attachment rows, paged to the end by (created_at, id): each page
-// starts after the last row of the one before), so a
+// starts after the last row of the one before (tooling ledger 217 (2)), so a
 // row deleted between two pages cannot shift a later row past the cut the way
 // an offset page did.
 async function fetchFormFileChunk(client, formIds) {
@@ -650,7 +1041,7 @@ async function fetchFormFileChunk(client, formIds) {
     const result = await query.order("created_at", { ascending: true }).order("id", { ascending: true }).limit(CASE_FILE_PAGE);
     if (result.error) return { data: null, error: result.error };
     const page = result.data || [];
-    // Each page must start past the last one's cursor.
+    // Tooling ledger 282 (1): each page must start past the last one's cursor.
     // A page that repeats a row already read (an answer that ignored the
     // keyset filter) would otherwise repeat forever, so the read fails
     // instead. Checked by id, never by comparing timestamp text.
@@ -680,7 +1071,7 @@ export async function fetchFormFilesFor(client, forms) {
       try {
         results[index] = await fetchFormFileChunk(client, chunks[index]);
       } catch (error) {
-        // A chunk that throws stops the other workers
+        // Tooling ledger 282 (2): a chunk that throws stops the other workers
         // taking new chunks, as a returned error does; the read still rejects.
         failure = { data: null, error };
         throw error;
@@ -780,9 +1171,8 @@ export function chapterTaskSubtaskFromRow(row) {
   };
 }
 
-
-// The member's own assignment rows (read when the chapter-wide read was cut
-// short) are added where the chapter-wide rows missed them, on tasks the board has.
+// Tooling ledger 248: the chapter-wide assignment rows plus the member's own
+// open ones that the chapter-wide bound left out, for tasks on this board.
 function withOwnTaskAssignments(chapterRows, ownRows, taskRows) {
   const rows = Array.isArray(chapterRows) ? chapterRows : [];
   if (!Array.isArray(ownRows) || !ownRows.length) return rows;
@@ -899,6 +1289,21 @@ export function memberCaseFileFromRow(row) {
   };
 }
 
+export async function loadCaseFiles(client, caseId) {
+  const result = await fetchAllCaseFiles((from, to) => client.from("member_case_files")
+    .select(MEMBER_CASE_FILE_COLUMNS).eq("case_id", caseId)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to));
+  return requireData(result, "Case documents").map(memberCaseFileFromRow);
+}
+
+export async function canWriteAssignedStewardCaseFiles(client, caseId) {
+  const { data, error } = await client.rpc("can_write_assigned_steward_case_files", { p_case_id: caseId });
+  // The website may reach a hosted database before the D1 migration does.
+  if (error?.code === "PGRST202") return false;
+  if (error) throw new MemberApiError("Case document permissions", error);
+  return data === true;
+}
+
 export function memberFormFileFromRow(row) {
   return {
     id: row.id,
@@ -953,10 +1358,6 @@ function eventDateLabel(value, lang = "en") {
   return formatterFor(WEEKDAY_OPTIONS, lang).format(new Date(value));
 }
 
-function eventTimeLabel(value, lang = "en") {
-  return formatterFor(TIME_OPTIONS, lang).format(new Date(value));
-}
-
 // The board read is a WINDOW, not an archive: computed per CALL (never at
 // module scope, where a long-lived tab would freeze it) and labelled in the UI
 // as tasks.window60. Anything older is a reporting question answered by the
@@ -974,31 +1375,92 @@ export async function loadSampleChapterCatalog(client) {
   return Array.isArray(catalog) ? catalog : [];
 }
 
-// Trailing 12 ISO-ish weeks of case activity for the Numbers chart, bucketed
-// from real rows rather than the hardcoded placeholder that used to sit here.
-// A case counts in the week it was created; a case update counts in the week it
-// landed, so a long-running grievance still shows the weeks it was worked.
-// Index 0 is the oldest week, index 11 the current one — the order the chart
-// reads left to right. Rows outside the window are ignored, not clamped into
-// the edge buckets, which would invent activity that did not happen.
-export function bucketCasesPerWeek(cases, caseUpdates, now = new Date()) {
-  const weeks = new Array(12).fill(0);
-  const weekStart = new Date(now);
-  weekStart.setHours(0, 0, 0, 0);
-  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
-  const windowStart = weekStart.getTime() - 11 * 7 * 86400000;
-  const windowEnd = weekStart.getTime() + 7 * 86400000;
-  const add = (value) => {
-    const at = new Date(value || "").getTime();
-    if (!Number.isFinite(at) || at < windowStart || at >= windowEnd) return;
-    weeks[Math.floor((at - windowStart) / (7 * 86400000))] += 1;
+const MEMBER_CONVERSATION_PAGE = 500;
+const MEMBER_CONVERSATION_MAX_PAGES = 20;
+const MEMBER_CONVERSATION_SUMMARY_BATCH = 100;
+
+// Discover every own conversation before publishing a complete unread count.
+// Immutable IDs keep replies from moving rows across the acquisition cursor;
+// presentation order is applied only after the bounded walk completes.
+async function readMemberConversations(client, userId, required, timeoutMs, countConfirmed, discoveryRequired) {
+  let active = true;
+  // True once a read got no usable answer, unless that answer ended the
+  // person's access. An answer that came but does not add up stays false: it
+  // can mean a conversation was withdrawn while the walk ran.
+  let unanswered = false;
+  const deadline = Date.now() + timeoutMs;
+  const current = () => { if (!active || Date.now() >= deadline) throw createLoadTimeoutError(); };
+  const checked = (result, confirmed = false) => {
+    current();
+    const failure = result?.error || (required && !confirmed && result?.refreshFailure);
+    if (failure) {
+      unanswered = !readAccessEnded(failure, result.status);
+      throw failure;
+    }
+    if (!Array.isArray(result?.data)) throw new Error("Conversation read returned no rows");
+    return result.data;
   };
-  for (const item of cases) add(item.created_at);
-  for (const item of caseUpdates) add(item.created_at);
-  return { weeks, peak: Math.max(...weeks) };
+  try {
+    current();
+    return await withLoadDeadline((async () => {
+      const conversations = [];
+      const seen = new Set();
+      let after = null;
+      let complete = false;
+      for (let index = 0; index < MEMBER_CONVERSATION_MAX_PAGES; index += 1) {
+        current();
+        let query = client.from("member_conversations").select("*").eq("user_id", userId);
+        if (after) query = query.gt("id", after);
+        const result = await query.order("id", { ascending: true }).limit(cappedLimit(MEMBER_CONVERSATION_PAGE));
+        const page = boundedRows(checked(result), MEMBER_CONVERSATION_PAGE);
+        for (const row of page.rows) {
+          if (!row.id || row.user_id !== userId || !Number.isFinite(Date.parse(row.updated_at)) || seen.has(row.id)) {
+            throw new Error("Conversation paging returned an invalid or repeated row");
+          }
+          seen.add(row.id);
+          conversations.push(row);
+        }
+        if (!page.more) { complete = true; break; }
+        after = page.rows.at(-1).id;
+      }
+      if (!complete && (required || discoveryRequired)) throw new Error("Conversation read did not complete within its page limit");
+      const summaries = [];
+      for (let index = 0; index < conversations.length; index += MEMBER_CONVERSATION_SUMMARY_BATCH) {
+        current();
+        const ids = conversations.slice(index, index + MEMBER_CONVERSATION_SUMMARY_BATCH).map((row) => row.id);
+        const result = await client.from("member_conversation_summaries")
+          .select("conversation_id,latest_message,unread_count").in("conversation_id", ids).limit(ids.length);
+        // A landed read/unread owns its count until a good read supersedes
+        // it. Only a batch fully covered by those session confirmations may
+        // use retained rows; an unknown unconfirmed count still fails closed.
+        current();
+        const rows = required ? checked(result, ids.every(countConfirmed))
+          : (Array.isArray(result?.data) ? result.data : []).filter((row) => row?.conversation_id
+            && Number.isSafeInteger(row.unread_count) && row.unread_count >= 0);
+        const covered = new Set(rows.map((row) => row.conversation_id));
+        if (required && (rows.length !== ids.length || covered.size !== ids.length || ids.some((id) => !covered.has(id))
+          || rows.some((row) => !Number.isSafeInteger(row.unread_count) || row.unread_count < 0))) {
+          throw new Error("Conversation summaries returned an incomplete count");
+        }
+        summaries.push(...rows);
+      }
+      current();
+      conversations.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at)
+        || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0));
+      return { conversations: { data: conversations, error: null }, summaries: { data: summaries, error: null } };
+    })(), timeoutMs);
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw error;
+    return { conversations: { data: null, error }, summaries: { data: null, error }, unanswered };
+  } finally { active = false; }
 }
 
-export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNowMs = nowMs } = {}) {
+export async function loadMemberApp(client, user, {
+  nowMs = Date.now(), queryNowMs = nowMs, channelReadBudget = () => 2000,
+  ownConversationsRequired = true, conversationDiscoveryRequired = true,
+  conversationReadBudget = () => SHELL_LOAD_DEADLINE_MS,
+  conversationCountConfirmed = () => false,
+} = {}) {
   // Query windows belong to the session cache, while labels and closed/past
   // state belong to the instant this projection is rendered. Keeping those
   // clocks separate lets a warm route reuse the same transport keys without
@@ -1009,11 +1471,22 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     client.from("member_profiles").select("*").eq("id", user.id).single(),
   );
   // Start the additive self-only report-card RPC beside the large boot batch
-  // without changing its stable numeric request indexes. A pre-migration
-  // environment degrades to the honest empty report-card state.
-  const reportCardRequest = Promise.resolve(client.rpc("get_my_analytics_report_card"));
-  const engagementRequest = Promise.resolve(client.rpc("get_member_engagement_snapshot"));
-
+  // without changing its stable numeric request indexes. A failed read stays
+  // distinct from a successful answer with no score, including network errors.
+  const reportCardRequest = Promise.resolve(client.rpc("get_my_analytics_report_card"))
+    .catch((error) => ({ data: null, error }));
+  // The member's own case ULP
+  // summary rides beside the batch like the report card, so the numeric
+  // request indexes stay fixed. A failed read is distinct from no flags.
+  const caseUlpRequest = Promise.resolve(client.rpc("get_my_case_ulp_summary"));
+  // Union Ground's recognition is a summary, the voluntary capacity-building
+  // rules and the worker's own verified events, never points. The reads ride
+  // beside the batch, and a failed one shows none.
+  const recognitionRequest = Promise.all([
+    client.rpc("get_member_recognition_summary"),
+    client.from("member_recognition_rules").select("recognition_kind,label_en,label_es,description_en,description_es,weekly_cap").eq("active", true).order("recognition_kind"),
+    client.from("member_recognition_events").select("id,recognition_kind,source_label,occurred_at,verified_at").eq("user_id", user.id).order("occurred_at", { ascending: false }).limit(100),
+  ]).catch((error) => [{ data: null, error }, { data: null, error }, { data: null, error }]);
   const taskCommentsRequest = profileRequest.then((result) => {
     if (result.error || !result.data?.chapter_id) {
       return {
@@ -1049,16 +1522,31 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     }
     return loadChapterStandingWithRetry(client);
   });
-  const memberMessagesRequest = Promise.resolve(client.from("member_messages").select("*").eq("user_id", user.id)
-    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PRIVATE_MESSAGE_WINDOW)).then(privateMessageWindow);
-  const channelPostsRequest = Promise.resolve(channelWindowRead(client)).then(channelWindow);
-  const taskMessagesRequest = Promise.resolve(client.from("chapter_task_messages").select(CHAPTER_TASK_MESSAGE_COLUMNS)
-    .gte("created_at", TASK_DONE_FLOOR).order("created_at").limit(1000));
-  // Read reactions only for messages in the visible windows. The RPC
-  // rechecks access to all three kinds of message.
-  const messageReactionsRequest = Promise.all([memberMessagesRequest, channelPostsRequest, taskMessagesRequest])
+  // Self-scoped like the reads below (see the note there). The member's
+  // newest 1,000 messages, shown oldest first; ascending with the API's
+  // 1,000-row cap kept the oldest and dropped the newest. A full
+  // answer asks separately whether older ones exist (privateHistory.js).
+  const memberMessagesRequest = Promise.resolve(
+    client.from("member_messages").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PRIVATE_MESSAGE_WINDOW),
+  ).then(privateMessageWindow);
+  // The unread aggregate needs only the caller's conversation IDs. Start it
+  // as soon as those rows arrive, alongside the rest of the route's reads.
+  const memberConversationsRequest = readMemberConversations(client, user.id, ownConversationsRequired,
+    conversationReadBudget(), conversationCountConfirmed, conversationDiscoveryRequired);
+  const taskMessagesRequest = Promise.resolve(
+    client.from("chapter_task_messages").select(CHAPTER_TASK_MESSAGE_COLUMNS).gte("created_at", TASK_DONE_FLOOR).order("created_at").limit(1000),
+  );
+  // Keep the newest 999 replies globally, then restore chronological order
+  // per thread below. Ascending + limit silently kept the oldest. The read
+  // asks for one more (the API's 1,000-row answer), so a full window says
+  // where each thread's earlier posts start (channelHistory.js).
+  const threadPostsRequest = Promise.resolve(channelWindowRead(client)).then(channelWindow);
+  // Only the reactions on the messages, posts and task messages this load
+  // shows. Reading every reaction the caller could see took 5-6 s at 1,000
+  // accounts, and PostgREST's 1,000-row cap cut it at an arbitrary row.
+  const messageReactionsRequest = Promise.all([memberMessagesRequest, threadPostsRequest, taskMessagesRequest])
     .then(([privateResult, channelResult, taskResult]) => {
-      const ids = (result) => Array.isArray(result?.data) ? result.data.map((row) => row.id).filter(Boolean) : [];
+      const ids = (result) => (Array.isArray(result?.data) ? result.data.map((row) => row.id) : []);
       const args = {
         p_private_message_ids: ids(privateResult),
         p_channel_post_ids: ids(channelResult),
@@ -1071,36 +1559,39 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   // though RLS also scopes it: steward-role accounts have permissive read
   // policies on profiles/conversations/messages/steward requests, and the
   // member surface must never widen with them.
-  //
-  // Every unbounded read also carries an explicit .limit(). PostgREST applies
-  // its own max-rows cap silently, and a cap applied to an ASCENDING read hands
-  // the member their OLDEST rows — a long-tenured member's newest messages and
-  // case updates would simply vanish. So the two long histories are read
-  // newest-first and reversed back to chronological at the destructure site.
-  // Before the time_zone migration applies, the same self-scoped case read
-  // without the column. The failed probe is withdrawn from the session
-  // loader first, so a recovered read is not a reload failure; a failed
-  // refresh that kept earlier rows reports it as refreshFailure.
   const memberCasesRequest = Promise.resolve(client.from("member_cases").select(MEMBER_CASE_COLUMNS).eq("user_id", user.id).order("updated_at", { ascending: false }).limit(200))
+    // Before the time_zone migration applies, the same self-scoped read without the column.
+    // The failed probe is withdrawn from the session loader first, so a recovered read is not a reload failure.
+    // The loader hands back a failed first read as error, and a failed refresh that kept earlier rows
+    // (a bootstrap snapshot, say) as refreshFailure beside those rows: both are the same missing column.
     .then((result) => (missingTimeZoneColumn(result?.error ?? result?.refreshFailure)
       ? retryAfterProbe(result, () => client.from("member_cases").select(withoutTimeZoneColumn(MEMBER_CASE_COLUMNS)).eq("user_id", user.id).order("updated_at", { ascending: false }).limit(200))
       : result));
   // The open step deadlines on the member's own active cases, so My cases and
-  // Home show the date staff rank on. Scoped by the member's own case ids.
+  // Home show the date staff What to do next ranks on. Scoped by the member's
+  // own case ids: a staff-role account's casework read reaches other cases.
   // Soft: a failed read leaves each case on its own deadline.
   const stepDeadlinesRequest = memberCasesRequest.then((result) => readOpenStepDeadlines(client,
     (Array.isArray(result?.data) ? result.data : []).filter((row) => row?.status === "active").map((row) => row.id)))
     .catch((error) => ({ data: null, error }));
-  const accessibleFormsRequest = fetchAllAccessibleMemberForms(client);
+  // The
+  // organization surveys (Engagement studio) open to this viewer. They live in
+  // get_member_engagement_snapshot, not member_surveys, so Home's count and its
+  // survey card never saw them while Voice listed them. A failure does not
+  // block the shell, but Home needs to distinguish it from no surveys.
+  const organizationSurveysRequest = Promise.resolve()
+    .then(() => client.rpc("get_member_engagement_snapshot"))
+    .catch((error) => ({ data: null, error }));
+  const accessibleFormsRequest = fetchAllAccessibleMemberForms(client, user);
   const requests = await Promise.all([
     profileRequest,
     client.from("member_notifications").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(200),
-    client.from("member_conversations").select("*").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(100),
+    memberConversationsRequest,
     memberMessagesRequest,
     // audience_scope rides along so the member surface can say which boundary
     // a broadcast was published against. RLS already decides whether the row
     // is visible at all; this is the row explaining itself, not a filter.
-    client.from("member_broadcasts").select("id,sender,title,body,published_at,locale,audience_scope").is("retracted_at", null).order("published_at", { ascending: false }).limit(50),
+    client.from("member_broadcasts").select("id,sender,title,body,published_at,locale,audience_scope").is("retracted_at", null).order("published_at", { ascending: false }).limit(MEMBER_ANNOUNCEMENT_LIMIT),
     client.from("member_broadcast_receipts").select("broadcast_id,read_at").eq("user_id", user.id),
     // Explicit self-scope is load-bearing here, not belt-and-braces: the PR4a
     // coordinator policies make these two tables cross-member readable for
@@ -1110,7 +1601,8 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // tsvector to both tables, and a boot snapshot has no use for a search
     // document it cannot query — `*` would ship one per case and per note.
     memberCasesRequest,
-    client.from("member_case_updates").select(MEMBER_CASE_UPDATE_COLUMNS).eq("user_id", user.id).order("created_at", { ascending: false }).limit(1000),
+    client.from("member_case_updates").select(MEMBER_CASE_UPDATE_COLUMNS).eq("user_id", user.id)
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(POSTGREST_MAX_ROWS),
     // Deliberately NOT filtered on closes_at: votability and visibility are
     // different things. The 20260725000000 RPCs refuse a closed ballot/pulse
     // server-side, and planItems marks closed rows so the UI disables the
@@ -1120,24 +1612,20 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // Also not filtered on active since 20260809010000: a flag-closed ballot
     // is exactly the one whose published results must render (UB-VOTE-02) —
     // the old .eq("active", true) filter made results unreachable for every
-    // explicitly-deactivated ballot ( finding 3). The
+    // explicitly-deactivated ballot (sol review of #728). The
     // retention filter below still bounds what actually renders; RLS bounds
     // rows to the member's chapter + union-wide (UB-VOTE-03).
     // No per-ballot choice read here: since 20260808230000 choices live in
     // member_ballot_choices with no voter column, so there is no row a client
     // could self-read — the member's receipt (below) IS the voted state.
-    client.from("member_ballots").select("id,title,title_es,body,body_es,closes_at,active,order_index,quorum_target,chapter_id,campaign_state,published_at,closed_at,member_ballot_options(id,ballot_id,label,label_es,order_index)").order("order_index"),
+    client.from("member_ballots").select("id,title,title_es,body,body_es,closes_at,active,order_index,quorum_target,max_selections,chapter_id,campaign_state,published_at,closed_at,member_ballot_options(id,ballot_id,label,label_es,order_index)").order("order_index"),
     client.from("member_surveys").select("id,title,title_es,body,body_es,closes_at,active,order_index,chapter_id,campaign_state,published_at,closed_at,member_survey_options(id,survey_id,label,label_es,order_index)").order("order_index"),
     client.from("member_survey_responses").select("survey_id,option_id").eq("user_id", user.id),
     client.from("member_rights_lessons").select("*").order("order_index"),
     client.from("member_rights_progress").select("lesson_id,completed_steps").eq("user_id", user.id),
-    client.from("member_steward_requests").select("id,lesson_id,status,created_at").eq("user_id", user.id).order("created_at", { ascending: false }),
-    client.from("member_guide_threads").select("id,title,created_at,updated_at").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(30),
-    client.from("member_guide_messages").select("id,thread_id,role,body,sources,created_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(300),
-    // Participation is derived only from verified lifecycle events. Filing a
-    // case, voting, asking for help, messaging, or reporting harm is not an
-    // engagement score and must never advance a member's recognition state
-    // (20260724053134 retired client action-log writes and point minting).
+    readStewardRequests(client, user.id),
+    client.from("member_guide_threads").select("id,title,created_at,updated_at").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(COMPASS_HISTORY_LIMITS.conversations),
+    client.from("member_guide_messages").select("id,thread_id,role,body,sources,created_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(COMPASS_HISTORY_LIMITS.messages),
     client.from("member_participation_events").select("activity_kind,rung,source_kind,source_id,occurred_at").eq("user_id", user.id).gte("occurred_at", new Date(queryNowMs - 7 * 86400000).toISOString()).order("occurred_at"),
     client.from("member_ballot_receipts").select("ballot_id,receipt_code,issued_at").eq("user_id", user.id),
     client.rpc("get_member_rewards_summary"),
@@ -1149,7 +1637,7 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     memberEventsRequest,
     client.from("member_event_rsvps").select("event_id,status").eq("user_id", user.id),
     client.from("member_event_checkins").select("event_id").eq("user_id", user.id),
-    client.from("member_workload_logs").select("id,priority,pending,unread_docs,todos,referrals,ce_activities,assistance_requests,aged_cases,weekly_assigned,employment,pt_hours,on_plan,ot_worked,ot_hours,leave_type,leave_timing,half_day,no_intake,note,receipt_code,created_at,sub_details,workload_configuration,workload_values,workload_status").eq("user_id", user.id).order("created_at", { ascending: false }).limit(100),
+    readMemberWorkload(client, user.id),
     client.rpc("get_workload_stats"),
     // RLS returns the caller's forms plus the narrow cross-member read already
     // granted to an accepted alliance-grievance co-signer. Keep user_id only
@@ -1168,7 +1656,12 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // drafts render under their PINNED version — submit_form validates against
     // the pinned required keys, so rendering the current version instead could
     // ask for a different field set than the server will enforce.
-    fetchAllFormTemplates(client, "key,version,label_en,label_es,blurb_en,blurb_es,icon,points,active,sort,field_schema"),
+    fetchAllFormTemplates(client, "key,version,label_en,label_es,blurb_en,blurb_es,icon,points,active,sort,field_schema,organization_id,is_platform_seed"),
+    // Rewards catalog (point rules + tier ladder) for the Rewards screen —
+    // both tables are select-all to authenticated. Additive: degrades to []
+    // so the screen renders its empty states instead of blanking the app.
+    RETIRED_READ,
+    RETIRED_READ,
     // Compass knowledge rows are chapter-scoped by RLS. This critical boot
     // corpus is bounded for every hat; complete staff review is independently
     // keyset-paged by the Knowledge workspace. Only verified published rows
@@ -1184,33 +1677,55 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // status DESCENDING so truncation at the cap eats the least time-critical
     // column first: needs_review, in_progress, done (already windowed), then
     // backlog. Ascending loaded every backlog card before the active columns.
-    client.from("chapter_tasks").select(CHAPTER_TASK_COLUMNS).or(`status.neq.done,done_at.gte.${TASK_DONE_FLOOR}`).order("status", { ascending: false }).order("order_index").order("created_at").limit(500),
+    readTaskSettings((columns) => client.from("chapter_tasks").select(columns).or(`status.neq.done,done_at.gte.${TASK_DONE_FLOOR}`).order("status", { ascending: false }).order("order_index").order("created_at").limit(500)),
     // The roster is an identity-safe RPC, not a profile-table read. Task
     // messages are participant-only under RLS. Both are rollout-safe additions.
     chapterScopedRequest(() => client.rpc("list_chapter_task_assignees")),
     taskMessagesRequest,
     // Full product completion surfaces. Each is additive so the existing
     // member shell remains usable while the migration rolls out.
-    client.from("chapter_spaces").select("*").is("archived_at", null).order("updated_at", { ascending: false }),
-    client.from("chapter_threads").select("*").order("updated_at", { ascending: false }).limit(200),
-    // Keep the newest 1,000 replies globally, then restore chronological
-    // order per thread below. Ascending + limit silently kept the oldest.
-    channelPostsRequest,
-    client.from("member_intake_reports").select("*").order("created_at", { ascending: false }).limit(200),
-    client.from("chapter_documents").select("*").order("updated_at", { ascending: false }).limit(200),
-    client.from("chapter_records").select("*").is("archived_at", null).order("occurred_at", { ascending: false }).limit(300),
-    client.from("chapter_handshakes").select("*,union_orgs(name,city,state,affiliation)").order("updated_at", { ascending: false }).limit(100),
+    // Organize pages these four at a time, and many spaces can
+    // share one updated_at (a seed fill stamps them together). Name, then id,
+    // settle the order so a reload between pages cannot repeat or skip one.
+    client.from("chapter_spaces").select("*").is("archived_at", null).order("updated_at", { ascending: false })
+      .order("name", { ascending: true }).order("id", { ascending: true }),
+    // One row past the window says whether older threads exist; the page
+    // still shows the newest MEMBER_CHAPTER_THREAD_LIMIT.
+    client.from("chapter_threads").select("*").order("updated_at", { ascending: false })
+      .order("id", { ascending: false }).limit(MEMBER_CHAPTER_THREAD_LIMIT + 1),
+    threadPostsRequest,
+    readIntakeReports(client),
+    client.from("chapter_documents").select("*,chapters!chapter_documents_chapter_id_fkey(name)").order("updated_at", { ascending: false })
+      .order("id", { ascending: false }).limit(MEMBER_CHAPTER_DOCUMENT_LIMIT),
+    // An organization-wide staff hat may read every chapter's
+    // copy of the same minutes (the seed posts one per chapter, as a secretary
+    // does), so the record list asks only for the selected chapter's rows, as
+    // the institutional record reader does.
+    profileRequest.then((result) => {
+      if (result.error || !result.data?.chapter_id) return { data: [], error: result.error || null };
+      return client.from("chapter_records").select("*").eq("chapter_id", result.data.chapter_id).is("archived_at", null)
+        .order("occurred_at", { ascending: false }).limit(300);
+    }),
+    client.from("chapter_handshakes").select("*,union_orgs(name,city,state,affiliation),requesting_chapter:chapters!chapter_handshakes_chapter_id_fkey(name)").order("updated_at", { ascending: false }).limit(100),
     client.from("chapter_governance_requests").select("*").order("created_at", { ascending: false }).limit(100),
     // A public registry entry is not a receiving tenant. Only operator-
     // verified chapter bindings can appear as two-sided handshake targets.
-    client.from("chapter_union_org_bindings")
-      .select("union_orgs(id,name,city,state,affiliation)")
-      .eq("status", "verified")
-      .limit(250),
+    client.rpc("list_verified_partner_chapters").then((result) => (
+      result?.error && ["PGRST202", "42883"].includes(result.error.code)
+        ? retryAfterProbe(result, () => client.from("chapter_union_org_bindings")
+          .select("chapter_id,union_orgs(id,name,city,state,affiliation)").eq("status", "verified").limit(250)
+          .then((table) => (table.error ? table : {
+            data: (Array.isArray(table.data) ? table.data : []).flatMap((row) => (
+              row?.union_orgs?.id ? [{ chapter_id: row.chapter_id, ...row.union_orgs }] : []
+            )),
+            error: null,
+          })))
+        : result
+    )),
     // Chapter standing for the desktop dashboard tile. The server ships a
     // K-floored BAND over a frozen quarter — the design's ordinal rank is
     // deliberately refused as a comparison oracle (20260728171500). Additive:
-    // degrades to null and the dashboard renders without the standing tile.
+    // degrades to null and the tile row falls back to points/tier.
     // APPEND ONLY: this array is destructured below by hand-written indices.
     chapterStandingRequest,
     // The chapter's own workstream vocabulary (per-chapter entity, staff
@@ -1219,7 +1734,12 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // to exist on cards. Additive: degrades to [] pre-migration, where the
     // view falls back to the strings on the loaded cards.
     client.from("chapter_workstreams").select("id,name").order("name"),
-    // Steward appointments (REQ-UG-STEWARD-APPOINTMENTS-20260801). An RPC,
+    // Reward catalog + the caller's own grants (grant/claim/revoke
+    // machinery). Both additive: degrade to [] so a pre-migration deploy
+    // still renders the existing rewards view.
+    RETIRED_READ,
+    RETIRED_READ,
+    // Steward appointments. An RPC,
     // not a table read: the definer resolves steward display names without
     // widening member_profiles RLS. Additive — degrades to [] so a
     // pre-migration deploy still renders the member shell.
@@ -1240,11 +1760,18 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     client.from("chapter_task_activity").select(CHAPTER_TASK_ACTIVITY_COLUMNS).order("created_at", { ascending: false }).limit(4000),
     // Ordered full assignee sets. The legacy assignee_id remains the primary
     // fallback while this additive table rolls out.
-    // #9125: the exact count comes back in the same response (Content-Range),
-    // so Home can tell a read the server cut short from a complete one.
+    // The exact count comes back in the same response (Content-Range),
+    // so Home can tell a cut-short read from a whole one whatever row cap the
+    // server applies.
     client.from("chapter_task_assignments").select(CHAPTER_TASK_ASSIGNMENT_COLUMNS, { count: "exact" }).order("position").limit(CHAPTER_TASK_ASSIGNMENT_LIMIT),
     // Device-file attachments (additive — degrades to [] pre-migration).
     client.from("chapter_task_files").select(CHAPTER_TASK_FILE_COLUMNS).order("created_at", { ascending: false }).limit(2000),
+    // First page of the itemized points ledger (UB-RWD-03): the events behind
+    // the lifetime total the hero prints. Own-rows RLS scopes it; the explicit
+    // .eq keeps the (user_id, occurred_at desc) index openable at its leading
+    // column (same planner note as the action-log read above). One row past
+    // the page proves a next page exists. Additive — degrades to unavailable.
+    RETIRED_READ,
     // Staff two-step standing (UB-IDN-03 / UB-DESK-04). Self-scoped and
     // role-free by design: when the org policy is on and this member never
     // enrolled, member_has_role refuses them everywhere, so no staff surface
@@ -1258,12 +1785,20 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // may expose chapter cases while this member surface must remain private.
     fetchAllCaseFiles((from, to) => client.from("member_case_files").select(MEMBER_CASE_FILE_COLUMNS).eq("user_id", user.id)
       .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to)),
+    // Reward effects are never inferred from client-visible grant rows. The
+    // definer joins the caller's live, non-revoked grant to an active catalog
+    // row and returns only bounded effect metadata. Additive during rollout.
+    RETIRED_READ,
+    // Both reward-backed surfaces are server projections. Empty means either
+    // no live entitlement/content or a pre-migration deploy; the client never
+    // infers access from the visible catalog or grant ledger.
+    RETIRED_READ,
     chapterScopedRequest(() => client.rpc("list_weekly_questions")),
     // Official-form attachment metadata. Owner RLS includes every state;
     // signature strokes live in private and never join this browser load.
     // Every attachment of every form this load shows, read completely: the
-    // signature names the confirmed attachments on screen, and an
-    // oldest-first 1,000-row read missed a newer attachment.
+    // signature names the confirmed attachments on screen, so a missing row
+    // would refuse every signature on that form.
     accessibleFormsRequest.then((forms) => fetchFormFilesFor(client, forms?.data)),
     // RPC-only self preference. Additive during rollout, but a failed read is
     // carried as unavailable so the fourth tab never presents defaults as a
@@ -1290,6 +1825,7 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // server projection supplies only the caller's code, their request edges,
     // and accepted conversations; no member directory enters client state.
     client.rpc("list_reward_peer_contact"),
+    RETIRED_READ,
     // Authoritative organization-wide and chapter-scoped hats for the
     // selected membership. Keep this append-only because request indices
     // above are a hand-maintained compatibility contract.
@@ -1301,69 +1837,91 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // Find my steward: the caller's own chapter stewards with the contact
     // affordances each steward opted into. Soft — a chapter with no steward,
     // or a deployment before the roster RPC exists, renders the empty state
-    // rather than failing the whole boot.
-    client.rpc("get_member_chapter_stewards"),
-    // REQ-UG-REMIND-HERE-20261001: /remind here reminders that reached the
+    // rather than failing the whole boot. A passing failure (a busy pool, a
+    // statement timeout) is retried once, as chapter standing is.
+    readSoftRpcWithRetry(() => client.rpc("get_member_chapter_stewards")),
+    // /remind here reminders that reached the
     // caller as channel staff. Soft: Messages shows none if it fails.
     client.rpc("list_channel_here_reminders", { p_limit: 50 }),
-    // Union Ground's safe recognition (20260724053134), APPENDED so the
-    // hand-written indices above stay fixed: the summary, the five voluntary
-    // capacity-building rules, and the member's own verified events. All
-    // additive and read-only to the member; the browser has no write grant.
-    client.rpc("get_member_recognition_summary"),
-    client.from("member_recognition_rules").select("recognition_kind,label_en,label_es,description_en,description_es,weekly_cap").eq("active", true).order("recognition_kind"),
-    client.from("member_recognition_events").select("id,recognition_kind,source_label,occurred_at,verified_at").eq("user_id", user.id).order("occurred_at", { ascending: false }).limit(100),
+    // Which workload categories the organization shows, in its order. Soft:
+    // the Workload log shows all eight in the default order if it fails.
     client.rpc("get_organization_workload_categories"),
     client.rpc("get_organization_workload_configuration"),
+    // The caller's
+    // own referral code and count of members recruited this year. Soft: no code
+    // and no recruited tile if it fails.
+    RETIRED_READ,
+    // The organization's own case types. Soft: the starter six are offered
+    // and every type shows as stored if it fails.
+    client.from("organization_case_types").select(CASE_TYPE_CATALOG_COLUMNS),
+    // The people the caller blocked, whose channel posts become one
+    // quiet line. The session loader asks with a short limit of its own.
+    client.rpc("get_my_channel_blocks"),
   ]);
-  const reportCard = softData(await reportCardRequest, "Member analytics report card", null);
-  const organizationSurveys = organizationSurveysFromSnapshot(
-    softData(await engagementRequest, "Member engagement", null),
-  );
+  const [recognitionResult, recognitionRulesResult, recognitionEventsResult] = await recognitionRequest;
+  const recognition = softData(recognitionResult, "Recognition summary", {}) ?? {};
+  const recognitionRuleRows = softData(recognitionRulesResult, "Recognition rules", []);
+  const recognitionEventRows = softData(recognitionEventsResult, "Recognition events", []);
+  const reportCardResult = await reportCardRequest;
+  const reportCardUnavailable = softFailed(reportCardResult, "Member analytics report card") || Boolean(reportCardResult.refreshFailure);
+  const reportCard = reportCardUnavailable ? null : reportCardResult.data ?? null;
+  const caseUlpResult = await caseUlpRequest;
+  const caseUlpUnavailable = softFailed(caseUlpResult, "Case ULP deadlines");
+  const caseUlpSummary = caseUlpUnavailable ? [] : caseUlpResult.data;
+  // Home's next-deadline card says when step deadlines could not load,
+  // rather than counting down to a case's older fallback date as if current.
+  const stepDeadlinesResult = await stepDeadlinesRequest;
+  const stepDeadlinesUnavailable = softFailed(stepDeadlinesResult, "Case step deadlines");
+  const stepDeadlineRows = stepDeadlinesUnavailable ? [] : stepDeadlinesResult.data ?? [];
 
-
-  // The profile is a single() read and the whole member identity hangs off it,
-  // so a missing row is a failure, not an empty list.
-  const profile = requireRow(requests[0], "Profile");
-  const lang = profile.language === "es" ? "es" : "en";
+  const profile = requireData(requests[0], "Profile");
+  const lang = languageOrDefault(profile.language);
   const notifications = requireData(requests[1], "Notifications");
-  const conversations = requireData(requests[2], "Conversations");
-  // Read newest-first under a cap (see above), restored to chronological here.
+  if (requests[2].conversations.error) {
+    // The session loader keeps a page it already drew through a read that got
+    // no answer, and closes it on every other failure.
+    throw Object.assign(new MemberApiError("Conversations", requests[2].conversations.error), { unanswered: requests[2].unanswered === true });
+  }
+  const conversations = requests[2].conversations.data;
   const messages = requireData(requests[3], "Messages");
-  const privateEarlier = requests[3].earlierBefore;
-  const olderConversations = privateEarlier
-    ? await conversationsWithOlderMessages(client, user.id, conversations.map((row) => row.id), privateEarlier)
-    : new Set();
   const broadcasts = requireData(requests[4], "Broadcasts");
   const receipts = requireData(requests[5], "Broadcast receipts");
   const cases = requireData(requests[6], "Cases");
-  const caseUpdates = [...requireData(requests[7], "Case updates")].reverse();
+  // Keep case cards and fallback timelines chronological after selecting the newest window.
+  const caseUpdates = requireData(requests[7], "Case updates").slice().reverse();
   const ballots = requireData(requests[8], "Ballots");
   const surveys = requireData(requests[9], "Surveys");
   const responses = requireData(requests[10], "Survey responses");
-  const lessons = requireData(requests[11], "Rights lessons");
+  const bundledLessons = requireData(requests[11], "Rights lessons");
   const progress = requireData(requests[12], "Rights progress");
   const stewardRequests = requireData(requests[13], "Steward requests");
   const guideThreads = requireData(requests[14], "Guide threads");
-  const guideMessages = [...requireData(requests[15], "Guide messages")].reverse();
+  const guideMessages = orderGuideMessages(requireData(requests[15], "Guide messages"));
   const actions = softData(requests[16], "Participation events", []);
-  // Rewards, receipts, and roles are additive features: degrade to safe
-  // defaults on error instead of blanking the whole member app.
-  const ballotReceipts = softData(requests[17], "Ballot receipts", []);
-  const rewards = softData(requests[18], "Rewards", {});
+  // Keep the rest of the app usable without assuming a vote or points balance.
+  const ballotReceiptsUnavailable = softFailed(requests[17], "Ballot receipts") || Boolean(requests[17].refreshFailure);
+  const ballotReceipts = ballotReceiptsUnavailable ? [] : (requests[17].data ?? []);
+  const rewardsUnavailable = softFailed(requests[18], "Rewards");
+  const rewards = rewardsUnavailable ? {} : (requests[18].data ?? {});
   // A roles read that FAILED is not a member with no roles. The degraded []
   // keeps every role-gated surface conservatively closed, but the staff
   // route gate must know the difference: bouncing a steward off their desk
   // over a transient read error is a redirect, not a safety.
   const legacyRolesUnknown = softFailed(requests[19], "Roles");
-  const membershipRolesUnknown = softFailed(requests[69], "Organization roles");
+  const membershipRolesUnknown = softFailed(requests[77], "Organization roles");
   const rolesUnknown = legacyRolesUnknown || membershipRolesUnknown;
   const legacyRoles = legacyRolesUnknown ? [] : (requests[19].data ?? []).map((item) => item.role);
-  const membershipRows = membershipRolesUnknown ? [] : requests[69].data ?? [];
-  const organizationConfiguration = softData(requests[70], "Organization configuration", null);
+  const membershipRows = membershipRolesUnknown ? [] : requests[77].data ?? [];
+  const organizationConfiguration = softData(requests[78], "Organization configuration", null);
   const selectedOrganizationMembership = Array.isArray(membershipRows)
     ? membershipRows.find((item) => item?.selected) ?? null
     : null;
+  // Use the current organization's country before showing bundled US law
+  // in either Home's plan or the rights/search projection.
+  const bundledRightsAvailable = organizationConfiguration?.regionalFormats?.country === "US"
+    && (!selectedOrganizationMembership?.organizationId
+      || selectedOrganizationMembership.organizationId === organizationConfiguration.organizationId);
+  const lessons = bundledRightsAvailable ? bundledLessons : [];
   const grantedRoles = rolesUnknown ? [] : mergeSelectedMembershipRoles(legacyRoles, membershipRows);
   // UB-IDN-03 / UB-DESK-04. member_roles still holds the grant — the org policy
   // suspends what it BUYS, it does not revoke it — but with the policy on and no
@@ -1371,10 +1929,14 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   // anyway would offer a switch that leads only to "admin role required", so the
   // client mirrors the server: no usable role until the factor exists. The
   // explanation lives in Settings, where the fix also lives.
-  const staffMfaStanding = softData(requests[53], "Staff two-step standing", null);
+  const staffMfaStanding = softData(requests[58], "Staff two-step standing", null);
   const staffMfaBlocked = Boolean(staffMfaStanding?.blocked);
-  const roles = staffMfaBlocked ? [] : grantedRoles;
+  // A roster officer role left after the organization
+  // turned its switch off (or while it is held) is no office: it names no
+  // office on Home or the top bar and authorizes no worn hat.
+  const roles = staffMfaBlocked ? [] : offeredChapterOfficeRoles(grantedRoles, organizationConfiguration);
   const eventRows = softData(requests[20], "Events", []);
+  const eventsUnavailable = Boolean(requests[20].error || requests[20].refreshFailure);
   const eventRsvps = softData(requests[21], "Event RSVPs", []);
   const eventCheckins = softData(requests[22], "Event check-ins", []);
   const workloadRows = softData(requests[23], "Workload logs", []);
@@ -1391,10 +1953,11 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   const chapterRows = softData(requests[27], "Chapters", []);
   const chapterNameById = new Map(chapterRows.map((item) => [item.id, item.name]));
   const templateRows = softData(requests[28], "Form template registry", []);
-  const kbArticleRows = softData(requests[29], "KB articles", []);
-  const recognition = softData(requests[74], "Recognition summary", {}) ?? {};
-  const recognitionRuleRows = softData(requests[75], "Recognition rules", []);
-  const recognitionEventRows = softData(requests[76], "Recognition events", []);
+  // A failed rules read must not read as "referral points are off",
+  // so the failure is carried beside the (then empty) rule list.
+  // A failed read and an empty table both give no rows; Home must tell them
+  // apart (an empty ladder is not a catalog that could not load).
+  const kbArticleRows = softData(requests[31], "KB articles", []);
   // A compromised/over-broad read must not revive the quarantined prototype
   // corpus client-side. Live management rows need a real chapter and may never
   // be samples; the member/search corpus is the verified published subset.
@@ -1403,47 +1966,80 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     .filter((article) => article.chapterId && !article.isSample);
   const publishedKnowledge = chapterKnowledge.filter((article) =>
     article.status === "published" && article.verifiedBy && article.verifiedAt);
-  const chapterTaskRows = softData(requests[30], "Chapter tasks", []);
-  const taskAssigneeRows = softData(requests[31], "Task assignees", []);
-  const taskMessageRows = softData(requests[32], "Task messages", []);
-  const spaceReads = requireData(requests[71], "Chapter read cursors");
+  const chapterTaskRows = softData(requests[32], "Chapter tasks", []);
+  const taskAssigneeRows = softData(requests[33], "Task assignees", []);
+  const taskMessageRows = softData(requests[34], "Task messages", []);
+  const spaceReads = requireData(requests[79], "Chapter read cursors");
   // Find my steward roster. Soft by construction: an empty array is a real
   // answer (a chapter with no steward) and renders the card's empty state.
-  const chapterStewards = normalizeChapterStewards(softData(requests[72], "Chapter stewards", []));
+  const chapterStewards = normalizeChapterStewards(softData(requests[80], "Chapter stewards", []));
   const spaceReadCursor = (id) => spaceReads.find((row) => row.space_id === id)?.last_read_at;
-  const spaceRows = softData(requests[33], "Chapter spaces", []);
-  const threadRows = softData(requests[34], "Chapter threads", []);
-  const threadPostRows = softData(requests[35], "Chapter thread posts", []);
-  const threadPostsEarlierBefore = requests[35]?.earlierBefore ?? null;
-  const intakeRows = softData(requests[36], "Member intake", []);
-  const documentRows = softData(requests[37], "Chapter documents", []);
-  const recordRows = softData(requests[38], "Chapter record", []);
-  const handshakeRows = softData(requests[39], "Chapter handshakes", []);
-  const governanceRows = softData(requests[40], "Governance requests", []);
-  const partnerOrgRows = softData(requests[41], "Partner organizations", [])
-    .flatMap((row) => row?.union_orgs ? [row.union_orgs] : []);
-  const chapterStanding = softData(requests[42], "Chapter standing", null);
-  const workstreamRows = softData(requests[43], "Chapter workstreams", []);
-  const appointmentRows = softData(requests[44], "Appointments", []);
-  const taskDependencyRows = softData(requests[45], "Task dependencies", []);
-  const taskSubtaskRows = softData(requests[46], "Task subtasks", []);
-  const taskWatchRows = softData(requests[47], "Task watches", []);
-  const taskCommentsUnavailable = softFailed(requests[48], "Task comments");
-  const taskCommentRows = requests[48].data ?? [];
-  const taskCommentsTruncated = !taskCommentsUnavailable && requests[48].truncated === true;
-  const taskAttachmentRows = softData(requests[49], "Task authorized records", []);
-  const taskActivityRows = softData(requests[50], "Task activity", []);
-  const taskFileRows = softData(requests[52], "Task files", []);
-  // The chapter-wide assignment read stops at CHAPTER_TASK_ASSIGNMENT_CUT rows
-  // (the server's max_rows, #9125), so in a chapter that large it may leave out
-  // the member's own assignment and drop the task from Home's "Assigned to you"
-  // and the member from the task's assignees. Only then, read the member's own
-  // assignments on tasks still open, bounded by the member. Soft: the
-  // chapter-wide rows still apply if this read fails.
-  const chapterAssignmentRows = softData(requests[51], "Task assignments", []);
-  // Cut short when the server counted more rows than it returned. With no
-  // count (an older server or a retained snapshot), fall back to the row cap.
-  const chapterAssignmentTotal = Number.isInteger(requests[51]?.count) ? requests[51].count : null;
+  const spaceRows = softData(requests[35], "Chapter spaces", []);
+  const threadWindowRows = softData(requests[36], "Chapter threads", []);
+  const threadRows = threadWindowRows.slice(0, MEMBER_CHAPTER_THREAD_LIMIT);
+  const { blocks: channelBlocks, unknown: channelBlocksUnknown } = await memberChannelBlocks(requests[86], profile.chapter_id,
+    requests[75].data?.conversations?.filter?.((chat) => chat?.state === "blocked_by_viewer").map((chat) => chat.id));
+  const threadPostRows = withholdChannelPosts(softData(requests[37], "Chapter thread posts", []), channelBlocks);
+  // A failed channel read gives the same empty
+  // list as "no channels", so say it degraded; Catch up then shows a dash,
+  // not a count it could not read, and drops no channel card.
+  // A failed first read comes back as error; a failed refresh that kept earlier
+  // rows, as refreshFailure (memberSessionLoader). Either way the channels shown
+  // are not this read's, so the count is a dash.
+  // The read cursors (requests[79]) count too: every unread count is worked
+  // out from them, so a cursor refresh that failed over kept rows leaves the
+  // counts as old as those rows.
+  const readFailed = (result) => Boolean(result?.error || result?.refreshFailure);
+  // So does a failed read of the reader's blocks: whose posts count is unknown.
+  let channelsDegraded = channelBlocksUnknown || [requests[35], requests[36], requests[37], requests[79]].some(readFailed);
+  // The spaces read itself came back good: a space it no longer lists is gone,
+  // even while the threads or posts read is degraded.
+  const channelSpacesRead = !readFailed(requests[35]);
+  const postsByThreadId = new Map();
+  for (const post of threadPostRows) {
+    const threadId = post.thread_id;
+    const posts = postsByThreadId.get(threadId);
+    if (posts) posts.push(post);
+    else postsByThreadId.set(threadId, [post]);
+  }
+  const threadPostsEarlierBefore = requests[37]?.earlierBefore ?? null;
+  const messagesEarlierBefore = requests[3]?.earlierBefore ?? null;
+  // A full window asks each conversation whether it lost older rows,
+  // so only those say so (and page back from the window's oldest message).
+  const olderConversations = messagesEarlierBefore
+    ? await conversationsWithOlderMessages(client, user.id, conversations.map((row) => row.id), messagesEarlierBefore)
+    : new Set();
+  const intakeRows = softData(requests[38], "Member intake", []);
+  const documentRows = softData(requests[39], "Chapter documents", []);
+  const recordRows = softData(requests[40], "Chapter record", []);
+  const handshakeRows = softData(requests[41], "Chapter handshakes", []);
+  const governanceRows = softData(requests[42], "Governance requests", []);
+  const partnerOrgRows = softData(requests[43], "Partner organizations", [])
+    .flatMap((row) => row?.id ? [{ id: row.id, name: row.name, city: row.city, state: row.state, affiliation: row.affiliation }] : []);
+  const chapterStanding = softData(requests[44], "Chapter standing", null);
+  const workstreamRows = softData(requests[45], "Chapter workstreams", []);
+  const appointmentRows = softData(requests[48], "Appointments", []);
+  const taskDependencyRows = softData(requests[49], "Task dependencies", []);
+  const taskSubtaskRows = softData(requests[50], "Task subtasks", []);
+  const taskWatchRows = softData(requests[51], "Task watches", []);
+  const taskCommentsUnavailable = softFailed(requests[52], "Task comments");
+  const taskCommentRows = requests[52].data ?? [];
+  const taskCommentsTruncated = !taskCommentsUnavailable && requests[52].truncated === true;
+  const taskAttachmentRows = softData(requests[53], "Task authorized records", []);
+  const taskActivityRows = softData(requests[54], "Task activity", []);
+  const taskFileRows = softData(requests[56], "Task files", []);
+  // Tooling ledger 248, the web twin: the
+  // chapter-wide assignment read stops at CHAPTER_TASK_ASSIGNMENT_CUT rows (the
+  // server's max_rows), so in a chapter that large it may leave out the
+  // member's own assignment and drop the task from Home's "Assigned to you"
+  // and the member from the task's assignees. Only then, read the
+  // member's own assignments on tasks still open, bounded by the member. An
+  // ordinary boot stays within its request budget. Soft: the chapter-wide rows
+  // still apply if this read fails.
+  const chapterAssignmentRows = softData(requests[55], "Task assignments", []);
+  // Cut short when the server counted more rows than it returned. With
+  // no count (an older server or a retained snapshot), fall back to the row cap.
+  const chapterAssignmentTotal = Number.isInteger(requests[55]?.count) ? requests[55].count : null;
   const chapterAssignmentsCut = chapterAssignmentTotal === null
     ? chapterAssignmentRows.length >= CHAPTER_TASK_ASSIGNMENT_CUT
     : chapterAssignmentTotal > chapterAssignmentRows.length;
@@ -1451,37 +2047,45 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     ? await client.from("chapter_task_assignments")
       .select(`${CHAPTER_TASK_ASSIGNMENT_COLUMNS},chapter_tasks!inner(status)`)
       .eq("assignee_id", user.id).neq("chapter_tasks.status", "done")
-      // Past 500 open assignments the oldest assigned, the likeliest to be
-      // overdue, stay in.
+      // Ledger 258, as on the phone: past 500 open
+      // assignments the oldest assigned, the likeliest to be overdue, stay in.
       .order("assigned_at", { ascending: true }).order("id").limit(500)
     : null;
-  // The chapter-wide rows still apply, so a failed own read (or a failed
-  // refresh after an earlier good one, which carries refreshFailure) is
-  // withdrawn from the session registry and raises no "reload failed" alert.
+  // Ledger 258: the chapter-wide rows still apply, so a failed
+  // own read is withdrawn from the session registry and raises no "reload
+  // failed" alert on Home or the board.
+  // Also a failed refresh after an earlier own read succeeded,
+  // which keeps those rows and carries refreshFailure instead of an error.
   if (ownAssignmentRead?.error || ownAssignmentRead?.refreshFailure) ownAssignmentRead.withdraw?.();
   const ownAssignmentRows = ownAssignmentRead ? softData(ownAssignmentRead, "Own task assignments", []) : [];
   const taskAssignmentRows = withOwnTaskAssignments(chapterAssignmentRows, ownAssignmentRows, chapterTaskRows);
-  const reportPreferencesUnavailable = softFailed(requests[54], "Report preferences");
-  const reportPreferences = reportPreferencesUnavailable ? null : requests[54].data ?? null;
-  const caseFileRows = softData(requests[55], "Case files", []).map(memberCaseFileFromRow);
-  const weeklyQuestionPayload = softData(requests[56], "Weekly questions", []);
+  // A failed ledger read renders an explicit unavailable notice — an empty
+  // itemized list under a non-zero lifetime total would read as data loss.
+  const reportPreferencesUnavailable = softFailed(requests[59], "Report preferences");
+  const reportPreferences = reportPreferencesUnavailable ? null : requests[59].data ?? null;
+  const caseFileRows = softData(requests[60], "Case files", []).map(memberCaseFileFromRow);
+  const weeklyQuestionPayload = softData(requests[63], "Weekly questions", []);
   const weeklyQuestions = Array.isArray(weeklyQuestionPayload) ? weeklyQuestionPayload : [];
-  const formFileRows = softData(requests[57], "Form files", []);
-  const workloadRemindersUnavailable = softFailed(requests[58], "Workload reminders");
+  // Tooling ledger 217 (1): a failed attachments read is not "no attachments".
+  // Each form carries filesUnavailable, so signing and submitting are held
+  // (the reviewed attachment list would be empty and refused as changed).
+  const formFilesUnavailable = softFailed(requests[64], "Form files");
+  const formFileRows = formFilesUnavailable ? [] : requests[64].data ?? [];
+  const workloadRemindersUnavailable = softFailed(requests[65], "Workload reminders");
   const workloadReminders = workloadRemindersUnavailable
     ? { available: false, reason: "read_error" }
-    : { available: true, ...(requests[58].data ?? {}) };
-  const messageReactionRows = softData(requests[59], "Message reactions", []);
-  const stepDeadlineRows = softData(await stepDeadlinesRequest, "Case step deadlines", []);
-  const savedMessageRows = softData(requests[60], "Saved messages", []);
-  const scheduledMessageRows = softData(requests[61], "Scheduled messages", []);
-  const messageReminderRows = softData(requests[62], "Message reminders", []);
-  const messageResourceRows = softData(requests[63], "Message resources", []);
-  const messageActivity = softData(requests[64], "Message activity", null);
-  const channelReminders = normalizeChannelReminders(softData(requests[73], "Channel reminders", []));
-  const taskTemplateDetailRows = softData(requests[67], "Task template details", []);
-  const peerContactUnavailable = softFailed(requests[68], "Reward peer contact");
-  const peerContactPayload = peerContactUnavailable ? null : requests[68].data;
+    : { available: true, ...(requests[65].data ?? {}) };
+  const workloadCategories = softData(requests[82], "Workload categories", null);
+  const messageReactionRows = softData(requests[66], "Message reactions", []);
+  const savedMessageRows = softData(requests[67], "Saved messages", []);
+  const scheduledMessageRows = softData(requests[68], "Scheduled messages", []);
+  const messageReminderRows = softData(requests[69], "Message reminders", []);
+  const messageResourceRows = softData(requests[70], "Message resources", []);
+  const messageActivity = softData(requests[71], "Message activity", null);
+  const channelReminders = normalizeChannelReminders(softData(requests[81], "Channel reminders", []));
+  const taskTemplateDetailRows = softData(requests[74], "Task template details", []);
+  const peerContactUnavailable = softFailed(requests[75], "Reward peer contact");
+  const peerContactPayload = peerContactUnavailable ? null : requests[75].data;
   const utilityIdField = (sourceKind) => sourceKind === "private" ? "private_message_id" : sourceKind === "channel" ? "channel_post_id" : "task_message_id";
   const utilitiesFor = (sourceKind, messageId) => ({
     reactions: messageReactionRows.filter((reaction) => reaction.source_kind === sourceKind && reaction[utilityIdField(sourceKind)] === messageId),
@@ -1489,7 +2093,7 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     reminder: messageReminderRows.find((reminder) => reminder.source_kind === sourceKind && reminder.status === "pending" && reminder[utilityIdField(sourceKind)] === messageId) || null,
   });
   const mappedTaskMessages = taskMessageRows.map((row) => ({ ...chapterTaskMessageFromRow(row), ...utilitiesFor("task", row.id) }));
-  // SEC-UG-MESSAGE-BODY-LIFECYCLE: a saved message or reminder must never
+  // A saved message or reminder must never
   // become the last place a removed body survives. The projection returns an
   // empty preview plus a translation key for a redacted source.
   const activitySource = (sourceKind, messageId) => {
@@ -1501,7 +2105,9 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     }
     if (sourceKind === "channel") {
       const row = threadPostRows.find((item) => item.id === messageId);
-      return row ? { preview: row.body, redacted: false, noticeKey: null, targetId: row.thread_id } : null;
+      // As in the activity read: a saved channel post or a reminder opens its
+      // thread and never repeats the words, whose author may be blocked by now.
+      return row ? { preview: "", redacted: false, noticeKey: null, targetId: row.thread_id } : null;
     }
     const row = taskMessageRows.find((item) => item.id === messageId);
     return row ? { preview: row.body, redacted: false, noticeKey: null, targetId: row.task_id } : null;
@@ -1541,9 +2147,10 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   // Steward rail badge counts: fetched AFTER the fan-out and only for steward
   // role holders — the RPC is role-gated server-side, so firing it for every
   // member boot would buy nothing but a guaranteed 42501 per session.
-  const stewardBadges = roles.includes("steward")
-    ? softData(await client.rpc("get_steward_badge_counts"), "Steward badges", null)
-    : null;
+  const stewardBadgeResult = roles.includes("steward") ? await client.rpc("get_steward_badge_counts") : null;
+  const stewardBadgesUnavailable = Boolean(stewardBadgeResult
+    && (softFailed(stewardBadgeResult, "Steward badges") || stewardBadgeResult.refreshFailure));
+  const stewardBadges = stewardBadgesUnavailable ? null : (stewardBadgeResult?.data ?? null);
   // The catalog functions intentionally reject ordinary members, staff whose
   // current session is not MFA-assured, and callers whose standing could not
   // be resolved. Fetch only after both role and assured-standing reads
@@ -1558,6 +2165,8 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     : [{ data: [], error: null }, { data: [], error: null }];
   const taskTemplates = softData(taskTemplateResult, "Task templates", []);
   const taskTemplateReviewerPayload = softData(taskTemplateReviewerResult, "Task template reviewers", []);
+  const taskTemplatesUnavailable = Boolean(taskTemplateResult.error || taskTemplateResult.refreshFailure);
+  const taskTemplateReviewersUnavailable = Boolean(taskTemplateReviewerResult.error || taskTemplateReviewerResult.refreshFailure);
   const taskTemplateReviewers = (Array.isArray(taskTemplateReviewerPayload) ? taskTemplateReviewerPayload : [])
     .map((reviewer) => ({ id: reviewer?.id, fullName: reviewer?.fullName || reviewer?.full_name || "" }))
     .filter((reviewer) => reviewer.id && reviewer.fullName);
@@ -1581,7 +2190,9 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   // keep a participant's ballot forever (their receipt lives nowhere else).
   // A flag-closed ballot whose closes_at is still in the future stays in the
   // window too — it was closed early and its results are the news.
-  const keptBallots = ballots.filter((item) => receiptByBallot.has(item.id) || nowMs - new Date(item.closed_at || item.closes_at).getTime() <= CLOSE_GRACE_MS);
+  // Without the receipts we cannot say which ballots were voted on, or
+  // distinguish old ballots we should retain from ones outside the window.
+  const keptBallots = ballotReceiptsUnavailable ? [] : ballots.filter((item) => receiptByBallot.has(item.id) || nowMs - new Date(item.closed_at || item.closes_at).getTime() <= CLOSE_GRACE_MS);
   const keptSurveys = surveys.filter((item) => {
     const closed = item.active === false || item.campaign_state === "closed" || isClosed(item.closes_at);
     return !closed || answeredSurveys.has(item.id) || closedRecently(item.closed_at || item.closes_at);
@@ -1591,7 +2202,7 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   tallies.forEach((tallyResult) => {
     if (!tallyResult.error && tallyResult.data?.ballotId) tallyByBallot.set(tallyResult.data.ballotId, tallyResult.data);
   });
-  // REQ-UG-OFFICER-REMOVAL-BALLOTS-20261001: the officer, reason and
+  // The officer, reason and
   // recorded result of a published removal ballot. Soft and additive: no
   // details means the ballot renders as before.
   const removalByBallot = keptBallots.length > 0
@@ -1630,26 +2241,27 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     !myFormIds.has(row.form_id)
     && (row.cosigner_user_id === user.id || (row.invited_email || "").toLowerCase() === myEmail)
     && ["invited", "reaffirm_needed", "accepted"].includes(row.status));
-  // Through the exported wrapper, not a second inline copy of the same RPC
-  // call: the wrapper is what the co-signer tests exercise, so a divergence
-  // between the two would be invisible. The catch preserves the intentional
-  // degrade — one unreadable preview must not blank the whole member app.
   const invitePreviews = await Promise.all(
-    myInviteRows.map((row) => cosignInvitePreview(client, row.form_id).catch(() => ({}))),
+    myInviteRows.map((row) => client.rpc("cosign_invite_preview", { p_form_id: row.form_id })),
   );
   const cosignRequests = myInviteRows.map((row, index) => {
-    const preview = invitePreviews[index] || {};
+    const preview = softData(invitePreviews[index], "Co-sign invite preview", null) || {};
     const readableGrievance = row.status === "accepted" ? readableCosignedForms.get(row.form_id) : null;
     return {
       formId: row.form_id,
       status: row.status,
       summary: preview.summary || "",
       filerName: preview.filerName || "",
+      // The version this preview was taken from; the accept sends it
+      // back so a co-signature covers only what was shown. Null before the
+      // migration, when the accept goes without it as before.
+      reviewDigest: typeof preview.reviewDigest === "string" ? preview.reviewDigest : null,
       invitedAt: row.invited_at,
       grievance: readableGrievance ? {
         id: readableGrievance.id,
         templateKey: readableGrievance.template_key,
         templateVersion: readableGrievance.template_version ?? 1,
+        ...formTemplateScopeField(readableGrievance),
         status: readableGrievance.status,
         answers: readableGrievance.answers || {},
         reviewNote: readableGrievance.review_note || "",
@@ -1660,40 +2272,42 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     };
   });
   // Both platforms consume the server aggregate; the body response is capped.
-  const summaryResult = conversations.length
-    ? await client.from("member_conversation_summaries")
-      .select("conversation_id,latest_message,unread_count")
-      .in("conversation_id", conversations.map((row) => row.id))
-    : { data: [], error: null };
-  const summaries = new Map(requireData(summaryResult, "Conversation summaries")
+  const summaries = new Map(requireData(requests[2].summaries, "Conversation summaries")
     .map((row) => [row.conversation_id, row]));
-  const latestByConversation = new Map();
-  for (const message of messages) latestByConversation.set(message.conversation_id, message);
   const readBroadcasts = new Set(receipts.map((item) => item.broadcast_id));
   const surveyResponses = new Map(responses.map((item) => [item.survey_id, item.option_id]));
   const progressByLesson = new Map(progress.map((item) => [item.lesson_id, item.completed_steps || []]));
   // The member's lesson copy in the member's language (UB-RGT-04). Spanish
   // lives in sibling columns on the same row since 20260812120000, so it no
   // longer arrives only when the row is MISSING — which is what the
-  // Section 7 fallback path below is, and why a Spanish reader used to get
+  // rightsLessonFallback path below is, and why a Spanish reader used to get
   // English lesson bodies whenever the seeded rows were present, i.e. always.
   //
   // `??` per field, not `?? item` wholesale: during a rollout where the client
   // is ahead of the database the es columns are absent, and English copy the
   // member can at least act on beats a blank walkthrough. `label` is the
   // client-side join key and stays English by design — see the migration.
-  const localizedLesson = (item) => (lang === "es"
+  //
+  // The text is built for both languages and kept on the record
+  // (languageSource), so the page follows the language on screen, not only the
+  // saved profile language this loader reads (memberDataInLanguage).
+  // A lesson keeps each language's text in columns named for it (title_es).
+  // A blank or spaces-only column, or steps with no text, reads the fallback.
+  const lessonTextIn = (item, language, fallback = item) => (language !== DEFAULT_LANGUAGE && isShippedLanguage(language)
     ? {
-        title: item.title_es ?? item.title,
-        description: item.description_es ?? item.description,
-        steps: item.steps_es ?? item.steps,
-        script: item.script_es ?? item.script,
+        title: lessonColumn(item[`title_${language}`], fallback.title),
+        description: lessonColumn(item[`description_${language}`], fallback.description),
+        steps: lessonSteps(item[`steps_${language}`], fallback.steps),
+        script: lessonColumn(item[`script_${language}`], fallback.script),
       }
     : { title: item.title, description: item.description, steps: item.steps, script: item.script });
+  const localizedLesson = (item) => lessonTextIn(item, lang);
   const activeCases = cases.filter((item) => item.status === "active");
   const resolvedCases = cases.filter((item) => item.status === "resolved");
-  const casesPerWeek = bucketCasesPerWeek(cases, caseUpdates);
   const actionDone = new Set(actions.map((item) => item.source_id).filter(Boolean));
+  const organizationSurveyRead = await organizationSurveysRequest;
+  const organizationSurveysUnavailable = Boolean(organizationSurveyRead?.error || organizationSurveyRead?.refreshFailure);
+  const organizationSurveys = organizationSurveysUnavailable ? [] : organizationSurveysFromSnapshot(organizationSurveyRead?.data);
   const planItems = [];
   // `closed` is derived at build time with the same boundary the server guard
   // uses (closes_at <= now refuses). A kept closed row renders read-only: the
@@ -1701,7 +2315,7 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
   // of the receipt submit_ballot_vote issues. No selectedOption on ballots:
   // choices are stored unlinkably (20260808230000), so the receipt is the
   // only voted state a ballot item can carry, and the UI must never claim to
-  // know WHICH option was picked. The meta keeps the close DATE and appends
+  // know WHICH option was picked. The meta keeps the closing moment and appends
   // the state; members search by date and the search index reads this string.
   for (const ballot of keptBallots) {
     const tally = tallyByBallot.get(ballot.id) || null;
@@ -1711,29 +2325,35 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // device's clock lags; the local closes_at check covers the tally-error
     // path. A fast local clock can still mark the item closed early — the
     // server refuses the vote either way — but it cannot conjure results the
-    // server has not published ( finding 4).
+    // server has not published (sol review of #728, finding 4).
+    // Both languages stay on the item (labelEn beside label_es / labelEs);
+    // planItemInLanguage picks the label, title, body, meta and action.
     const results = Array.isArray(tally?.options) ? tally.options.map((option) => ({
       ...option,
-      label: lang === "es" ? (option.labelEs || option.label) : option.label,
+      labelEn: option.label,
     })) : null;
     const closed = ballot.active === false || Boolean(results) || isClosed(ballot.closes_at);
-    planItems.push({
+    // A vote staff closed early ended then, not on the date it was planned for.
+    const endedAt = !closed ? null
+      : ballot.closed_at && Date.parse(ballot.closed_at) < Date.parse(ballot.closes_at) ? ballot.closed_at : ballot.closes_at;
+    // A voted-then-closed ballot keeps saying "Voted" — the member's own
+    // state outranks the ballot's; "Closed" is for the row they never acted on.
+    planItems.push(planItemInLanguage({
       id: ballot.id,
       kind: "ballot",
-      title: lang === "es" ? (ballot.title_es || ballot.title) : ballot.title,
-      body: lang === "es" ? (ballot.body_es || ballot.body || "") : (ballot.body || ""),
-      meta: closed ? `${closesLabel(ballot.closes_at, lang)} · ${translate(lang, "data.closed")}` : closesLabel(ballot.closes_at, lang),
-      // A voted-then-closed ballot keeps saying "Voted" — the member's own
-      // state outranks the ballot's; "Closed" is for the row they never acted on.
-      action: receiptByBallot.has(ballot.id)
-        ? translate(lang, "data.voted")
-        : closed ? translate(lang, "data.closed") : translate(lang, "data.vote"),
+      languageSource: { title: ballot.title, titleEs: ballot.title_es, body: ballot.body, bodyEs: ballot.body_es, closesAt: endedAt ?? ballot.closes_at },
       closed,
+      endedAt,
       closesAt: ballot.closes_at,
+      chapterId: ballot.chapter_id ?? null,
+      // How many options this voter may choose (1 unless an election lets them pick several).
+      maxSelections: ballotMaxSelections(ballot),
       options: [...ballot.member_ballot_options].sort((a, b) => a.order_index - b.order_index).map((option) => ({
         ...option,
-        label: lang === "es" ? (option.label_es || option.label) : option.label,
+        labelEn: option.label,
       })),
+      // Participation itself, not the truth of the stored code, decides "Voted".
+      participated: receiptByBallot.has(ballot.id),
       receiptCode: receiptByBallot.get(ballot.id) || "",
       officerRemoval: removalByBallot.get(ballot.id) ?? null,
       quorum: tally
@@ -1745,54 +2365,116 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       // the server's emission IS the publication decision — no client clock
       // in the way.
       results,
-    });
+    }, lang));
   }
   for (const survey of keptSurveys) {
     const closed = survey.active === false || survey.campaign_state === "closed" || isClosed(survey.closes_at);
-    planItems.push({
+    planItems.push(planItemInLanguage({
       id: survey.id,
       kind: "pulse",
-      title: lang === "es" ? (survey.title_es || survey.title) : survey.title,
-      body: lang === "es" ? (survey.body_es || survey.body || "") : (survey.body || ""),
-      meta: `${translate(lang, "data.pulseMeta")} · ${closesLabel(survey.closes_at, lang)}${closed ? ` · ${translate(lang, "data.closed")}` : ""}`,
-      action: surveyResponses.has(survey.id)
-        ? translate(lang, "data.answered")
-        : closed ? translate(lang, "data.closed") : translate(lang, "data.answer"),
+      languageSource: { title: survey.title, titleEs: survey.title_es, body: survey.body, bodyEs: survey.body_es, closesAt: survey.closes_at },
+      chapterId: survey.chapter_id ?? null,
       closed,
+      // Home's next-deadline card counts down to a survey's close too.
+      closesAt: survey.closes_at,
       options: [...survey.member_survey_options].sort((a, b) => a.order_index - b.order_index).map((option) => ({
         ...option,
-        label: lang === "es" ? (option.label_es || option.label) : option.label,
+        labelEn: option.label,
       })),
+      participated: surveyResponses.has(survey.id),
       selectedOption: surveyResponses.get(survey.id) || "",
-    });
+    }, lang));
   }
   // Open items stay on top; closed read-only rows sink below them. Stable
   // sort, so relative order within each group is preserved.
   planItems.sort((a, b) => Number(Boolean(a.closed)) - Number(Boolean(b.closed)));
-  // Organizing rights lead with NLRA Section 7, not Weingarten: most workers on
-  // a campaign have no union representative to ask for yet. The member's own
-  // language comes from the row's sibling columns; the Section 7 walkthrough is
-  // the last resort when the campaign has no lesson row at all.
   const featuredLesson = lessons.find((item) => item.id === "section-7" || item.id === "weingarten") || lessons[0];
-  const featuredLocalized = featuredLesson ? localizedLesson(featuredLesson) : {};
-  const featuredText = {
-    title: featuredLocalized.title ?? RIGHTS_FALLBACK.title,
-    description: featuredLocalized.description ?? RIGHTS_FALLBACK.description,
-    steps: featuredLocalized.steps ?? RIGHTS_FALLBACK.steps,
-    script: featuredLocalized.script ?? RIGHTS_FALLBACK.script,
+  // Keep the bilingual fallback through the client-ahead-of-DB
+  // rollout window too. Other legacy lesson cards can safely show their
+  // English rows, but this is the script a member reads aloud to management.
+  // The built-in text belongs to one lesson: another lesson's row falls back
+  // to its own words, never to that lesson's script.
+  const builtInLesson = featuredLesson?.id === rightsFallback(DEFAULT_LANGUAGE).id;
+  const featuredTextIn = (language) => {
+    if (!featuredLesson) return rightsFallback(language);
+    const fallback = builtInLesson ? rightsFallback(language) : featuredLesson;
+    return language !== DEFAULT_LANGUAGE && isShippedLanguage(language)
+      ? lessonTextIn(featuredLesson, language, fallback)
+      : lessonTextIn(featuredLesson, DEFAULT_LANGUAGE);
   };
+  const featuredText = featuredTextIn(lang);
+  // Fields whose wording depends on the language (labels, dates,
+  // deadlines), built for both; memberDataInLanguage picks the one on screen,
+  // so a demo visitor in Spanish does not read the persona's English.
+  const inBothLanguages = (build, sources) => withLanguageFields(build, lang, sources);
   if (featuredLesson) {
-    planItems.push({
+    planItems.push(planItemInLanguage({
       id: featuredLesson.id,
       kind: "lesson",
-      title: translate(lang, "data.knowYourRights", { lesson: featuredLesson.label }),
-      meta: featuredText.description,
-      action: progressByLesson.get(featuredLesson.id)?.length ? translate(lang, "data.continue") : translate(lang, "data.start"),
-    });
+      // The visitor's display language can differ from the saved profile.
+      languageSource: {
+        label: featuredLesson.label,
+        description: featuredLesson.description,
+        descriptionEs: featuredLesson.description_es ?? (builtInLesson ? rightsFallback("es") : featuredLesson).description,
+      },
+      started: Boolean(progressByLesson.get(featuredLesson.id)?.length),
+    }, lang));
   }
 
+  // This optional recount runs last, inside what remains of the route's
+  // original deadline. Leave time to publish its existing degraded fallback.
+  const olderChannelUnread = await loadChannelUnreadOutsideWindow(client, threadRows,
+    spaceRows, spaceReadCursor, user.id, threadPostsEarlierBefore, {
+      hasOlderThreads: threadWindowRows.length > MEMBER_CHAPTER_THREAD_LIMIT,
+      countsAvailable: !channelsDegraded,
+      blocks: channelBlocks,
+      deadlineMs: channelReadBudget(),
+    });
+  channelsDegraded ||= olderChannelUnread.degraded;
+  // Unread posts older than the loaded ones, without their words.
+  const olderFacts = (threadId, posts) => {
+    const loaded = new Set(posts.map((post) => post.id));
+    return (olderChannelUnread.byThread.get(threadId)?.facts ?? []).filter((fact) => !loaded.has(fact.id));
+  };
+  const projectChannelThread = thread => {
+    const posts = postsByThreadId.get(thread.id) ?? [];
+    return {
+      ...thread,
+      unreadCount: olderChannelUnread.byThread.get(thread.id)?.count ?? channelUnreadCount(posts, spaceReadCursor(thread.space_id), user.id, { includeReplies: false }),
+      latestUnreadPost: olderChannelUnread.byThread.get(thread.id)?.post ?? null,
+      olderUnread: olderFacts(thread.id, posts),
+      posts: [...posts].reverse().map((post) => ({ ...post, ...utilitiesFor("channel", post.id) })),
+      earlierCursor: threadPostsEarlierBefore,
+    };
+  };
+  const seededThreadIds = new Set(threadRows.map(thread => thread.id));
   return {
+    recognition: {
+      totalVerified: recognition.totalVerified ?? 0,
+      recentVerified: recognition.recentVerified ?? 0,
+      currentRung: recognition.currentRung ?? "learn",
+      retiredPointsHidden: recognition.retiredPointsHidden ?? true,
+    },
+    recognitionCatalog: {
+      rules: recognitionRuleRows.map((row) => ({
+        recognitionKind: row.recognition_kind,
+        label: row[`label_${lang}`] ?? row.label_en,
+        description: row[`description_${lang}`] ?? row.description_en,
+        weeklyCap: row.weekly_cap ?? null,
+      })),
+      events: recognitionEventRows.map((row) => ({
+        id: row.id,
+        recognitionKind: row.recognition_kind,
+        sourceLabel: row.source_label,
+        occurredAt: row.occurred_at,
+        verifiedAt: row.verified_at,
+      })),
+    },
     organizationConfiguration,
+    organizationCaseTypes: normalizeCaseTypeCatalog(softData(requests[85], "Organization case types", null)),
+    // A failed catalog read is told apart from an organization
+    // with no catalog, so intake can say its list did not load.
+    organizationCaseTypesUnavailable: Boolean(requests[85]?.error),
     member: {
       id: user.id,
       email: user.email,
@@ -1806,8 +2488,9 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       organizationRoles: Array.isArray(selectedOrganizationMembership?.organizationRoles)
         ? selectedOrganizationMembership.organizationRoles
         : [],
+      // The same roster office filter as `roles`.
       chapterRoles: Array.isArray(selectedOrganizationMembership?.chapterRoles)
-        ? selectedOrganizationMembership.chapterRoles
+        ? offeredChapterOfficeRoles(selectedOrganizationMembership.chapterRoles, organizationConfiguration)
         : [],
       membershipStatus: selectedOrganizationMembership ? "active" : null,
       chapterName: chapterNameById.get(profile.chapter_id) || profile.chapter_id || "", chapterMemberships: memberChapterMemberships(membershipRows),
@@ -1818,47 +2501,31 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       dndEnabled: profile.dnd_enabled ?? false,
       quietHoursStart: profile.quiet_hours_start || "",
       quietHoursEnd: profile.quiet_hours_end || "",
-      quietHoursTimezone: profile.quiet_hours_timezone || "America/New_York",
+      // Empty means the person's group's zone, never New York in its place.
+      quietHoursTimezone: profile.quiet_hours_timezone || null,
       urgentNotificationsEnabled: profile.urgent_notifications_enabled ?? true,
       notificationCount: notifications.filter((item) => !item.read_at).length,
     },
     notifications,
     weekly: { done: actions.length, goal: null, streakDays: 0 },
-    weekDays: deriveWeekDays(actions),
-    // Union Ground has no points economy. get_member_rewards_summary is
-    // still the one source of the "actions this year" count My Reports and the
-    // Work numbers widget show, so only that count crosses into the snapshot.
-    // Null (not 0) when the server does not supply it: the dashboard then
-    // falls back to the seven-day count, never renders "0 actions".
+    weekDays: deriveWeekDays(actions, new Date(queryNowMs)),
+    ballotReceiptsUnavailable,
+    stepDeadlinesUnavailable,
+    // There is no points economy. get_member_rewards_summary is still the one
+    // source of the "actions this year" count My Reports and the Work numbers
+    // widget show, so only that count crosses into the snapshot. Null (not 0)
+    // when the server does not supply it, so no screen claims "0 actions".
+    rewardsUnavailable,
     rewards: {
-      actionsYtd: rewards?.actionsYtd ?? null,
+      actionsYtd: rewards.actionsYtd ?? null,
     },
     chapterStanding,
     stewardBadges,
+    stewardBadgesUnavailable,
     reportPreferences,
     reportPreferencesUnavailable,
     reportCard,
-    recognition: {
-      totalVerified: recognition.totalVerified ?? 0,
-      recentVerified: recognition.recentVerified ?? 0,
-      currentRung: recognition.currentRung ?? "learn",
-      retiredPointsHidden: recognition.retiredPointsHidden ?? true,
-    },
-    recognitionCatalog: {
-      rules: recognitionRuleRows.map((row) => ({
-        recognitionKind: row.recognition_kind,
-        label: lang === "es" ? row.label_es : row.label_en,
-        description: lang === "es" ? row.description_es : row.description_en,
-        weeklyCap: row.weekly_cap ?? null,
-      })),
-      events: recognitionEventRows.map((row) => ({
-        id: row.id,
-        recognitionKind: row.recognition_kind,
-        sourceLabel: row.source_label,
-        occurredAt: row.occurred_at,
-        verifiedAt: row.verified_at,
-      })),
-    },
+    reportCardUnavailable,
     weeklyQuestions: weeklyQuestions.map((question) => ({
       id: question.id,
       body: question.body,
@@ -1877,26 +2544,68 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       : { available: false, unavailable: peerContactUnavailable, canRequest: false, code: "", incoming: [], outgoing: [], conversations: [] },
     planItems,
     organizationSurveys,
+    organizationSurveysUnavailable,
     chapterStewards,
+    // A failed roster read is not "no steward" (stewardPresence), and
+    // neither is a route-first load that did not plan the roster read: the
+    // session loader answers that with { data: null, error: null }, while the
+    // RPC itself always returns an array.
+    chapterStewardsLoaded: !requests[80]?.error && Array.isArray(requests[80]?.data),
+    // Only the read's own error. A read the route did not plan is
+    // not loaded either, but nothing failed, so Home keeps its usual line.
+    chapterStewardsFailed: Boolean(requests[80]?.error),
+    // The organization's chapters as RLS lets this member read them
+    // (chapters_select_all: every chapter of their own organization). The
+    // alternate shell's chapter directory and All updates chapter filter
+    // read it; null when the read failed, so neither claims "no chapters".
+    chapterDirectory: requests[27].error ? null : chapterRows.map((item) => ({ id: item.id, name: item.name })),
     conversations: conversations.map((item) => {
-      const latest = latestByConversation.get(item.id);
+      const threadMessages = messages.filter((message) => message.conversation_id === item.id);
+      const latest = threadMessages.at(-1);
+      const latestPreview = projectMessagePreview(latest);
+      const summary = summaries.get(item.id);
+      const unread = summary?.unread_count ?? 0;
+      const hasOlderMessages = olderConversations.has(item.id);
+      // The old view counts removed incoming rows. Correct a complete local
+      // thread without discarding the server count for a truncated history.
+      const hasRemovedMessages = threadMessages.some(isRedactedMessage);
+      const authoredPreview = summary?.latest_message || latestPreview.preview;
+      const senderKey = item.title === "Chapter steward" ? "inbox.chapterSteward" : null;
+      const previewKey = authoredPreview ? null : latestPreview.noticeKey || "data.startConversation";
+      const dateKey = latest || (hasOlderMessages && item.updated_at) ? null : "data.now";
       return {
         id: item.id,
         // member_conversations is the steward-only member boundary. Keep its
         // role provenance separate from the mutable/localized display title.
         counterpartRole: "steward",
+        updatedAt: item.updated_at,
         // Null for every thread opened outside a steward card, including every
         // row minted before the column existed. selectStewardConversation reads
         // it so a per-steward Contact control cannot land in another steward's
         // thread; null keeps the canonical-thread rule for the unscoped case.
         stewardUserId: item.steward_user_id ?? null,
-        sender: item.title === "Chapter steward" ? translate(lang, "inbox.chapterSteward") : item.title,
+        // The union it was opened in (null on older rows) and when,
+        // which say whose Stewards read it (memberUnions.js).
+        organizationId: item.organization_id ?? null,
+        createdAt: item.created_at ?? null,
         initials: item.initials,
-        preview: summaries.get(item.id)?.latest_message ?? latest?.body ?? translate(lang, "data.startConversation"),
-        dateLabel: latest ? dateLabel(latest.created_at, lang)
-          : olderConversations.has(item.id) && item.updated_at ? dateLabel(item.updated_at, lang) : translate(lang, "data.now"),
-        unread: summaries.get(item.id)?.unread_count ?? 0,
-        messages: messages.filter((message) => message.conversation_id === item.id).map((message) => ({
+        ...inBothLanguages((language) => ({
+          sender: senderKey ? translate(language, senderKey) : item.title,
+          // Only the system notice is copy in two
+          // languages. Authored message text is never kept in languageFields,
+          // so a confirmed removal's tombstone cannot leave it behind there.
+          ...(previewKey ? { preview: translate(language, previewKey) } : {}),
+          // A thread the window left with none of its rows dates from its own row.
+          dateLabel: dateKey ? translate(language, dateKey) : dateLabel(latest ? latest.created_at : item.updated_at, language),
+        }), { keys: { sender: senderKey, ...(previewKey ? { preview: previewKey } : {}), dateLabel: dateKey } }),
+        ...(authoredPreview ? { preview: authoredPreview } : {}),
+        // The notice stands for this latest message (null: none). Once the
+        // thread has another latest message (an optimistic reply, even one
+        // whose text matches the notice), memberDataInLanguage leaves the
+        // preview alone.
+        previewLanguageAnchor: latest?.id ?? null,
+        unread: !hasOlderMessages && hasRemovedMessages ? Math.min(unread, directUnreadCount(threadMessages)) : unread,
+        messages: threadMessages.map((message) => ({
           ...message,
           reactions: messageReactionRows.filter((reaction) => reaction.private_message_id === message.id),
           saved: savedMessageRows.some((saved) => saved.private_message_id === message.id),
@@ -1909,48 +2618,67 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
           })(),
         })),
         scheduled: scheduledMessageRows.filter((scheduled) => scheduled.conversation_id === item.id && scheduled.status === "pending"),
-        earlierCursor: olderConversations.has(item.id) ? privateEarlier : null,
+        // Set only on a conversation that may have lost older rows.
+        earlierCursor: hasOlderMessages ? messagesEarlierBefore : null,
       };
     }),
-    broadcasts: broadcasts.map((item) => ({
-      id: item.id,
-      sender: item.sender,
-      title: item.title,
-      body: item.body,
-      publishedAt: item.published_at,
-      // Rows minted before the locale column (and the demo fixtures) are
-      // English content, so "en" is the honest default, not a guess.
-      locale: item.locale || "en",
-      // Quarantined pre-MI1 rows carry no audience. They are not readable
-      // through RLS either, so null here means "unknown", never "everyone".
-      audience: item.audience_scope || null,
-      unread: !readBroadcasts.has(item.id),
-    })),
+    broadcasts: broadcasts.map((item) => {
+      const senderKey = item.sender === "Union officers" ? "inbox.unionOfficers" : null;
+      const parts = noticeSenderParts(item.sender);
+      return {
+        id: item.id,
+        ...inBothLanguages((language) => ({ sender: parts ? localizedLabelParts(parts, language) : senderKey ? translate(language, senderKey) : item.sender }),
+          parts ? { parts: { sender: parts } } : { keys: { sender: senderKey } }),
+        title: item.title,
+        body: item.body,
+        publishedAt: item.published_at,
+        // Rows minted before the locale column (and the demo fixtures) are
+        // English content, so "en" is the honest default, not a guess.
+        locale: item.locale || "en",
+        // Quarantined pre-MI1 rows carry no audience. They are not readable
+        // through RLS either, so null here means "unknown", never "everyone".
+        audience: item.audience_scope || null,
+        unread: !readBroadcasts.has(item.id),
+      };
+    }),
     metrics: {
       casesHandled: cases.length,
       tasksDone: actions.length,
       openCases: activeCases.length,
       resolvedCases: resolvedCases.length,
       caseTypes: [...new Set(cases.map((item) => item.case_type))].map((label) => ({ label, value: cases.filter((item) => item.case_type === label).length })),
-      weeks: casesPerWeek.weeks,
-      weeksPeak: casesPerWeek.peak,
+      weeks: [0, 0, 0, 0, Math.min(cases.length, 1), 0, 0, 0, 0, 0, 0, 0],
     },
-    // Union Ground leaves ULP and legal filing deadlines out (owner
-    // decision, 2026-10-13): a campaign without a contract must never see an
-    // "unfair labor practice" label or a countdown the product cannot source,
-    // so the case summary carries no ULP or retaliation-flag fields and no
-    // deadline RPC is called.
-    cases: withNextDeadlines(cases, stepDeadlineRows).map((item) => ({
+    // ulpDeadline (ISO date or null) and retaliationFlagged (boolean) are the
+    // pinned case-summary fields lane L4 ranks on.
+    cases: withNextDeadlines(mergeCaseUlpSummary(cases, caseUlpSummary), stepDeadlineRows).map((item) => ({
       id: item.id,
+      ...(caseUlpUnavailable || item.ulpUnavailable ? { ulpUnavailable: true } : {}),
+      ulpSourceUnavailable: item.ulpSourceUnavailable,
+      ulpDeadline: item.ulpDeadline,
+      retaliationFlagged: item.retaliationFlagged,
+      stewardNotified: item.stewardNotified,
+      ulpWarningDays: item.ulpWarningDays,
+      ulpCriticalDays: item.ulpCriticalDays,
+      ulpSource: item.ulpSource,
+      safetyFiling: item.safetyFiling,
+      ...(item.safetyReferralNeeded === true ? { safetyReferralNeeded: true } : {}),
+      ...(item.ulpTimeZone ? { ulpTimeZone: item.ulpTimeZone } : {}),
+      ...(item.safetyTimeZone ? { safetyTimeZone: item.safetyTimeZone } : {}),
       reference: item.reference,
       title: item.title,
-      deadline: deadlineLabel(item.deadline, lang),
+      ...inBothLanguages((language) => ({ deadline: deadlineLabel(item.deadline, language) }),
+        item.deadline ? undefined : { keys: { deadline: "date.notSet" } }),
       deadlineValue: item.deadline || "",
       nextDeadline: item.nextDeadline,
+      nextDeadlineCandidates: item.nextDeadlineCandidates,
+      ...(stepDeadlinesUnavailable && item.status === "active" ? { stepDeadlinesUnread: true } : {}),
+      timeZone: item.time_zone ?? null,
       type: item.case_type,
       articles: item.articles,
       step: item.step,
       status: item.status,
+      updatedAt: item.updated_at ?? null,
       overdue: isOverdue(item),
       // Server-stamped display names (assign_member_case): a member cannot
       // read other profiles, so the names ride on the row or nowhere.
@@ -1962,23 +2690,27 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       updates: caseUpdates.filter((update) => update.case_id === item.id),
       files: caseFileRows.filter((file) => file.caseId === item.id),
     })),
-    rights: {
-      selected: featuredLesson?.label || RIGHTS_FALLBACK.label,
+    rights: bundledRightsAvailable ? {
+      selected: featuredLesson?.label || rightsFallback(lang).label,
       lessons: lessons.map((item) => item.label),
       lessonRecords: lessons.map((item) => ({
         id: item.id,
         label: item.label,
         ...localizedLesson(item),
+        languageSource: perLanguage((code) => lessonTextIn(item, code)),
         completedSteps: progressByLesson.get(item.id) || [],
       })),
-      eyebrow: translate(lang, "data.rightsEyebrow", { lesson: featuredLesson?.label || RIGHTS_FALLBACK.label }),
-      // In the member's language when the row carries it. This is the sentence
-      // they say out loud to a supervisor.
+      eyebrow: translate(lang, "data.rightsEyebrow", { lesson: featuredLesson?.label || rightsFallback(lang).label }),
+      // In the member's language, not in English. This is the sentence they
+      // say out loud to a manager; a missing table row must not change which
+      // language the product speaks at that moment. Since UB-RGT-04 the
+      // PRESENT row speaks it too — this stayed the last-resort branch.
       title: featuredText.title,
       description: featuredText.description,
       steps: featuredText.steps,
       script: featuredText.script,
-    },
+      languageSource: { label: featuredLesson?.label || rightsFallback(lang).label, ...perLanguage(featuredTextIn) },
+    } : unavailableBundledRights(),
     guideThreads: guideThreads.map((thread) => ({
       ...thread,
       messages: guideMessages.filter((message) => message.thread_id === thread.id),
@@ -1989,6 +2721,9 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     // "Could not read who this member is" is a different fact from "this
     // member holds no roles" — the staff route gate branches on it.
     rolesUnknown,
+    // The same for the organization: a null organizationId after this read
+    // failed does not say that the person belongs to none.
+    membershipUnknown: membershipRolesUnknown,
     // Null pre-migration. `blocked` is the only field the shell acts on; the
     // rest let Settings say WHICH of the three conditions is unmet instead of
     // "something about two-step sign-in".
@@ -2002,15 +2737,17 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       // it from a `roles` array this loader has already emptied.
       suspendedRoles: staffMfaBlocked ? grantedRoles : [],
     },
+    eventsUnavailable,
     events: eventRows.map((item) => ({
       id: item.id,
       title: item.title,
       startsAt: item.starts_at,
       ...eventModelFields(item),
-      ...eventModelLabels({ ...eventModelFields(item), startsAt: item.starts_at }, lang),
+      ...inBothLanguages((language) => eventModelLabels({ ...eventModelFields(item), startsAt: item.starts_at }, language)),
       location: item.location,
       summary: item.summary,
       checkInOffered: item.check_in_offered === true,
+      rsvpOpen: item.rsvp_open !== false,
       cancelledAt: item.cancelled_at ?? null,
       cancelledReason: item.cancelled_reason ?? null,
       chapterId: item.chapter_id,
@@ -2020,52 +2757,30 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       rsvpStatus: rsvpByEvent.get(item.id) || null,
       checkedIn: checkedInEvents.has(item.id),
       isPast: eventIsPast({ ...eventModelFields(item), startsAt: item.starts_at }, nowMs),
+      timingStatus: eventTimingStatus({ ...eventModelFields(item), startsAt: item.starts_at }, nowMs),
     })),
     workload: {
-      entries: workloadRows.map((item) => ({
-        id: item.id,
-        createdAt: item.created_at,
-        configurationSnapshot: item.workload_configuration ?? null,
-        values: item.workload_values ?? null,
-        status: item.workload_status ?? null,
-        receipt: item.receipt_code,
-        counts: {
-          priority: item.priority, pending: item.pending, unread_docs: item.unread_docs,
-          todos: item.todos, referrals: item.referrals, ce_activities: item.ce_activities,
-          assistance_requests: item.assistance_requests, aged_cases: item.aged_cases,
-        },
-        meta: [
-          item.weekly_assigned != null ? translate(lang, "workload.metaNewThisWeek", { count: item.weekly_assigned }) : null,
-          item.employment === "part_time"
-            ? item.pt_hours == null ? translate(lang, "workload.partTime") : translate(lang, "workload.metaPartTime", { hours: item.pt_hours })
-            : item.employment === "full_time" ? translate(lang, "workload.metaFullTime") : null,
-          item.ot_worked && item.ot_hours != null ? translate(lang, "workload.metaOt", { hours: item.ot_hours }) : null,
-          item.on_plan ? translate(lang, "workload.metaOnPlan") : null,
-          item.half_day ? translate(lang, "workload.metaHalfDay") : null,
-          item.no_intake ? translate(lang, "workload.metaNoIntake") : null,
-          item.leave_type ? (item.leave_timing ? `${item.leave_type} · ${item.leave_timing}` : item.leave_type) : null,
-        ].filter(Boolean).join(" · "),
-        note: item.note || "",
-        dateLabel: eventDateLabel(item.created_at, lang),
-        workedOn: typeof item.sub_details?.workedOn === "string" ? item.sub_details.workedOn : null,
-        hoursWorked: item.sub_details?.hoursWorked != null && Number.isFinite(Number(item.sub_details.hoursWorked))
-          ? Number(item.sub_details.hoursWorked) : null,
-      })),
+      ...memberWorkloadPage(workloadRows, lang),
       stats: workloadStats,
       reminders: workloadReminders,
-      categories: softData(requests[77], "Workload categories", null),
-      configuration: softData(requests[78], "Workload configuration", null),
+      categories: workloadCategories,
+      configuration: softData(requests[83], "Workload configuration", null),
     },
-    formTemplates: resolveFormTemplates(currentFormTemplateRows(templateRows).filter((row) => row.active), lang, { loaded: !requests[28].error }),
+    // Each template carries both languages (languageSource), so the
+    // Forms page follows the language on screen (memberDataInLanguage), not
+    // only the saved profile language.
+    formTemplates: withBothLanguages((language) => resolveFormTemplates(currentFormTemplateRows(templateRows).filter((row) => row.active), language, { loaded: !requests[28].error }), lang),
     // Every version (resolved to the member's language) for pinned-version
     // rendering; [] means "fall back to the static template by key".
-    formTemplateVersions: templateRows.map((row) => templateFromDbRow(row, lang)),
+    formTemplateVersions: withBothLanguages((language) => templateRows.map((row) => templateFromDbRow(row, language)), lang),
     kbArticles: publishedKnowledge,
     tasks: chapterTaskRows
       .map(chapterTaskFromRow)
       .map((task) => withTaskAssignees(task, mappedTaskAssignments, mappedTaskAssignees)),
     taskTemplates: Array.isArray(taskTemplates) ? taskTemplates : [],
+    taskTemplatesUnavailable,
     taskTemplateReviewers,
+    taskTemplateReviewersUnavailable,
     taskTemplateDetails: taskTemplateDetailRows.map(taskTemplateDetailsFromRow),
     taskAssignees: mappedTaskAssignees,
     intakeOwners,
@@ -2085,34 +2800,55 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
     taskActivity: taskActivityRows.map(chapterTaskActivityFromRow),
     taskFiles: taskFileRows.map(chapterTaskFileFromRow),
     product: {
+      channelsDegraded,
+      channelSpacesRead,
+      // The people the reader blocked; null while none is known.
+      channelBlocks,
+      // Their list was asked for, could not be read, and the whole of it is not known from before.
+      channelBlocksUnknown,
       spaces: spaceRows.map((space) => ({
         ...space,
+        readAt: spaceReadCursor(space.id) ?? null,
         threads: threadRows
           .filter((thread) => thread.space_id === space.id)
-          .map((thread) => ({
-            ...thread,
-            unreadCount: channelUnreadCount(threadPostRows.filter((post) => post.thread_id === thread.id), spaceReadCursor(space.id), user.id),
-            earlierCursor: threadPostsEarlierBefore,
-            posts: threadPostRows.filter((post) => post.thread_id === thread.id).reverse()
-              .map((post) => ({ ...post, ...utilitiesFor("channel", post.id) })),
-          })),
+          .map(projectChannelThread),
       })),
+      // Messages' unread source is independent of Organize's newest-200 list.
+      channelUnreadThreads: olderChannelUnread.threadsRead ? olderChannelUnread.threads : null,
+      unreadThreads: olderChannelUnread.threads.filter(thread => !seededThreadIds.has(thread.id)
+        && olderChannelUnread.byThread.get(thread.id)?.count > 0).map(projectChannelThread),
+      chapterThreadLimit: MEMBER_CHAPTER_THREAD_LIMIT,
+      // The threads this visit's window shows, when older ones exist,
+      // so Organize can page the rest as the phone reads them. null while
+      // every thread fits.
+      chapterThreadWindow: threadWindowRows.length > MEMBER_CHAPTER_THREAD_LIMIT
+        ? threadRows.map(({ id, created_at: createdAt }) => ({ id, created_at: createdAt }))
+        : null,
       intake: intakeRows,
+      intakeUnavailable: Boolean(requests[38].error),
+      intakePending: Boolean(requests[38].pending),
       documents: documentRows,
+      chapterDocumentLimit: MEMBER_CHAPTER_DOCUMENT_LIMIT,
       records: recordRows,
       handshakes: handshakeRows,
       governance: governanceRows,
-      governanceUnavailable: Boolean(requests[40].error || requests[40].refreshFailure),
+      governanceUnavailable: Boolean(requests[42].error || requests[42].refreshFailure),
       partnerOrgs: partnerOrgRows,
       compassKnowledge: chapterKnowledge,
     },
     forms: ownedFormRows.map((r) => ({
       id: r.id,
+      unitId: r.settings_scope?.unitId ?? null,
+      unitName: r.settings_scope?.unitName ?? null,
+      unitPinned: Boolean(r.settings_scope?.chapterId),
       templateKey: r.template_key,
       templateVersion: r.template_version ?? 1,
+      ...formTemplateScopeField(r),
       status: r.status,
       ...ownedFormAnswers(r),
-      revision: Number.isSafeInteger(r.revision) ? r.revision : null,
+      // The write an ordinary form's answers were read at: the
+      // revision its next save names. Sealed forms are ordered by dataVersion.
+      ...(!SEALED_FORM_TEMPLATE_KEYS.has(r.template_key) && Number.isSafeInteger(r.revision) ? { revision: r.revision } : {}),
       step: r.step,
       reviewNote: r.review_note || "",
       submittedAt: r.submitted_at,
@@ -2123,19 +2859,15 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
       artifactApprovedAt: r.artifact_approved_at,
       artifactApprovedBy: r.artifact_approved_by,
       cosigners: cosignersByForm.get(r.id) || [],
-      files: formFileRows.filter((file) => file.form_id === r.id).map(memberFormFileFromRow),
+      files: formFileRows.filter((file) => file.form_id === r.id).map((file) => ({
+        ...memberFormFileFromRow(file), ...(SEALED_FORM_TEMPLATE_KEYS.has(r.template_key) ? { sealed: true } : {}),
+      })),
+      ...(formFilesUnavailable ? { filesUnavailable: true } : {}),
     })),
     formsTruncated,
     cosignRequests,
-    // Already camelCase off the RPC; the labels are the only client-side work.
-    // Instants FORMAT in the member's own locale and device timezone — slot
-    // arithmetic never happens here.
-    appointments: appointmentRows.map((item) => ({
-      ...item,
-      dateLabel: eventDateLabel(item.startsAt, lang),
-      timeLabel: eventTimeLabel(item.startsAt, lang),
-      endTimeLabel: eventTimeLabel(item.endsAt, lang),
-    })),
+    // Retain the owning clock supplied by the saved-appointment reader.
+    appointments: appointmentRows,
   };
 }
 
@@ -2149,18 +2881,38 @@ export async function loadMemberApp(client, user, { nowMs = Date.now(), queryNow
 // requireData would have left them discarding the code with every helper test
 // green. tests/member-api-errors.test.js now reads src/ and fails on any throw
 // that interpolates an error message without going through MemberApiError.
-// An RPC answered with a bare HTTP 404 and no PostgREST
+// Tooling ledger 386: an RPC answered with a bare HTTP 404 and no PostgREST
 // code is a function this deployment does not have yet, the same answer as
 // PGRST202, so it carries that code and reads as the service-busy sentence
-// rather than the driver's text (UX-UG-WORDING-AND-SPANISH-GAPS-FROM-REVIEWS-20261117).
+// rather than the driver's text.
 function errorWithMissingFunctionCode(result) {
   const error = result.error;
   return result.status === 404 && (error.code == null || error.code === "") ? { ...error, code: "PGRST202" } : error;
 }
 
 async function expectWrite(result, label) {
-  if (result.error) throw new MemberApiError(label, errorWithMissingFunctionCode(result));
+  if (result.error) {
+    const failure = new MemberApiError(label, errorWithMissingFunctionCode(result));
+    // A gateway's 502 or 504 says nothing about the write; outbox.js reads it.
+    // With a code that proves a refusal the server itself answered, and it stands.
+    if (result.status >= 500 && !provesRefusal(failure.code)) failure.status = result.status;
+    throw failure;
+  }
   return result.data;
+}
+
+// These RPCs send or schedule one message in one transaction. Only the
+// database's own 500 response proves that transaction was rolled back.
+// A gateway timeout or a soft deadline can leave the send running.
+async function expectMessageWrite(result, label) {
+  const { error, status } = result;
+  if (status === 500 && error && result.data == null) {
+    if (["54000", "55000", "55006", "55P03"].includes(error.code)
+      || (error.code === "57014" && error.message === "canceling statement due to statement timeout")) {
+      throw new MessageWriteRefusal(label, error);
+    }
+  }
+  return expectWrite(result, label);
 }
 
 function chapterTaskWriteFields(fields) {
@@ -2188,7 +2940,7 @@ function chapterTaskWriteFields(fields) {
   return row;
 }
 
-// REQ-UG-LEARNING-PERIOD-TASKS-20261103: task rows are written only
+// Task rows are written only
 // through journalled RPCs, so a practice action can always be undone.
 export async function createChapterTask(client, fields) {
   const rows = await expectWrite(
@@ -2200,7 +2952,7 @@ export async function createChapterTask(client, fields) {
   return chapterTaskFromRow(row);
 }
 
-// BUG-UG-TASK-TYPE-CHANGE-OPENS-TEMPLATE-CHOOSER-20261111: an
+// An
 // existing General task becomes a specialized type, with that template's
 // fields, in one server-checked write.
 export async function convertChapterTaskToTemplate(client, conversion) {
@@ -2271,7 +3023,7 @@ export async function createChapterTaskFromSource(client, sourceKind, sourceId) 
   );
   return {
     task: chapterTaskFromRow(data.task),
-    attachment: chapterTaskAttachmentFromRow(data.attachment),
+    attachment: data.attachment ? chapterTaskAttachmentFromRow(data.attachment) : null,
     created: Boolean(data.created),
   };
 }
@@ -2348,6 +3100,48 @@ export async function restoreChapterTask(client, taskId) {
   return expectWrite(await client.rpc("restore_chapter_task", { p_task_id: taskId }), "Restore task");
 }
 
+export async function archiveChapterTask(client, taskId) {
+  return expectWrite(await client.rpc("soft_delete_chapter_task", { p_task_id: taskId }), "Archive task");
+}
+
+export async function listArchivedChapterTasks(client, cursor) {
+  const { data, error } = await client.rpc("list_archived_chapter_tasks", {
+    p_before: cursor?.archived_at ?? null,
+    p_before_id: cursor?.id ?? null,
+  });
+  if (error) throw error;
+  const tasks = (data ?? []).slice(0, 50);
+  return { tasks, nextCursor: data?.length > 50 ? tasks.at(-1) : null };
+}
+
+export async function listArchivedChapterTaskParts(client, taskId, cursor) {
+  const { data, error } = await client.rpc("list_archived_chapter_task_parts", {
+    p_task_id: taskId,
+    p_before: cursor?.archived_at ?? null,
+    p_before_id: cursor?.id ?? null,
+  });
+  if (error) throw error;
+  if (!Array.isArray(data)) throw new Error("Missing archived task items");
+  const tasks = data.slice(0, 50).map((part) => ({ ...part, title: part.label }));
+  return { tasks, nextCursor: data.length > 50 ? tasks.at(-1) : null };
+}
+
+export async function restoreChapterTaskPart(client, taskId, kind, partId) {
+  const row = await expectWrite(await client.rpc("restore_chapter_task_part", {
+    p_task_id: taskId,
+    p_kind: kind,
+    p_part_id: partId,
+  }), "Restore task item");
+  if (row?.id !== partId) throw new Error("Task item restoration was not confirmed");
+  switch (kind) {
+    case "link": return chapterTaskAttachmentFromRow(row);
+    case "dependency": return chapterTaskDependencyFromRow(row);
+    case "subtask": return chapterTaskSubtaskFromRow(row);
+    case "file": return chapterTaskFileFromRow(row);
+    default: throw new Error("Unknown task item type");
+  }
+}
+
 export async function addChapterTaskComment(client, taskId, body, mentionIds = []) {
   const data = await expectWrite(
     await client.rpc("add_chapter_task_comment", {
@@ -2396,14 +3190,16 @@ export async function removeChapterTaskAttachment(client, attachmentId) {
 // The client never deletes bytes itself and never sends a path, a digest or a
 // verdict: it sends `{kind, fileId}` and reads what the server decides.
 
-// Stable tokens `rpcErrorText` translates, so a refusal reaches the member in
-// their own language instead of as an English scanner sentence.
+// Stable refusal tokens select a message in the member's language.
 const PRIVATE_FILE_DETAIL = Object.freeze({
   rejected: "private_file_rejected",
   "pending-check": "private_file_pending_check",
   "rate-limited": "private_file_rate_limited",
   stale: "private_file_stale",
   unavailable: "private_file_unavailable",
+  "opening-refused": "private_file_opening_refused",
+  "opening-unionless": "private_file_opening_unionless",
+  "opening-unrecorded": "private_file_opening_unrecorded",
 });
 
 // A quota refusal is a decision about this actor, not about these bytes: it is
@@ -2472,7 +3268,13 @@ function confirmationIsDecided(error) {
       || message.includes("file inspection required"));
 }
 
-async function confirmUploadedFile(client, spec, fileId) {
+function bindUploadSignal(request, scope) {
+  // The session-bound client may still be resolving auth when the scope is
+  // retired. Carry the signal through to the actual Supabase request.
+  return scope?.signal && typeof request.abortSignal === "function" ? request.abortSignal(scope.signal) : request;
+}
+
+async function confirmUploadedFile(client, spec, fileId, scope) {
   let failure = null;
   let failureIsDecided = false;
   // THE DECIDED ANSWER IS THE ONE THE MEMBER READS.
@@ -2490,14 +3292,18 @@ async function confirmUploadedFile(client, spec, fileId) {
     failureIsDecided = decided;
   }
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (scope?.assertUploadScopeCurrent) await scope.assertUploadScopeCurrent({ afterUpload: true });
+    scope?.assertScopeCurrent();
     let result;
     try {
-      result = await client.rpc(spec.confirmRpc, { p_file_id: fileId });
+      result = await bindUploadSignal(client.rpc(spec.confirmRpc, { p_file_id: fileId, ...spec.confirmScope }), scope);
     } catch (transportError) {
+      scope?.assertScopeCurrent();
       // The response never arrived; the statement may well have committed.
       record(transportError, false);
       continue;
     }
+    scope?.assertScopeCurrent();
     if (!result?.error) {
       const row = result.data;
       const id = row?.id ?? row?.fileId;
@@ -2513,40 +3319,52 @@ async function confirmUploadedFile(client, spec, fileId) {
   throw failure;
 }
 
-// Retry capabilities are bound to the exact client, record and registered file.
-// They only inspect/confirm; they never mint another ID or send bytes again.
+// Retry capabilities are bound to the exact client and record. After the
+// bytes arrive they only inspect/confirm; an unacknowledged form registration
+// can recover its original upload target with the same operation key.
 const privateUploadRetries = new WeakMap();
 
-function retryRegisteredUpload(retry, client, kind, recordId, onPhase) {
+function retryRegisteredUpload(retry, client, kind, recordId, onPhase, scope) {
   const bound = privateUploadRetries.get(retry);
   if (!bound || bound.client !== client || bound.kind !== kind || bound.recordId !== recordId) {
     throw new MemberApiError("Attach file", { message: "Upload retry does not belong to this record." });
   }
-  return retry(onPhase);
+  return retry(onPhase, scope);
 }
 
-async function uploadInspectConfirm(client, spec, file, onPhase) {
+async function uploadInspectConfirm(client, spec, file, onPhase, scope) {
   // Local validation runs AFTER any HEIC conversion and BEFORE the begin RPC:
   // a format or size refusal here has touched no network, minted no row, and
   // spent none of the caller's hourly inspection quota. The content
   // inspection below stays authoritative over the bytes themselves.
   const prepared = validatePrivateUploadFile(await normalizeUploadFile(file, { onPhase }));
   const fileId = mintClientUuid(spec.label, "upload");
-  const begun = await expectWrite(
-    await client.rpc(spec.beginRpc, spec.beginArgs(fileId, prepared)),
-    spec.label,
-  );
+  if (scope?.assertUploadScopeCurrent) await scope.assertUploadScopeCurrent();
+  scope?.assertScopeCurrent();
+  let beginResult;
+  try {
+    beginResult = await bindUploadSignal(client.rpc(spec.beginRpc, spec.beginArgs(fileId, prepared)), scope);
+  } finally {
+    scope?.assertScopeCurrent();
+  }
+  const begun = await expectWrite(beginResult, spec.label).catch((error) => {
+    throw Object.assign(error, { status: beginResult?.status });
+  });
+  scope?.assertScopeCurrent();
   const row = spec.fromRow(begun);
 
-  const reconcile = async (onPhase) => {
+  const inspectAndConfirm = async (onPhase, currentScope) => {
     notifyPhase(onPhase, "checking");
+    currentScope?.assertScopeCurrent();
     try {
-      await requestPrivateFileInspection(client, spec.kind, fileId);
+      await requestPrivateFileInspection(client, spec.kind, fileId, { signal: currentScope?.signal });
     } catch (error) {
+      currentScope?.assertScopeCurrent();
       if (error instanceof PrivateFileError && error.code === "rejected") {
         // A decision about these bytes. Abort while the row is still pending —
         // after confirmation the only lawful route is the removal tombstone.
         await abortPendingUpload(client, spec.abortRpc, fileId);
+        currentScope?.assertScopeCurrent();
         notifyPhase(onPhase, "rejected");
         throw privateFileFailure(spec.label, "rejected", error);
       }
@@ -2558,7 +3376,7 @@ async function uploadInspectConfirm(client, spec, file, onPhase) {
     }
 
     notifyPhase(onPhase, "confirming");
-    const confirmed = await confirmUploadedFile(client, spec, fileId);
+    const confirmed = await confirmUploadedFile(client, spec, fileId, currentScope);
     notifyPhase(onPhase, "done");
     // `confirmedAt` rides alongside the shared row shape rather than inside it:
     // the list mappers are used by reads that predate two-phase upload, and a
@@ -2568,6 +3386,17 @@ async function uploadInspectConfirm(client, spec, file, onPhase) {
       confirmedAt: confirmed?.confirmedAt ?? confirmed?.confirmed_at ?? null,
     };
   };
+  const reconcile = async (onPhase, currentScope) => {
+    try {
+      return await inspectAndConfirm(onPhase, currentScope);
+    } catch (error) {
+      // A failed live lookup can interrupt confirmation even after it commits.
+      // Keep this file id for the first and later retries while the scope holds.
+      currentScope?.assertScopeCurrent();
+      if (error?.privateFileCode !== "rejected") error.retryUpload = reconcile;
+      throw error;
+    }
+  };
   privateUploadRetries.set(reconcile, { client, kind: spec.kind, recordId: spec.recordId });
   notifyPhase(onPhase, "uploading");
   // contentType is the server's declared MIME, never the browser's guess: the
@@ -2576,29 +3405,29 @@ async function uploadInspectConfirm(client, spec, file, onPhase) {
   let upload;
   try {
     upload = spec.kind === "case"
-      ? await uploadSensitiveCaseFile(client, fileId, prepared).catch(() => ({ error: { message: "Encrypted upload unavailable. Try again." } }))
+      ? await uploadSensitiveCaseFile(client, fileId, prepared, "", scope).catch((cause) => ({
+        error: isStepUpRequired(cause) ? cause : { message: "Encrypted upload unavailable. Try again." },
+      }))
       : await client.storage.from(row.bucketId).upload(row.objectName, prepared, {
         contentType: row.mimeType,
         upsert: false,
       });
   } catch (cause) {
+    scope?.assertScopeCurrent();
     const error = new MemberApiError(spec.label, cause);
     error.retryUpload = reconcile;
     throw error;
   }
+  scope?.assertScopeCurrent();
   if (upload.error) {
     const absent = await abortPendingUpload(client, spec.abortRpc, fileId);
-    const error = new MemberApiError(spec.label, upload.error);
+    scope?.assertScopeCurrent();
+    const error = spec.kind === "case" && isStepUpRequired(upload.error) ? upload.error : new MemberApiError(spec.label, upload.error);
     if (!absent) error.retryUpload = reconcile;
     throw error;
   }
 
-  try {
-    return await reconcile(onPhase);
-  } catch (error) {
-    if (error?.privateFileCode !== "rejected") error.retryUpload = reconcile;
-    throw error;
-  }
+  return reconcile(onPhase, scope);
 }
 
 async function privateFileBlob(client, fileRow, label) {
@@ -2626,7 +3455,7 @@ async function privateFileBlob(client, fileRow, label) {
  */
 export async function recheckPrivateFile(client, kind, fileId) {
   try {
-    await requestPrivateFileInspection(client, kind, fileId);
+    await requestPrivateFileInspection(client, kind, fileId, { retryUnavailable: false });
     return { fileId, status: "clean" };
   } catch (error) {
     const rejected = error instanceof PrivateFileError && error.code === "rejected";
@@ -2654,7 +3483,7 @@ export async function addChapterTaskFile(client, taskId, file, { onPhase, retryU
   }, file, onPhase);
 }
 
-const FILE_REMOVAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // One minting rule for both client-minted ids: the removal tombstone's replay
 // key and the upload's file id. Both must be a real random UUID — a fallback
@@ -2662,7 +3491,7 @@ const FILE_REMOVAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a
 // one storage path.
 function mintClientUuid(label, purpose) {
   const id = globalThis.crypto?.randomUUID?.();
-  if (!FILE_REMOVAL_UUID.test(id || "")) {
+  if (!UUID_PATTERN.test(id || "")) {
     throw new MemberApiError(label, { message: `secure ${purpose} id unavailable` });
   }
   return id;
@@ -2736,14 +3565,27 @@ export async function chapterTaskFileBlob(client, fileRow) {
   return privateFileBlob(client, fileRow, "Open file");
 }
 
-export async function addMemberCaseFile(client, caseId, file, { onPhase, retryUpload } = {}) {
-  if (typeof retryUpload === "function") return retryRegisteredUpload(retryUpload, client, "case", caseId, onPhase);
+export async function addMemberCaseFile(client, caseId, file, { onPhase, retryUpload, isScopeCurrent, signal, assertUploadScopeCurrent, expectedChapterId } = {}) {
+  const scope = (isScopeCurrent || signal || assertUploadScopeCurrent) ? { signal, assertUploadScopeCurrent, assertScopeCurrent() {
+    signal?.throwIfAborted();
+    if (isScopeCurrent && !isScopeCurrent()) throw new DOMException("Case upload scope changed", "AbortError");
+  } } : undefined;
+  scope?.assertScopeCurrent();
+  if (typeof retryUpload === "function") return retryRegisteredUpload(retryUpload, client, "case", caseId, onPhase, scope);
+  // The retry closure retains the reservation's expectation, even if the
+  // caller's chapter changes before inspection completes.
+  // Asked before the reservation, so begin and confirm are each sent once.
+  const confirmScope = expectedChapterId === undefined || await scopedIntakeInstalled(client) === false
+    ? {} : { p_expected_chapter_id: expectedChapterId };
+  scope?.assertScopeCurrent();
   return uploadInspectConfirm(client, {
     kind: "case",
+    confirmScope,
     recordId: caseId,
     label: "Attach case file",
     beginRpc: "begin_member_case_file_upload",
     beginArgs: (fileId, prepared) => ({
+      ...confirmScope,
       p_file_id: fileId,
       p_case_id: caseId,
       p_filename: prepared.name,
@@ -2753,16 +3595,105 @@ export async function addMemberCaseFile(client, caseId, file, { onPhase, retryUp
     confirmRpc: "confirm_member_case_file_upload",
     abortRpc: "abort_member_case_file_upload",
     fromRow: memberCaseFileFromRow,
-  }, file, onPhase);
+  }, file, onPhase, scope);
 }
 
 export async function removeMemberCaseFile(client, fileRow) {
   return removeFileWithTombstone(client, fileRow, "case");
 }
 
+// A removed case or form file is archived, not deleted (a database
+// without the archive still deletes it; its reply carries no archived flag).
+export function fileRemovalArchived(receipt) {
+  return receipt?.archived === true;
+}
+
+// One page of a case's or form's archived files: names and sizes only. A
+// reply of any other shape is an unavailable list, never an empty one.
+function archivedFilePage(data, label) {
+  if (!data || typeof data !== "object" || !Array.isArray(data.files)) {
+    throw new MemberApiError(label, { message: "archived files unavailable" });
+  }
+  const files = data.files.map((row) => ({
+    id: row.id,
+    caseId: row.caseId ?? null,
+    formId: row.formId ?? null,
+    filename: row.filename,
+    mimeType: row.mimeType,
+    sizeBytes: row.sizeBytes,
+    archivedAt: row.archivedAt,
+    deletionRequestedAt: row.deletionRequestedAt ?? null,
+  }));
+  const cursor = data.nextCursor;
+  return { files, nextCursor: cursor?.before && cursor?.id ? { before: cursor.before, id: cursor.id } : null };
+}
+
+export async function listArchivedMemberCaseFiles(client, caseId, cursor = null) {
+  return archivedFilePage(await expectWrite(await client.rpc("list_archived_member_case_files", {
+    p_case_id: caseId, p_before: cursor?.before ?? null, p_before_id: cursor?.id ?? null,
+  }), "Archived case files"), "Archived case files");
+}
+
+export async function restoreMemberCaseFile(client, file) {
+  const row = await expectWrite(await client.rpc("restore_member_case_file", { p_file_id: file.id }), "Restore case file");
+  if (row?.restored !== true || row.id !== file.id) {
+    throw new MemberApiError("Restore case file", { message: "restore was not confirmed" });
+  }
+  return memberCaseFileFromRow(row);
+}
+
+export async function listArchivedMemberFormFiles(client, formId, cursor = null) {
+  return archivedFilePage(await expectWrite(await client.rpc("list_archived_member_form_files", {
+    p_form_id: formId, p_before: cursor?.before ?? null, p_before_id: cursor?.id ?? null,
+  }), "Archived form files"), "Archived form files");
+}
+
+export async function restoreMemberFormFile(client, file) {
+  const row = await expectWrite(await client.rpc("restore_member_form_file", { p_file_id: file.id }), "Restore form file");
+  if (row?.restored !== true || row.id !== file.id) {
+    throw new MemberApiError("Restore form file", { message: "restore was not confirmed" });
+  }
+  return memberFormFileFromRow(row);
+}
+
+// Delete for good, through the files route (request, delete the
+// bytes, finalize). Only a confirmed receipt counts; a failure keeps the file
+// archived on the server's side and can be tried again.
+export async function deleteArchivedMemberFormFile(client, file) {
+  let receipt;
+  try {
+    receipt = await deleteArchivedSensitiveFormFile(client, file.id);
+  } catch (cause) {
+    if (isStepUpRequired(cause)) throw cause;
+    const message = cause?.message || "form-file-deletion-unavailable";
+    // A recorded but unfinished deletion carries its own code.
+    throw new MemberApiError("Delete archived form file", { message, code: message === "form-file-deletion-pending" ? "deletion-pending" : undefined });
+  }
+  if (receipt?.id !== file.id || receipt?.deleted !== true) {
+    throw new MemberApiError("Delete archived form file", { message: "deletion was not confirmed" });
+  }
+  return receipt;
+}
+
 export async function memberCaseFileBlob(client, fileRow) {
   try { return await downloadSensitiveCaseFile(client, fileRow.id); }
-  catch (error) { throw privateFileFailure("Open case file", error?.staleVerdict ? "stale" : "unavailable", error); }
+  catch (error) {
+    if (isStepUpRequired(error)) throw error;
+    throw privateFileFailure("Open case file", error?.staleVerdict ? "stale" : "unavailable", error);
+  }
+}
+
+// The same file for a staff desk: the member's access history gets its entry
+// first, and without it the file is not fetched. A case of the
+// reader's own (`ownerId`) needs none.
+export async function staffCaseFileBlob(client, fileRow, ownerId = null) {
+  if (await belongsToReader(client, ownerId)) return memberCaseFileBlob(client, fileRow);
+  try { await recordMemberFileOpening(client, "case_file", fileRow.id); }
+  catch (error) {
+    if (isStepUpRequired(error)) throw error;
+    throw privateFileFailure("Open case file", `opening-${error.reason}`, error);
+  }
+  return memberCaseFileBlob(client, fileRow);
 }
 
 // All-time numbers without an all-time read: one staff-only RPC returning one
@@ -2790,7 +3721,15 @@ export async function saveMemberSavedView(client, { id = null, plane, name, defi
 }
 
 export async function deleteMemberSavedView(client, id) {
-  return expectWrite(await client.rpc("delete_member_saved_view", { p_id: id }), "Delete saved view");
+  return expectWrite(await client.rpc("delete_member_saved_view", { p_id: id }), "Archive saved view");
+}
+
+export async function listArchivedMemberSavedViews(client, plane) {
+  return expectWrite(await client.rpc("list_archived_member_saved_views", { p_plane: plane }), "Archived views");
+}
+
+export async function restoreMemberSavedView(client, id) {
+  return expectWrite(await client.rpc("restore_member_saved_view", { p_id: id }), "Restore saved view");
 }
 
 // The board's own two reads, in the SAME shape the boot path uses — the
@@ -2838,9 +3777,6 @@ export async function loadChapterTaskBoard(client) {
 export async function loadMemberRealtimeGap(client, userId, { queryNowMs = Date.now() } = {}) {
   const floor = taskWindowFloor(queryNowMs);
   const [notificationResult, taskMessageResult] = await Promise.all([
-    // Exactly the boot snapshot's notification query, limit included. The
-    // session registry keys a read by its query shape, so a differently
-    // bounded gap read would fetch the same rows twice per reconciliation.
     client.from("member_notifications").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
     client.from("chapter_task_messages").select(CHAPTER_TASK_MESSAGE_COLUMNS).gte("created_at", floor).order("created_at").limit(1000),
   ]);
@@ -2863,7 +3799,7 @@ export async function setChapterTaskAssignees(client, taskId, assigneeIds) {
 }
 
 // A chapter created after the July 28 seed has no workstream, and every task
-// must name one (REQ-UG-TASKS-WORKSTREAM-ASSIGNEES-DUE-DATES-20261030).
+// must name one.
 // The server adds "General" only when the caller's chapter has none, and
 // answers with the chapter's list either way.
 export async function ensureChapterDefaultWorkstream(client) {
@@ -2906,13 +3842,28 @@ export async function mergeChapterWorkstreams(client, sourceId, targetId, expect
   );
 }
 
-// Edges are immutable rows: created and removed, never updated. The prepare
+export async function archiveEmptyChapterWorkstream(client, workstreamId) {
+  return expectWrite(await client.rpc("archive_empty_chapter_workstream", { p_id: workstreamId }), "Archive workstream");
+}
+
+export async function listArchivedChapterWorkstreams(client, after = null) {
+  return expectWrite(await client.rpc("list_archived_chapter_workstreams", {
+    p_after_name: after?.name ?? null,
+    p_after_id: after?.id ?? null,
+  }), "Load archived workstreams");
+}
+
+export async function restoreChapterWorkstream(client, workstreamId) {
+  return expectWrite(await client.rpc("restore_chapter_workstream", { p_id: workstreamId }), "Restore workstream");
+}
+
+// Edges retain their endpoints and identity through archive and restore. The
 // trigger owns chapter scope, endpoint liveness and the cycle check; the
 // client sends only the edge itself. 22023 comes back for a cycle-closing or
 // cross-chapter edge, 23505 for a duplicate — the modal maps both to copy.
-// REQ-UG-LEARNING-PERIOD-TASKS-20261103: edges, subtask links and
+// edges, subtask links and
 // watches are written through journalled RPCs, so a practice change can be
-// undone. A remove answers { id } or null, as the direct delete did.
+// undone. A scoped archive answers { id }, including a replay.
 const firstRow = (rows) => (Array.isArray(rows) ? rows[0] : rows);
 
 export async function createChapterTaskDependency(client, taskId, dependsOnId) {
@@ -2930,9 +3881,14 @@ export async function deleteChapterTaskDependency(client, dependencyId) {
   );
 }
 
-export async function sendChapterTaskMessage(client, taskId, body) {
+// With the composer's operation key the send reaches the keyed
+// send_chapter_task_message (20261203123439), which returns the first message
+// when a retry after a lost answer carries the same key.
+export async function sendChapterTaskMessage(client, taskId, body, operationKey = null) {
   return expectWrite(
-    await client.rpc("send_chapter_task_message", { p_task_id: taskId, p_body: body }),
+    await client.rpc("send_chapter_task_message", operationKey
+      ? { p_task_id: taskId, p_body: body, p_operation_id: operationKey }
+      : { p_task_id: taskId, p_body: body }),
     "Send task message",
   );
 }
@@ -2967,9 +3923,21 @@ export async function unwatchChapterTask(client, taskId) {
 }
 
 
+// `sent` names what a stored row must hold to be this send. The people mentioned
+// are left out: the database keeps only those who may read the channel.
+function insertRowOnce(client, table, row, rowId, sent) {
+  return insertOnce(rowId,
+    (id) => client.from(table).insert(id ? { id, ...row } : row).select("*").single(),
+    (id) => client.from(table).select("*").eq("id", id).maybeSingle(),
+    sent);
+}
+
 // A Spanish name or description is sent only when one was typed, so the
 // insert keeps its earlier shape otherwise (bilingualContent.js).
-export async function createChapterSpace(client, fields) {
+// A channel's name is taken once in its chapter, so one sent again after a lost
+// answer is refused for its own name. againBy is the person sending it again:
+// their channel with exactly these fields is then the first one.
+export async function createChapterSpace(client, fields, againBy = null) {
   const row = {
     name: fields.name.trim(),
     description: fields.description.trim(),
@@ -2979,20 +3947,45 @@ export async function createChapterSpace(client, fields) {
   const descriptionEs = spanishValue(fields.descriptionEs);
   if (nameEs) row.name_es = nameEs;
   if (descriptionEs) row.description_es = descriptionEs;
-  return expectWrite(await client.from("chapter_spaces").insert(row).select("*").single(), "Create space");
+  const result = await client.from("chapter_spaces").insert(row).select("*").single();
+  if (againBy && result.error?.code === "23505") {
+    const first = await client.from("chapter_spaces").select("*")
+      .eq("name", row.name).eq("description", row.description).eq("visibility", row.visibility).eq("created_by", againBy)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    // Other Spanish words make it another channel: an older one of the same name.
+    const same = first.data && spanishValue(first.data.name_es) === nameEs && spanishValue(first.data.description_es) === descriptionEs;
+    if (same || first.error) return expectWrite(first, "Create space");
+  }
+  return expectWrite(result, "Create space");
 }
 
 // A Spanish edit (bilingualContent.js spanishSpaceEdit) rides in the same
 // call, so the space and its Spanish version save together or not at all;
 // an empty string clears it. Without one the call keeps its earlier shape
 // and the server keeps the Spanish version as it is.
+// The stored row, read just before an edit is saved. Null when it is no
+// longer there for this person, a space made private to others included.
+export async function readChapterSpace(client, id) {
+  const { data, error } = await client.from("chapter_spaces")
+    .select("name,description,name_es,description_es,visibility,archived_at,updated_at").eq("id", id).maybeSingle();
+  if (error) throw new MemberApiError("Read space", error);
+  return data ?? null;
+}
+
+export async function readChapterDocument(client, id) {
+  const { data, error } = await client.from("chapter_documents")
+    .select("title,document_type,summary,body,visibility,status,updated_at").eq("id", id).maybeSingle();
+  if (error) throw new MemberApiError("Read document", error);
+  return data ?? null;
+}
+
 export async function updateChapterSpaceContent(client, id, fields, archive = false) {
   const args = { p_id: id, p_name: fields.name.trim(), p_description: fields.description.trim(), p_visibility: fields.visibility, p_archive: archive };
   if (!archive && carriesSpanishEdit(fields)) {
     args.p_name_es = spanishValue(fields.nameEs) ?? "";
     args.p_description_es = spanishValue(fields.descriptionEs) ?? "";
   }
-  return expectWrite(await client.rpc("update_chapter_space_content", args), "Update space");
+  return expectWrite(await sendExpecting((sent) => client.rpc("update_chapter_space_content", sent), args, seenIn(fields.seen, ["name", "description", "name_es", "description_es", "visibility", "archived_at"])), "Update space");
 }
 
 export async function listChapterSpaceMembers(client, spaceId) {
@@ -3007,12 +4000,14 @@ export async function setChapterSpaceMember(client, spaceId, userId, add) {
   return expectWrite(await client.rpc("set_chapter_space_member", { p_space_id: spaceId, p_user_id: userId, p_add: add }), "Update space member");
 }
 
-export async function createChapterThread(client, fields) {
-  return expectWrite(await client.from("chapter_threads").insert({
+// rowId names the new topic, and the new post below, so sending again after a
+// lost answer finds the first one (keyedInsert.js), which is authorId's own.
+export async function createChapterThread(client, fields, rowId = null, authorId = null) {
+  return expectWrite(await insertRowOnce(client, "chapter_threads", {
     space_id: fields.spaceId,
     title: fields.title.trim(),
     kind: fields.kind,
-  }).select("*").single(), "Create thread");
+  }, rowId, { space_id: fields.spaceId, title: fields.title.trim(), created_by: authorId }), "Create thread");
 }
 
 // mentionIds: people picked in the composer. The database keeps only those who
@@ -3021,20 +4016,31 @@ export async function createChapterThread(client, fields) {
 // so the insert stays the same shape as before mentions existed.
 // bodyEs: the post's optional Spanish version, sent only when one was typed;
 // like the body it can never change afterwards.
-export async function sendChapterThreadPost(client, threadId, body, mentionIds = [], bodyEs = null) {
+export async function sendChapterThreadPost(client, threadId, body, mentionIds = [], bodyEs = null, rowId = null, authorId = null) {
   const row = { thread_id: threadId, body: body.trim() };
   if (Array.isArray(mentionIds) && mentionIds.length > 0) row.mentioned_user_ids = mentionIds;
   const spanish = spanishValue(bodyEs);
   if (spanish) row.body_es = spanish;
-  return expectWrite(await client.from("chapter_thread_posts").insert(row).select("*").single(), "Send thread reply");
+  return expectWrite(await insertRowOnce(client, "chapter_thread_posts", row, rowId, { thread_id: threadId, body: row.body, author_id: authorId }), "Send thread reply");
 }
 
-export async function createMemberIntake(client, fields) {
-  return expectWrite(await client.from("member_intake_reports").insert({
-    category: fields.category,
-    title: fields.title.trim(),
-    details: fields.details.trim(),
-  }).select("*").single(), "Create intake");
+// A new row saved through its function, which answers the same save
+// under the same key with the first row. Until the database knows the function,
+// and without a key, it is the plain insert.
+// `send` makes the call, so its name stands where the RPC drift guard reads it.
+async function saveNewUnderKey(client, send, table, row, args, operationKey, columns = "*") {
+  if (operationKey) {
+    const result = await send({ ...args, p_operation_id: operationKey });
+    if (!isUnknownCall(result)) return result;
+    return withoutItsKey(await client.from(table).insert(row).select(columns).single());
+  }
+  return client.from(table).insert(row).select(columns).single();
+}
+const asArgs = (row) => Object.fromEntries(Object.entries(row).map(([name, value]) => [`p_${name}`, value]));
+
+export async function createMemberIntake(client, fields, operationKey = null) {
+  const row = { category: fields.category, title: fields.title.trim(), details: fields.details.trim() };
+  return expectWrite(await saveNewUnderKey(client, (args) => client.rpc("send_member_intake_report", args), "member_intake_reports", row, asArgs(row), operationKey, INTAKE_REPORT_COLUMNS), "Create intake");
 }
 
 export async function triageMemberIntake(client, reportId, fields) {
@@ -3053,20 +4059,24 @@ export async function convertMemberIntake(client, reportId, target, spaceId = nu
   }), "Convert intake");
 }
 
-export async function createChapterDocument(client, fields) {
-  return expectWrite(await client.from("chapter_documents").insert({
+export async function createChapterDocument(client, fields, operationKey = null) {
+  const row = {
     title: fields.title.trim(),
     document_type: fields.documentType,
     summary: fields.summary.trim(),
     body: fields.body.trim(),
     visibility: fields.visibility,
-    status: fields.status,
-    published_at: fields.status === "published" ? new Date().toISOString() : null,
-  }).select("*").single(), "Save document");
+    // The form names no status. Left out, the function would count as unknown.
+    status: fields.status ?? "draft",
+  };
+  return expectWrite(await saveNewUnderKey(client, (args) => client.rpc("add_chapter_document", args), "chapter_documents",
+    { ...row, published_at: fields.status === "published" ? new Date().toISOString() : null }, asArgs(row), operationKey), "Save document");
 }
 
 export async function updateChapterDocumentContent(client, id, fields, action = "save") {
-  return expectWrite(await client.rpc("update_chapter_document_content", {
+  const { seen } = fields;
+  if (fields.repeated) return expectWrite(await client.from("chapter_documents").select("*").eq("id", id).maybeSingle(), "Update document");
+  return expectWrite(await sendExpecting((sent) => client.rpc("update_chapter_document_content", sent), {
     p_id: id,
     p_title: fields.title.trim(),
     p_document_type: fields.documentType,
@@ -3074,11 +4084,20 @@ export async function updateChapterDocumentContent(client, id, fields, action = 
     p_body: fields.body.trim(),
     p_visibility: fields.visibility,
     p_action: action,
-  }), "Update document");
+  }, seen && { title: seen.title, document_type: seen.documentType, summary: seen.summary, body: seen.body, visibility: seen.visibility, status: seen.status }), "Update document");
+}
+
+// An archived document returns as a draft at the version the staff
+// member saw; the server publishes nothing and adds no version.
+export async function restoreChapterDocument(client, id, expectedVersion) {
+  return expectWrite(await client.rpc("restore_chapter_document", {
+    p_id: id,
+    p_expected_version: expectedVersion,
+  }), "Restore document");
 }
 
 export async function saveChapterKnowledgeArticle(client, fields) {
-  const data = await expectWrite(await client.rpc("save_chapter_kb_article", {
+  const data = await expectWrite(await sendExpecting((sent) => client.rpc("save_chapter_kb_article", sent), {
     p_article_id: fields.articleId || null,
     p_kind: fields.kind,
     p_title: fields.title.trim(),
@@ -3088,7 +4107,7 @@ export async function saveChapterKnowledgeArticle(client, fields) {
     p_status: fields.status,
     p_confirm_verified: Boolean(fields.confirmVerified),
     p_chapter_id: fields.chapterId || null,
-  }), "Save Guide source");
+  }, fields.seenVersion ? { version: fields.seenVersion } : null), "Save Guide source");
   return chapterKnowledgeFromRow(data);
 }
 
@@ -3110,6 +4129,13 @@ export async function createChapterRecord(client, fields) {
     body: fields.body.trim(),
     occurred_at: fields.occurredAt,
   }).select("*").single(), "Save record");
+}
+
+export async function readChapterRecord(client, id) {
+  const { data, error } = await client.from("chapter_records")
+    .select("record_type,title,body,occurred_at,archived_at").eq("id", id).maybeSingle();
+  if (error) throw new MemberApiError("Read record", error);
+  return data ?? null;
 }
 
 export async function updateChapterRecordContent(client, id, fields, archive = false) {
@@ -3154,18 +4180,16 @@ export async function updateChapterHandshakeStatus(client, id, status, extras = 
   throw new Error("Unknown handshake status");
 }
 
-export async function createGovernanceRequest(client, fields) {
-  return expectWrite(await client.from("chapter_governance_requests").insert({
-    request_type: fields.requestType,
-    details: fields.details.trim(),
-  }).select("*").single(), "Submit data request");
+export async function createGovernanceRequest(client, fields, operationKey = null) {
+  const row = { request_type: fields.requestType, details: fields.details.trim() };
+  return expectWrite(await saveNewUnderKey(client, (args) => client.rpc("submit_chapter_governance_request", args), "chapter_governance_requests", row, asArgs(row), operationKey), "Submit data request");
 }
 
 export async function generateMemberDataExport(client) {
   return openSealedExportForms(client, await expectWrite(await client.rpc("get_member_data_export"), "Data export"));
 }
 
-// REQ-UG-MEMBER-EXPORT-SEALED-FMLA-ANSWERS-20261022: the SQL
+// The SQL
 // export keeps only a sealed FMLA form's marker. The member's own answers are
 // opened by /api/sensitive-content (caller JWT, own forms, current
 // organization) and placed in the download, never stored. A form the API
@@ -3190,14 +4214,18 @@ export async function openSealedExportForms(client, exported) {
   };
 }
 
-export async function markNotificationsRead(client, userId, { asUser = null } = {}) {
+export async function markNotificationsRead(client, userId, { asUser = null, notificationId = null } = {}) {
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
-  return expectWrite(await pinnedMemberRequest(client.from("member_notifications").update({ read_at: new Date().toISOString() }).eq("user_id", userId).is("read_at", null), pinned), "Mark notifications read");
+  const query = client.from("member_notifications")
+    .update({ read_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .is("read_at", null);
+  return expectWrite(await pinnedMemberRequest(notificationId === null ? query : query.eq("id", notificationId), pinned), "Mark notifications read");
 }
 
 // Profile and settings saves go through update_my_member_profile, which writes
 // only the caller's own row and journals the change during a learning period
-// so it can be undone (REQ-UG-LEARNING-PERIOD-MEMBERSHIP-ROLES-SETTINGS-20261103).
+// so it can be undone.
 // userId is the account the form was opened for; the server refuses the save
 // if the session now belongs to someone else, as the old .eq("id") did.
 export async function updateMemberProfile(client, userId, fields, { asUser = null } = {}) {
@@ -3226,11 +4254,9 @@ export async function updateMemberProfile(client, userId, fields, { asUser = nul
 // is enabled. The BOARD is staff-only but the notices are not: the assignee
 // roster has no role filter, so any chapter member can be handed a task and
 // notified — which is why the Settings row renders for everyone.
-// No 'dues' topic: Union Ground leaves dues out (owner decision, 2026-10-13)
-// because a campaign still forming its union collects none.
 export const NOTIFICATION_TOPIC_KEYS = ["deadlines", "cases", "forms", "votes", "events", "tasks", "appointments", "workload", "messages"];
 
-// Engagement email choices (SEC-UG-ENGAGEMENT-EMAIL-OPT-OUT-UNSUBSCRIBE-20261001).
+// Engagement email choices.
 // They live in the same notification_prefs map but are not notification kinds:
 // "announcements" governs broadcast email, "surveys" survey invitations and reminders,
 // "welcome" welcome-sequence and first-sign-in email (unset follows announcements),
@@ -3240,7 +4266,7 @@ export const NOTIFICATION_TOPIC_KEYS = ["deadlines", "cases", "forms", "votes", 
 // unsubscribed from an email.
 export const ENGAGEMENT_EMAIL_PREFERENCE_KEYS = ["announcements", "surveys", "welcome"];
 
-// REQ-UG-ONBOARDING-ADMIN-SERVER-GAPS-20261104: "onboarding" lets a
+// "onboarding" lets a
 // member turn off the reminder onboarding staff can send them (at most one a
 // day). It is not a notification kind either: like the email choices it is
 // written only when the member flips it, and the database keeps a stored
@@ -3257,7 +4283,7 @@ const DEFAULT_NOTIFICATION_PREFS = Object.fromEntries(NOTIFICATION_TOPIC_KEYS.ma
 export async function updateMemberSettings(client, userId, fields, { asUser = null } = {}) {
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
   const patch = {};
-  if (fields.language === "en" || fields.language === "es") patch.language = fields.language;
+  if (isShippedLanguage(fields.language)) patch.language = fields.language;
   if (Array.isArray(fields.shortcutKeys)) patch.shortcut_keys = [...fields.shortcutKeys];
   if (Array.isArray(fields.workWidgetOrder)) patch.work_widget_order = [...fields.workWidgetOrder];
   if (fields.notificationPrefs) {
@@ -3276,7 +4302,8 @@ export async function updateMemberSettings(client, userId, fields, { asUser = nu
   if (typeof fields.dndEnabled === "boolean") patch.dnd_enabled = fields.dndEnabled;
   if (Object.hasOwn(fields, "quietHoursStart")) patch.quiet_hours_start = fields.quietHoursStart || null;
   if (Object.hasOwn(fields, "quietHoursEnd")) patch.quiet_hours_end = fields.quietHoursEnd || null;
-  if (fields.quietHoursTimezone) patch.quiet_hours_timezone = fields.quietHoursTimezone;
+  // An empty zone writes null: quiet hours follow the person's group's zone.
+  if (Object.hasOwn(fields, "quietHoursTimezone")) patch.quiet_hours_timezone = fields.quietHoursTimezone || null;
   if (typeof fields.urgentNotificationsEnabled === "boolean") {
     patch.urgent_notifications_enabled = fields.urgentNotificationsEnabled;
   }
@@ -3395,7 +4422,7 @@ export function subscribeToNotificationInserts(client, userId, onInsert, onSubsc
   };
 }
 
-// Live board sync (REQ-UG-KANBAN-PHASE1-20260801). NOT postgres_changes:
+// Live board sync. NOT postgres_changes:
 // remote moves and reorders are UPDATEs, and the supabase_realtime publication
 // is deliberately INSERT-only (20260728221416 pins that contract, because an
 // UPDATE row broadcasts against RLS evaluated at insert time). The board rides
@@ -3421,25 +4448,9 @@ export function subscribeToChapterTaskBoard(client, chapterId, onEvent, onSubscr
       oldRecord: body.old_record || null,
     });
   };
-  const channel = client
-    .channel(`chapter-tasks:${chapterId}`, { config: { private: true } })
-    .on("broadcast", { event: "INSERT" }, (message) => emit(message?.payload))
-    .on("broadcast", { event: "UPDATE" }, (message) => emit(message?.payload))
-    .on("broadcast", { event: "DELETE" }, (message) => emit(message?.payload));
-  // A private topic is authorized by the realtime.messages SELECT policy, which
-  // needs the member's access token on the socket. Fire-and-forget on purpose:
-  // awaiting it would make this function async, and the caller's effect cleanup
-  // would then race the subscription it exists to tear down. A rejection is
-  // swallowed rather than left unhandled — the socket re-auths on the next auth
-  // event, and a board that misses live updates still refetches on view entry.
-  try {
-    const authed = client.realtime?.setAuth?.();
-    if (authed && typeof authed.catch === "function") authed.catch(() => { /* the next auth event re-authorizes the socket */ });
-  } catch { /* no realtime client (stubbed or offline) — subscribe still no-ops safely */ }
-  channel.subscribe((status) => {
-    if (status === "SUBSCRIBED" && typeof onSubscribed === "function") onSubscribed();
+  return joinChapterTopic(client, chapterId, { INSERT: emit, UPDATE: emit, DELETE: emit }, () => {
+    if (typeof onSubscribed === "function") onSubscribed();
   });
-  return () => client.removeChannel(channel);
 }
 
 // PushManager.subscribe needs the VAPID public key as a Uint8Array; the env
@@ -3461,7 +4472,7 @@ export function urlBase64ToUint8Array(base64String) {
 // minted a second reference, a vote counted behind a failure toast.
 //
 // No userId/user parameter on any of them: the RPC derives the owner from
-// auth.uid() server-side. Accepting one here would imply the caller gets to
+// auth.uid server-side. Accepting one here would imply the caller gets to
 // choose whose message, case, or vote this becomes — and a definer function
 // carries no RLS to catch that.
 //
@@ -3474,14 +4485,18 @@ export function urlBase64ToUint8Array(base64String) {
 // table. Deliberately NOT queued in the offline outbox: replaying
 // create_member_case would mint duplicate cases, which is the exact defect the
 // server-generated reference exists to prevent.
-export async function sendMemberMessage(client, conversationId, body) {
+// With the key its page made for the message, a send repeated after a
+// lost answer gets the first message back instead of storing a second one.
+const withMessageKey = (args, operationKey) => operationKey ? { ...args, p_operation_id: operationKey } : args;
+
+export async function sendMemberMessage(client, conversationId, body, operationKey = null) {
   // The RPC returns {messageId, awardedPoints}; the caller uses messageId to
   // reconcile its optimistic bubble even when the follow-up reload fails.
-  return expectWrite(await client.rpc("send_member_message", { p_conversation_id: conversationId, p_body: body }), "Send message");
+  return expectMessageWrite(await client.rpc("send_member_message", withMessageKey({ p_conversation_id: conversationId, p_body: body }, operationKey)), "Send message");
 }
 
-export async function startMemberConversation(client, body) {
-  return expectWrite(await client.rpc("start_member_conversation", { p_body: body }), "Start conversation");
+export async function startMemberConversation(client, body, operationKey = null) {
+  return expectMessageWrite(await client.rpc("start_member_conversation", withMessageKey({ p_body: body }, operationKey)), "Start conversation");
 }
 
 // Reward-backed peer contact is deliberately separate from the steward DM
@@ -3512,13 +4527,27 @@ export async function sendRewardPeerMessage(client, conversationId, body, operat
   }, operationId), "Member contact message");
 }
 
-//: block or unblock the other person of one of the caller's own
+// Block or unblock the other person of one of the caller's own
 // conversations; the server answers with the caller's state.
 export async function setPeerConversationBlock(client, conversationId, blocked) {
   return expectWrite(await client.rpc("set_peer_conversation_block", {
     p_conversation_id: conversationId,
     p_blocked: Boolean(blocked),
   }), "Member contact block");
+}
+
+// Opening a private two-person chat marks it read for the caller only;
+// the server answers the caller's unread count afterwards.
+export async function markPeerConversationRead(client, conversationId) {
+  return expectWrite(await client.rpc("mark_peer_conversation_read", {
+    p_conversation_id: conversationId,
+  }), "Member contact read");
+}
+
+export async function markPeerConversationUnread(client, conversationId) {
+  return expectWrite(await client.rpc("mark_peer_conversation_unread", {
+    p_conversation_id: conversationId,
+  }), "Member contact unread");
 }
 
 export async function toggleMemberMessageReaction(client, sourceKind, messageId, reaction) {
@@ -3538,12 +4567,12 @@ export async function toggleMemberSavedMessage(client, sourceKind, messageId) {
   }), "Save message");
 }
 
-export async function scheduleMemberMessage(client, conversationId, body, scheduledFor) {
-  return expectWrite(await client.rpc("schedule_member_message", {
+export async function scheduleMemberMessage(client, conversationId, body, scheduledFor, operationKey = null) {
+  return expectMessageWrite(await client.rpc("schedule_member_message", withMessageKey({
     p_conversation_id: conversationId,
     p_body: body.trim(),
     p_scheduled_for: scheduledFor,
-  }), "Schedule message");
+  }, operationKey)), "Schedule message");
 }
 
 export async function cancelScheduledMemberMessage(client, scheduledMessageId) {
@@ -3568,18 +4597,37 @@ export async function cancelMemberMessageReminder(client, reminderId) {
   }), "Cancel message reminder");
 }
 
-export async function sendMemberResource(client, conversationId, documentId, body = "") {
-  return expectWrite(await client.rpc("send_member_resource", {
+// Later, the saved-message list in three parts (In progress, Archived,
+// Completed). One page of a part, newest saved first, with the counts.
+export async function listMemberLater(client, status, before = null, limit = 50) {
+  return expectWrite(await client.rpc("list_member_later", {
+    p_status: status,
+    p_before_saved_at: before?.savedAt ?? null,
+    p_before_id: before?.id ?? null,
+    p_limit: limit,
+  }), "Load Later");
+}
+
+export async function setMemberLaterStatus(client, savedId, status) {
+  return expectWrite(await client.rpc("set_member_later_status", { p_id: savedId, p_status: status }), "Move in Later");
+}
+
+export async function removeMemberLaterItem(client, savedId) {
+  return expectWrite(await client.rpc("remove_member_later_item", { p_id: savedId }), "Remove from Later");
+}
+
+export async function sendMemberResource(client, conversationId, documentId, body = "", operationKey = null) {
+  return expectMessageWrite(await client.rpc("send_member_resource", withMessageKey({
     p_conversation_id: conversationId,
     p_document_id: documentId,
     p_body: body.trim() || null,
-  }), "Share resource");
+  }, operationKey)), "Share resource");
 }
 
-// SEC-UG-MESSAGE-BODY-LIFECYCLE. The RPC decides authority server-side:
-// the member may remove only messages the member sent, chapter staff may remove
-// content authored inside their own chapter, and a conversation under a
-// preservation order refuses both. The client sends nothing but the message id.
+// The RPC decides authority server-side: only a member removes a message, and only one they wrote as a
+// member in their own conversation; staff remove nothing, and a conversation
+// under a preservation order refuses removal. The client sends nothing but the
+// message id.
 export async function redactMemberMessage(client, messageId) {
   return expectWrite(await client.rpc("redact_member_message", { p_message_id: messageId }), "Remove message");
 }
@@ -3587,6 +4635,26 @@ export async function redactMemberMessage(client, messageId) {
 export async function markConversationRead(client, userId, conversationId, { asUser = null } = {}) {
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
   return expectWrite(await pinnedMemberRequest(client.from("member_messages").update({ read_at: new Date().toISOString() }).eq("user_id", userId).eq("conversation_id", conversationId).eq("sender_kind", "steward").is("read_at", null), pinned), "Mark conversation read");
+}
+
+// Mark as unread on a steward conversation (the owner's look B
+// on the website): the newest unredacted message from the steward loses its
+// read time, so the shared rule (src/features/messaging/unread.js) counts it
+// unread again on every device. The member's own column grant and row policy
+// (member_messages_update_own) allow it. Returns false when the conversation
+// holds no message from the steward, so there is nothing to mark.
+export async function markConversationUnread(client, userId, conversationId, { asUser = null } = {}) {
+  const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
+  const newest = await expectWrite(await pinnedMemberRequest(client.from("member_messages").select("id")
+    .eq("user_id", userId).eq("conversation_id", conversationId).eq("sender_kind", "steward").is("redacted_at", null)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1), pinned), "Mark conversation unread");
+  const message = (newest || [])[0];
+  if (!message) return false;
+  const marked = await expectWrite(await pinnedMemberRequest(client.from("member_messages").update({ read_at: null })
+    .eq("user_id", userId).eq("id", message.id).select("id"), pinned), "Mark conversation unread");
+  // A row the policy refused comes back empty, not as an error: that is a failure too.
+  if (!(marked || []).length) throw new MemberApiError("Mark conversation unread", { message: "The conversation was not marked unread." });
+  return true;
 }
 
 export async function markBroadcastRead(client, userId, broadcastId, { asUser = null } = {}) {
@@ -3598,17 +4666,16 @@ export async function markBroadcastRead(client, userId, broadcastId, { asUser = 
 }
 
 // No reference is sent: the server allocates it from a CSPRNG suffix inside the
-// insert's retry loop. The old client-side `GR-<year>-<last 5 of Date.now()>`
+// insert's retry loop. The old client-side `GR-<year>-<last 5 of Date.now>`
 // regenerated a DIFFERENT value on retry, which is how one incident became two
 // grievances. Returns { caseId, reference, awardedPoints }.
-// The member's own intake, now with its case details
-// (REQ-UG-STEWARD-CASEWORK-GAPS-20261030): open_member_case, which
+// The member's own intake, now with its case details: open_member_case, which
 // falls back to create_member_case while the migration is not yet applied.
 export async function createMemberCase(client, fields) {
   return openMemberCase(client, { ...fields, memberId: null });
 }
 
-// REQ-UG-LEARNING-PERIOD-CASE-RECORDS-20261103: the member's own case
+// The member's own case
 // edit and note go through journalled RPCs; the server derives the owner, so
 // userId is no longer sent.
 export async function updateMemberCase(client, userId, caseId, fields) {
@@ -3619,7 +4686,7 @@ export async function updateMemberCase(client, userId, caseId, fields) {
   return expectWrite(await client.rpc("update_my_member_case", args), "Update case");
 }
 
-// occurredOn: the date the note is about (REQ-UG-STEWARD-CASE-NOTES-AND-STEP-DEADLINES-20261030).
+// occurredOn: the date the note is about.
 export async function addCaseUpdate(client, userId, caseId, body, occurredOn = null) {
   const dated = /^\d{4}-\d{2}-\d{2}$/.test(String(occurredOn ?? "")) ? occurredOn : null;
   return expectWrite(await client.rpc("add_my_case_update", {
@@ -3633,8 +4700,15 @@ export async function addCaseUpdate(client, userId, caseId, body, occurredOn = n
 // the receipt toast on truthiness. Votes are FINAL (20260808230000): a second
 // submission is refused server-side with 'your vote is already recorded',
 // which App.jsx translates the same way it translates the closed refusal.
-export async function submitBallot(client, ballotId, optionId) {
-  const result = await expectWrite(await client.rpc("submit_ballot_vote", { p_ballot_id: ballotId, p_option_id: optionId }), "Submit ballot");
+//
+// A ballot that lets each voter choose several options arrives as a
+// list and takes all of them in one final vote (submit_ballot_choices, at most
+// the ballot's max_selections), even when the voter chose only one; a
+// one-choice ballot sends its one option id through the single-choice call.
+export async function submitBallot(client, ballotId, optionIds) {
+  const result = Array.isArray(optionIds)
+    ? await expectWrite(await client.rpc("submit_ballot_choices", { p_ballot_id: ballotId, p_option_ids: optionIds.filter(Boolean) }), "Submit ballot")
+    : await expectWrite(await client.rpc("submit_ballot_vote", { p_ballot_id: ballotId, p_option_id: optionIds }), "Submit ballot");
   return result?.receiptCode || "";
 }
 
@@ -3651,14 +4725,39 @@ export async function saveRightsProgress(client, userId, lessonId, completedStep
   await expectWrite(await pinnedMemberRequest(client.from("member_rights_progress").upsert({ lesson_id: lessonId, user_id: userId, completed_steps: completedSteps, updated_at: new Date().toISOString() }), pinned), "Save rights progress");
 }
 
-// No action-log or point write rides along with any member flow here:
-// Union Ground's 20260724053134 revoked client writes to the action log
-// and retired point minting, so asking for help never becomes a score.
+// The member's own steward requests with how many people each one's
+// notice reached (stewards_notified, 20261211231500). A database before that
+// migration has no such column; the read then keeps the older columns, and
+// every request reads as reached.
+export async function readStewardRequests(client, userId) {
+  const query = (columns) => client.from("member_steward_requests").select(columns).eq("user_id", userId).order("created_at", { ascending: false });
+  const result = await query("id,lesson_id,status,created_at,stewards_notified");
+  if (["42703", "PGRST204"].includes(result.error?.code) && /\bstewards_notified\b/.test([result.error.message, result.error.details].join(" "))) {
+    return query("id,lesson_id,status,created_at");
+  }
+  return result;
+}
+
+// A database without public.request_member_steward answers a missing function.
+function missingStewardRequestFunction(result) {
+  return Boolean(result?.error) && (["PGRST202", "42883"].includes(result.error.code) || result.status === 404);
+}
+
+// { id, stewardsNotified }. stewardsNotified is how many people the
+// request's notice reached (0 = nobody could be notified), or null when the
+// database made no count (before 20261211231500, which this falls back to).
+// No action-log or point write rides along here: members may not write the
+// action log, and asking for help never becomes a score.
 export async function requestSteward(client, userId, lessonId) {
-  await expectWrite(
-    await client.from("member_steward_requests").insert({ user_id: userId, lesson_id: lessonId }).select("id").single(),
-    "Request steward",
-  );
+  const reply = await client.rpc("request_member_steward", { p_lesson_id: lessonId });
+  const row = missingStewardRequestFunction(reply)
+    ? await expectWrite(
+      await client.from("member_steward_requests").insert({ user_id: userId, lesson_id: lessonId }).select("id").single(),
+      "Request steward",
+    )
+    : await expectWrite(reply, "Request steward");
+  const notified = row?.stewards_notified;
+  return { id: row?.id ?? null, stewardsNotified: Number.isInteger(notified) && notified >= 0 ? notified : null };
 }
 
 export async function saveGuideExchange(client, userId, threadId, question, answer, sources = null) {
@@ -3671,8 +4770,7 @@ export async function saveGuideExchange(client, userId, threadId, question, answ
   }), "Save guide exchange");
 }
 
-// OPS-UG-ANALYTICS-READ-SIDE-SHIPPED-BUT-NOTHING-IN-PRODUCTION-WRITES-ORGANIZATION-ENGAGEMENT-EVENTS-20260921
-//: one authenticated, rate-limited page view per
+// One authenticated, rate-limited page view per
 // workspace page change. The RPC derives the organization from the session
 // (an explicit different organization is refused), records the hat only when
 // the caller holds it, and answers recorded=false for a repeat inside the
@@ -3686,10 +4784,9 @@ export async function recordWorkspacePageView(client, page, hat = "member", orga
 }
 
 // RSVP and check-in write only through security-definer RPCs: the RSVP RPC
-// upserts the member's response atomically; the check-in RPC validates the
-// per-event code (never exposed to the client) inside the event window before
-// recording attendance. The recognition migration retires all
-// point minting.
+// upserts the row and logs the point-eligible action atomically; the check-in
+// RPC validates the per-event code (never exposed to the client) inside the
+// event window before recording attendance.
 export async function submitEventRsvp(client, eventId, status, { asUser = null } = {}) {
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
   return expectWrite(await pinnedMemberRequest(client.rpc("rsvp_to_event", { p_event_id: eventId, p_status: status }), pinned), "RSVP");
@@ -3697,8 +4794,8 @@ export async function submitEventRsvp(client, eventId, status, { asUser = null }
 
 export async function checkInToEvent(client, eventId, code) {
   const result = await expectWrite(await client.rpc("check_in_to_event", { p_event_id: eventId, p_code: code.trim() }), "Check in");
-  // SEC-UG-EVENT-CHECKIN-CODE-UNBOUNDED-GUESSES-20260920: a refused code
-  // (wrong, or the caller is locked out, which the owner ruled indistinguishable)
+  // A refused code
+  // (wrong, or the caller is locked out, which must not be told apart)
   // comes back as a payload so the attempt count survives the refusal. Surface
   // it exactly as the raised refusal was surfaced: a thrown failure, never a
   // successful check-in, and never retried here.
@@ -3720,8 +4817,22 @@ export async function requestEventCheckinToken(client, eventId) {
 }
 
 export async function scanEventCheckin(client, eventId, token) {
-  // { memberUserId, checkedIn, alreadyCheckedIn, memberAwardedPoints, scannerAwardedPoints }
+  // { memberUserId, memberName, checkedIn, alreadyCheckedIn, checkedInAt,
+  // timeZone, timeZoneLabel, memberAwardedPoints, scannerAwardedPoints }
+  // checkedInAt is the stored attendance instant, so a repeat returns the
+  // original time; timeZone and its label are the event chapter's.
   return expectWrite(await client.rpc("scan_event_checkin", { p_event_id: eventId, p_token: (token || "").trim() }), "Scan");
+}
+
+// The check-in view's expected list. Stewards, advisors and admins of
+// the event's chapter, during its check-in window, read the going RSVPs as
+// { memberName, rsvpStatus, checkedInAt } and nothing else.
+export async function loadEventCheckinExpected(client, eventId) {
+  const rows = requireData(await client.rpc("get_event_checkin_expected", { p_event_id: eventId }), "Check-in list");
+  return (Array.isArray(rows) ? rows : []).map((row) => ({
+    memberName: typeof row?.memberName === "string" ? row.memberName : "",
+    checkedInAt: typeof row?.checkedInAt === "string" ? row.checkedInAt : null,
+  }));
 }
 
 // Calendar subscribe feed: the RPC returns the plaintext link token exactly
@@ -3776,8 +4887,8 @@ export async function setWorkloadReminderPreferences(client, fields) {
   }), "Workload reminders");
 }
 
-// SEC-UG-FMLA-FORM-ANSWERS-ENCRYPTION-PARITY-20261022: FMLA
-// answers are sealed by /api/sensitive-content (owner default D1); the list
+// FMLA
+// answers are sealed by /api/sensitive-content; the list
 // must match SEALED_FORM_TEMPLATES in api/_lib/sensitiveContent.js. Their rows
 // carry only a marker, and these helpers open them through the API, 100 ids
 // per call. A form whose answers cannot be opened is marked unavailable, never
@@ -3795,10 +4906,9 @@ async function sealedSaveSession(client) {
 // waits on the cross-tab auth lock, and the shared client would send as
 // whoever that read returns; so the write stops, sending nothing, unless the
 // signed-in member is still the pinned one, and its requests carry that
-// member's token from this check rather than the client's later read (
-// held-commit review). The token is the one just read, not the pinned copy: a
+// member's token from this check rather than the client's later read. The token is the one just read, not the pinned copy: a
 // refresh while the write waited (an offline replay) leaves the pinned copy
-// expired, and a write sent with it would be refused ( r9s1/r11s1/r12s2).
+// expired, and a write sent with it would be refused.
 async function pinnedSaveSession(client, asUser) {
   if (!asUser?.userId || !asUser.accessToken) throw new MemberApiError("Form", SEALED_SAVE_SESSION_CHANGED);
   const current = await sealedSaveSession(client);
@@ -3810,10 +4920,11 @@ function pinnedMemberRequest(request, pinned) {
   return pinned ? request.setHeader("Authorization", `Bearer ${pinned.token}`) : request;
 }
 
+// answers.sealed is encryption metadata only on a sealed template; an ordinary
+// template may have a plain field named "sealed".
+const isSealedRow = (row) => row?.answers?.sealed === true && SEALED_FORM_TEMPLATE_KEYS.has(row?.template_key);
+
 export async function hydrateSealedFormAnswers(client, rows) {
-  // answers.sealed is encryption metadata only on a sealed template; an ordinary
-  // template may have a plain field named "sealed" .
-  const isSealedRow = (row) => row?.answers?.sealed === true && SEALED_FORM_TEMPLATE_KEYS.has(row?.template_key);
   const sealed = rows.filter(isSealedRow);
   const opened = new Map();
   for (let offset = 0; offset < sealed.length; offset += 100) {
@@ -3824,18 +4935,31 @@ export async function hydrateSealedFormAnswers(client, rows) {
   }
   return (row) => {
     // An FMLA row that still holds plaintext before the maintenance backfill is
-    // shown as unavailable, never rendered or edited ( r1g4).
+    // shown as unavailable, never rendered or edited.
     if (row?.answers?.sealed !== true && SEALED_FORM_TEMPLATE_KEYS.has(row?.template_key)
       && Object.keys(row?.answers || {}).some((key) => key !== "seedSequence")) {
       return { answers: {}, sealed: true, answersUnavailable: true };
     }
     if (!isSealedRow(row)) return { answers: row?.answers || {} };
     // dataVersion is the stored envelope's version, the baseline a save of
-    // these answers must name . It comes from the same read as the
+    // these answers must name. It comes from the same read as the
     // answers, never from the earlier list query's marker, which another
-    // device's save may have moved past in between .
+    // device's save may have moved past in between.
     return opened.has(row.id) ? { ...opened.get(row.id), sealed: true } : { answers: {}, sealed: true, answersUnavailable: true };
   };
+}
+
+// The Steward's inbox lists other people's forms, so it opens no
+// encrypted one: a list is not a look at every form in it. The form somebody
+// opens is read then, by openListedFormAnswers, after the entry in its member's
+// access history. `answersVersion` tells an open window that the answers changed.
+function listedFormAnswers(row) {
+  return isSealedRow(row) ? { answers: {}, sealed: true, answersUnread: true, answersVersion: row.answers.dataVersion ?? null } : null;
+}
+
+export async function openListedFormAnswers(client, { id, templateKey }) {
+  const row = { id, template_key: templateKey, answers: { sealed: true } };
+  return (await hydrateSealedFormAnswers(client, [row]))(row);
 }
 
 // Forms (P4b) write only through security-definer RPCs — the member_forms table
@@ -3843,32 +4967,41 @@ export async function hydrateSealedFormAnswers(client, rows) {
 // (draft|returned) row for a template and returns its id; submit_form flips the
 // caller's own row to 'submitted' and logs the prefix-anchored +15 point action.
 // A sealed save names the data version its answers were built from and
-// resolves to { formId, dataVersion }, the version it stored . A caller
+// resolves to { formId, dataVersion }, the version it stored. A caller
 // that does not yet know its draft's id passes onFormId: the draft is prepared
-// first and its id reported before any answers are sent ( round 2).
+// first and its id reported before any answers are sent.
 // Both sealed requests bear the session the save started under, and the
 // answers are dropped if the signed-in member changes across either await, so
 // an account switch mid-save can never send one member's medical answers into
-// another member's draft ( round 3). A prepared save names its form, and
+// another member's draft. A prepared save names its form, and
 // the API refuses it if the draft it would write is a different one.
 // The member's ordinary draft as it is stored now, with the revision of that
 // write: the form a replayed save names, or else the member's newest open
 // form of the template. A replayed save refused as saved elsewhere reads it to
-// recognise its own lost reply . Null when there is none. Bound like a
+// recognise its own lost reply. Null when there is none. Bound like a
 // save (`asUser`): it reads nothing unless the pinned member is still signed
 // in, and goes out with their token. It also reads the draft's unit (its
 // settings scope) and organization, so the replay confirms a write only from
-// the draft its entry was for ( round 1, r2s2).
+// the draft its entry was for.
 export async function readStoredFormDraft(client, { userId, templateKey, formId = null }, { asUser = null } = {}) {
   if (!userId || !templateKey) return null;
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
-  let query = client.from("member_forms").select("id,answers,revision,settings_scope,organization_id").eq("user_id", userId).eq("template_key", templateKey);
+  let query = client.from("member_forms").select("id,answers,revision,step,settings_scope,organization_id").eq("user_id", userId).eq("template_key", templateKey);
   query = formId ? query.eq("id", formId) : query.in("status", ["draft", "returned"]).order("updated_at", { ascending: false });
   const { data, error } = await pinnedMemberRequest(query.limit(1), pinned);
   if (error) throw new MemberApiError("Form", error);
   const [row] = Array.isArray(data) ? data : [];
   return row ? { id: row.id, answers: row.answers ?? {}, revision: Number.isSafeInteger(row.revision) ? row.revision : null,
+    step: Number.isSafeInteger(row.step) ? row.step : null,
     settingsScope: row.settings_scope && typeof row.settings_scope === "object" ? row.settings_scope : {}, organizationId: row.organization_id ?? null } : null;
+}
+
+// The form editor's read of its own form as stored: the
+// lane reads it to recognise its own queued save behind a refusal. Bound like
+// the outbox replay's read (asUser). A sealed form has no such read.
+export function readStoredFormDraftForEditor(client, { templateKey, formId = null, memberId }, { asUser = null } = {}) {
+  if (!templateKey || SEALED_FORM_TEMPLATE_KEYS.has(templateKey)) return Promise.resolve(null);
+  return readStoredFormDraft(client, { userId: memberId, templateKey, formId }, { asUser });
 }
 
 export async function saveFormDraft(client, { templateKey, answers, step, expectedDataVersion = null, formId: laneFormId = null, onFormId = null, baseAnswers = null, baseRevision = undefined, unitId = undefined, actorId, chapterId, organizationId }, { asUser = null } = {}) {
@@ -3881,7 +5014,7 @@ export async function saveFormDraft(client, { templateKey, answers, step, expect
     };
     // The lane's known form rides on every save and retry, so the server
     // refuses one whose form was submitted meanwhile instead of writing into
-    // a fresh draft; preparation runs only while the lane has none .
+    // a fresh draft; preparation runs only while the lane has none.
     let formId = typeof laneFormId === "string" && laneFormId ? laneFormId : undefined;
     if (!formId && typeof onFormId === "function") {
       const prepared = await expectWrite(await sensitiveContentRpc(client, "prepare_sealed_form", { templateKey, ...(unitId !== undefined ? { unitId, actorId, chapterId, organizationId } : {}) }, "", initiating.token), "Form");
@@ -3901,7 +5034,7 @@ export async function saveFormDraft(client, { templateKey, answers, step, expect
   // stored: a draft another session saved since refuses (PT409
   // form_saved_elsewhere) instead of being overwritten.
   const common = { p_template_key: templateKey, p_answers: answers || {}, p_step: step ?? 0 };
-  // A save that names the revision it was based on  goes through
+  // A save that names the revision it was based on goes through
   // save_member_form_draft: the server refuses it (PT409 form_saved_elsewhere)
   // unless that revision is still the stored one, and answers with the
   // revision it wrote, {formId, revision}. A revision is a number for one
@@ -3920,13 +5053,12 @@ export async function saveFormDraft(client, { templateKey, answers, step, expect
   const bound = typeof laneFormId === "string" && laneFormId ? { ...common, p_expected_form_id: laneFormId } : common;
   const based = baseAnswers && typeof baseAnswers === "object" && !Array.isArray(baseAnswers) ? { ...bound, p_base_answers: baseAnswers } : bound;
   // A save is sent once, with every argument it was built with, and is never
-  // resent with fewer (BUG-UNIONGROUND-FORM-SAVE-RESENT-WITH-FEWER-ARGUMENTS-
-  // UNDER-ANOTHER-ACCOUNT-20261115). A resend runs through the shared client as
+  // resent with fewer. A resend runs through the shared client as
   // whichever account is signed in by then, and one without the form id is an
   // unbound save that can create or overwrite that account's draft with these
   // answers. A missing function (PGRST202, 42883, 404) therefore reaches the
   // caller as a failed save with its code kept: the member reads the plain
-  // "service busy" sentence (rpcErrorText) and the editor keeps every answer.
+  // "service busy" sentence and the editor keeps every answer.
   // This needs 20261113134400 (and 20261113114500) on the database first.
   if (unitId !== undefined) {
     const unit = { p_unit: unitId, p_actor: actorId, p_chapter: chapterId, p_organization: organizationId };
@@ -3938,22 +5070,17 @@ export async function saveFormDraft(client, { templateKey, answers, step, expect
 // `review` names what the submitter reviewed, built like a signature's
 // (formSignatureExpectation below). submit_form compares it under the form
 // lock and refuses with PT409 form_changed_since_review, filing nothing, when
-// another session changed or re-signed the form in between .
+// another session changed or re-signed the form in between.
 export async function submitForm(client, formId, review = null) {
   const common = { p_form_id: formId };
   const expected = formSignatureExpectation(review);
   const versioned = expected ? { ...common, p_expected: expected } : common;
-  let result = await client.rpc("submit_form", versioned);
-  // Code deploys before hosted migrations: until 20261113115500 submit_form
-  // takes no expectation, so the same submission goes once without it.
-  if (versioned !== common && result.error && (result.status === 404 || ["PGRST202", "42883"].includes(result.error.code))) {
-    result = await client.rpc("submit_form", common);
-  }
-  return expectWrite(result, "Form");
+  // Tooling ledger 648: both databases take the expectation (20261113115500),
+  // so a missing function is a failed submission, never resent without it.
+  return expectWrite(await client.rpc("submit_form", versioned), "Form");
 }
 
-// REQ-UG-FORMS-RETIRE-RETAINED-LANE-AFTER-REMOTE-DISCARD-20261112
-//: whether the member still has the form a retained save lane names,
+// Whether the member still has the form a retained save lane names,
 // read now and directly (never through the session loader, so no cached or
 // retained list can answer). True: the row exists. False: a successful read
 // found no row of theirs with that id (discarded elsewhere). Throws on a
@@ -3963,24 +5090,52 @@ export async function memberFormStillExists(client, formId, memberId) {
   const signedIn = async () => (await client.auth.getSession()).data?.session?.user?.id ?? null;
   const changed = { code: "SESSION_CHANGED", message: "You were signed out or switched accounts." };
   if (!memberId || (await signedIn()) !== memberId) throw new MemberApiError("Form", changed);
-  const result = await client.from("member_forms").select("id").eq("id", formId).eq("user_id", memberId).limit(1);
+  const result = await client.from("member_forms").select("id,status").eq("id", formId).eq("user_id", memberId).limit(1);
   if (result.error) throw new MemberApiError("Form", result.error);
   if ((await signedIn()) !== memberId) throw new MemberApiError("Form", changed);
-  return Array.isArray(result.data) && result.data.some((row) => row?.id === formId);
+  // An archived draft is discarded for the editor; it comes back only
+  // through a restore.
+  return Array.isArray(result.data) && result.data.some((row) => row?.id === formId && row?.status !== "archived");
 }
 
-// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111: deletes
+// Deletes
 // the caller's own unsubmitted draft; anything else is refused as not found.
 // Bound like a save (`asUser`): it sends nothing unless the pinned member is
-// still signed in, and goes out with their token ( held-commit review).
+// still signed in, and goes out with their token.
 export async function discardFormDraft(client, formId, { asUser = null } = {}) {
   const pinned = asUser ? await pinnedSaveSession(client, asUser) : null;
   const request = client.rpc("discard_form_draft", { p_form_id: formId });
   return expectWrite(await pinnedMemberRequest(request, pinned), "Form");
 }
 
+// The author's archived drafts, 50 a page, newest first. A page that
+// does not have the expected shape is refused rather than shown as empty.
+export async function listArchivedFormDrafts(client, cursor = null) {
+  const data = await expectWrite(await client.rpc("list_my_archived_member_forms", {
+    p_before: cursor?.before ?? null,
+    p_before_id: cursor?.id ?? null,
+  }), "Archived drafts");
+  const forms = data?.forms;
+  const next = data?.nextCursor ?? null;
+  if (!Array.isArray(forms) || forms.some((row) => typeof row?.id !== "string" || typeof row?.templateKey !== "string")
+    || (next !== null && (typeof next?.before !== "string" || typeof next?.id !== "string"))) {
+    throw new MemberApiError("Archived drafts", { message: "The archived drafts could not be read." });
+  }
+  return { forms, nextCursor: next };
+}
+
+// Brings one archived draft back as a draft. The server checks the
+// author's access again and refuses while another draft of the form is open.
+export async function restoreFormDraft(client, formId) {
+  const data = await expectWrite(await client.rpc("restore_member_form_draft", { p_form_id: formId }), "Restore draft");
+  if (data?.formId !== formId || data?.restored !== true) {
+    throw new MemberApiError("Restore draft", { message: "The draft could not be restored." });
+  }
+  return data;
+}
+
 // What the signer reviewed, as sign_member_form compares it under the form
-// lock (r3s2): a sealed form by the dataVersion its last checked save returned
+// lock: a sealed form by the dataVersion its last checked save returned
 // (its answers never travel in plaintext), an ordinary one by the answers that
 // save sent, and either by the attachment ids on screen.
 export function formSignatureExpectation(review) {
@@ -3993,18 +5148,14 @@ export function formSignatureExpectation(review) {
 
 // A refusal (PT409 form_changed_since_review) means another session saved
 // after review; nothing was signed. `signature` is a strokes array (drawn) or
-// { kind: "typed", name } .
+// { kind: "typed", name }.
 export async function signMemberForm(client, formId, signature, consent, review = null) {
   const common = { p_form_id: formId, ...signatureRpcArgs(signature), p_consent: consent === true };
   const expected = formSignatureExpectation(review);
   const versioned = expected ? { ...common, p_expected: expected } : common;
-  let result = await client.rpc("sign_member_form", versioned);
-  // Code deploys before hosted migrations: until 20261113114500 the signature
-  // takes no expectation, so the same signature goes once without it.
-  if (versioned !== common && result.error && (result.status === 404 || ["PGRST202", "42883"].includes(result.error.code))) {
-    result = await client.rpc("sign_member_form", common);
-  }
-  return expectWrite(result, "Form signature");
+  // Tooling ledger 648: both databases take the expectation (20261113114500),
+  // so a missing function is a failed signature, never resent without it.
+  return expectWrite(await client.rpc("sign_member_form", versioned), "Form signature");
 }
 
 // The refusal sign_member_form gives when the stored form moved after review.
@@ -4034,16 +5185,39 @@ export async function addMemberFormFile(client, formId, file, { onPhase, retryUp
   // the server can never accept, before `register_member_form_file` runs.
   const prepared = validatePrivateUploadFile(await normalizeUploadFile(file, { onPhase }));
   const sealed = await formIsSealed(client, formId);
-  const registered = await expectWrite(
-    await client.rpc("register_member_form_file", {
-      p_form_id: formId,
-      p_filename: prepared.name,
-      p_mime_type: prepared.type,
-      p_size_bytes: prepared.size,
-    }),
-    "Attach form file",
-  );
-  const row = memberFormFileFromRow(registered);
+  const operationId = mintClientUuid("Attach form file", "registration");
+  // The staged file retains this exact capability if the registration reply
+  // is lost. A resend asks for the original row before uploading any bytes.
+  const register = async (nextPhase) => {
+    const unconfirmed = () => Object.assign(new MemberApiError("Attach form file", {
+      message: "File registration could not be confirmed.",
+      details: "form_file_registration_unconfirmed",
+    }), { retryUpload: register });
+    let registered;
+    try {
+      registered = await expectWrite(
+        await client.rpc("register_member_form_file", {
+          p_form_id: formId,
+          p_filename: prepared.name,
+          p_mime_type: prepared.type,
+          p_size_bytes: prepared.size,
+          p_operation_id: operationId,
+        }),
+        "Attach form file",
+      );
+    } catch (error) {
+      const codedRefusal = error instanceof MemberApiError && typeof error.code === "string" && error.code.trim();
+      if (codedRefusal || error?.details === "writer_session_changed" || isStepUpRequired(error)) throw error;
+      throw unconfirmed();
+    }
+    if (!registered?.id || (registered.formId ?? registered.form_id) !== formId) throw unconfirmed();
+    return uploadRegisteredMemberFormFile(client, formId, prepared, sealed, memberFormFileFromRow(registered), nextPhase);
+  };
+  privateUploadRetries.set(register, { client, kind: "form", recordId: formId });
+  return register(onPhase);
+}
+
+async function uploadRegisteredMemberFormFile(client, formId, prepared, sealed, row, onPhase) {
   const reconcile = async (onPhase) => {
     notifyPhase(onPhase, "checking");
     try {
@@ -4084,7 +5258,7 @@ export async function addMemberFormFile(client, formId, file, { onPhase, retryUp
   notifyPhase(onPhase, "uploading");
   let upload;
   try {
-    // A sealed FMLA form's attachment  is encrypted by the server; the
+    // A sealed FMLA form's attachment is encrypted by the server; the
     // browser never writes its bytes to Storage. A failed send is handled like
     // a refused Storage upload.
     upload = sealed
@@ -4104,7 +5278,7 @@ export async function addMemberFormFile(client, formId, file, { onPhase, retryUp
       const receipt = await removeMemberFormFile(client, row);
       removed = receipt?.id === row.id && receipt?.deleted === true;
     } catch { /* tombstone remains retryable */ }
-    const error = new MemberApiError("Attach form file", upload.error);
+    const error = sealed && isStepUpRequired(upload.error) ? upload.error : new MemberApiError("Attach form file", upload.error);
     if (!removed) error.retryUpload = reconcile;
     throw error;
   }
@@ -4122,13 +5296,15 @@ export async function addMemberFormFile(client, formId, file, { onPhase, retryUp
   }
 }
 
-//: the server marks, deletes and finalizes (api/sensitive-form-files.js),
+// The server marks, deletes and finalizes (api/sensitive-form-files.js),
 // because row security hides an unconfirmed object from the member's own
 // Storage delete. A failure leaves the removal mark, so trying again finishes it.
 export async function removeMemberFormFile(client, fileRow) {
   try {
     return await removeSensitiveFormFile(client, fileRow.id);
   } catch (cause) {
+    // A step-up refusal stays recognizable, so the app offers the step-up.
+    if (isStepUpRequired(cause)) throw cause;
     throw new MemberApiError("Remove form file", { message: cause?.message || "form-file-removal-unavailable" });
   }
 }
@@ -4137,10 +5313,13 @@ export async function memberFormFileBlob(client, fileRow) {
   const sealed = fileRow?.sealed ?? await formIsSealed(client, fileRow?.formId);
   if (!sealed) return privateFileBlob(client, fileRow, "Open form file");
   try { return await downloadSensitiveFormFile(client, fileRow.id); }
-  catch (error) { throw privateFileFailure("Open form file", error?.staleVerdict ? "stale" : "unavailable", error); }
+  catch (error) {
+    if (isStepUpRequired(error)) throw error;
+    throw privateFileFailure("Open form file", error?.staleVerdict ? "stale" : "unavailable", error);
+  }
 }
 
-// The form's template decides whether its attachments are sealed .
+// The form's template decides whether its attachments are sealed.
 async function formIsSealed(client, formId) {
   const result = await client.from("member_forms").select("template_key").eq("id", formId).maybeSingle();
   if (result.error || !result.data) throw new MemberApiError("Form", result.error || { message: "form unavailable" });
@@ -4157,13 +5336,12 @@ export async function inviteCosigner(client, formId, email) {
   return expectWrite(await client.rpc("invite_cosigner", { p_form_id: formId, p_email: (email || "").trim() }), "Co-signer");
 }
 
-// An accept names the preview it was shown (reviewDigest,); a refusal
+// An accept names the preview it was shown (reviewDigest); a refusal
 // (PT409 cosign_changed_since_preview) means the filer changed the grievance
 // after that preview and nothing was co-signed. A digest exists only when the
 // server's own preview issued one, so the server has the migration that
 // compares it: an issued digest is always sent and never dropped on a retry
-// (a PGRST202 then means a stale schema cache, not a missing function; gate
-// stage 173, r1s2 and r2s2). With no digest (a server before 20261113122700)
+// (a PGRST202 then means a stale schema cache, not a missing function). With no digest (a server before 20261113122700)
 // the accept goes as before.
 export async function respondToCosign(client, formId, accept, signature = null, consent = false, reviewDigest = null) {
   return expectWrite(await client.rpc("respond_to_cosign", {
@@ -4209,7 +5387,7 @@ const STEWARD_FORM_PAGE = 50;
 const STEWARD_BROADCAST_PAGE = 20;
 const STEWARD_MESSAGE_PAGE = 50;
 const STEWARD_MESSAGE_CAP = 200;
-// Appointments panel pages (sol  F9): the desk blob carries page one
+// Appointments panel pages (sol PR #734 F9): the desk blob carries page one
 // of each list plus the TRUE windowed total; list_steward_appointments walks
 // the rest. Both clamps mirror the SQL caps.
 const STEWARD_APPT_UPCOMING_PAGE = 50;
@@ -4236,19 +5414,56 @@ function shapeStewardRequestRows(rows, lessonById) {
     memberName: item.member_name || "Member",
     memberInitials: item.member_initials || "M",
     lessonLabel: item.lesson_id ? lessonById.get(item.lesson_id) || item.lesson_id : "",
+    // The lesson id lets the desk name a known topic in the language on screen; the stored label stays English, as a join key.
+    lessonId: item.lesson_id ?? null,
     // The requesting member, so the detail can offer that member's open case.
     userId: item.user_id ?? null,
     status: item.status,
     createdAt: item.created_at,
+    // Only older servers omit the field. Null means no visible link.
+    ...(Object.hasOwn(item, "emergency_checklist_id")
+      ? { alertId: item.emergency_checklist_id || null, alertOpen: item.alert_open === true }
+      : {}),
   }));
 }
+
+// Which of these requests this Steward holds open, and the conversation
+// each one already has. The table does not say who holds a request (handled_by
+// is not readable); this call names the caller's own and nobody else's, and it
+// names a conversation only for the request it belongs to, never by member or
+// name. Until the migration is applied the call is missing (PGRST202, 42883),
+// and after a failed or late read nothing is known: both leave the message box
+// away rather than offer a send the server would refuse. `read` bounds the
+// wait: the rows are never held back for this answer.
+async function readHeldRequests(client, rows, read) {
+  const held = new Map();
+  const ids = (rows ?? []).filter((row) => row.status === "acknowledged" && typeof row.id === "string" && row.id.trim()).map((row) => row.id);
+  if (!ids.length) return held;
+  try {
+    const result = await read(client.rpc("list_steward_requests_i_hold", { p_request_ids: ids }));
+    if (result?.error || !Array.isArray(result?.data)) return held;
+    for (const entry of result.data) {
+      const id = entry?.request_id;
+      const chat = entry?.conversation_id;
+      if (!ids.includes(id) || held.has(id) || (chat !== null && (typeof chat !== "string" || !/^[a-zA-Z0-9-]+$/u.test(chat)))) return new Map();
+      held.set(id, chat);
+    }
+  } catch {
+    return new Map();
+  }
+  return held;
+}
+
+const markHeldRequests = (rows, held) => rows.map((row) => (row.status === "acknowledged" && held.has(row.id)
+  ? { ...row, heldByMe: true, conversationId: held.get(row.id) } : row));
 
 function shapeStewardThreadRows(rows) {
   return rows.map((item) => ({
     id: item.id,
     memberName: item.member_name || "Member",
     memberInitials: item.member_initials || "M",
-    preview: item.last_body || "No messages yet",
+    // The RPC returns null for no row and an empty body for a tombstone.
+    preview: item.last_body ?? null,
     updatedAt: item.updated_at,
     awaitingReply: item.last_sender_kind === "member",
     messageCount: Number(item.message_count) || 0,
@@ -4258,6 +5473,7 @@ function shapeStewardThreadRows(rows) {
 function shapeStewardBroadcastRows(rows, readCountById) {
   return rows.map((item) => ({
     id: item.id,
+    sender: item.sender,
     title: item.title,
     body: item.body,
     publishedAt: item.published_at,
@@ -4271,7 +5487,7 @@ function shapeStewardBroadcastRows(rows, readCountById) {
   }));
 }
 
-// Read counts for exactly the broadcasts on this page (sol F7): the original
+// Read counts for exactly the broadcasts on this page: the original
 // get_broadcast_read_counts() is pinned to the newest 20 rows, so a paged or
 // searched broadcast beyond that silently lost its count. Additive — a failed
 // read renders "not counted" (null), never zero.
@@ -4292,7 +5508,7 @@ export async function getBroadcastReadCounts(client) {
 // starve a form deep in a busy chapter. Both lookups stay additive ([] on
 // error) like the co-signer read always was.
 async function shapeStewardFormRows(client, rows, read = (request) => request) {
-  const sealedAnswers = await hydrateSealedFormAnswers(client, rows);
+  const plainAnswers = await hydrateSealedFormAnswers(client, []);
   const formIds = rows.map((item) => item.id);
   // Hydrate only IDs the existing RLS-backed, paged inbox already admitted.
   // This does not filter or replace that inbox when unit metadata is offline.
@@ -4322,9 +5538,10 @@ async function shapeStewardFormRows(client, rows, read = (request) => request) {
     memberInitials: item.member_initials || "M",
     templateKey: item.template_key,
     templateVersion: item.template_version ?? 1,
+    ...formTemplateScopeField(item),
     unitName: scopeById.get(item.id)?.unitName ?? null,
     status: item.status,
-    ...sealedAnswers(item),
+    ...(listedFormAnswers(item) ?? plainAnswers(item)),
     submittedAt: item.submitted_at,
     cosigners: cosignersByForm.get(item.id) || [],
   }));
@@ -4332,18 +5549,27 @@ async function shapeStewardFormRows(client, rows, read = (request) => request) {
 
 // Shared President-review index for every staff casework surface (SOL-
 // 20260813-07). Attribution is a name AND a date: a row missing either is
-// dropped rather than rendered as "Reviewed by President  · ", because half a
+// dropped rather than rendered as "Reviewed by President · ", because half a
 // sentence on a casework surface is worse than no line at all. A failed read
 // yields an empty index, so the detail omits the line instead of claiming the
-// case was never reviewed.
+// case was never reviewed. The rows come newest first and a case can have
+// several; the line names the newest, and if the newest reviewer is
+// no longer named, we omit the line rather than showing an older one.
 function vpReviewsByCase(result, label) {
   const rows = softFailed(result, label) || !Array.isArray(result?.data) ? [] : result.data;
   const byCase = new Map();
   for (const row of rows) {
-    if (!row?.caseId || !row.reviewerName || !row.reviewedAt) continue;
-    byCase.set(row.caseId, { reviewerName: row.reviewerName, reviewedAt: row.reviewedAt });
+    if (!row?.caseId || !row.reviewedAt || byCase.has(row.caseId)) continue;
+    byCase.set(row.caseId, row.reviewerName ? { reviewerName: row.reviewerName, reviewedAt: row.reviewedAt } : null);
   }
   return byCase;
+}
+
+// The desk returns bigint counts (also serialized as digits). An absent
+// field is not a measured zero or evidence of a privacy hold.
+function stewardDeskCount(value) {
+  const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
 }
 
 function stewardDeskKpis(result, scopedMembers, estimated) {
@@ -4354,16 +5580,21 @@ function stewardDeskKpis(result, scopedMembers, estimated) {
     membersCovered,
     ...(!exact && membersCovered !== null ? { membersCoveredIsEstimate: true } : {}),
   };
-  const row = softFailed(result, "Desk KPIs") ? null : (result.data ?? [])[0] || {};
-  return row ? {
-    openRequests: Number(row.open_requests) || 0,
+  const row = softFailed(result, "Desk KPIs") ? null : result.data?.[0];
+  if (!row) return { openRequests: null, ...coverage, awaitingReply: null, broadcasts30d: null, unavailable: true };
+  const openRequests = stewardDeskCount(row.open_requests);
+  const awaitingReply = stewardDeskCount(row.awaiting_reply);
+  const broadcasts30d = stewardDeskCount(row.broadcasts_30d);
+  return {
+    openRequests,
     ...coverage,
-    awaitingReply: Number(row.awaiting_reply) || 0,
-    broadcasts30d: Number(row.broadcasts_30d) || 0,
-  } : { openRequests: null, ...coverage, awaitingReply: null, broadcasts30d: null, unavailable: true };
+    awaitingReply,
+    broadcasts30d,
+    ...([openRequests, awaitingReply, broadcasts30d].includes(null) ? { unavailable: true } : {}),
+  };
 }
 
-export async function loadStewardDesk(client, { overviewOnly = false, requestsOnly = false } = {}) {
+export async function loadStewardDesk(client, { overviewOnly = false, requestsOnly = false, caseloadOnly = false } = {}) {
   // One budget for all read waves: a slow optional section must not exhaust
   // the shell's 10s deadline or turn the other queues into an empty desk.
   const deadline = Date.now() + 6_000;
@@ -4395,8 +5626,11 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       kpis: stewardDeskKpis(kpis, scopedMembers, estimated) };
   }
   // Member requests still needs the caseload for its linked-case action.
-  // Forms, conversations, broadcasts and workload only serve other pages.
-  const otherQueue = (request) => requestsOnly ? { data: [], error: null } : request();
+  // Your caseload needs only its cases and case details. Neither focused
+  // page needs to wait for forms, conversations, broadcasts or workload.
+  const skipQueue = { data: [], error: null };
+  const otherQueue = (request) => requestsOnly || caseloadOnly ? skipQueue : request();
+  const requestQueue = (request) => caseloadOnly ? skipQueue : request();
   const formsRequest = read(otherQueue(() => client.rpc("list_steward_forms", { p_status: "all", p_search: null, p_sort: "oldest", p_limit: STEWARD_FORM_PAGE })));
   // Start dependent reads as soon as the form page arrives, independently
   // of workload/KPI/case reads. The same deadline bounds each additive lookup:
@@ -4409,33 +5643,54 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
   // or legal holds still need.
   const threadsRequest = read(otherQueue(() => client.rpc("list_steward_conversations", { p_filter: "all", p_search: null, p_limit: STEWARD_THREAD_PAGE })));
   const broadcastsRequest = read(otherQueue(() => client.rpc("list_steward_broadcasts", { p_filter: "all", p_search: null, p_limit: STEWARD_BROADCAST_PAGE })));
-  const caseSelect = "id,user_id,chapter_id,reference,title,deadline,case_type,articles,step,status,updated_at,assigned_at,coordinator_name";
+  const caseSelect = "id,user_id,chapter_id,reference,title,deadline,case_type,articles,step,status,updated_at,assigned_at,coordinator_name,time_zone,organization_id";
   // Assignee-scoped caseload (UB-CASE-05): RLS widens steward reads to
   // exactly steward_user_id = auth.uid(); the .eq is the client half of the
   // same predicate, and .neq(user_id) keeps a self-assigned steward's OWN
   // member case out of the desk — it stays a member-surface case. Two
   // windows so each cap's server order matches the queue's display order
-  //: active cases by soonest dated deadline then recency,
+  // (sol round 2): active cases by soonest dated deadline then recency,
   // resolved cases by recency alone — a cap can only ever shed the least
   // urgent active tail or the oldest resolved tail.
   // The id is each window's final tiebreak, the order the alternate case
   // desk's later pages (src/lib/caseDeskApi.js) continue on.
   // Each window fetches ONE row past its cap: an overflow row PROVES
-  // truncation ( — hitting the cap exactly must not claim more
+  // truncation (sol round 3 — hitting the cap exactly must not claim more
   // cases exist), and the extra row is sliced off before rendering.
-  const activeCasesRequest = read(uid
-    ? client.from("member_cases").select(caseSelect).eq("steward_user_id", uid).neq("user_id", uid).eq("status", "active").order("deadline", { ascending: true, nullsFirst: false }).order("updated_at", { ascending: false }).order("id", { ascending: true }).limit(201)
-    : Promise.resolve({ data: [], error: null }));
-  const resolvedCasesRequest = read(uid
-    ? client.from("member_cases").select(caseSelect).eq("steward_user_id", uid).neq("user_id", uid).eq("status", "resolved").order("updated_at", { ascending: false }).order("id", { ascending: true }).limit(51)
-    : Promise.resolve({ data: [], error: null }));
-  const caseWindowsRequest = Promise.all([activeCasesRequest, resolvedCasesRequest]).then(([active, resolved]) => {
+  const readCaseWindow = (scope) => {
+    if (!uid) return Promise.resolve({ data: [], error: null });
+    const query = (columns) => scope(client.from("member_cases").select(columns).eq("steward_user_id", uid).neq("user_id", uid));
+    return read(Promise.resolve(query(caseSelect)).then((result) =>
+      missingTimeZoneColumn(result.error ?? result.refreshFailure)
+        ? retryAfterProbe(result, () => query(withoutTimeZoneColumn(caseSelect)))
+        : result));
+  };
+  const activeCasesRequest = readCaseWindow((query) => query.eq("status", "active").order("deadline", { ascending: true, nullsFirst: false }).order("updated_at", { ascending: false }).order("id", { ascending: true }).limit(201));
+  const resolvedCasesRequest = readCaseWindow((query) => query.eq("status", "resolved").order("updated_at", { ascending: false }).order("id", { ascending: true }).limit(51));
+  const caseWindowsRequest = Promise.all([activeCasesRequest, resolvedCasesRequest]).then(async ([active, resolved]) => {
     const unavailable = !uid
       || softFailed(active, "Steward caseload (active)")
       || softFailed(resolved, "Steward caseload (resolved)");
+    // Without a sign-in, or refused: nothing read before may stay on the desk.
+    const refused = !uid || [active, resolved].some((result) => result.error && readAccessEnded(result.error, result.status));
+    // Narrower, for the words typed in those cases: only a refusal of
+    // this person, not one of a sign-in that is missing, unrenewed or not full.
+    const refusal = [active, resolved].find((result) => reloadAccessEnded(result.error))?.error;
+    const ended = Boolean(refusal) && reloadAccessEnded(await askedAgain(client, refusal, reloadAccessEnded, Math.max(1, deadline - Date.now())));
     const activeAll = unavailable ? [] : active.data ?? [];
     const resolvedAll = unavailable ? [] : resolved.data ?? [];
-    return { unavailable, activeAll, resolvedAll, rows: [...activeAll.slice(0, 200), ...resolvedAll.slice(0, 50)] };
+    return { unavailable, refused, ended, activeAll, resolvedAll, rows: [...activeAll.slice(0, 200), ...resolvedAll.slice(0, 50)] };
+  });
+  const caseClocksRequest = caseWindowsRequest.then(({ rows }) => {
+    // The Member requests page reads no step deadlines: its rows say so (stepDeadlinesUnread).
+    if (requestsOnly) return [];
+    // Keep each query's case-id filter bounded and reuse the paged clock read
+    // from My cases. The existing deadline RLS applies to every batch.
+    const batchSize = 100;
+    const caseIds = rows.filter((item) => item.status === "active").map((item) => item.id);
+    return Promise.all(Array.from({ length: Math.ceil(caseIds.length / batchSize) }, (_, i) =>
+      read(readOpenStepDeadlines(client, caseIds.slice(i * batchSize, (i + 1) * batchSize), { requireComplete: true }))
+        .then((result) => ({ ...result, caseIds: caseIds.slice(i * batchSize, (i + 1) * batchSize) }))));
   });
   // Resolve names only for the members the caseload references — a bounded
   // primary-key lookup. The four paged queues carry member_name/initials in
@@ -4447,13 +5702,19 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       ? read(client.from("member_profiles").select("id,full_name,initials,member_since").in("id", referencedIds))
       : { data: [], error: null };
   });
+  const caseChaptersRequest = caseWindowsRequest.then(({ rows }) => {
+    const chapterIds = [...new Set(rows.map((item) => item.chapter_id).filter(Boolean))];
+    return chapterIds.length
+      ? read(client.from("chapters").select("id,name").in("id", chapterIds))
+      : { data: [], error: null };
+  });
   // Case timelines for the detail view through the same invoker RPC the
-  // coordinator desk uses: per-case newest-kept windows plus
+  // coordinator desk uses (sol round 2): per-case newest-kept windows plus
   // the TRUE per-case total, so one busy case can never starve another's
   // history and an empty array genuinely means "never updated". RLS (the
   // new assignee policies) still decides row visibility. Batched at 40 ids
   // (40 × 20 = 800 rows) because PostgREST's max_rows = 1000 would silently
-  // drop later cases' rows AND totals from one oversized call.
+  // drop later cases' rows AND totals from one oversized call (sol round 3).
   const caseUpdatesRequest = caseWindowsRequest.then(({ rows }) => {
     const caseIds = rows.map((item) => item.id);
     return Promise.all(
@@ -4461,26 +5722,28 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
         read(client.rpc("list_case_latest_updates", { p_case_ids: caseIds.slice(i * 40, i * 40 + 40), p_per_case: 20 }))),
     );
   });
-  // Read counts for exactly the loaded broadcast page (sol F7).
+  // Read counts for exactly the loaded broadcast page.
   const readCountRequest = broadcastsRequest.then((result) =>
     readValue(stewardBroadcastReadCounts(client, softData(result, "Broadcasts", [])), new Map()));
   const legalHoldsRequest = threadsRequest.then((result) =>
     readValue(loadConversationLegalHolds(client, softData(result, "Member conversations", []).map((row) => row.id)), null));
+  const requestRowsRequest = read(requestQueue(() => client.rpc("list_steward_requests", { p_status: "all", p_search: null, p_sort: "newest", p_limit: STEWARD_REQUEST_PAGE })));
+  const heldRequest = requestRowsRequest.then((result) => readHeldRequests(client, result?.error ? [] : result?.data, (request) => read(withSoftRpcDeadline(request, 5_000))));
   const requests = await Promise.all([
-    client.rpc("list_steward_requests", { p_status: "all", p_search: null, p_sort: "newest", p_limit: STEWARD_REQUEST_PAGE }),
+    requestRowsRequest,
     threadsRequest,
     broadcastsRequest,
-    withSoftRpcDeadline(client.rpc("get_steward_desk_kpis"), 4_000),
-    client.from("member_rights_lessons").select("id,label"),
+    requestQueue(() => withSoftRpcDeadline(client.rpc("get_steward_desk_kpis"), 4_000)),
+    requestQueue(() => client.from("member_rights_lessons").select("id,label")),
     // A separate visible-profile estimate in case the Steward scope read fails.
-    client.from("member_profiles").select("id", { count: "estimated", head: true }),
+    requestQueue(() => client.from("member_profiles").select("id", { count: "estimated", head: true })),
     formsRequest,
     // Exact count across this caller’s Steward-visible scope.
-    client.rpc("get_steward_chapter_member_count"),
-    // All template versions (English columns only — steward surface is EN
-    // until PR7) so the review dialog renders each form under the EXACT
-    // schema version it was filed with. Additive — [] on error.
-    otherQueue(() => fetchAllFormTemplates(client, "key,version,label_en,field_schema")),
+    requestQueue(() => client.rpc("get_steward_chapter_member_count")),
+    // All template versions, so the review dialog renders each form under the
+    // EXACT schema version it was filed with. Both names, so the Forms review
+    // names each form in the language on screen. Additive — [] on error.
+    otherQueue(() => fetchAllFormTemplates(client, "key,version,label_en,label_es,field_schema,organization_id")),
     // Additive aggregate plane: a rollout/read error degrades this panel only,
     // never the load-bearing request, conversation, form, or case queues.
     otherQueue(() => client.rpc("get_steward_workload_intelligence", { p_weeks: 12 })),
@@ -4494,7 +5757,7 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
   // explicit unavailable states, never fabricated empty lists or counts.
   for (const result of [requests[0], requests[1], requests[2], requests[6]]) {
     if (["42501", "28000", "28P01", "PGRST301", "PGRST302", "PGRST303"].includes(result.error?.code)) {
-      throw new MemberApiError("Steward desk", result.error);
+      throw await askedAgain(client, new MemberApiError("Steward desk", result.error), reloadAccessEnded, Math.max(1, deadline - Date.now()));
     }
   }
   const requestsUnavailable = softFailed(requests[0], "Steward requests");
@@ -4505,8 +5768,7 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
   const threadRowsRaw = threadsUnavailable ? [] : requests[1].data ?? [];
   const broadcastRowsRaw = broadcastsUnavailable ? [] : requests[2].data ?? [];
   // Tiles never count off the first page (UB-DESK-01), but a failed KPI read, or
-  // one slower than 4 s, no longer holds or fails the queues: the tiles read "—"
-  // (BUG-UG-PAGES-FAIL-HARD-ON-MISSING-OR-SLOW-FUNCTION-20261003).
+  // one slower than 4 s, no longer holds or fails the queues: the tiles read "—".
   const lessons = softData(requests[4], "Rights lessons", []);
   const formRowsRaw = formsUnavailable ? [] : requests[6].data ?? [];
   const scopedMembers = softFailed(requests[7], "Chapter member count") ? null : requests[7].data;
@@ -4515,14 +5777,15 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
   // — "no cases assigned" must not be the face of a failed read, and a
   // missing session (uid null: the scope predicate cannot even be stated) is
   // unavailable too, not a claim of zero assignments.
-  const { unavailable: caseloadUnavailable, activeAll, resolvedAll } = await caseWindowsRequest;
+  const { unavailable: caseloadUnavailable, refused: caseloadRefused, ended: caseloadEnded, activeAll, resolvedAll } = await caseWindowsRequest;
   // The 201st/51st row proves overflow; it never renders. The disclosure
   // carries the REAL loaded counts, so "exactly 200 active" without overflow
   // stays an honest full list, not a false truncation claim.
   const activeCaseRows = activeAll.slice(0, 200);
   const resolvedCaseRows = resolvedAll.slice(0, 50);
   const caseRows = [...activeCaseRows, ...resolvedCaseRows];
-  const caseloadTruncated = activeAll.length > 200 || resolvedAll.length > 50;
+  const activeCaseloadTruncated = activeAll.length > 200;
+  const caseloadTruncated = activeCaseloadTruncated || resolvedAll.length > 50;
   const caseloadWindow = { active: activeCaseRows.length, resolved: resolvedCaseRows.length };
   const intelligenceResult = requests[9];
   const workloadIntelligence = softFailed(intelligenceResult, "Workload intelligence")
@@ -4531,11 +5794,25 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
     : intelligenceResult.data;
   const reviewByCase = vpReviewsByCase(requests[10], "President case reviews");
 
-  const [profilesResult, caseUpdatesResult, readCountById] = await Promise.all([caseProfilesRequest, caseUpdatesRequest, readCountRequest]);
+  const [profilesResult, chapterNamesResult, caseUpdatesResult, readCountById, caseClocksResult] = await Promise.all([
+    caseProfilesRequest, caseChaptersRequest, caseUpdatesRequest, readCountRequest, caseClocksRequest,
+  ]);
+  // A failed step-deadline batch is said (caseClocksUnavailable),
+  // not hidden. Every batch that was read keeps its deadlines, as before; only
+  // the cases of a failed batch fall back to their own deadline. The desk says
+  // some step deadlines could not load, and the steward's Home countdown says
+  // it could not load.
+  const failedClockBatches = caseClocksResult.map((batch) => softFailed(batch, "Caseload step deadlines"));
+  const caseClocksUnavailable = failedClockBatches.some(Boolean);
+  // The cases whose step deadlines were read, with or without a result: for any
+  // other open case, "none recorded" is not known.
+  const casesWithClocks = new Set(caseClocksResult.flatMap((batch, index) => (failedClockBatches[index] ? [] : batch.caseIds)));
+  const caseClocks = caseClocksResult.flatMap((batch, index) => (failedClockBatches[index] ? [] : batch.data ?? []));
   // A failed name lookup is its own state, never the generic "Member" a
   // profile without a name gets.
   const caseNamesUnavailable = softFailed(profilesResult, "Member roster");
   const profiles = caseNamesUnavailable ? [] : profilesResult.data ?? [];
+  const chapterNameById = new Map((softData(chapterNamesResult, "Caseload chapters", []) || []).map((item) => [item.id, item.name]));
   // A failed timeline read must not masquerade as "no updates yet" — it
   // surfaces to the dialog as its own honest copy.
   const caseUpdatesUnavailable = caseUpdatesResult.some((batch) => softFailed(batch, "Caseload updates"));
@@ -4555,12 +5832,14 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
   }
   // Queue order: active before resolved; active by soonest deadline with
   // undated cases after dated ones; ties and resolved cases by recency.
-  const caseloadRows = [...caseRows].sort((a, b) => {
+  const caseloadRows = withNextDeadlines(caseRows, caseClocks).sort((a, b) => {
     if (a.status !== b.status) return a.status === "active" ? -1 : 1;
-    if (a.status === "active" && a.deadline !== b.deadline) {
-      if (!a.deadline) return 1;
-      if (!b.deadline) return -1;
-      return a.deadline < b.deadline ? -1 : 1;
+    const aDue = a.nextDeadline?.dueOn ?? a.deadline;
+    const bDue = b.nextDeadline?.dueOn ?? b.deadline;
+    if (a.status === "active" && aDue !== bDue) {
+      if (!aDue) return 1;
+      if (!bDue) return -1;
+      return aDue < bDue ? -1 : 1;
     }
     return new Date(b.updated_at) - new Date(a.updated_at);
   });
@@ -4578,6 +5857,7 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       memberName: caseNamesUnavailable ? "Name unavailable" : profileById.get(item.user_id)?.full_name || "Member",
       memberInitials: caseNamesUnavailable ? "?" : profileById.get(item.user_id)?.initials || "M",
       memberNameUnavailable: caseNamesUnavailable,
+      memberNameMissing: !caseNamesUnavailable && !profileById.get(item.user_id)?.full_name,
       reference: item.reference,
       title: item.title,
       caseType: item.case_type,
@@ -4585,6 +5865,10 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       step: item.step,
       status: item.status,
       deadline: item.deadline,
+      nextDeadline: item.nextDeadline,
+      ...(item.status === "active" && !casesWithClocks.has(item.id) ? { stepDeadlinesUnread: true } : {}),
+      nextDeadlineCandidates: item.nextDeadlineCandidates,
+      timeZone: item.time_zone ?? null,
       updatedAt: item.updated_at,
       assignedAt: item.assigned_at,
       coordinatorName: item.coordinator_name,
@@ -4594,6 +5878,8 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       // assignee. The shared case list hides its assignee facet rather than
       // offer a filter that would name the wrong person.
       chapterId: item.chapter_id || "",
+      organizationId: item.organization_id ?? null,
+      chapterName: chapterNameById.get(item.chapter_id) || "",
       updates: updatesByCase.get(item.id) || [],
       updatesTotal: updateTotalsByCase.get(item.id) ?? 0,
       // Raw timestamp: the steward dialog formats its own dates (shortDate),
@@ -4601,7 +5887,11 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
       review: reviewByCase.get(item.id) || null,
     })),
     caseloadUnavailable,
+    ...(caseloadRefused ? { caseloadRefused: true } : {}),
+    ...(caseloadEnded ? { caseloadEnded: true } : {}),
+    caseClocksUnavailable,
     caseloadTruncated,
+    activeCaseloadTruncated,
     caseloadWindow,
     caseUpdatesUnavailable,
     workloadIntelligence,
@@ -4609,7 +5899,7 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
     threadsUnavailable,
     broadcastsUnavailable,
     formsUnavailable,
-    queue: shapeStewardRequestRows(requestRowsRaw, lessonById),
+    queue: markHeldRequests(shapeStewardRequestRows(requestRowsRaw, lessonById), await heldRequest),
     queueCursor: stewardPageCursor(requestRowsRaw, STEWARD_REQUEST_PAGE, (last) => ({ createdAt: last.created_at, id: last.id })),
     queueTotal: requestsUnavailable ? null : stewardPageTotal(requestRowsRaw),
     threads: shapeStewardThreadRows(threadRowsRaw).map((row) => ({ ...row, legalHold: legalHolds?.get(row.id)?.held ?? null })),
@@ -4634,7 +5924,7 @@ export async function loadStewardDesk(client, { overviewOnly = false, requestsOn
 // (null only on an empty later page, where the caller already knows it).
 export async function loadStewardRequests(client, { status = "all", search = "", sort = "newest", cursor = null, limit = STEWARD_REQUEST_PAGE } = {}) {
   const pageSize = Math.min(Math.max(Number(limit) || STEWARD_REQUEST_PAGE, 1), STEWARD_REQUEST_PAGE);
-  const [pageResult, lessonsResult] = await Promise.all([
+  const pageRequest = Promise.resolve(
     client.rpc("list_steward_requests", {
       p_status: status,
       p_search: search.trim() || null,
@@ -4643,15 +5933,20 @@ export async function loadStewardRequests(client, { status = "all", search = "",
       p_after_id: cursor?.id ?? null,
       p_limit: pageSize,
     }),
+  );
+  const [pageResult, lessonsResult, held] = await Promise.all([
+    pageRequest,
     // Lesson labels resolve per page — the lessons table is a tiny bounded
     // catalogue, and a standalone pager must not depend on desk state.
     client.from("member_rights_lessons").select("id,label"),
+    // A failed page says so itself, below.
+    pageRequest.then((result) => readHeldRequests(client, result?.error ? [] : result?.data, (request) => withSoftRpcDeadline(request, 5_000)), () => new Map()),
   ]);
   const rows = requireData(pageResult, "Steward requests");
   const lessons = softData(lessonsResult, "Rights lessons", []);
   const lessonById = new Map(lessons.map((item) => [item.id, item.label]));
   return {
-    rows: shapeStewardRequestRows(rows, lessonById),
+    rows: markHeldRequests(shapeStewardRequestRows(rows, lessonById), held),
     nextCursor: stewardPageCursor(rows, pageSize, (last) => ({ createdAt: last.created_at, id: last.id })),
     total: stewardPageTotal(rows, cursor),
   };
@@ -4681,10 +5976,9 @@ export async function loadStewardThreads(client, { filter = "all", search = "", 
 // ---------------------------------------------------------------------------
 // Conversation legal holds (preservation orders).
 // ---------------------------------------------------------------------------
-// The database has enforced holds since SEC-UG-MESSAGE-BODY-LIFECYCLE:
+// The database has enforced holds since
 // an unreleased public.member_message_legal_holds row refuses every redaction
-// path, including retention. These are the first client callers
-// (REQ-UG-DORMANT-62-ADMIN-MFA-RESET-LEGAL-HOLD-20260917). Authorization
+// path, including retention. These are the first client callers. Authorization
 // stays server-side: the status RPC discloses only what the caller may see
 // (held yes/no for staff who can see the conversation; reason and date for an
 // organization admin) and the two writers re-check the admin grant, the MFA
@@ -4785,6 +6079,53 @@ export async function loadStewardForms(client, { status = "all", search = "", so
   };
 }
 
+// The approved forms whose official copy this Steward can open, newest approval first, 50 a page. The server
+// asks about a bounded number of forms at a time, so a page can be short or empty and still have a next one: an empty
+// one is walked past here, a few at most, and the reader then decides whether to go on. There is no total, because the
+// server does not count what it has not looked at. Null means that this server has no such list yet, which is kept for
+// the life of the client so that the question is not asked on every visit.
+const clientsWithoutApprovedForms = new WeakSet();
+const APPROVED_FORM_EMPTY_PAGES = 5;
+
+export async function loadStewardApprovedForms(client, { search = "", cursor = null, limit = STEWARD_FORM_PAGE } = {}) {
+  if (clientsWithoutApprovedForms.has(client)) return null;
+  let at = cursor;
+  for (let asked = 1; ; asked += 1) {
+    const result = await client.rpc("list_approved_member_forms", {
+      p_search: search.trim() || null,
+      p_before_approved: at?.approvedAt ?? null,
+      p_before_id: at?.id ?? null,
+      p_limit: Math.min(Math.max(Number(limit) || STEWARD_FORM_PAGE, 1), STEWARD_FORM_PAGE),
+    });
+    if (["PGRST202", "42883"].includes(result?.error?.code)) {
+      clientsWithoutApprovedForms.add(client);
+      return null;
+    }
+    const page = requireData(result, "Approved forms");
+    at = page?.next ?? null;
+    const items = page?.items ?? [];
+    if (items.length || !at || asked === APPROVED_FORM_EMPTY_PAGES) {
+      return {
+        rows: items.map((item) => ({
+          id: item.id,
+          userId: item.userId,
+          memberName: item.memberName || "Member",
+          memberInitials: item.memberInitials || "M",
+          templateKey: item.templateKey,
+          templateVersion: item.templateVersion ?? 1,
+          ...formTemplateScopeField({ template_scope: item.templateScope }),
+          status: "approved",
+          approvedAt: item.approvedAt,
+          approvedByName: item.approvedByName || null,
+          signedAt: item.signedAt || null,
+        })),
+        nextCursor: at,
+        total: null,
+      };
+    }
+  }
+}
+
 export async function loadStewardBroadcasts(client, { filter = "all", search = "", cursor = null, limit = STEWARD_BROADCAST_PAGE } = {}) {
   const pageSize = Math.min(Math.max(Number(limit) || STEWARD_BROADCAST_PAGE, 1), STEWARD_BROADCAST_PAGE);
   const pageResult = await client.rpc("list_steward_broadcasts", {
@@ -4795,9 +6136,9 @@ export async function loadStewardBroadcasts(client, { filter = "all", search = "
     p_limit: pageSize,
   });
   const rows = requireData(pageResult, "Broadcasts");
-  // Counts follow the page's own ids (sol F7) — the newest-20 aggregate RPC
+  // Counts follow the page's own ids — the newest-20 aggregate RPC
   // silently dropped counts for anything paged or searched past it.
-  const readCountById = await stewardBroadcastReadCounts(client, rows);
+  const readCountById = filter === "retracted" ? new Map() : await stewardBroadcastReadCounts(client, rows);
   return {
     rows: shapeStewardBroadcastRows(rows, readCountById),
     nextCursor: stewardPageCursor(rows, pageSize, (last) => ({ publishedAt: last.published_at, id: last.id })),
@@ -4809,6 +6150,23 @@ export async function loadStewardBroadcasts(client, { filter = "all", search = "
 // backward. Rows arrive newest-first from the RPC; the dialog renders
 // chronologically, so a reversed copy goes out. total is the thread's true
 // size so a window is always disclosed as one.
+// list_steward_thread_messages does not return edited_at, and the desk
+// shows the Edited marker and a staff message's earlier versions from it. The
+// steward already reads these rows (member_messages_select), so one bounded
+// read of the page's ids supplies it. It is best effort: a failed read leaves
+// the page as it was, without markers, and never fails the page.
+async function stewardThreadEditTimes(client, rows) {
+  const ids = rows.filter((row) => row?.id && row.body !== "").map((row) => row.id);
+  if (!ids.length) return new Map();
+  try {
+    const { data, error } = await client.from("member_messages").select("id, edited_at").in("id", ids).not("edited_at", "is", null).limit(ids.length);
+    if (error || !Array.isArray(data)) return new Map();
+    return new Map(data.filter((row) => row?.id && row.edited_at).map((row) => [row.id, row.edited_at]));
+  } catch {
+    return new Map();
+  }
+}
+
 export async function loadStewardThreadMessages(client, conversationId, { cursor = null, limit = STEWARD_MESSAGE_PAGE } = {}) {
   const pageSize = Math.min(Math.max(Number(limit) || STEWARD_MESSAGE_PAGE, 1), STEWARD_MESSAGE_CAP);
   const result = await client.rpc("list_steward_thread_messages", {
@@ -4820,15 +6178,17 @@ export async function loadStewardThreadMessages(client, conversationId, { cursor
   const rows = requireData(result, "Thread messages");
   const total = rows.length ? Number(rows[0].total_count) || 0 : (cursor ? null : 0);
   // A first window that already covers the thread's true size never
-  // advertises an earlier page (the exact-boundary phantom, sol F5); the
+  // advertises an earlier page (the exact-boundary phantom); the
   // dialog applies the same trim while accumulating windows.
   const covered = !cursor && total != null && rows.length >= total;
+  const editedAt = await stewardThreadEditTimes(client, rows);
   return {
     // The dialog reuses the member-side bubble renderer, which reads the
     // wire's snake_case fields — keep them.
     messages: [...rows].reverse().map((item) => ({
       id: item.id,
       sender_kind: item.sender_kind,
+      edited_at: editedAt.get(item.id) ?? null,
       sender_name: item.sender_name,
       body: item.body,
       created_at: item.created_at,
@@ -4848,7 +6208,7 @@ export async function loadStewardThreadMessages(client, conversationId, { cursor
 // the single definition — the flat capped fetches (and their truncation
 // disclosures) are gone. Read-only; names resolve through the same bounded
 // primary-key lookup the steward desk uses.
-const COORDINATOR_CASE_PAGE = 200;
+export const COORDINATOR_CASE_PAGE = 200;
 const COORDINATOR_UPDATES_PER_CASE = 20;
 const COORDINATOR_RECORD_PAGE = 500;
 
@@ -4864,60 +6224,128 @@ async function fetchAllCoordinatorRecords(client, table, columns, caseIds, order
   }
 }
 
-// A full page implies more may exist; the cursor is the keyset position of the
-// last row in (deadline nulls-last, id) order. A short page ends the walk.
-function coordinatorCursor(caseRows, pageSize) {
-  if (caseRows.length < pageSize) return null;
-  const last = caseRows[caseRows.length - 1];
+// A full page implies more may exist; a short page ends the walk.
+function coordinatorCursor(rows, pageSize) {
+  if (rows.length < pageSize) return null;
+  const last = rows[rows.length - 1];
   return { deadline: last.deadline || null, id: last.id };
+}
+
+function coordinatorRecordsByCase(rows, caseIdFor) {
+  const byCase = new Map();
+  for (const row of rows) {
+    const caseId = caseIdFor(row);
+    const records = byCase.get(caseId);
+    if (records) records.push(row);
+    else byCase.set(caseId, [row]);
+  }
+  return byCase;
 }
 
 // Shared shaping for every coordinator case page: per-case recent histories
 // with true totals via list_case_latest_updates, member names via the bounded
 // primary-key profile lookup.
-async function shapeCoordinatorCases(client, caseRows, lang) {
+// A name never costs the page: the names get their own short wait, and on a slow
+// desk only what is left of its ten seconds, counted from `startedAt`.
+async function shapeCoordinatorCases(client, caseRows, lang, deferDetails = false, startedAt = Date.now()) {
+  const nameWait = (since = startedAt) => Math.min(CASE_NAMES_DEADLINE_MS, since + SHELL_LOAD_DEADLINE_MS - 500 - Date.now());
   const caseIds = caseRows.map((item) => item.id);
   const referencedIds = [...new Set(caseRows.map((item) => item.user_id))];
   const chapterIds = [...new Set(caseRows.map((item) => item.chapter_id).filter(Boolean))];
-  const [updatesResult, profilesResult, contactsResult, outcomesResult, filesResult, reviewsResult, chaptersResult] = await Promise.all([
+  const readReviews = () => client.rpc("list_vp_case_reviews");
+  // The key a contact was sent under. A database without 20261221067259 refuses
+  // the column by its code (42703) and is asked again without it.
+  const readContacts = async (ids) => {
+    const columns = "id,case_id,contact_type,direction,summary,contacted_at,created_at";
+    const read = (/** @type {string} */ wanted) => fetchAllCoordinatorRecords(client, "member_case_contacts", wanted, ids, "contacted_at");
+    const result = await read(`${columns},log_operation_id`);
+    return result.error?.code === "42703" ? read(columns) : result;
+  };
+  const readOutcomes = (ids) => fetchAllCoordinatorRecords(client, "member_case_outcomes",
+    "case_id,outcome,summary,recorded_by,recorded_at,updated_at", ids, "updated_at", "case_id");
+  // Who recorded an outcome, where the reader may see that name. Without it the page names the role.
+  const readAuthors = async (rows, waitMs) => {
+    const ids = [...new Set(rows.map((row) => row.recorded_by).filter(Boolean))];
+    if (!ids.length || waitMs <= 0) return new Map();
+    try {
+      const { data } = await withLoadDeadline(client.from("member_profiles").select("id,full_name").in("id", ids), waitMs);
+      return new Map((data ?? []).map((row) => [row.id, row.full_name]));
+    } catch { // swallow-ok: a name that did not arrive never holds back the outcome or the page.
+      return new Map();
+    }
+  };
+  const readFiles = (ids) => fetchAllCaseFiles((from, to) => client.from("member_case_files").select(MEMBER_CASE_FILE_COLUMNS)
+    .in("case_id", ids).order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to));
+  const formatContact = (row) => ({
+    id: row.id,
+    // null: stored without one. Undefined: this database keeps no keys.
+    requestKey: row.log_operation_id,
+    type: row.contact_type,
+    direction: row.direction,
+    summary: row.summary,
+    contactedAt: dateLabel(row.contacted_at, lang),
+    contactedAtValue: row.contacted_at,
+  });
+  const formatOutcome = (row, authors) => row ? {
+    kind: row.outcome,
+    summary: row.summary,
+    recordedBy: row.recorded_by ?? null,
+    recordedByName: authors.get(row.recorded_by) || "",
+    // The last recording: a replaced outcome keeps the time of the first one in recorded_at.
+    recordedAt: dateLabel(row.updated_at || row.recorded_at, lang),
+    recordedAtValue: row.recorded_at,
+    updatedAtValue: row.updated_at,
+  } : null;
+  const [updatesResult, profilesResult, contactsResult, outcomesResult, filesResult, reviewsResult, chaptersResult, deadlineRowsResult] = await Promise.all([
     caseIds.length
       ? client.rpc("list_case_latest_updates", { p_case_ids: caseIds, p_per_case: COORDINATOR_UPDATES_PER_CASE })
       : Promise.resolve({ data: [], error: null }),
     referencedIds.length
       ? client.from("member_profiles").select("id,full_name,initials").in("id", referencedIds)
       : Promise.resolve({ data: [], error: null }),
-    caseIds.length
-      ? fetchAllCoordinatorRecords(client, "member_case_contacts", "id,case_id,contact_type,direction,summary,contacted_at,created_at", caseIds, "contacted_at")
+    caseIds.length && !deferDetails
+      ? readContacts(caseIds)
       : Promise.resolve({ data: [], error: null }),
-    caseIds.length
-      ? fetchAllCoordinatorRecords(client, "member_case_outcomes", "case_id,outcome,summary,recorded_at,updated_at", caseIds, "updated_at", "case_id")
+    caseIds.length && !deferDetails
+      ? readOutcomes(caseIds)
       : Promise.resolve({ data: [], error: null }),
-    caseIds.length
-      ? fetchAllCaseFiles((from, to) => client.from("member_case_files").select(MEMBER_CASE_FILE_COLUMNS)
-        .in("case_id", caseIds).order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to))
+    caseIds.length && !deferDetails
+      ? readFiles(caseIds)
       : Promise.resolve({ data: [], error: null }),
-    // SOL-20260813-07: list_vp_case_reviews already authorizes steward,
-    // coordinator, advisor, admin and vp, but only the President's own plane
-    // and the admin trail ever read it — so the desk where the casework
-    // actually happens could not say a case had been reviewed. Additive: a
-    // failed read leaves every case's `review` null and the detail simply
-    // omits the line, which asserts nothing either way.
-    caseIds.length
-      ? client.rpc("list_vp_case_reviews")
-      : Promise.resolve({ data: [], error: null }),
+    caseIds.length && !deferDetails ? readReviews() : Promise.resolve({ data: [], error: null }),
     // Chapter display names resolve the chapter facet to something a member
     // can read; ids are the fallback. Additive — degrades to [].
     chapterIds.length
       ? client.from("chapters").select("id,name").in("id", chapterIds)
       : Promise.resolve({ data: [], error: null }),
+    readOpenStepDeadlines(client, caseIds, { includeKind: true, requireComplete: true }),
   ]);
   const updateRows = requireData(updatesResult, "Case updates");
   const profiles = requireData(profilesResult, "Member roster");
   const contacts = requireData(contactsResult, "Case contacts");
   const outcomes = requireData(outcomesResult, "Case outcomes");
   const caseFiles = requireData(filesResult, "Case files").map(memberCaseFileFromRow);
+  const contactsByCase = coordinatorRecordsByCase(contacts, (row) => row.case_id);
+  const outcomesByCase = coordinatorRecordsByCase(outcomes, (row) => row.case_id);
+  const filesByCase = coordinatorRecordsByCase(caseFiles, (row) => row.caseId);
   const profileById = new Map(profiles.map((item) => [item.id, item]));
+  const [outcomeAuthors, nameByCase] = await Promise.all([
+    readAuthors(outcomes, nameWait()),
+    loadCaseMemberNames(client, caseRows.filter((item) => !profileById.get(item.user_id)?.full_name).map((item) => item.id), nameWait()),
+  ]);
+  const nameOf = (item) => profileById.get(item.user_id)?.full_name || nameByCase.get(item.id) || "";
   const reviewByCase = vpReviewsByCase(reviewsResult, "President case reviews");
+  // The split desk has no need for chapter-wide President attribution until
+  // somebody opens a case. Keep one read per case page even when a case is
+  // closed and reopened. A new desk page (including after a refresh) reads fresh.
+  let pendingReviews;
+  const loadReview = async (caseId) => {
+    pendingReviews ??= Promise.resolve().then(readReviews).then(
+      (result) => vpReviewsByCase(result, "President case reviews"),
+      (error) => vpReviewsByCase({ error }, "President case reviews"),
+    );
+    return (await pendingReviews).get(caseId) ?? null;
+  };
   const chapterNameById = new Map((chaptersResult.data || []).map((item) => [item.id, item.name]));
 
   // Rows arrive chronological per case; total_count is the case's real history
@@ -4936,7 +6364,9 @@ async function shapeCoordinatorCases(client, caseRows, lang) {
     });
   }
 
-  return caseRows.map((item) => ({
+  const deadlineRows = softData(deadlineRowsResult, "Case queue step deadlines", null);
+  const clocksByCase = Array.isArray(deadlineRows) ? coordinatorRecordsByCase(deadlineRows, (row) => row.case_id) : null;
+  return withNextDeadlines(caseRows, deadlineRows).map((item) => ({
     id: item.id,
     subjectUserId: item.user_id,
     reference: item.reference,
@@ -4946,7 +6376,10 @@ async function shapeCoordinatorCases(client, caseRows, lang) {
     step: item.step,
     status: item.status,
     deadline: item.deadline || "",
-    deadlineLabel: item.deadline ? deadlineLabel(item.deadline, lang) : "",
+    deadlineTimeZone: item.time_zone ?? null,
+    deadlineLabel: item.nextDeadline?.kind === "step" ? deadlineDayText(item.nextDeadline.dueOn, lang, { year: true }) : item.deadline ? formatCalendarDay(item.deadline, lang) || deadlineLabel(item.deadline, lang) : "",
+    nextDeadline: item.nextDeadline,
+    openStepDeadlines: clocksByCase && item.deadline !== undefined ? clocksByCase.get(item.id) ?? [] : null,
     overdue: isOverdue(item),
     createdAt: item.created_at,
     updatedAt: item.updated_at,
@@ -4961,39 +6394,40 @@ async function shapeCoordinatorCases(client, caseRows, lang) {
     assigneeId: item.steward_user_id || item.coordinator_user_id || "",
     assigneeName: item.steward_name || item.coordinator_name || "",
     chapterId: item.chapter_id || "",
+    organizationId: item.organization_id ?? null,
     chapterName: chapterNameById.get(item.chapter_id) || "",
     assignedAt: item.assigned_at || "",
-    memberName: profileById.get(item.user_id)?.full_name || "Member",
-    memberInitials: profileById.get(item.user_id)?.initials || "M",
+    memberName: nameOf(item) || translate(lang, nameByCase.unread.has(item.id) ? "caseList.memberNameUnavailable" : "caseList.member"),
+    memberNameUnavailable: !nameOf(item) && nameByCase.unread.has(item.id),
+    memberNameMissing: !nameOf(item) && !nameByCase.unread.has(item.id),
+    memberInitials: profileById.get(item.user_id)?.initials || nameOf(item).split(/\s+/u).filter(Boolean).slice(0, 2).map((part) => [...part][0].toLocaleUpperCase()).join("") || (nameByCase.unread.has(item.id) ? "?" : "M"),
     updates: updatesByCase.get(item.id)?.rows || [],
     totalUpdates: updatesByCase.get(item.id)?.total || 0,
-    contacts: contacts.filter((row) => row.case_id === item.id).map((row) => ({
-      id: row.id,
-      type: row.contact_type,
-      direction: row.direction,
-      summary: row.summary,
-      contactedAt: dateLabel(row.contacted_at, lang),
-      contactedAtValue: row.contacted_at,
-    })),
-    outcome: (() => {
-      const row = outcomes.find((entry) => entry.case_id === item.id);
-      return row ? {
-        kind: row.outcome,
-        summary: row.summary,
-        recordedAt: dateLabel(row.recorded_at, lang),
-        recordedAtValue: row.recorded_at,
-        updatedAtValue: row.updated_at,
-      } : null;
-    })(),
-    files: caseFiles.filter((file) => file.caseId === item.id),
+    contacts: (contactsByCase.get(item.id) ?? []).map(formatContact),
+    outcome: formatOutcome(outcomesByCase.get(item.id)?.[0], outcomeAuthors),
+    files: filesByCase.get(item.id) ?? [],
     // Localized here like every other coordinator label; null means "no
     // attribution to show", never "not reviewed".
-    review: (() => {
-      const row = reviewByCase.get(item.id);
-      return row ? { ...row, reviewedLabel: dateLabel(row.reviewedAt, lang) } : null;
-    })(),
+    review: reviewByCase.get(item.id) ?? null,
+    ...(deferDetails ? {
+      loadReview: () => loadReview(item.id),
+      // The contact log is only visible after a case opens. Read the selected
+      // case under the same row policies instead of loading every case's log.
+      loadContacts: async () => requireData(await readContacts([item.id]), "Case contacts").map(formatContact),
+      loadOutcome: async () => {
+        const openedAt = Date.now();
+        const rows = requireData(await readOutcomes([item.id]), "Case outcomes");
+        return formatOutcome(rows[0], await readAuthors(rows, nameWait(openedAt)));
+      },
+      loadFiles: async () => requireData(await readFiles([item.id]), "Case files").map(memberCaseFileFromRow),
+    } : {}),
   }));
 }
+
+// `expectedUpdatedAt` is the version of the case the page showed. A newer
+// one is refused under the case lock (PT409 "case changed") and nothing is written.
+// That form has no defaults: what the page leaves out is named as unchanged.
+const shownVersion = (fields, unchanged = {}) => (fields.expectedUpdatedAt ? { ...unchanged, p_expected_updated_at: fields.expectedUpdatedAt } : null);
 
 export async function coordinatorUpdateCase(client, caseId, fields) {
   const args = {
@@ -5002,27 +6436,60 @@ export async function coordinatorUpdateCase(client, caseId, fields) {
   if (fields.status !== undefined) args.p_status = fields.status;
   if (fields.deadline !== undefined) args.p_deadline = fields.deadline || null;
   if (fields.articles !== undefined) args.p_articles = fields.articles;
-  return expectWrite(await client.rpc("coordinator_update_case", args), "Update coordinator case");
+  // An earlier deadline, confirmed from the date the person saw, goes
+  // through its own function; coordinator_update_case refuses it.
+  if (fields.deadlineFrom) {
+    const { p_step: _step, ...rest } = args;
+    return expectWrite(await sendWithVersion((sent) => client.rpc("coordinator_move_case_deadline_earlier", sent),
+      { ...rest, p_expected_deadline: fields.deadlineFrom }, shownVersion(fields, { p_status: args.p_status ?? null, p_articles: args.p_articles ?? null })), "Move coordinator case deadline");
+  }
+  const unchanged = { p_status: args.p_status ?? null, p_articles: args.p_articles ?? null };
+  const send = (sent) => client.rpc("coordinator_update_case", sent);
+  const versioned = (sent) => sendWithVersion(send, sent, shownVersion(fields, { ...unchanged, ...("p_deadline" in args ? {} : { p_deadline: "-infinity" }) }));
+  // A later deadline goes with the day the page showed (`deadlineSeen`, "" for
+  // none). Another day on the case by now is refused (PT409 "case deadline changed").
+  const seen = fields.deadline && fields.deadlineSeen !== undefined
+    ? { ...unchanged, p_expected_updated_at: fields.expectedUpdatedAt ?? null, p_expected_deadline: fields.deadlineSeen || null } : null;
+  return expectWrite(await sendWithVersion((sent) => ("p_expected_deadline" in sent ? send(sent) : versioned(sent)), args, seen), "Update coordinator case");
 }
 
-export async function coordinatorAddCaseNote(client, caseId, body) {
-  return expectWrite(await client.rpc("coordinator_add_case_note", { p_case_id: caseId, p_body: body }), "Add coordinator case note");
+// `requestKey` names this one note: sent again under it after a lost
+// answer, it is stored once. An error of a call that went out without the key,
+// to a database that does not know it yet, carries `keyless`.
+export async function coordinatorAddCaseNote(client, caseId, body, requestKey) {
+  let keyless = !requestKey;
+  try {
+    return await expectWrite(await callPeerMessageRpc((args) => {
+      keyless = !args.p_operation_id;
+      return client.rpc("coordinator_add_case_note", args);
+    }, "coordinator_add_case_note", { p_case_id: caseId, p_body: body }, requestKey), "Add coordinator case note");
+  } catch (error) { throw Object.assign(error, { keyless }); }
 }
 
+// `with` says with whom the contact was, and `requestKey` names this one
+// contact: sent again under it after a lost answer, it is stored once. Only a database
+// that does not know that call (before 20261221067259) gets the first one, which
+// stores neither.
 export async function coordinatorLogCaseContact(client, caseId, fields) {
-  return expectWrite(await client.rpc("coordinator_log_case_contact", {
+  return expectWrite(await sendWithVersion((sent) => ("p_contact_with" in sent
+    ? client.rpc("coordinator_log_case_contact_with", sent) : client.rpc("coordinator_log_case_contact", sent)), {
     p_case_id: caseId, p_contact_type: fields.type, p_direction: fields.direction,
     p_summary: fields.summary, p_contacted_at: fields.contactedAt,
-  }), "Log coordinator case contact");
+  }, fields.with ? { p_contact_with: fields.with, p_operation_id: fields.requestKey } : null), "Log coordinator case contact");
 }
 
 export async function coordinatorRecordCaseOutcome(client, caseId, fields) {
-  return expectWrite(await client.rpc("coordinator_record_case_outcome", {
+  return expectWrite(await sendWithVersion((sent) => client.rpc("coordinator_record_case_outcome", sent), {
     p_case_id: caseId, p_outcome: fields.outcome, p_summary: fields.summary,
-  }), "Record coordinator case outcome");
+  }, shownVersion(fields)), "Record coordinator case outcome");
 }
 
-export async function loadCoordinatorDesk(client, lang = "en", { kpisOnly = false } = {}) {
+export function loadCoordinatorDesk(client, lang = "en", options = {}) {
+  const startedAt = Date.now();
+  return readAtOnceSignedIn(client, () => readCoordinatorDesk(client, lang, options, startedAt));
+}
+
+async function readCoordinatorDesk(client, lang, { kpisOnly = false, casesOnly = false } = {}, startedAt = Date.now()) {
   const loadKpis = () => client.rpc("get_coordinator_kpis");
   if (kpisOnly) {
     return { kpis: requireData(await loadKpis(), "Coordinator KPIs"), cases: [], nextCursor: null };
@@ -5032,12 +6499,27 @@ export async function loadCoordinatorDesk(client, lang = "en", { kpisOnly = fals
   const casePage = Promise.resolve(client.rpc("list_coordinator_cases", { p_focus: "all", p_limit: COORDINATOR_CASE_PAGE }))
     .then(async (result) => {
       const rows = requireData(result, "Case queue");
-      const cases = await shapeCoordinatorCases(client, rows, lang);
+      const cases = await shapeCoordinatorCases(client, rows, lang, casesOnly, startedAt);
       return { cases, nextCursor: coordinatorCursor(rows, COORDINATOR_CASE_PAGE) };
     });
+  if (casesOnly) return casePage;
   const [page, kpisResult] = await Promise.all([casePage, loadKpis()]);
   const kpis = softData(kpisResult, "Coordinator KPIs", {});
   return { kpis, ...page };
+}
+
+// One page of the cases due this week, each row with the day the
+// database sorted it by, read in the same statement. The next page starts after that
+// day and id, so a step moved or a case closed between two pages skips no case. null:
+// this database does not have the reader yet, and says so before it reads.
+async function readDuePage(client, cursor, pageSize) {
+  const result = await client.rpc("list_coordinator_due_cases", {
+    p_after_due: cursor?.deadline ?? null,
+    p_after_id: cursor?.id ?? null,
+    p_limit: pageSize,
+  });
+  if (result?.error?.code === "PGRST202") return null;
+  return requireData(result, "Case queue");
 }
 
 // Server-filtered pages for KPI drilldowns and the queue's keyset walk. The
@@ -5048,15 +6530,112 @@ export async function loadCoordinatorCases(client, { focus = "all", cursor = nul
   // make a full page look short, drop the cursor, and strand the rest of the
   // chapter behind an unreachable boundary.
   const pageSize = Math.min(Math.max(Number(limit) || COORDINATOR_CASE_PAGE, 1), COORDINATOR_CASE_PAGE);
-  const casesResult = await client.rpc("list_coordinator_cases", {
+  const startedAt = Date.now();
+  if (focus === "due") {
+    // A cursor another reader made names another date: start again, once.
+    const own = cursor?.dueOrder === "sorted";
+    const page = await readDuePage(client, own ? cursor : null, pageSize);
+    if (page) {
+      const last = page.length < pageSize ? null : page.at(-1);
+      return {
+        cases: await shapeCoordinatorCases(client, page.map((row) => row.case_row), lang, false, startedAt),
+        nextCursor: last ? { deadline: last.due_on, id: last.case_row.id, dueOrder: "sorted" } : null,
+        restart: Boolean(cursor) && !own,
+      };
+    }
+  }
+  // The website deploys before the database. The chapter reader and
+  // next-deadline order install together. Until confirmed, send the case date
+  // (even null), which both pagers accept. Never append across an order change.
+  const readDueOrder = async () => {
+    const chapters = await client.rpc("list_my_coordinator_chapters");
+    return !chapters.error && Array.isArray(chapters.data) ? "next" : "case";
+  };
+  const readPage = async after => requireData(await client.rpc("list_coordinator_cases", {
     p_focus: focus,
-    p_after_deadline: cursor?.deadline ?? null,
-    p_after_id: cursor?.id ?? null,
+    p_after_deadline: after?.deadline ?? null,
+    p_after_id: after?.id ?? null,
     p_limit: pageSize,
-  });
-  const caseRows = requireData(casesResult, "Case queue");
-  const cases = await shapeCoordinatorCases(client, caseRows, lang);
-  return { cases, nextCursor: coordinatorCursor(caseRows, pageSize) };
+  }), "Case queue");
+  let dueOrder = focus === "due" ? await readDueOrder() : undefined;
+  let restart = Boolean(cursor?.dueOrder && cursor.dueOrder !== dueOrder);
+  let caseRows = await readPage(restart ? null : cursor);
+  if (dueOrder) {
+    // Apply or undo can land between the two RPCs. Even an empty page may
+    // mean the missing cases moved ahead of the cursor. Restart at most once.
+    const after = await readDueOrder();
+    if (after !== dueOrder) {
+      restart = true;
+      dueOrder = after;
+      caseRows = await readPage(null);
+      if (await readDueOrder() !== dueOrder) throw new Error("Case queue order changed during retry");
+    }
+  }
+  const cases = await shapeCoordinatorCases(client, caseRows, lang, false, startedAt);
+  const nextCursor = coordinatorCursor(caseRows, pageSize);
+  if (nextCursor && dueOrder) {
+    nextCursor.dueOrder = dueOrder;
+    if (dueOrder === "next") nextCursor.deadline = cases.at(-1).nextDeadline?.dueOn || nextCursor.deadline;
+  }
+  return { cases, nextCursor, restart };
+}
+
+// One case by its id, closed or not, in the shape the desk opens. The
+// queue lists active cases only, so this is how a closed one is opened again.
+// null: no such case, or the reader may not open it. The row policies decide,
+// whichever chapter is open.
+export async function loadCoordinatorCase(client, caseId, lang = "en") {
+  if (!caseId) return null;
+  const row = requireData(await client.from("member_cases").select("*").eq("id", caseId).maybeSingle(), "Case");
+  return row?.id ? (await shapeCoordinatorCases(client, [row], lang, true))[0] : null;
+}
+
+// Every active case of the coordinator's queue, for the
+// caseload panel's per-steward counts. It walks the queue's own read
+// (list_coordinator_cases, so a case the coordinator cannot see is never
+// counted) without the queue's per-case enrichment, and reads the open step
+// deadlines so "overdue" means what it means on the queue (isOverdue on the
+// deadline the case runs to first). `capped` says the walk stopped with more
+// cases on the server; `overdueUnavailable` says the step deadlines did not
+// load, so overdue figures are not shown rather than shown low.
+export const COORDINATOR_CASELOAD_MAX_PAGES = 10;
+export async function loadCoordinatorCaseload(client, { maxPages = COORDINATOR_CASELOAD_MAX_PAGES, now = new Date() } = {}) {
+  const rows = [];
+  const listed = new Set();
+  let cursor = null;
+  let capped = false;
+  for (let page = 0; page < maxPages; page += 1) {
+    const pageRows = requireData(await client.rpc("list_coordinator_cases", {
+      p_focus: "all",
+      p_after_deadline: cursor?.deadline ?? null,
+      p_after_id: cursor?.id ?? null,
+      p_limit: COORDINATOR_CASE_PAGE,
+    }), "Case queue");
+    for (const row of pageRows) {
+      if (!row?.id || listed.has(row.id)) continue;
+      listed.add(row.id);
+      rows.push(row);
+    }
+    cursor = coordinatorCursor(pageRows, COORDINATOR_CASE_PAGE);
+    if (!cursor) break;
+    if (page === maxPages - 1) capped = true;
+  }
+  const deadlineRows = softData(await readOpenStepDeadlines(client, rows.map((row) => row.id), { includeKind: true }), "Case queue step deadlines", null);
+  const overdueUnavailable = !Array.isArray(deadlineRows);
+  const cases = withNextDeadlines(rows, overdueUnavailable ? [] : deadlineRows).map((item) => ({
+    id: item.id,
+    subjectUserId: item.user_id,
+    organizationId: item.organization_id ?? null,
+    chapterId: item.chapter_id || "",
+    reference: item.reference || "",
+    title: item.title || "",
+    step: item.step,
+    stewardUserId: item.steward_user_id || "",
+    stewardName: item.steward_name || "",
+    coordinatorUserId: item.coordinator_user_id || "",
+    overdue: !overdueUnavailable && isOverdue(item, now),
+  }));
+  return { cases, capped, overdueUnavailable };
 }
 
 export async function loadCaseAssignmentCandidates(client, caseId) {
@@ -5072,81 +6651,186 @@ export async function loadCaseAssignmentCandidates(client, caseId) {
 // read the leadership and advisor planes already use, gated on the same staff
 // roles. The server still decides at apply time whether the chosen person is
 // in the case's scope (assign_member_case raises 23514 if not); this read only
-// makes the choice a choice
-// (UX-UG-CASE-MACRO-EDITOR-RAW-IDS-AND-FREE-TEXT-STEP-20260917).
-export async function loadStaffCandidates(client) {
-  return requireData(await client.rpc("get_staff_roster"), "Staff roster");
+// makes the choice a choice.
+// chapterOnly narrows the roster to the selected chapter even for a caller
+// with an organization-wide role (get_staff_roster's p_chapter_only), so a
+// chapter's people are not crowded out by the organization list's 200-row cap.
+export async function loadStaffCandidates(client, { chapterOnly = false } = {}) {
+  return requireData(await (chapterOnly
+    ? client.rpc("get_staff_roster", { p_chapter_only: true })
+    : client.rpc("get_staff_roster")), "Staff roster");
+}
+
+// The chapters whose cases the Grievance coordinator covers, and the
+// Stewards of one of them, for the caseload by Steward of another chapter than
+// the open one. A case of a chapter not named here is shared with them singly.
+export async function loadCoordinatorChapters(client) {
+  return requireData(await client.rpc("list_my_coordinator_chapters"), "Coordinator chapters");
+}
+export async function loadCoordinatorChapterStewards(client, chapterId) {
+  return requireData(await client.rpc("list_coordinator_chapter_stewards", { p_chapter_id: chapterId }), "Chapter Stewards");
 }
 
 // The nil uuid is assign_member_case's explicit "leave this role unchanged"
-// intent (BUG-UG-CASE-BULK-ASSIGN-CLEARS-UNTOUCHED-ROLE-20260920): the
+// intent: the
 // bulk Assign panel passes it for every role the coordinator did not name,
 // so an untouched role is carried over instead of cleared. null still means
 // "clear" — the single-case editor's blank option is a deliberate choice.
 export const ASSIGN_LEAVE_UNCHANGED = "00000000-0000-0000-0000-000000000000";
 
-export async function assignMemberCase(client, caseId, { stewardId = null, coordinatorId = null } = {}) {
+// `expectedStewardId` is the Steward the person saw ("" or null for
+// none). The database refuses (PT409 case_steward_changed), writing nothing,
+// when another Steward is stored. It is not sent when the Steward is left as
+// it is, so a change of Coordinator keeps a colleague's newer Steward.
+// Nothing guards the Coordinator the same way yet.
+// Answers who was told (read by assignmentNoticeText.js), or null from
+// a database that does not tell anybody yet.
+export async function assignMemberCase(client, caseId, { stewardId = null, coordinatorId = null, expectedStewardId, expectedCoordinatorId } = {}) {
   // A user id writes the role, null clears it, ASSIGN_LEAVE_UNCHANGED leaves
   // the current holder in place. The sentinel is a uuid string, so the
   // `|| null` coercion leaves it untouched.
-  requireData(await client.rpc("assign_member_case", {
+  const result = await sendWithVersion((sent) => client.rpc("assign_member_case", sent), {
     p_case_id: caseId,
     p_steward: stewardId || null,
     p_coordinator: coordinatorId || null,
-  }), "Case assignment");
+    ...(expectedStewardId !== undefined && stewardId !== ASSIGN_LEAVE_UNCHANGED ? { p_expected_steward_id: expectedStewardId || null } : {}),
+    // And the Grievance coordinator, when that is the choice (case_coordinator_changed).
+  }, expectedStewardId !== undefined && expectedCoordinatorId !== undefined && coordinatorId !== ASSIGN_LEAVE_UNCHANGED
+    ? { p_expected_steward_id: expectedStewardId || null, p_expected_coordinator_id: expectedCoordinatorId || null } : null);
+  requireData(result, "Case assignment");
+  return result.data ?? null;
+}
+
+// Read right before a coordinator's change of the case is saved, so
+// it never replaces a value nobody has seen.
+export async function readCaseChange(client, caseId) {
+  const { data, error } = await client.from("member_cases").select("status,deadline,articles,updated_at").eq("id", caseId).maybeSingle();
+  if (error) throw new MemberApiError("Case read", error);
+  return data ? {
+    status: data.status, deadline: data.deadline || "", articles: data.articles || "",
+    ...(data.updated_at ? { updatedAt: data.updated_at } : {}),
+  } : null;
+}
+
+// Only existence is reported, so one open step is enough. Embed it in the
+// case read: a row hidden by RLS must not look like an empty list of dates,
+// and reassignment cannot fall between two snapshots. Never read the filing
+// answers, the deadline label or the rest of the caseload for this receipt.
+export async function readOpenedFormCase(client, caseId, actorId) {
+  if (!actorId || !UUID_PATTERN.test(caseId)) return null;
+  const { data: row, error, refreshFailure } = await client.from("member_cases")
+    .select("id,user_id,steward_user_id,status,deadline,time_zone,casework_deadlines(status,due_at,time_zone)")
+    .eq("id", caseId).neq("user_id", actorId)
+    .in("casework_deadlines.status", [...OPEN_STEP_DEADLINE_STATUSES])
+    .limit(1, { referencedTable: "casework_deadlines" }).maybeSingle();
+  if (error || refreshFailure) throw new MemberApiError("Opened case read", error || refreshFailure);
+  if (!row || row.id !== caseId || !row.user_id || row.user_id === actorId
+    || !(row.steward_user_id === null || row.steward_user_id)) return null;
+
+  const steps = row.casework_deadlines;
+  const complete = row.status === "active" && isTimeZone(row.time_zone)
+    && (row.deadline === null || (typeof row.deadline === "string" && addDays(row.deadline, 0) === row.deadline))
+    && Array.isArray(steps) && steps.every((step) => OPEN_STEP_DEADLINE_STATUSES.includes(step?.status)
+      && isTimeZone(step.time_zone) && typeof step.due_at === "string" && Number.isFinite(Date.parse(step.due_at)));
+  const dated = complete && caseNextDeadline(row.deadline, steps, { caseTimeZone: row.time_zone });
+  return {
+    id: caseId, subjectUserId: row.user_id, stewardUserId: row.steward_user_id, status: row.status,
+    deadlineState: !complete ? "unchecked" : dated ? "recorded" : "missing",
+  };
+}
+
+// Who a case is assigned to now, read under the same rule as the coordinator's
+// queue; null when the case can no longer be read.
+export async function readCaseAssignment(client, caseId) {
+  const { data, error } = await client.from("member_cases")
+    .select("steward_user_id,steward_name,coordinator_user_id,coordinator_name,updated_at").eq("id", caseId).maybeSingle();
+  if (error) throw new MemberApiError("Case assignment read", error);
+  return data ? {
+    stewardUserId: data.steward_user_id || "", stewardName: data.steward_name || "",
+    coordinatorUserId: data.coordinator_user_id || "", coordinatorName: data.coordinator_name || "",
+    ...(data.updated_at ? { updatedAt: data.updated_at } : {}),
+  } : null;
 }
 
 // Demo-hat mirror of the list_coordinator_cases focus predicates: due is seven
-// days inclusive of today (0..6). The arbitration focus is not offered:
-// Union Ground has no arbitration (owner decision, 2026-10-13). Deadlines
-// parse at local noon like the view's deadlineValue so the date-only column
-// never shifts a day across timezones.
+// days inclusive of today (0..6) by the deadline the case runs to next, an open
+// step's or its own; arbitration matches ~* 'arb' or the literal 'Step 4'. Deadlines parse at local noon like the view's deadlineValue so the
+// date-only column never shifts a day across timezones.
 export function filterCoordinatorFocus(cases, focus = "all") {
   const active = (cases || []).filter((item) => item.status === "active");
   if (focus === "due") {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const dueKey = (item) => item.nextDeadline?.dueOn ?? item.deadline ?? "";
     return active.filter((item) => {
-      if (!item.deadline) return false;
-      const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(item.deadline) ? `${item.deadline}T12:00:00` : item.deadline);
+      const due = item.nextDeadline?.dueOn ?? item.deadline;
+      if (!due) return false;
+      const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(due) ? `${due}T12:00:00` : due);
       if (!Number.isFinite(parsed)) return false;
       const day = new Date(parsed);
       day.setHours(0, 0, 0, 0);
       const days = Math.round((day.getTime() - today.getTime()) / 86400000);
       return days >= 0 && days <= 6;
-    });
+    }).sort((a, b) => dueKey(a).localeCompare(dueKey(b)) || String(a.id ?? "").localeCompare(String(b.id ?? "")));
   }
+  if (focus === "arbitration") return active.filter((item) => /arb/i.test(item.step || "") || item.step === "Step 4");
   return active;
 }
 
 // The President's and the Advisor's Leadership team is the open chapter's,
 // like the overview beside it: p_chapter_only narrows the roster an
 // organization-wide grant would otherwise answer for the whole organization
-// . The website deploys
+// (finding B-55; for the Advisor). The website deploys
 // before the migration that adds the argument reaches the database, so a
 // database without it answers PGRST202 (no function with that argument) and
-// the desk asks once more without it, getting the organization list it shows
-// today. Any other answer is handled as before.
+// the desk asks once more without it. That older read answers the whole
+// organization only for an organization-level grant and the grant's chapters
+// otherwise, so its answer is marked chapterFallback and the desk describes it
+// in words true for either scope, never as this chapter's alone (tooling
+// ledger 916). Any other answer is handled as before.
 async function loadChapterRoster(client) {
   const result = await client.rpc("get_staff_roster", { p_chapter_only: true });
-  if (result?.error?.code === "PGRST202") return client.rpc("get_staff_roster");
-  return result;
+  if (result?.error?.code !== "PGRST202") return result;
+  const organization = await client.rpc("get_staff_roster");
+  return organization && !organization.error ? { ...organization, chapterFallback: true } : organization;
+}
+
+// Tooling ledger 1621: the Admin desk's launch checklist asks whether the
+// organization has written any onboarding steps. Since ledger 1584 a direct
+// read of organization_onboarding_steps gives a chapter-scoped admin only the
+// switched-on steps, so the count comes from get_admin_onboarding_step_count,
+// which answers an organization or chapter admin with a number and no step
+// text. The website deploys before that migration reaches the database: a
+// database without it (PGRST202, 42883 or a bare 404) gets the direct count,
+// as before. Any other answer, a refusal included, is handled as before:
+// unknown, never "none".
+async function loadAdminOnboardingStepCount(client) {
+  const result = await client.rpc("get_admin_onboarding_step_count");
+  const error = result?.error ? errorWithMissingFunctionCode(result) : null;
+  if (!error) return { data: result?.data ?? null, error: null, status: result?.status };
+  if (error.code !== "PGRST202" && error.code !== "42883") return { data: null, error, status: result?.status };
+  const { count, error: tableError } = await client.from("organization_onboarding_steps").select("id", { count: "exact", head: true });
+  return { data: tableError ? null : count, error: tableError ?? null };
 }
 
 // VP / president plane (PR4a): chapter-level aggregates plus the staff
-// roster. The overview is the plane, so it is required; the roster card
-// degrades to empty. The Admin desk and the case macro editor keep the
+// roster. The overview is required; the roster and the review history can
+// fail independently and must not look empty when they do. The Admin desk and the case macro editor keep the
 // organization's full roster.
 export async function loadVpOverview(client) {
   const requests = await Promise.all([
     client.rpc("get_vp_overview"),
-    loadChapterRoster(client),
+    loadChapterRoster(client).catch((error) => ({ data: null, error })),
     client.rpc("list_vp_case_reviews"),
   ]);
   const overview = requireData(requests[0], "Leadership overview");
-  const roster = softData(requests[1], "Staff roster", []);
-  const reviews = softData(requests[2], "Leadership reviews", []);
-  return { overview, roster, reviews };
+  if (typeof overview !== "object" || Array.isArray(overview)) throw new Error("Leadership overview: invalid response");
+  const rosterUnavailable = softFailed(requests[1], "Staff roster");
+  const roster = rosterUnavailable ? [] : requests[1].data ?? [];
+  const rosterFallback = !rosterUnavailable && requests[1].chapterFallback === true;
+  const reviewsUnavailable = softFailed(requests[2], "Leadership reviews") || !Array.isArray(requests[2].data);
+  const reviews = reviewsUnavailable ? [] : requests[2].data;
+  return { overview, roster, rosterUnavailable, rosterFallback, reviews, reviewsUnavailable };
 }
 
 export async function markVpCaseReviewed(client, caseId) {
@@ -5156,7 +6840,23 @@ export async function markVpCaseReviewed(client, caseId) {
 // Advisor plane (PR4b): chapter-level analytics only — no advisor write
 // surface is designed. The overview is the plane (required); the collective
 // workload stats and staff roster degrade independently. The roster is the
-// open chapter's, the chapter Chapter health counts .
+// open chapter's, the chapter Chapter health counts.
+// A staff desk's period read, by unit (week, month or year). Every value is floored on the server; the
+// desk draws it with DeskTrendsFigures. Literal reads so each name is checked
+// against the database contract. The President's read deploys before
+// its migration is everywhere, so a missing function keeps its code.
+export async function loadDeskTrends(client, desk, unit = "month") {
+  const args = { p_unit: unit };
+  const result = desk === "coordinator" ? await client.rpc("get_coordinator_desk_trends", args)
+    : desk === "advisor" ? await client.rpc("get_advisor_desk_trends", args)
+      : desk === "admin" ? await client.rpc("get_admin_desk_trends", args)
+        : desk === "vp" ? await client.rpc("get_vp_desk_trends", args)
+          : null;
+  if (!result) throw new Error(`Unknown desk: ${desk}`);
+  if (result.error) throw new MemberApiError("Desk figures", errorWithMissingFunctionCode(result));
+  return requireData(result, "Desk figures");
+}
+
 export async function loadAdvisorDesk(client, { overviewOnly = false } = {}) {
   const overviewRequest = client.rpc("get_advisor_overview");
   if (overviewOnly) return { overview: requireData(await overviewRequest, "Advisor overview") };
@@ -5168,16 +6868,21 @@ export async function loadAdvisorDesk(client, { overviewOnly = false } = {}) {
   const overview = requireData(overviewResult, "Advisor overview");
   const workload = softData(workloadResult, "Collective workload stats", null);
   const roster = softData(rosterResult, "Staff roster", []);
-  return { overview, workload, roster };
+  const rosterFallback = rosterResult?.chapterFallback === true;
+  return { overview, workload, roster, rosterFallback };
 }
 
 // Admin plane (PR4b): role management + event management + audit. Roster and
 // events are the plane (required); the audit card and the MFA status card
 // each degrade to a null sentinel so the view can say "unavailable" instead
 // of falsely claiming the compliance trail is empty or that nobody has MFA on.
-const COMPASS_GOVERNANCE_ROLES = ["member", "steward", "coordinator", "advisor", "admin", "vp"];
+const COMPASS_GOVERNANCE_ROLES = ["member", "steward", "coordinator", "regional_rep", "advisor", "admin", "vp"];
+// The Regional rep row arrives with its
+// migration, which may be applied before or after this website deploys, so a
+// governance answer without it is still whole; every other role is required.
+const COMPASS_GOVERNANCE_OPTIONAL_ROLES = new Set(["regional_rep"]);
 
-function compassGovernanceFromRow(value, lang) {
+function compassGovernanceFromRow(value) {
   if (!value
       || typeof value.enabled !== "boolean"
       || value.gateway !== "union-ground-mesh"
@@ -5198,7 +6903,7 @@ function compassGovernanceFromRow(value, lang) {
         || limit > 200) return null;
     limits.set(row.role, limit);
   }
-  if (limits.size !== COMPASS_GOVERNANCE_ROLES.length) return null;
+  if (COMPASS_GOVERNANCE_ROLES.some((role) => !limits.has(role) && !COMPASS_GOVERNANCE_OPTIONAL_ROLES.has(role))) return null;
 
   const shapeAttestation = (row) => {
     if (!row || typeof row.id !== "string" || !["verified", "revoked"].includes(row.status)) return null;
@@ -5209,11 +6914,9 @@ function compassGovernanceFromRow(value, lang) {
       model: row.model || value.model,
       evidenceRef: String(row.evidenceRef || "").slice(0, 500),
       expiresAt: row.expiresAt || null,
-      expiresLabel: row.expiresAt ? dateLabel(row.expiresAt, lang) : "",
       attestedBy: row.attestedBy || null,
       actorName: row.actorName || "",
       createdAt: row.createdAt || null,
-      createdLabel: row.createdAt ? dateLabel(row.createdAt, lang) : "",
     };
   };
   const attestations = value.attestations.map(shapeAttestation);
@@ -5230,7 +6933,7 @@ function compassGovernanceFromRow(value, lang) {
     requiredDisallowPromptTraining: true,
     attestationReady: value.attestationReady,
     latestAttestation,
-    roleLimits: COMPASS_GOVERNANCE_ROLES.map((role) => ({ role, hourlyLimit: limits.get(role) })),
+    roleLimits: COMPASS_GOVERNANCE_ROLES.filter((role) => limits.has(role)).map((role) => ({ role, hourlyLimit: limits.get(role) })),
     attestations,
   };
 }
@@ -5240,8 +6943,7 @@ function compassGovernanceFromRow(value, lang) {
 // them, so get_organization_retention_engine answered ten policies to a client
 // that rejected any payload without exactly these seven — every admin past
 // that migration, SAMPLE and Production included, got a null engine and the
-// panel's unknown-state notice
-// (BUG-UG-RETENTION-ENGINE-STATE-UNKNOWN-FOR-ADMIN-20261009).
+// panel's unknown-state notice.
 // tests/mi1-retention-engine-client.test.js derives the expected set from the
 // migration text, so the next added class fails that test instead of blanking
 // the card.
@@ -5397,9 +7099,8 @@ function adminDeskRows(result, label) {
 // get_compass_ai_governance refuses (403) anyone who is not an MFA-verified
 // Compass platform operator, which is every organization admin. Ask the
 // member-callable get_compass_platform_ai first: its canManage is the same
-// private.compass_platform_operator() predicate, so non-operators never send
-// the refused read and get the card's operator-required note
-// (BUG-UG-ADMIN-PAGES-FIRE-REFUSED-COMPASS-GOVERNANCE-READ-20261006).
+// private.compass_platform_operator predicate, so non-operators never send
+// the refused read and get the card's operator-required note.
 // The server guard is unchanged; a failed probe passes its error through so a
 // lost session still fails the desk.
 async function loadCompassGovernanceForOperator(client, observe) {
@@ -5429,8 +7130,7 @@ function adminEventRows(rows, lang) {
 }
 
 // The admin event list on its own, re-read after an event write so the saved
-// event shows without waiting for every other admin panel
-// (REQ-UG-STALE-OR-CONTRADICTORY-STATE-AFTER-SAVE-20261030). Same RPC
+// event shows without waiting for every other admin panel. Same RPC
 // and row checks as the desk read; anything unreadable throws.
 export async function loadAdminEvents(client, lang = "en") {
   const rows = adminDeskRows(await settledDeskRead(client.rpc("get_admin_events")), "Event manager");
@@ -5469,7 +7169,7 @@ export async function loadAdminDesk(client, lang = "en") {
     // governance read, leaving room inside the shell's ten-second deadline.
     withSoftRpcDeadline(loadCompassGovernanceForOperator(client, observeCompass), 4_000),
     // The listing's own ceiling; roster imports leave more live invitations.
-    client.rpc("get_member_invitations", { p_limit: 100 }),
+    readInvitationZones(client, client.rpc("get_member_invitations", { p_limit: 100 })),
     client.rpc("get_admin_member_directory", {
       p_query: "", p_after_name: null, p_after_id: null, p_limit: 25,
     }),
@@ -5479,16 +7179,12 @@ export async function loadAdminDesk(client, lang = "en") {
     client.rpc("get_organization_retention_engine"),
     loadChapterLifecycleAdmin(client).then((data) => ({ data, error: null })).catch((error) => ({ data: null, error })),
     // The launch checklist's welcome-checklist step: whether the organization
-    // has written any onboarding steps (RLS: members of the organization read
-    // them). A failed read is unknown, never "none".
-    Promise.resolve().then(() => client.from("organization_onboarding_steps").select("id", { count: "exact", head: true }))
-      .then(({ count, error }) => ({ data: error ? null : count, error })),
-    // BUG-UG-INVITATION-SUGGESTIONS-HIDDEN-FROM-ADMIN-DESK-20261102:
-    // the pending requests this admin may decide, for Needs your attention.
+    // has written any onboarding steps. A failed read is unknown, never "none".
+    loadAdminOnboardingStepCount(client),
+    // The pending requests this admin may decide, for Needs your attention.
     // The server returns only requests the caller may decide.
     client.rpc("list_member_requests", { p_status: "pending", p_limit: 50 }),
-    // BUG-UG-CHAPTER-ADMIN-CHECKLIST-TWO-STEP-COULD-NOT-CHECK-20261103:
-    // the launch checklist's own two-step state. get_staff_mfa_policy refuses
+    // The launch checklist's own two-step state. get_staff_mfa_policy refuses
     // an admin without an organization-wide grant, so a chapter-scoped admin
     // reads their own enrolment from this self-scoped, role-free call instead.
     client.rpc("get_staff_mfa_standing"),
@@ -5518,8 +7214,16 @@ export async function loadAdminDesk(client, lang = "en") {
   // (42501: the admin role is gone), or nothing readable at all keeps the
   // whole-desk failure and its Try again, rather than a desk of empty panels.
   const sessionFailure = reads.find((result) => result.status === 401 || adminDeskSessionFailure(result.error)) ?? compassSessionFailure;
-  if (sessionFailure) throw new MemberApiError("Admin desk", sessionFailure.error ?? { message: "Session unavailable" });
-  if ([rosterResult, eventsResult].every((result) => String(result.error?.code ?? "") === "42501")
+  if (sessionFailure) throw Object.assign(new MemberApiError("Admin desk", sessionFailure.error ?? { message: "Session unavailable" }), { status: 401 });
+  // An organization Admin whose profile names no chapter (a founder, or
+  // an Admin of an organization with no chapter yet) is refused the roster and
+  // the event list, which need a selected chapter, while get_admin_org_structure
+  // answers for the whole organization. That answer proves the admin role is
+  // still held, so the desk opens and Organization & chapters can add a chapter.
+  const organizationAdminConfirmed = !organizationResult.error
+    && organizationResult.data?.scope === "organization"
+    && Array.isArray(organizationResult.data?.chapters);
+  if (([rosterResult, eventsResult].every((result) => String(result.error?.code ?? "") === "42501") && !organizationAdminConfirmed)
       || reads.every((result) => result.error)) {
     throw new MemberApiError("Staff roster", rosterResult.error ?? eventsResult.error);
   }
@@ -5530,7 +7234,7 @@ export async function loadAdminDesk(client, lang = "en") {
   // empty-success value on purpose.
   const audit = softFailed(auditResult, "Admin audit") ? null : auditResult.data ?? [];
   const mfa = softData(mfaResult, "Admin MFA status", null);
-  // Same null-vs-value distinction as the audit trail: "we could not read the policy" must
+  // The same null-vs-value distinction: "we could not read the policy" must
   // not render as a toggle sitting confidently in the Off position, which is an
   // invitation to press it and an assertion the client cannot make.
   const mfaPolicy = softData(mfaPolicyResult, "Staff MFA policy", null);
@@ -5540,7 +7244,7 @@ export async function loadAdminDesk(client, lang = "en") {
     ? null
     : leadershipReviewsResult.data;
   const compassGovernanceRaw = softData(compassGovernanceResult, "Guide AI governance", null);
-  const compassAiGovernance = compassGovernanceFromRow(compassGovernanceRaw, lang);
+  const compassAiGovernance = compassGovernanceFromRow(compassGovernanceRaw);
   // Invitation email is operator-visible PII. A failed reader must never
   // collapse to an empty list and tell the admin there is nothing pending.
   const invitationsData = softFailed(invitationsResult, "Member invitations")
@@ -5565,14 +7269,10 @@ export async function loadAdminDesk(client, lang = "en") {
     memberRequests: adminDeskMemberRequests(memberRequestsResult),
     roster,
     events: events === null ? null : adminEventRows(events, lang),
-    // Admin activity and President reviews carry the year (APP-ADMIN-02, -10).
-    audit: audit === null ? null : audit.map((item) => ({ ...item, createdLabel: formatDateWithYear(item.createdAt, lang) })),
+    audit,
     mfa: mfa === null ? null : {
       enrolledMembers: Number(mfa.enrolledMembers) || 0,
-      staff: (mfa.staff ?? []).map((row) => ({
-        ...row,
-        verifiedLabel: row.verifiedAt ? dateLabel(row.verifiedAt, lang) : "",
-      })),
+      staff: mfa.staff ?? [],
     },
     mfaPolicy: mfaPolicy === null ? null : {
       requireStaffMfa: Boolean(mfaPolicy.requireStaffMfa),
@@ -5581,14 +7281,8 @@ export async function loadAdminDesk(client, lang = "en") {
       staffEnrolled: Number(mfaPolicy.staffEnrolled) || 0,
       callerEnrolled: Boolean(mfaPolicy.callerEnrolled),
     },
-    governance: governance === null ? null : governance.map((item) => ({
-      ...item,
-      createdLabel: dateLabel(item.createdAt, lang),
-    })),
-    leadershipReviews: leadershipReviews === null ? null : leadershipReviews.map((item) => ({
-      ...item,
-      reviewedLabel: formatDateWithYear(item.reviewedAt, lang),
-    })),
+    governance,
+    leadershipReviews,
     compassAiGovernance,
     invitations: invitationsData === null ? null : {
       chapter: invitationsData.chapter ?? null,
@@ -5597,11 +7291,7 @@ export async function loadAdminDesk(client, lang = "en") {
       chapters: Array.isArray(invitationsData.chapters)
         ? invitationsData.chapters.filter((chapter) => chapter?.id && chapter?.name)
         : null,
-      items: (invitationsData.items ?? []).map((item) => ({
-        ...item,
-        createdLabel: invitationMomentLabel(item.createdAt, lang),
-        ...invitationLifecycleLabels(item, lang),
-      })),
+      items: (invitationsData.items ?? []).map((item) => invitationWithLabels(item, lang)),
     },
     memberDirectory: directoryData && Array.isArray(directoryData.items)
       ? { items: directoryData.items, nextCursor: directoryData.nextCursor ?? null, context: directoryContext(directoryData.context) }
@@ -5615,26 +7305,18 @@ export async function loadAdminDesk(client, lang = "en") {
         }
       : null,
     chapterLifecycle: chapterLifecycleData,
-    // A limit that acts only beside a held switch leaves the list with it .
+    // A limit that acts only beside a held switch leaves the list with it.
     configuration: configurationData && Array.isArray(configurationData.settings)
       ? { ...configurationData, settings: withoutRowsBesideHeldSwitches(configurationData.settings) }
       : null,
     failedLoginInbox: failedLoginData && Array.isArray(failedLoginData.items)
-      ? {
-          ...failedLoginData,
-          items: failedLoginData.items.map((item) => ({
-            ...item,
-            occurredLabel: dateLabel(item.occurredAt, lang),
-            reviewedLabel: item.reviewedAt ? dateLabel(item.reviewedAt, lang) : "",
-          })),
-        }
+      ? failedLoginData
       : null,
     retentionEngine,
     // One null engine, four different facts. Without this the card could only
     // say the state was unknown, so an admin could not tell a stack that never
     // got the CR-104 migration from a read that failed, and the October 8 bot
-    // run could not say which it had hit
-    // (BUG-UG-RETENTION-ENGINE-STATE-UNKNOWN-FOR-ADMIN-20261009).
+    // run could not say which it had hit.
     retentionEngineUnavailable: retentionEngine === null
       ? retentionEngineUnavailableReason(retentionResult)
       : null,
@@ -5655,7 +7337,7 @@ export async function updateOrganizationLabel(client, key, value) {
   }), "Update organization label");
 }
 
-// REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103: all
+// All
 // eight categories in the new order, each shown or hidden.
 export async function loadOrganizationWorkloadCategories(client) {
   return expectWrite(await client.rpc("get_organization_workload_categories"), "Load workload categories");
@@ -5798,8 +7480,8 @@ export async function upsertFormTemplate(client, fields) {
     p_blurb_en: fields.blurbEn.trim(),
     p_blurb_es: fields.blurbEs.trim(),
     p_icon: fields.icon.trim(),
-    // The RPC still takes a points argument, but the safe-recognition
-    // migration pins form_templates.points to 0: filing a form never earns.
+    // The function still takes a points argument, but templates always store
+    // zero: filing a form never earns.
     p_points: 0,
     p_sort: fields.sort,
     p_active: fields.active,
@@ -5821,7 +7503,7 @@ export async function reactivateFormTemplate(client, key) {
   );
 }
 
-// --- Steward appointments (REQ-UG-STEWARD-APPOINTMENTS-20260801) ---
+// --- Steward appointments ---
 // Every write is a definer RPC; the client never computes availability, only
 // renders the UTC instants the server returns.
 
@@ -5837,7 +7519,7 @@ function chapterAppointmentRow(item) {
     endsAt: item.ends_at ?? item.endsAt,
     status: item.status,
     stewardId: item.steward_id ?? item.stewardId,
-    stewardName: item.steward_name ?? item.stewardName ?? "Committee member",
+    stewardName: item.steward_name ?? item.stewardName ?? "Chapter steward",
   };
 }
 
@@ -5894,14 +7576,14 @@ export async function getBookableStewards(client) {
 // sibling projection over the SAME private chapter-scoping helper the
 // appointment roster uses, widened past the appointment-accepting subset so a
 // member can still find a steward who takes no appointments (see
-// The RPC returns
+// MEMBER-API-CONTRACT.md §1). Contact affordances are opt-in: the RPC returns
 // null for every channel a steward has not published, and the in-app
 // conversation is the only channel that is always offered.
 export async function getMemberChapterStewards(client) {
   return normalizeChapterStewards(await expectWrite(await client.rpc("get_member_chapter_stewards"), "Chapter stewards"));
 }
 
-// public.get_member_steward_message_available(): whether anyone could
+// public.get_member_steward_message_available: whether anyone could
 // read the caller's Chapter steward message, the send path's own rule. A
 // steward whose role is paused does not count. null when unknown (a failed
 // call, or a deployment before the RPC), which leaves the app as it was.
@@ -5968,11 +7650,11 @@ export async function setMyStewardContactVisibility(client, { shareEmail, shareP
 // transaction — the same no-empty-shell rule start_member_conversation keeps —
 // and the new thread carries steward_user_id, which is what makes a second
 // steward's Contact control reach a second thread.
-export async function startMemberStewardConversation(client, stewardUserId, body) {
-  return expectWrite(await client.rpc("start_member_steward_conversation", {
+export async function startMemberStewardConversation(client, stewardUserId, body, operationKey = null) {
+  return expectMessageWrite(await client.rpc("start_member_steward_conversation", withMessageKey({
     p_steward_user_id: stewardUserId,
     p_body: body,
-  }), "Start steward conversation");
+  }, operationKey)), "Start steward conversation");
 }
 
 // public.get_member_organization_structure() — the member-safe, read-only
@@ -6020,7 +7702,7 @@ export function normalizeOrganizationStructure(payload) {
           chipLabel: text(node.chipLabel),
           sourceLabel: text(node.sourceLabel),
           sourceAsOf: text(node.sourceAsOf),
-          // REQ-UG-TENANT-ORG-CHART-BASELINE-20261030. The server's
+          // The server's
           // effective seat state. A database without the column sends none,
           // and an absent state reads unconfirmed, never confirmed.
           seatStatus: ["confirmed", "unconfirmed", "unknown", "stale"].includes(node.seatStatus) ? node.seatStatus : "unconfirmed",
@@ -6089,7 +7771,7 @@ export async function markAppointmentOutcome(client, appointmentId, outcome) {
 
 export async function loadStewardAppointments(client) {
   const desk = await expectWrite(await client.rpc("get_steward_appointments"), "Appointments desk");
-  // Page-one cursors for the panel's two paged lists (sol  F9). The
+  // Page-one cursors for the panel's two paged lists (sol PR #734 F9). The
   // blob's rows are camelCase jsonb — unlike the desk pagers above, the picks
   // read startsAt, not starts_at. Totals arrive from the RPC; the coalesce
   // keeps an older payload shape honest (rows.length, never more).
@@ -6104,7 +7786,7 @@ export async function loadStewardAppointments(client) {
   };
 }
 
-// Keyset pages for the appointments panel's two lists (sol  F9): no
+// Keyset pages for the appointments panel's two lists (sol PR #734 F9): no
 // search or filter — p_scope picks the list and the walk direction (upcoming
 // ascends so ended-but-unmarked rows surface first; recent descends).
 export async function loadStewardAppointmentsPage(client, { scope = "upcoming", cursor = null, limit } = {}) {
@@ -6154,8 +7836,21 @@ export async function addAppointmentBlackout(client, startDate, endDate) {
   return expectWrite(await client.rpc("add_appointment_blackout", { p_start_date: startDate, p_end_date: endDate }), "Blackout");
 }
 
-export async function removeAppointmentBlackout(client, blackoutId) {
-  return expectWrite(await client.rpc("remove_appointment_blackout", { p_id: blackoutId }), "Blackout");
+export async function archiveAppointmentBlackout(client, blackoutId) {
+  return expectWrite(await client.rpc("archive_appointment_blackout", { p_id: blackoutId }), "Blackout archive");
+}
+
+export async function loadArchivedAppointmentBlackouts(client, cursor = null) {
+  const result = await expectWrite(await client.rpc("list_archived_appointment_blackouts", {
+    p_before: cursor?.archivedAt ?? null,
+    p_before_id: cursor?.id ?? null,
+  }), "Archived blackouts");
+  if (!Array.isArray(result?.items)) throw new Error("Invalid archived blackout page");
+  return { items: result.items, next: result.next ?? null };
+}
+
+export async function restoreAppointmentBlackout(client, blackoutId) {
+  return expectWrite(await client.rpc("restore_appointment_blackout", { p_id: blackoutId }), "Blackout restore");
 }
 
 export async function requestCalendarConnection(client, provider) {
@@ -6172,6 +7867,76 @@ export async function loadCalendarImportStatus(client) {
     "Calendar import status",
   );
   return Array.isArray(rows) ? rows : [];
+}
+
+// UB-RWD-04: one MFA/admin server boundary owns every economy write. The
+// editor receives inactive items too (catalog CRUD uses retirement, never a
+// destructive delete that would orphan grants) and immutable form-template
+// point versions as a read-only cross-reference.
+export async function loadAdminRewardEconomy(client) {
+  const data = await expectWrite(await client.rpc("get_admin_reward_economy"), "Reward economy");
+  return {
+    rules: (data.rules || []).map((row) => ({
+      actionKind: row.action_kind,
+      label: row.label,
+      points: row.points,
+      weeklyCap: row.weekly_cap ?? null,
+    })),
+    tiers: (data.tiers || []).map((row) => ({
+      tier: row.tier,
+      name: row.name,
+      minPoints: row.min_points,
+    })),
+    items: (data.items || []).map((row) => ({
+      key: row.key,
+      ...rewardDisplayLabels(row),
+      icon: row.icon,
+      bucket: row.bucket,
+      minTier: row.min_tier,
+      fulfillment: row.fulfillment,
+      sort: row.sort,
+      active: Boolean(row.active),
+      effectKind: row.effect_kind,
+      effectConfig: row.effect_config || {},
+    })),
+    formTemplatePoints: data.formTemplatePoints || [],
+    revisions: data.revisions || [],
+    // The rules, tiers and items are shared by every organization, so
+    // only the platform operator may change them.
+    sharedEditable: data.sharedEditable !== false,
+  };
+}
+
+export async function saveRewardPointRule(client, fields) {
+  return expectWrite(await client.rpc("save_reward_point_rule", {
+    p_action_kind: fields.actionKind,
+    p_points: fields.points,
+    p_weekly_cap: fields.weeklyCap ?? null,
+  }), "Save point rule");
+}
+
+export async function saveRewardTier(client, fields) {
+  return expectWrite(await client.rpc("save_reward_tier", {
+    p_tier: fields.tier,
+    p_name: fields.name.trim(),
+    p_min_points: fields.minPoints,
+  }), "Save reward tier");
+}
+
+export async function saveRewardItem(client, fields) {
+  return expectWrite(await client.rpc("save_reward_item", {
+    p_key: fields.key.trim(),
+    p_label_en: fields.labelEn.trim(),
+    p_label_es: fields.labelEs.trim(),
+    p_icon: fields.icon.trim(),
+    p_bucket: fields.bucket,
+    p_min_tier: fields.minTier,
+    p_fulfillment: fields.fulfillment,
+    p_sort: fields.sort,
+    p_active: Boolean(fields.active),
+    p_effect_kind: fields.effectKind,
+    p_effect_config: fields.effectConfig || {},
+  }), "Save reward item");
 }
 
 export async function loadAdminMemberDirectory(client, options = {}) {
@@ -6195,7 +7960,7 @@ function directoryContext(value) {
     : null;
 }
 
-// REQ-UG-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030: the server builds
+// The server builds
 // the CSV from the same scope and fields as the directory and logs the export;
 // the browser only saves the file it is given. `context` is the displayed
 // directory's own context; without it there is nothing to bind to.
@@ -6205,7 +7970,7 @@ export async function exportMemberDirectoryCsv(client, context, locale = "en") {
   const data = requireData(await client.rpc("export_member_directory_csv", {
     p_expected_org: bound.organizationId,
     p_expected_chapter: bound.chapterId,
-    p_locale: locale === "es" ? "es" : "en",
+    p_locale: languageOrDefault(locale),
   }), "Export member directory");
   if (!data || typeof data.csv !== "string" || !Number.isSafeInteger(data.rowCount)) {
     throw new Error("Export member directory: invalid response");
@@ -6214,17 +7979,20 @@ export async function exportMemberDirectoryCsv(client, context, locale = "en") {
 }
 
 // Whether the caller's administrator role or office reads the directory. An
-// ordinary member gets { canRead: false } and no member data.
+// ordinary member gets { canRead: false } and no member data. canExport is
+// false for the Secretary-Treasurer budget office, which reads but no longer
+// exports; a server without the field keeps offering the export.
 export async function loadMemberDirectoryAccess(client) {
   const data = requireData(await client.rpc("get_member_directory_access"), "Member directory access");
   return {
     canRead: data?.canRead === true,
+    canExport: data?.canRead === true && data?.canExport !== false,
     scope: data?.scope === "organization" ? "organization" : data?.scope === "chapter" ? "chapter" : null,
   };
 }
 
 // The caller's own recovery-code standing, for the admin's own row on the
-// two-step status page (BUG-UG-SOLE-ADMIN-TWO-STEP-RESET-DEAD-END-20261103):
+// two-step status page:
 // no admin can reset their own second factor, so their codes are the way back.
 export async function loadMfaRecoveryCodeStatus(client) {
   const data = requireData(await client.rpc("get_mfa_recovery_code_status"), "Recovery code status");
@@ -6243,7 +8011,7 @@ export async function createAdminChapter(client, fields) {
     p_id: fields.id.trim().toLowerCase(),
     p_name: fields.name.trim(),
     p_region: fields.region.trim() || null,
-    p_order_index: Number(fields.orderIndex),
+    ...(fields.orderIndex == null ? {} : { p_order_index: Number(fields.orderIndex) }),
   }), "Create chapter");
 }
 
@@ -6280,6 +8048,9 @@ export async function grantMemberRole(client, userId, role, chapterId = null) {
 }
 
 export async function revokeMemberRole(client, userId, role) {
+  if (requiresRosterPreview(role)) {
+    throw new MemberApiError("Revoke role", { message: "Assignment preview required." });
+  }
   const result = await expectWrite(await client.rpc("set_member_organization_role", {
     p_user_id: userId,
     p_role: role,
@@ -6343,8 +8114,9 @@ function expectEventWrite(result, useModel, label) {
 }
 
 export async function createAdminEvent(client, fields) {
+  const repeat = meetingRepeatRpcArgs(fields);
   const useModel = (fields.eventKind ?? 'meeting') !== 'meeting' || Boolean(fields.endsAt) || Boolean(fields.eventDate)
-    || Number(fields.occurrences ?? 1) !== 1;
+    || repeat.p_occurrences !== 1 || Boolean(repeat.p_repeat_frequency);
   const common = {
     p_id: fields.id.trim(),
     p_title: fields.title.trim(),
@@ -6359,7 +8131,7 @@ export async function createAdminEvent(client, fields) {
     p_kind: fields.eventKind ?? 'meeting',
     p_event_date: fields.eventDate || null,
     p_ends_at: fields.endsAt || null,
-    p_occurrences: Number(fields.occurrences ?? 1),
+    ...repeat,
     p_timezone: fields.timezone || 'America/New_York',
   };
   // RSVP collection off is set in the create's own transaction, so the event
@@ -6387,7 +8159,7 @@ export async function updateAdminEvent(client, eventId, fields) {
     p_is_public: typeof fields.isPublic === 'boolean' ? fields.isPublic : null,
     p_is_public_across_agencies: typeof fields.isPublicAcrossAgencies === 'boolean' ? fields.isPublicAcrossAgencies : null,
   };
-  // The version the editor opened (REQ-UG-LEARNING-PERIOD-EVENTS-20261103):
+  // The version the editor opened:
   // the database refuses the save if the event changed since, an undo
   // included, rather than putting back a value the undo took away.
   const versioned = Number.isInteger(fields.expectedVersion) ? { ...common, p_expected_version: fields.expectedVersion } : common;
@@ -6400,7 +8172,7 @@ export async function updateAdminEvent(client, eventId, fields) {
   return expectEventWrite(await send(versioned), useModel, 'Update event');
 }
 
-// RSVP collection per event (REQ-UG-EVENTS-RSVP-CHECK-IN-AND-VISIBILITY-20261030),
+// RSVP collection per event,
 // on its own RPC like the agenda so the create and update signatures stay.
 export async function setAdminEventRsvpOpen(client, eventId, open, expectedVersion) {
   const common = { p_id: eventId, p_open: open === true };
@@ -6411,9 +8183,16 @@ export async function setAdminEventRsvpOpen(client, eventId, open, expectedVersi
 }
 
 // Staff-only event drafts live apart from member_events, so no member read can
-// see one. Publishing is an ordinary createAdminEvent, then a delete.
+// see one. Publishing is an ordinary createAdminEvent, then archival.
 export async function listAdminEventDrafts(client) {
   return requireData(await client.rpc("list_member_event_drafts"), "Event drafts");
+}
+
+export async function listArchivedAdminEventDrafts(client, cursor) {
+  return requireData(await client.rpc("list_archived_member_event_drafts", {
+    p_before: cursor?.archivedAt ?? null,
+    p_before_id: cursor?.id ?? null,
+  }), "Archived event drafts");
 }
 
 export async function saveAdminEventDraft(client, draftId, fields) {
@@ -6423,11 +8202,15 @@ export async function saveAdminEventDraft(client, draftId, fields) {
   }), "Save event draft");
 }
 
-export async function deleteAdminEventDraft(client, draftId) {
-  return expectWrite(await client.rpc("delete_member_event_draft", { p_draft_id: draftId }), "Delete event draft");
+export async function archiveAdminEventDraft(client, draftId) {
+  return expectWrite(await client.rpc("archive_member_event_draft", { p_draft_id: draftId }), "Archive event draft");
 }
 
-// The meeting agenda (owner decision, October 8, 2026): set or cleared on its
+export async function restoreAdminEventDraft(client, draftId) {
+  return expectWrite(await client.rpc("restore_member_event_draft", { p_draft_id: draftId }), "Restore event draft");
+}
+
+// The meeting agenda: set or cleared on its
 // own RPC so the eight-argument update_member_event signature is unchanged.
 export async function setAdminEventAgenda(client, eventId, agenda, expectedVersion) {
   const common = { p_id: eventId, p_agenda: agenda?.trim() || null };
@@ -6437,7 +8220,7 @@ export async function setAdminEventAgenda(client, eventId, agenda, expectedVersi
   return expectWrite(await client.rpc("set_member_event_agenda", versioned), "Set event agenda");
 }
 
-// REQ-UG-MEETING-QUORUM-COUNTS-20261030: a meeting's optional quorum
+// A meeting's optional quorum
 // (staff, own chapter) and, for the meetings a caller can see, the checked-in
 // count toward it. Only the two numbers ever come back.
 export async function setMemberEventQuorum(client, eventId, quorum) {
@@ -6478,6 +8261,47 @@ export async function deleteAdminEvent(client, eventId) {
   return expectWrite(await client.rpc("delete_member_event", { p_id: eventId }), "Delete event");
 }
 
+// A deleted event is kept for its chapter's event staff. One page is
+// asked for one row past its size, so the list knows whether more follow.
+// A page starts after the last row shown (its archive time and
+// id), so a delete or restore by someone else neither repeats nor skips a row.
+export const ARCHIVED_EVENT_PAGE_SIZE = 50;
+
+export async function listArchivedAdminEvents(client, after = null) {
+  const rows = requireData(await client.rpc("list_archived_member_events", {
+    p_before_archived_at: after?.archivedAt ?? null,
+    p_before_id: after?.archiveId ?? null,
+    p_limit: ARCHIVED_EVENT_PAGE_SIZE + 1,
+  }), "Archived events");
+  if (!Array.isArray(rows)) throw new Error("Archived events: invalid response");
+  return {
+    rows: rows.slice(0, ARCHIVED_EVENT_PAGE_SIZE).map((row) => ({
+      archiveId: row.archive_id,
+      eventId: row.event_id,
+      title: row.title ?? "",
+      startsAt: row.starts_at ?? null,
+      endsAt: row.ends_at ?? null,
+      eventKind: row.event_kind ?? "meeting",
+      eventDate: row.event_date ?? null,
+      location: row.location ?? "",
+      wasPublic: row.was_public === true,
+      wasCancelled: row.was_cancelled === true,
+      goingCount: Number.isInteger(row.rsvp_count) ? row.rsvp_count : 0,
+      idTaken: row.id_taken === true,
+      idHeld: row.id_held === true,
+      archivedAt: row.archived_at ?? null,
+      archivedByName: row.archived_by_name ?? null,
+    })),
+    hasMore: rows.length > ARCHIVED_EVENT_PAGE_SIZE,
+  };
+}
+
+// Puts one deleted event back, unshared, telling nobody (not the cancellation
+// restore above, which tells the people going).
+export async function restoreArchivedAdminEvent(client, archiveId) {
+  return expectWrite(await client.rpc("restore_archived_member_event", { p_archive_id: archiveId }), "Restore deleted event");
+}
+
 // UB-EVT-06: the events desk is a staff TOOL, so it must load for the four
 // hats that cannot call the admin plane's roster/audit/MFA RPCs. This reads
 // the one RPC they are now allowed — deliberately not loadAdminDesk, whose
@@ -6496,16 +8320,47 @@ export async function triageStewardRequest(client, requestId, action) {
   return expectWrite(await client.rpc("triage_steward_request", { p_request_id: requestId, p_action: action }), "Triage request");
 }
 
-export async function sendStewardReply(client, conversationId, body) {
-  return expectWrite(await client.rpc("send_steward_reply", { p_conversation_id: conversationId, p_body: body.trim() }), "Send steward reply");
+// The first message to the member of an
+// open request the caller holds. The same operation id stores one message.
+export async function sendStewardRequestMessage(client, requestId, body, operationId) {
+  const label = "Send steward request message";
+  const result = await client.rpc("send_steward_request_message", {
+    p_request_id: requestId, p_body: body.trim(), p_operation_id: operationId,
+  });
+  // PostgREST can report a decoding error even on a successful HTTP
+  // response. Neither that nor a missing response proves a refusal.
+  if (result?.error && ((result.status != null && (!Number.isInteger(result.status) || result.status < 400))
+    || result.data != null || result.status > 500 || (result.status === 500 && (result.data !== null || !["54000", "55000", "55006", "55P03", "57014"].includes(result.error.code))))) {
+    const failure = new MemberApiError(label, { message: "Unconfirmed message response", details: "steward_request_message_unconfirmed" });
+    failure.status = result.status;
+    throw failure;
+  }
+  const receipt = await expectMessageWrite(result ?? {}, label);
+  // A replay can confirm the stored message after its conversation is gone.
+  // Then the link is explicitly null, never missing.
+  const hasId = (id) => typeof id === "string" && UUID_PATTERN.test(id);
+  if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) || receipt.practice
+    || !hasId(receipt.messageId)
+    || (receipt.conversationId !== null && !hasId(receipt.conversationId))
+    // An answer that names another request or key belongs to another send.
+    || (receipt.requestId ?? requestId) !== requestId || (receipt.operationId ?? operationId) !== operationId
+    // A database call that ran answers 200. "Accepted" and "no content" say nothing about the message.
+    || (result.status != null && result.status !== 200)) {
+    throw new MemberApiError(label, { message: "Missing message receipt", details: "steward_request_message_unconfirmed" });
+  }
+  return receipt;
 }
 
-export async function sendStewardResource(client, conversationId, documentId, body = "") {
-  return expectWrite(await client.rpc("send_steward_resource", {
+export async function sendStewardReply(client, conversationId, body, operationKey = null) {
+  return expectMessageWrite(await client.rpc("send_steward_reply", withMessageKey({ p_conversation_id: conversationId, p_body: body.trim() }, operationKey)), "Send steward reply");
+}
+
+export async function sendStewardResource(client, conversationId, documentId, body = "", operationKey = null) {
+  return expectMessageWrite(await client.rpc("send_steward_resource", withMessageKey({
     p_conversation_id: conversationId,
     p_document_id: documentId,
     p_body: body.trim() || null,
-  }), "Send steward resource");
+  }, operationKey)), "Send steward resource");
 }
 
 export async function listScheduledMemberMessages(client, conversationId) {
@@ -6515,6 +8370,29 @@ export async function listScheduledMemberMessages(client, conversationId) {
     .eq("status", "pending")
     .order("scheduled_for");
   return requireData(result, "Scheduled messages");
+}
+
+// A cancelled send keeps its
+// row. The author's newest cancelled sends in one conversation that still have
+// text (redaction and retention clear it) can go back into the message box.
+// Filtered to the conversation and ordered newest first before the limit.
+export const CANCELLED_SCHEDULED_SHOWN = 10;
+
+// senderKind narrows the read to sends made under one hat (the steward desk
+// asks for its own steward replies only, never the same person's member sends).
+export async function listCancelledScheduledMemberMessages(client, conversationId, { senderKind = null } = {}) {
+  let query = client.from("member_scheduled_messages")
+    .select("id,conversation_id,sender_kind,body,scheduled_for,status,created_at")
+    .eq("conversation_id", conversationId)
+    .eq("status", "cancelled")
+    .not("body", "is", null)
+    .is("redacted_at", null);
+  if (senderKind) query = query.eq("sender_kind", senderKind);
+  const result = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(CANCELLED_SCHEDULED_SHOWN);
+  return requireData(result, "Cancelled scheduled messages");
 }
 
 export async function listMemberContactNotes(client, conversationId) {
@@ -6557,7 +8435,7 @@ export async function createEventFromMemberMessage(client, messageId, fields) {
   }), "Create event from message");
 }
 
-// SEC-UG-BROADCASTS-CHAPTER-BOUNDARY-20260817: the audience a broadcast is
+// The audience a broadcast is
 // published against is part of who is allowed to read it, so it travels
 // explicitly instead of riding the RPC's default. "organization" means the
 // publisher's own organization and never every tenant; the database refuses it
@@ -6579,7 +8457,7 @@ export async function publishMemberBroadcast(client, title, body, locale = "en",
   }
   // operationKey is the composer's draft key: every attempt of the draft
   // carries it, so a retry after a lost reply gets the published notice back
-  // instead of a second one .
+  // instead of a second one.
   const result = await publishNoticeOnce({
     p_title: title.trim(),
     p_body: body.trim(),
@@ -6590,7 +8468,11 @@ export async function publishMemberBroadcast(client, title, body, locale = "en",
 }
 
 export async function retractMemberBroadcast(client, broadcastId) {
-  return expectWrite(await client.rpc("retract_member_broadcast", { p_broadcast_id: broadcastId }), "Retract broadcast");
+  return expectWrite(await client.rpc("retract_member_broadcast", { p_broadcast_id: broadcastId }), "Archive broadcast");
+}
+
+export async function restoreMemberBroadcast(client, broadcastId) {
+  return expectWrite(await client.rpc("restore_member_broadcast", { p_broadcast_id: broadcastId }), "Restore broadcast");
 }
 
 export async function stewardStartFormReview(client, formId) {
@@ -6607,14 +8489,12 @@ export function formApprovalExpectation(review) {
 
 // approve_form and approve_and_open_case compare `review` under the form lock
 // and refuse with PT409 form_changed_since_review, approving nothing, when the
-// filing changed after the steward's read. Sent once, with the expectation
-//: a resend without it ran as whoever was signed in by then and
+// filing changed after the steward's read. Sent once, with the expectation: a resend without it ran as whoever was signed in by then and
 // approved content nobody reviewed. Both take it since 20261113123000.
 async function approvalRpc(send, formId, note, review) {
   const common = { p_form_id: formId, p_note: note && note.trim() ? note.trim() : null };
   const expected = formApprovalExpectation(review);
-  // The website never approves without naming what the steward saw (,
-  // gate round 1 on): with nothing to compare the server would approve
+  // The website never approves without naming what the steward saw: with nothing to compare the server would approve
   // whatever is stored.
   if (!expected) throw new Error("approval-review-required");
   return send({ ...common, p_expected: expected });
@@ -6642,7 +8522,7 @@ export async function markChapterSpaceRead(client, spaceId) {
   return expectWrite(await client.rpc("mark_chapter_space_read", { p_space_id: spaceId }), "Mark channel read");
 }
 
-// REQ-UG-FEATURE-SWITCHES-AND-LIMITS-PAGE-20261001. Kept at the end of the
+// Kept at the end of the
 // module so line-pinned callers above do not move. expectedUpdatedAt is the
 // setting's updatedAt from the admin read (null when it showed the default);
 // a newer change by another admin is refused with 40001.
@@ -6669,11 +8549,10 @@ export async function loadOrganizationConfigurationAudit(client, key = null, lim
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-// REQ-UG-EVENT-AND-POLL-FOLLOW-UPS-20261001: draft announcements a new
+// Draft announcements a new
 // event prepares for its chapter's stewards. Appended at the end of the module
 // so the pinned call-site lines above do not move.
-// BUG-UG-STEWARD-SCREENS-CALL-READS-REFUSED-FOR-UNIT-STEWARDS-20261115
-//: drafts are chapter-wide announcements, and since / a
+// Drafts are chapter-wide announcements, and a
 // steward limited to a unit may not send chapter-wide notices, so the server
 // refuses them the drafts read. With chapterNotices, ask the chapter office
 // read first, as the chapter office panel does, and skip the call (no drafts)
@@ -6695,27 +8574,22 @@ export async function resolveAnnouncementDraft(client, draftId, state) {
   return expectWrite(await client.rpc("resolve_announcement_draft", { p_draft_id: draftId, p_state: state }), "Resolve announcement draft");
 }
 
-// The invitation desk read shared by admins and chapter Presidents
-// (BUG-UG-CHAPTER-PRESIDENT-CANNOT-INVITE-20261003), for planes that
+// The invitation desk read shared by admins and chapter Presidents, for planes that
 // do not load the admin desk. Same RPC and mapping as loadAdminDesk's
 // invitations; a refusal throws so the caller can hide the card.
 // The admin desk passes its own listing ceiling (100) so a refresh after a send
 // shows the same rows the desk read does.
 export async function loadMemberInvitations(client, lang = "en", { limit = 50 } = {}) {
-  const data = requireData(await client.rpc("get_member_invitations", { p_limit: limit }), "Member invitations") ?? {};
+  const read = await readInvitationZones(client, client.rpc("get_member_invitations", { p_limit: limit }));
+  const data = requireData(read, "Member invitations") ?? {};
   return {
     chapter: data.chapter ?? null,
     chapters: Array.isArray(data.chapters) ? data.chapters.filter((chapter) => chapter?.id && chapter?.name) : null,
-    items: (data.items ?? []).map((item) => ({
-      ...item,
-      createdLabel: invitationMomentLabel(item.createdAt, lang),
-      ...invitationLifecycleLabels(item, lang),
-    })),
+    items: (data.items ?? []).map((item) => invitationWithLabels(item, lang)),
   };
 }
 
-// Officer display title for a chapter membership
-// (BUG-UG-INVITE-STARTING-ACCESS-NO-OFFICER-TITLES-20261003). Display
+// Officer display title for a chapter membership. Display
 // only: access is still granted through roles. A blank title clears it.
 export async function setMemberChapterDisplayTitle(client, userId, chapterId, title) {
   return expectWrite(await client.rpc("set_member_chapter_display_title", {
@@ -6723,7 +8597,7 @@ export async function setMemberChapterDisplayTitle(client, userId, chapterId, ti
   }), "Set display title");
 }
 
-// BUG-UG-CHAPTER-ROLES-HIDDEN-UNTIL-CHAPTER-SWITCH-20261003: the
+// The
 // member's own chapter memberships (get_my_chapter_memberships), for the
 // chapter rail and My chapter's switch. Defined at the end of the file so the
 // line-pinned RPC call sites above (pr1815 read-rpc drift guard) do not move.
@@ -6733,7 +8607,7 @@ function memberChapterMemberships(rows) {
     .map((row) => ({ chapterId: row.chapterId, name: row.name || row.chapterId, selected: row.selected === true }));
 }
 
-// REQ-UG-PROFILE-WORKPLACE-JOB-PHONE-AND-PRONOUNS-20261006: the
+// The
 // member's own pronouns, job, worksite and phone, and who may see them
 // ("only_me" or "admins"). Both RPCs are self-scoped: neither takes a user id.
 export const PROFILE_DETAIL_VISIBILITIES = ["only_me", "admins"];
@@ -6756,28 +8630,56 @@ export async function getMyProfileDetails(client) {
   return profileDetails(await expectWrite(await client.rpc("get_my_profile_details"), "Profile details"));
 }
 
-export async function setMyProfileDetails(client, fields) {
+export async function setMyProfileDetails(client, fields, original) {
   const next = profileDetails(fields);
-  if (Object.hasOwn(next, "shift") || Object.hasOwn(fields ?? {}, "classification")) {
-    const details = Object.fromEntries(["pronouns", "jobTitle", "worksite", "shift", "classification", "phone", "detailsVisibility", "phoneVisibility"].map((key) => [key, next[key] ?? null]));
-    return profileDetails(await expectWrite(await client.rpc("set_my_profile_details_v2", { p_details: details }), "Profile details"));
+  const saved = profileDetails(original);
+  const expected = {};
+  const changes = {};
+  const workFields = ["pronouns", "jobTitle", "worksite", "shift", "classification"];
+  for (const key of [...workFields, "phone", "detailsVisibility", "phoneVisibility"]) {
+    if (!Object.hasOwn(fields, key) || (next[key] ?? null) === (saved[key] ?? null)) continue;
+    changes[key] = next[key];
+    expected[key] = saved[key] ?? null;
   }
-  return profileDetails(await expectWrite(await client.rpc("set_my_profile_details", {
-    p_pronouns: next.pronouns,
-    p_job_title: next.jobTitle,
-    p_worksite: next.worksite,
-    p_phone: next.phone,
-    p_details_visibility: next.detailsVisibility,
-    p_phone_visibility: next.phoneVisibility,
+  // A sharing decision applies only to the number the member saw, and a
+  // replacement must not inherit a sharing choice changed in another session.
+  if ("phone" in changes || "phoneVisibility" in changes) {
+    expected.phone = saved.phone;
+    expected.phoneVisibility = saved.phoneVisibility;
+  }
+  // Work details share one audience. Never publish unseen values or apply
+  // an edit under a different audience. Making them private can stand alone.
+  if (workFields.some((key) => Object.hasOwn(changes, key))) {
+    expected.detailsVisibility = saved.detailsVisibility;
+  }
+  if (changes.detailsVisibility === "admins") {
+    for (const key of workFields) expected[key] = saved[key] ?? null;
+  }
+  return profileDetails(await expectWrite(await client.rpc("set_my_profile_details_v2", {
+    p_details: { ...changes, expected },
   }), "Profile details"));
 }
 
-// REQ-UG-WHO-RUNS-THIS-CHAPTER-AND-ONE-WORD-FOR-STAFF-20261006: the
+// The
 // member's own chapter's officers (display titles), President and
 // administrators, plus the organization's administrators. Name, title and
 // those roles only; the RPC takes no chapter id.
 export async function getChapterLeadership(client) {
-  const data = await expectWrite(await client.rpc("get_chapter_leadership"), "Chapter leadership");
+  return chapterOfficers(await expectWrite(await client.rpc("get_chapter_leadership"), "Chapter leadership"));
+}
+
+// The Regional rep's list. Without a chapter it names the chapters of the
+// region; with one, that chapter's officers as its members see them, without any
+// contact detail. The server asks for the coverage again when a message is sent.
+export async function getRegionChapterOfficers(client, chapterId = null) {
+  const data = await expectWrite(await client.rpc("get_region_chapter_officers", { p_chapter: chapterId }), "Region officers");
+  const chapters = (Array.isArray(data?.chapters) ? data.chapters : [])
+    .filter((row) => typeof row?.id === "string" && typeof row?.name === "string" && row.name.trim())
+    .map((row) => ({ id: row.id, name: row.name.trim() }));
+  return { ...chapterOfficers(data), chapters };
+}
+
+function chapterOfficers(data) {
   const people = (Array.isArray(data?.people) ? data.people : [])
     .filter((row) => typeof row?.id === "string" && typeof row?.name === "string" && row.name.trim())
     .map((row) => ({
@@ -6788,7 +8690,8 @@ export async function getChapterLeadership(client) {
       treasurer: row.treasurer === true,
       administrator: row.administrator === true,
       organizationAdministrator: row.organizationAdministrator === true,
-      // REQ-UG-MEMBER-OFFICER-MESSAGING-AND-VISIBILITY-20261030: the
+      ...(row.regionalRep === true ? { regionalRep: true } : {}),
+      // The
       // server decides who the caller may write to (the same set
       // start_officer_conversation accepts) and which channel an officer
       // shared with the members of their chapter.
@@ -6798,10 +8701,15 @@ export async function getChapterLeadership(client) {
         phone: typeof row.contact?.phone === "string" && row.contact.phone.trim() ? row.contact.phone.trim() : null,
       },
     }));
-  return { chapterId: data?.chapterId ?? null, chapterName: data?.chapterName ?? null, people };
+  // The Regional reps whose region covers the chapter, by name only.
+  // They are no officers of the chapter, so they stay apart from `people`.
+  const regionalReps = (Array.isArray(data?.regionalReps) ? data.regionalReps : [])
+    .filter((row) => typeof row?.id === "string" && typeof row?.name === "string" && row.name.trim())
+    .map((row) => ({ id: row.id, name: row.name.trim(), regionalRep: true, canMessage: row.canMessage === true }));
+  return { chapterId: data?.chapterId ?? null, chapterName: data?.chapterName ?? null, people, ...(regionalReps.length ? { regionalReps } : {}) };
 }
 
-// REQ-UG-MEMBER-OFFICER-MESSAGING-AND-VISIBILITY-20261030: a private
+// A private
 // two-person conversation with a listed officer or administrator of the
 // caller's own chapter, opened (or reused) with its first message in one
 // transaction. No contact code or reward; the server refuses anyone else
@@ -6814,7 +8722,7 @@ export async function startOfficerConversation(client, officerUserId, body, oper
   }, operationId), "Start officer conversation");
 }
 
-// REQ-UG-PEER-ROLE-CONTACT-ACROSS-CHAPTERS-20261109: one page
+// One page
 // of the holders of the caller's enabled access level on the organization's
 // other chapters (name, display title and chapter only), the caller's own mute
 // and the next page's offset (null on the last page). The server decides who
@@ -6852,10 +8760,12 @@ export async function listCrossChapterPeers(client, { query = "", offset = 0, li
 // (reused or opened). Any recipient the caller may not reach refuses the whole
 // send (detail cross_chapter_peer_unavailable). Returns { created,
 // conversations: [{ id, peerName, peerInitials, updatedAt, message }] }.
-export async function sendCrossChapterPeerMessage(client, recipientIds, body) {
+export async function sendCrossChapterPeerMessage(client, recipientIds, body, operationId) {
+  if (!operationId) throw new TypeError("Cross-chapter send requires an operation key");
   return expectWrite(await client.rpc("send_cross_chapter_peer_message", {
     p_recipient_ids: recipientIds,
     p_body: body,
+    p_operation_id: operationId,
   }), "Send to leads in other chapters");
 }
 
@@ -6880,11 +8790,11 @@ export async function saveChapterBudget(client, scope, budget) {
   return expectWrite(await client.rpc("save_chapter_budget", {
     ...budgetScope(scope), p_id: budget.id || null, p_revision: budget.revision ?? 0,
     p_title: budget.title.trim(), p_period_start: budget.period_start, p_period_end: budget.period_end,
-    p_notes: budget.notes || "", p_items: budget.items,
+    p_notes: budget.notes || "", p_items: budget.items, ...currencyRpcArgs(budget.currency),
   }), "Save chapter budget");
 }
 
-// REQ-UG-INVITATION-SUGGESTIONS-AND-ACCESS-REQUESTS-20261030: a
+// A
 // member's invitation suggestion or staff-role request, and the deciders' list
 // with Approve and Decline. The server decides who may submit, see and decide.
 export const MEMBER_REQUEST_ROLES = Object.freeze(["steward", "coordinator", "advisor"]);
@@ -6903,7 +8813,7 @@ function memberRequestRow(row) {
     note: typeof row.note === "string" ? row.note : "",
     status: ["pending", "approved", "declined"].includes(row.status) ? row.status : "pending",
     createdAt: row.createdAt ?? null,
-    // REQ-UG-INTAKE-QUEUE-SEND-INVITATION-FROM-ROW-20261118: passed
+    // Passed
     // on by Union Ground from a person's invite request, not from a member.
     fromIntake: row.fromIntake === true,
   };
@@ -6947,25 +8857,26 @@ export async function listMemberRequests(client, status = "pending", before = nu
 // server refuses it here), so its invitation is created with the approval.
 export async function decideMemberRequest(client, requestId, decision, unitId = null) {
   if (!["approved", "declined"].includes(decision)) throw new MemberApiError("Decide request", { message: "invalid decision" });
-  //: approving a Steward request carries the unit the decider chose.
+  // Approving a Steward request carries the unit the decider chose.
   const args = { p_request_id: requestId, p_decision: decision };
   if (unitId) args.p_unit_id = unitId;
   return expectWrite(await client.rpc("decide_member_request", args), "Decide request");
 }
 
-// REQ-UG-OFFICER-NOTICES-WITH-READ-RECEIPTS-20261030: the notices the
-// signed-in steward, admin or president posted, with read and audience counts,
-// and who has read one of them. The server refuses anyone else and any notice
-// the caller did not post.
+// The notices the
+// signed-in officer can manage. Receipt access remains with the notice's
+// author while they still have permission for its audience.
 function noticeCount(value) {
+  if (value == null) return null;
   const count = Number(value);
   return Number.isFinite(count) && count >= 0 ? count : null;
 }
 
 // `before` is the last notice of the previous page ({ publishedAt, id }).
-export async function listMyMemberNotices(client, before = null) {
+export async function listMyMemberNotices(client, before = null, archived = false) {
   const cursor = before && typeof before.publishedAt === "string" && typeof before.id === "string" ? before : null;
-  const data = await expectWrite(await client.rpc("list_my_member_notices", {
+  const data = await expectWrite(await client.rpc("list_manageable_member_broadcasts", {
+    p_archived: archived,
     p_limit: 20,
     p_before_published: cursor ? cursor.publishedAt : null,
     p_before_id: cursor ? cursor.id : null,
@@ -6976,12 +8887,17 @@ export async function listMyMemberNotices(client, before = null) {
       id: notice.id,
       title: notice.title,
       body: typeof notice.body === "string" ? notice.body : "",
-      locale: notice.locale === "es" ? "es" : "en",
+      locale: languageOrDefault(notice.locale),
       audience: notice.audience === "organization" ? "organization" : "chapter",
+      // The group it went to; absent before the database sends it.
+      audienceName: typeof notice.audienceName === "string" ? notice.audienceName.trim() || null : null,
       publishedAt: notice.publishedAt ?? null,
       retracted: Boolean(notice.retractedAt),
       readCount: noticeCount(notice.readCount),
       audienceCount: noticeCount(notice.audienceCount),
+      // Absent before the database has them, which reads as before.
+      countsFailed: notice.countsFailed === true,
+      readersAvailable: notice.readersAvailable !== false,
     }));
   return { notices, hasMore: data?.hasMore === true };
 }
@@ -6997,22 +8913,57 @@ export async function getMemberNoticeReceipts(client, broadcastId) {
   };
 }
 
-// BUG-UG-ACCEPTED-INVITATIONS-SHOW-EXPIRY-20261102: an invitation
-// row's times, each naming the zone it is shown in. A time the read did not
-// return stays "", so a row never shows a time it does not have. Defined at the
-// end of the file so the line-pinned RPC call sites above do not move.
-const INVITATION_TIME_OPTIONS = Object.freeze({ hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-
-function invitationMomentLabel(value, lang = "en") {
-  const moment = value ? new Date(value) : null;
-  if (!moment || Number.isNaN(moment.getTime())) return "";
-  return `${eventDateLabel(moment, lang)} · ${dateTimeFormat(lang, INVITATION_TIME_OPTIONS).format(moment)}`;
+// The invitation read still decides which rows the caller can see. The zone
+// read adds display metadata only for those rows. Its chapter zones already
+// include organization inheritance; never borrow a zone from another chapter.
+async function readInvitationZones(client, request) {
+  const result = await request;
+  const items = result?.data?.items;
+  if (result?.error || !Array.isArray(items) || !items.some((item) => item?.chapterId && !item.timeZone)) return result;
+  const zoneRead = await withSoftRpcDeadline(settledDeskRead(
+    Promise.resolve().then(() => client.rpc("get_group_time_zones")),
+  ), 1_500);
+  const zones = zoneRead.error ? null : zoneRead.data;
+  const byChapter = new Map();
+  if (zones?.released === true && Array.isArray(zones.chapters)) {
+    for (const chapter of zones.chapters) {
+      if (chapter?.chapterId && typeof chapter.timeZone === "string" && chapter.timeZone) {
+        byChapter.set(chapter.chapterId, groupTimeZone(chapter.timeZone));
+      }
+    }
+  }
+  // The server explicitly holds all groups on the starting clock while the
+  // switch is off. If the read fails or the chapter is absent, show labelled UTC.
+  const fallback = zones?.released === false ? UNSET_GROUP_TIME_ZONE : UNKNOWN_TIME_ZONE;
+  return { ...result, data: { ...result.data, items: items.map((item) => ({
+    ...item, timeZone: item.timeZone || byChapter.get(item.chapterId) || fallback,
+  })) } };
 }
 
-function invitationLifecycleLabels(item, lang = "en") {
+function invitationWithLabels(item, lang) {
+  const zone = groupTimeZone(item.timeZone || UNKNOWN_TIME_ZONE);
+  const label = (value) => formatZoneInstant(value, lang, zone) ?? "";
   return {
-    expiresLabel: invitationMomentLabel(item.expiresAt, lang),
-    acceptedLabel: invitationMomentLabel(item.acceptedAt, lang),
-    revokedLabel: invitationMomentLabel(item.revokedAt, lang),
+    ...item,
+    timeZone: zone,
+    createdLabel: label(item.createdAt),
+    expiresLabel: label(item.expiresAt),
+    acceptedLabel: label(item.acceptedAt),
+    revokedLabel: label(item.revokedAt),
   };
+}
+
+// An organization
+// administrator adds ("add"), relabels ("relabel"), retires ("retire") or
+// restores ("restore") one of the organization's case types. The server keeps
+// the key, checks the role and MFA, and audits each change; it answers with
+// the saved type and the organization's whole list. Appended at the end of the
+// module so the pinned call-site lines above do not move.
+export async function saveOrganizationCaseType(client, action, key, labelEn = null, labelEs = null) {
+  return expectWrite(await client.rpc("save_organization_case_type", {
+    p_action: action,
+    p_type_key: key,
+    p_label_en: labelEn,
+    p_label_es: labelEs,
+  }), "Save case type");
 }

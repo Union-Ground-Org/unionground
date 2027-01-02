@@ -44,7 +44,15 @@ describe("dues checkout in-flight migration", () => {
     expect(pinnedDigest("public.get_my_dues_workspace(uuid, integer)"))
       .toBe(sha256(functionBody(repairs, "create or replace function public.get_my_dues_workspace(")));
 
-    const later = readdirSync(DIR).filter((file) => file.endsWith(".sql") && file > "20260907151000" && file !== NAME);
+    // #9446 part 4d restates get_my_dues_workspace only to read its overdue day
+    // on each obligation's own zone; the in-flight flag it projects is unchanged.
+    const zoneRestatement = (file) => file.endsWith("_retaliation_flag_and_dues_obligation_zones.sql");
+    for (const file of readdirSync(DIR).filter(zoneRestatement)) {
+      const flag = /'checkoutInFlight', exists \([\s\S]*?\)\s*\),/.exec(functionBody(readFileSync(`${DIR}/${file}`, "utf8"), "CREATE OR REPLACE FUNCTION public.get_my_dues_workspace("));
+      expect(flag?.[0], file).toContain("reservation.obligation_id = visible.id");
+      expect(stateList(flag[0]), file).toEqual(indexPredicate);
+    }
+    const later = readdirSync(DIR).filter((file) => file.endsWith(".sql") && file > "20260907151000" && file !== NAME && !zoneRestatement(file));
     for (const file of later) {
       const sql = readFileSync(`${DIR}/${file}`, "utf8");
       expect(sql, file).not.toMatch(/function public\.(create_dues_checkout_reservation|get_my_dues_workspace)\s*\(/);

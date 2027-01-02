@@ -4,6 +4,26 @@
 .create-org-picker fieldset {
   min-width: 0;
 }
+/* The state list beside the search box, under it where the card is narrow. */
+.create-org-picker__fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.create-org-picker__fields > label { flex: 1 1 200px; min-width: 0; }
+.create-org-picker__fields > label + label { flex: 1 1 130px; }
+.auth-card .create-org-picker__fields select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
 .create-org-picker__results {
   list-style: none;
   margin: 0;

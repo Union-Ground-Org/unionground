@@ -4,10 +4,11 @@ import { inspectPrivateRaster } from "./privateFileRaster.js";
 // Use one CJS module graph so the allocation hook covers the parser's exact
 // DecodeStream constructor in both Node workers and instrumented tests.
 const require = createRequire(import.meta.url);
-const { PDFDocument, PDFArray, PDFDict, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } = require("pdf-lib");
+const { PDFDocument, PDFArray, PDFDict, PDFName, PDFNull, PDFRawStream, PDFRef, decodePDFRawStream } = require("pdf-lib");
 const DecodeStream = require("pdf-lib/cjs/core/streams/DecodeStream.js").default;
 
 const reject = (reason) => { throw new Error(`private-file-pdf-${reason}`); };
+const MAX_OBJECTS = 100000;
 const ACTIVE = new Set([
   "JavaScript", "JS", "Launch", "GoToR", "GoToE", "SubmitForm", "ImportData",
   "RichMedia", "RichMediaContent", "Movie", "Sound", "Rendition", "Screen",
@@ -19,6 +20,42 @@ function nameText(name) {
   // PDF names permit hexadecimal escapes. Normalize escaped names even when a
   // parser preserves an escape; a raw /JavaScript substring check is inadequate.
   return name.decodeText().replace(/#([a-f0-9]{2})/ig, (_, value) => String.fromCharCode(parseInt(value, 16)));
+}
+
+// Only the catalog's OpenAction and its Next chain run on document open.
+// Keep this walk separate: an action may also be referenced by a clickable link.
+function inspectOpenAction(catalog) {
+  const pending = [];
+  for (const [key, value] of catalog.entries()) {
+    if (nameText(key) !== "OpenAction") continue;
+    const action = catalog.context.lookup(value);
+    // Only a resolved PDF null omits an optional entry, not a dangling reference.
+    if (action === PDFNull) continue;
+    // At the root an array is a page destination, not a list of actions.
+    if (!(action instanceof PDFArray)) pending.push(action);
+  }
+  const visited = new Set();
+  let inspected = 0;
+  while (pending.length) {
+    if (++inspected > MAX_OBJECTS) reject("object-limit");
+    const action = pending.pop();
+    if (!(action instanceof PDFDict)) reject("active-content");
+    if (visited.has(action)) continue;
+    visited.add(action);
+    const type = action.lookup(PDFName.of("S"));
+    if (!(type instanceof PDFName) || nameText(type) !== "GoTo") reject("active-content");
+    for (const [key, value] of action.entries()) {
+      if (nameText(key) !== "Next") continue;
+      const next = action.context.lookup(value);
+      if (next === PDFNull) continue;
+      if (next instanceof PDFArray) {
+        if (next.size() > MAX_OBJECTS - inspected - pending.length) reject("object-limit");
+        for (let i = 0; i < next.size(); i++) pending.push(next.lookup(i));
+      } else {
+        pending.push(next);
+      }
+    }
+  }
 }
 
 /** Runs in a dedicated worker with a parent-owned wall timer and heap limit.
@@ -50,13 +87,14 @@ export async function inspectPrivatePdf(bytes, budget) {
   try {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: false, throwOnInvalidObject: true, updateMetadata: false });
     if (doc.isEncrypted) reject("encrypted");
+    inspectOpenAction(doc.catalog);
     const pages = doc.getPages();
     if (!pages.length || pages.length > 300) reject("page-limit");
     const pending = doc.context.enumerateIndirectObjects().map(([, object]) => object);
     const visited = new Set();
     let inspected = 0;
     while (pending.length) {
-      if (++inspected > 100000) reject("object-limit");
+      if (++inspected > MAX_OBJECTS) reject("object-limit");
       const object = pending.pop();
       if (object == null) reject("invalid-reference");
       if (visited.has(object)) continue;
@@ -66,7 +104,7 @@ export async function inspectPrivatePdf(bytes, budget) {
       } else if (object instanceof PDFName) {
         if (ACTIVE.has(nameText(object))) reject("active-content");
       } else if (object instanceof PDFArray) {
-        if (object.size() > 100000 - inspected) reject("object-limit");
+        if (object.size() > MAX_OBJECTS - inspected) reject("object-limit");
         pending.push(...object.asArray());
       } else if (object instanceof PDFDict) {
         for (const [key, value] of object.entries()) {

@@ -1,11 +1,11 @@
-// REQ-UG-LOVABLE-ADMIN-ONBOARDING-BATCH-D-GAP-20261103: the
+// The
 // organization side of member onboarding on the member-support desk
 // (src/features/memberSupport/OnboardingAdminSide.jsx): Onboarding setup,
 // Preview as member, the Member progress totals and, since
-// REQ-UG-ONBOARDING-ADMIN-SERVER-GAPS-20261104, by-chapter counts,
+// by-chapter counts,
 // skip reasons and reminders. This file is the only
 // declaration of every `onboardingAdmin.` key; both barrels spread it back
-// into the catalogue, so `t()` is unchanged. The Batch D prototype's sample
+// into the catalogue, so `t` is unchanged. The Batch D prototype's sample
 // people, places and counts never became copy; the lines are the port's own.
 export const onboardingAdminCatalogue = {
   en: {
@@ -186,7 +186,7 @@ export const onboardingAdminCatalogue = {
     "onboardingAdmin.chapters.withheld": "Los conteos de una campaña aparecen cuando al menos {floor} de sus trabajadores tienen un plan de bienvenida.",
     "onboardingAdmin.chapters.line": "{enrolled} con plan · {completed} completados · {inProgress} en curso · {notStarted} sin empezar",
     "onboardingAdmin.chapters.stalled": "{n} estancados",
-    "onboardingAdmin.chapters.other": "Otros campañas y trabajadores sin campaña",
+    "onboardingAdmin.chapters.other": "Otras campañas y trabajadores sin campaña",
     "onboardingAdmin.chapters.pooled.one": "{n} campaña se cuenta en esa línea, junto con los trabajadores sin campaña, para que ningún grupo de menos de {floor} planes se pueda identificar.",
     "onboardingAdmin.chapters.pooled.other": "{n} campañas se cuentan juntos en esa línea, para que ningún grupo de menos de {floor} planes se pueda identificar.",
     "onboardingAdmin.chapters.floorNote": "Una campaña tiene su propia línea solo con al menos {floor} planes, para que ningún grupo pequeño se pueda identificar.",

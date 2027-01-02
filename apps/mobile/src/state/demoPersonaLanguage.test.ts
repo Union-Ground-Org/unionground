@@ -1,3 +1,4 @@
+import { unreadDirectProviderFixture } from '../testing/unreadDirectProviderFixture';
 // @vitest-environment jsdom
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,9 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 import * as resume from '../services/sessionResume';
+import { SampleNetworkLimitError, SAMPLE_NETWORK_LIMIT } from '../services/sampleSession';
 import * as signOutFailure from '../services/signOutFailure';
+import * as signOutLimit from '../services/signOutLimit';
 import * as identity from '../lib/accountSessionIdentity';
 import * as lineage from '../lib/sessionLineage';
 import * as completion from '../lib/signInCompletion';
@@ -20,6 +23,7 @@ import * as biometric from '../lib/biometricAvailability';
 import * as privacy from '../lib/appStatePrivacyCover';
 import * as unavailable from '../lib/sessionUnavailableCopy';
 import * as resumeDraftHolder from '../lib/resumeDraftHolder';
+import * as typedTextStore from '../lib/typedTextStore';
 import * as resumeDraftOwnership from '../lib/resumeDraftOwnership';
 import * as readRefusal from '../lib/readRefusal';
 import * as readDeadline from '../lib/readDeadline';
@@ -93,12 +97,19 @@ const staffDefault: { value: unknown } = { value: null };
 function query(table: string) {
   const builder: Record<string, unknown> = {};
   let profileID = session.user.id;
-  for (const method of ['select', 'order', 'limit', 'gte', 'in', 'range', 'single', 'maybeSingle']) builder[method] = () => builder;
+  let countOnly = false;
+  for (const method of ['is', 'order', 'limit', 'gte', 'in', 'range', 'single', 'maybeSingle']) builder[method] = () => builder;
+  builder.select = (_columns: string, options?: { head?: boolean }) => {
+    countOnly = options?.head === true;
+    return builder;
+  };
   builder.eq = (column: string, value: string) => {
     if (table === 'member_profiles' && column === 'id') profileID = value;
     return builder;
   };
   builder.then = (resolve: (value: Reply) => unknown, reject: (error: unknown) => unknown) => {
+    // A count does not consume the test's one-shot reply for the list read.
+    if (countOnly) return Promise.resolve({ data: null, error: null, count: null }).then(resolve, reject);
     const next = answers.get(table);
     answers.delete(table);
     return (next ? next() : Promise.resolve(settledReply(table, profileID))).then(resolve, reject);
@@ -108,7 +119,7 @@ function query(table: string) {
 const after = (ms: number, reply: Reply) => () => new Promise<Reply>(done => { setTimeout(() => done(reply), ms); });
 const never = () => () => new Promise<Reply>(() => undefined);
 
-function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lateSignOut?: boolean } = {}) {
+function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; limited?: boolean; lateSignOut?: boolean; failExit?: boolean } = {}) {
   const ok = vi.fn(async () => undefined);
   const stop = () => undefined;
   const reset = vi.fn();
@@ -134,16 +145,18 @@ function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lat
     'purgeAttachmentCache', 'purgeAttachmentCacheForSessionLoss', 'purgeAttachmentCacheForSignOut',
     'saveBiometricLockPreference', 'preparePendingSharedAttachmentUploadForSessionEstablishment',
     'preparePendingSharedAttachmentUploadForSessionLoss', 'preparePendingSharedAttachmentUploadForSignOut', 'discardAllPendingSharedAttachments',
-    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember',
+    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember', 'openBlockedPeople',
     'syncNativePushRegistration', 'clearLocalNotificationPreference',
     'clearNativePushPreferenceForSignOut', 'recordLifecycleEvent',
   ].map(name => [name, ok]));
   const modules: Record<string, object> = {
+    '../features/useUnreadDirectConversations': unreadDirectProviderFixture,
     react: React, 'react-native': reactNative,
     'expo-crypto': { randomUUID: () => 'test-id' },
     'expo-secure-store': { getItemAsync: async () => null, setItemAsync: ok },
     '../services/sessionResume': resume,
     '../services/signOutFailure': signOutFailure,
+    '../services/signOutLimit': signOutLimit,
     '../services/sessionSignOut': { prepareMySignOut },
     '../lib/accountSessionIdentity': identity,
     '../lib/sessionLineage': lineage,
@@ -154,6 +167,7 @@ function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lat
     '../lib/appStatePrivacyCover': privacy,
     '../lib/sessionUnavailableCopy': unavailable,
     '../lib/resumeDraftHolder': resumeDraftHolder,
+    '../lib/typedTextStore': typedTextStore,
     '../lib/resumeDraftOwnership': resumeDraftOwnership,
     '../lib/readRefusal': readRefusal,
     '../lib/readDeadline': readDeadline,
@@ -190,8 +204,9 @@ function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lat
         return true;
       },
     },
-    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false },
+    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false, loadMobileOrganizationDuesStanding: async () => ({ runsDues: false, nextDueOn: null }) },
     '../services/sampleSession': {
+      SampleNetworkLimitError,
       isLiveSampleBackend: () => sharedDemoPerson,
       sampleHatForSession: (_config: unknown, candidate: Session | null) => {
         if (!sharedDemoPerson) return null;
@@ -206,6 +221,7 @@ function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lat
           await signOut();
           if (activeSession) throw new Error('The old session stayed open');
           if (options.lateSignOut) emitAuth('SIGNED_OUT', null);
+          if (options.limited) throw new SampleNetworkLimitError();
           if (options.failSwitch) throw new Error('Demo handoff failed');
           emitAuth('SIGNED_IN', otherPersona);
         } finally {
@@ -215,12 +231,16 @@ function harness(sharedDemoPerson: boolean, options: { failSwitch?: boolean; lat
     },
     '../lib/demoPersonaLanguage': demoPersonaLanguage,
     '../services/haptics': { haptics: { success: ok, warning: ok, select: ok } },
-    '../lib/storeDemo': { isStoreDemo: () => false, endStoreDemo: async () => undefined },
+    '../lib/storeDemo': {
+      STORE_DEMO_EXIT_FAILED: 'The demo could not close. Try again.',
+      isStoreDemo: () => Boolean(options.failExit),
+      endStoreDemo: async () => { if (options.failExit) throw new Error('internal marker detail'); },
+    },
     '../lib/conversationUnread': { conversationUnreadStore: { reset, publish: reset, conversations: () => [] },
       createConversationUnreadPoller: () => ({ start: stop, stop, invalidate: stop, dispose: stop, setPolicy: stop }) },
     '../lib/foregroundSessionRevocationWatch': { createForegroundSessionRevocationWatch: () => ({ start: stop, stop }) },
     '../services/stewardDirectInbox': { nativeDirectAudience: () => 'member', setNativeDirectAudience: () => false, replaceDirectRows: (rows: unknown) => rows, stewardDirectRefusalEpoch: () => 0 },
-    '../data/liveChannels': { liveChannelStore: { resetForSession: reset } },
+    '../data/liveChannels': { liveChannelStore: { resetForSession: reset, bindOpenChapter: () => () => undefined, openChapterPublished: () => undefined } },
     '../lib/noBackendMode': { noBackendMode: () => 'signedOut' },
   };
   const exports: Record<string, unknown> = {};
@@ -325,6 +345,18 @@ describe.each(['ios', 'android'])('a shared demo person on %s', (platform) => {
     expect(t.f.snapshot().dashboard?.member.language).toBe('es');
   });
 
+  it('keeps an exit refusal off retained screens unless the initiating control has gone', async () => {
+    const { f } = await signedIn(true, { failExit: true });
+    const failure = 'The demo could not close. Try again.';
+    await act(async () => { await expect(f.snapshot().exitStoreDemo(() => true)).rejects.toThrow(failure); });
+    expect(f.snapshot().error).toBeNull();
+    await act(async () => { await expect(f.snapshot().exitStoreDemo(() => false)).rejects.toThrow(failure); });
+    expect(f.snapshot().error).toBe(failure);
+    // The next try ends that line; its own control says what becomes of it.
+    await act(async () => { await expect(f.snapshot().exitStoreDemo(() => true)).rejects.toThrow(failure); });
+    expect(f.snapshot().error).toBeNull();
+  });
+
   it('forgets the chosen language after an in-app sign-out', async () => {
     const t = await signedIn(true);
     await t.chooseSpanish();
@@ -388,7 +420,7 @@ describe.each(['ios', 'android'])('a shared demo person on %s', (platform) => {
     await t.chooseSpanish();
     let switchError: unknown;
     const switchRole = () => t.f.snapshot().switchSampleHat('advisor').catch((error: unknown) => { switchError = error; });
-    let switchAttempt: Promise<void> | undefined;
+    let switchAttempt: Promise<boolean | void> | undefined;
     let finishRead!: () => void;
     if (timing === 'during the initial Auth read') {
       t.f.getSession.mockImplementationOnce(async () => {
@@ -423,6 +455,13 @@ describe.each(['ios', 'android'])('a shared demo person on %s', (platform) => {
     expect(t.f.snapshot().memberLanguage).toBe('en');
   });
 
+  it('keeps the network limit for Sign in when a role switch fails after sign-out', async () => {
+    const t = await signedIn(true, { limited: true });
+    await act(async () => { await expect(t.f.snapshot().switchSampleHat('advisor')).rejects.toThrow(SampleNetworkLimitError); });
+    expect(t.f.snapshot().mode).toBe('signedOut');
+    expect(t.f.snapshot().error).toBe(SAMPLE_NETWORK_LIMIT);
+  });
+
   it('forgets the choice if the old demo session ends and the next persona cannot open', async () => {
     const t = await signedIn(true, { failSwitch: true });
     await t.chooseSpanish();
@@ -432,19 +471,20 @@ describe.each(['ios', 'android'])('a shared demo person on %s', (platform) => {
     expect(t.f.snapshot().memberLanguage).toBe('en');
   });
 
-  it('saves a name change with the account\'s own language, and still shows the visitor\'s', async () => {
+  it('keeps the seeded name when a shared visitor supplies different names', async () => {
     const t = await signedIn(true);
-    await act(async () => { await t.f.snapshot().saveProfile({ firstName: 'Dyl', fullName: 'Dylan Kowalski', language: 'en' }); });
-    expect(t.profileWrites()).toHaveLength(1);
-    expect(t.profileWrites()[0]?.[1]).toMatchObject({ p_fields: { first_name: 'Dyl', language: 'es' } });
+    const seededName = t.f.snapshot().dashboard?.member.firstName;
+    await act(async () => { await t.f.snapshot().saveProfile({ firstName: 'Visitor', fullName: 'Demo Visitor', language: 'en' }); });
+    expect(t.profileWrites()).toHaveLength(0);
+    expect(t.f.snapshot().dashboard?.member.firstName).toBe(seededName);
     expect(t.f.snapshot().memberLanguage).toBe('en');
   });
 
   it('leaves an account of its own on its saved language and saves its choice', async () => {
     const t = await signedIn(false);
     expect(t.f.snapshot().memberLanguage).toBe('es');
-    await act(async () => { await t.f.snapshot().saveProfile({ firstName: 'Dylan', fullName: 'Dylan Kowalski', language: 'en' }); });
+    await act(async () => { await t.f.snapshot().saveProfile({ firstName: 'Dyl', fullName: 'Dylan Kowalski', language: 'en' }); });
     expect(t.profileWrites()).toHaveLength(1);
-    expect(t.profileWrites()[0]?.[1]).toMatchObject({ p_fields: { language: 'en' } });
+    expect(t.profileWrites()[0]?.[1]).toMatchObject({ p_fields: { first_name: 'Dyl', language: 'en' } });
   });
 });

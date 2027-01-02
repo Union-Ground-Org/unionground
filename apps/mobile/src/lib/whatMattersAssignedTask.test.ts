@@ -29,19 +29,31 @@ describe('native What matters now with an assigned task', () => {
       line: 'Order the flyers is 2 days overdue.',
       meta: 'Due Nov 10',
       action: 'Open the task',
-      href: '/task-conversation/t1',
+      href: '/task/t1',
     });
     expect(whatMattersCopy(item, 'es')).toMatchObject({
       reason: 'Una tarea asignada a ti está atrasada',
       line: 'Order the flyers lleva 2 días vencido.',
       action: 'Abrir la tarea',
-      href: '/task-conversation/t1',
+      href: '/task/t1',
     });
   });
 
   it('reads a task due tomorrow as coming up, not overdue', () => {
     const copy = whatMattersCopy(rankWhatMattersNow({ ...base, tasks: [{ ...overdue, dueDate: '2026-11-13' }] }));
     expect(copy).toMatchObject({ reason: 'A task assigned to you is due soon', line: 'Order the flyers is due tomorrow.' });
+  });
+
+  it('describes only the issue deadline when an issue is in progress and a task is due tomorrow', () => {
+    const item = rankWhatMattersNow({
+      ...base,
+      cases: [{ id: 'c1', reference: 'GR-1', status: 'active', deadline: '2026-11-20' }],
+      tasks: [{ ...overdue, dueDate: '2026-11-13' }],
+    });
+
+    expect(item.kind).toBe('case_in_progress');
+    expect(whatMattersCopy(item).line).toBe('GR-1 is in progress. No issue deadline in the next three days.');
+    expect(whatMattersCopy(item, 'es').line).toBe('GR-1 está en curso. Ningún plazo del asunto vence en los próximos tres días.');
   });
 
   it('is caught up for a worker with nothing at all, or only far or undated tasks', () => {

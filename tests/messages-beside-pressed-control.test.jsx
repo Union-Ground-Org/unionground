@@ -10,6 +10,9 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n/allLanguages.js";
 import { MemberApiError } from "../src/lib/memberApi.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 afterEach(cleanup);
 
 const unread = { id: "n1", title: "Tamarack update", body: "The latest chapter note is ready.", created_at: "2026-11-22T15:00:00Z", read_at: null, kind: "general", copy_key: null };
@@ -48,7 +51,7 @@ describe("Mark all read in the notifications window (W3b-2)", () => {
   it("says inside the window when the change was kept on this device until the connection is back", async () => {
     const { dialog, button } = notifications("en", vi.fn().mockResolvedValue({ status: "queued", value: null }));
     fireEvent.click(button);
-    expect(await dialog.findByRole("status")).toHaveTextContent(catalogue.en["offline.queued"]);
+    expect(await dialog.findByText(SPOKEN)).toHaveTextContent(catalogue.en["offline.queued"]);
     expect(dialog.queryByRole("alert")).toBeNull();
   });
 
@@ -64,7 +67,7 @@ describe("Mark all read in the notifications window (W3b-2)", () => {
     fireEvent.click(button);
     last.resolve({ status: "queued", value: null });
     await flush();
-    expect(dialog.getByRole("status")).toHaveTextContent(catalogue.en["offline.queued"]);
+    expect(dialog.getByText(SPOKEN)).toHaveTextContent(catalogue.en["offline.queued"]);
   });
 });
 

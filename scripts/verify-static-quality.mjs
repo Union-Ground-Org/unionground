@@ -63,6 +63,13 @@ export const ANALYSIS = Object.freeze({
   // Imports from these trees do not make a server module used.
   testRoots: ["tests", "e2e"],
   dependencyRoots: ["src", "api", "workers", "scripts", "tests", "e2e"],
+  // Trees whose imports count as uses of src exports and nothing else. The
+  // phone app imports shared src modules by relative path (for example
+  // apps/mobile/src/features/SavedPulseCharts.tsx imports boardGroup from
+  // src/features/pulse/pulseBoard.js), so leaving it out reported those
+  // exports as dead (#14566). It has its own package.json and runs in no
+  // server deployment, so the dependency and server-module analyses ignore it.
+  exportUsageRoots: ["apps/mobile/src"],
   skip: ["tests/fixtures"],
   entryPoints: [
     "src/main.jsx",
@@ -170,25 +177,36 @@ export function findUnusedDependencies({ modules, manifest }) {
     .sort();
 }
 
+/** The same graph with the modules under `roots`, and every edge into them, removed. */
+function withoutRoots({ modules, edges }, roots) {
+  const kept = (path) => !roots.some((root) => path.startsWith(`${root}/`));
+  return {
+    modules: new Map([...modules].filter(([path]) => kept(path))),
+    edges: new Map([...edges].filter(([path]) => kept(path)).map(([path, targets]) => [path, targets.filter(kept)])),
+  };
+}
+
 export function analyse({ root = REPOSITORY_ROOT } = {}) {
   const cycleGraph = buildGraph({
     root,
     directories: ANALYSIS.cycleRoots,
     skip: ANALYSIS.skip,
   });
-  const dependencyGraph = buildGraph({
+  const usageGraph = buildGraph({
     root,
-    directories: ANALYSIS.dependencyRoots,
+    directories: [...ANALYSIS.dependencyRoots, ...ANALYSIS.exportUsageRoots],
     skip: ANALYSIS.skip,
   });
+  const dependencyGraph = withoutRoots(usageGraph, ANALYSIS.exportUsageRoots);
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   return {
     moduleCount: cycleGraph.modules.size,
     cycles: findCycles(cycleGraph.edges).map(cycleKey),
     // Usage is read from the wide graph, which includes tests and end-to-end
-    // suites. A symbol a regression covers is used: the ratchet exists to catch
-    // code nothing references at all, not to argue that tested code is dead.
-    unusedExports: findUnusedExports(dependencyGraph),
+    // suites, plus the phone app's source. A symbol a regression covers is
+    // used: the ratchet exists to catch code nothing references at all, not to
+    // argue that tested code is dead.
+    unusedExports: findUnusedExports(usageGraph),
     unusedServerModules: findUnusedServerModules(dependencyGraph),
     unusedDependencies: findUnusedDependencies({ modules: dependencyGraph.modules, manifest }),
   };

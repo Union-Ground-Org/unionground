@@ -178,34 +178,41 @@ live("analytics workspace for organization readers", () => {
     }
     await act(id.advisor, id.advisorSession);
     const advisorView = await workspace();
-    // The advisor reads the restricted case and the other chapter's case too.
-    expect(advisorView.members.find((entry) => entry.id === `${id.memberM}:${chapterA}`)).toMatchObject({ activeCases: 2, overdueCases: 2, attention: "urgent" });
+    // The advisor reads the other chapter's case too, but since #14655
+    // counts no restricted case here: per named member it would
+    // show whose case is restricted. Admin keeps it (below).
+    expect(advisorView.members.find((entry) => entry.id === `${id.memberM}:${chapterA}`)).toMatchObject({ activeCases: 1, overdueCases: 1 });
     expect(advisorView.members.find((entry) => entry.id === `${id.memberN}:${chapterB}`)).toMatchObject({ activeCases: 1, overdueCases: 1 });
     await act(id.steward, id.stewardSession);
     expect((await workspace()).members.find((entry) => entry.id === `${id.memberM}:${chapterA}`)).toMatchObject({ activeCases: 1 });
   });
 
   it("makes no per-case predicate call for an organization reader and keeps it for everyone else", async () => {
-    for (const [actor, session, perCase] of [[id.advisor, id.advisorSession, false], [id.admin, id.adminSession, false],
+    // #14655: an Advisor's shortcut skips a restricted case, which the shared
+    // read oracle then answers: one call for the fixture's one restricted case.
+    for (const [actor, session, perCase] of [[id.advisor, id.advisorSession, 1], [id.admin, id.adminSession, 0],
       [id.coordinator, id.coordinatorSession, true]]) {
       const before = await predicateCalls();
       await act(actor, session);
       await workspace();
       const calls = (await predicateCalls()) - before;
-      if (perCase) expect(calls).toBeGreaterThan(0);
-      else expect(calls).toBe(0);
+      if (perCase === true) expect(calls).toBeGreaterThan(0);
+      else expect(calls).toBe(perCase);
     }
+    await act(id.admin, id.adminSession);
+    expect((await workspace()).members.find((entry) => entry.id === `${id.memberM}:${chapterA}`)).toMatchObject({ activeCases: 2, overdueCases: 2 });
   });
 
-  it("counts a case overdue on the zone it was set in, as the advisor overview does (#9678 final, r3s1)", async () => {
+  it("counts a case overdue on the zone it was set in, as the advisor overview does (#9678)", async () => {
     // Noon UTC on December 1: already December 2 in Kiritimati, still December 1
-    // in New York and on a UTC session. Both readers are re-created with that
-    // clock, inside a savepoint this test rolls back.
+    // in New York and on a UTC session. Both readers, and the next-deadline rule
+    // the overview counts by (#15888), are re-created with that clock, inside a
+    // savepoint this test rolls back.
     await client.query("reset role");
     await client.query("savepoint zone_overdue");
     try {
       const instant = "2026-12-01T12:00:00Z";
-      for (const signature of ["public.get_organization_analytics_workspace()", "public.get_advisor_overview()"]) {
+      for (const signature of ["public.get_organization_analytics_workspace()", "public.get_advisor_overview()", "private.case_next_deadline(uuid,date,text)"]) {
         const definition = (await client.query("select pg_catalog.pg_get_functiondef($1::regprocedure) as v", [signature])).rows[0].v;
         await client.query(definition.replace(/\b(?:pg_catalog\.)?now\(\)/giu, `('${instant}'::timestamptz)`));
       }
@@ -237,7 +244,7 @@ live("analytics workspace for organization readers", () => {
     }
   });
 
-  it("loads a large roster of unassigned cases for an advisor well inside the 10 s deadline", async () => {
+  it("withholds a large chapter for an advisor, and loads it within 10 s when they also cover it as a steward", async () => {
     await client.query("reset role");
     await client.query("savepoint org_reader_performance");
     try {
@@ -254,11 +261,21 @@ live("analytics workspace for organization readers", () => {
       await client.query("insert into public.member_cases(id,user_id,reference,title,case_type,organization_id,chapter_id,step,articles,status,deadline) select gen_random_uuid(),p.id,'AWORG-PERF-' || row_number() over (), 'Synthetic case','other',$1,$2,'Step 2','Article 5','active',current_date-3 from (select id from aworg_perf_people limit 500) p", [id.org, chapterA]);
       await client.query("analyze public.member_cases; analyze public.member_chapter_memberships; analyze public.organization_memberships");
       await act(id.advisor, id.advisorSession);
+      // #13809: leadership alone cannot name a large chapter. Give
+      // this performance fixture historical stewardship too, so it continues
+      // to exercise the organization case-reader shortcut on 503 cases.
+      expect((await workspace()).members.filter(entry => entry.chapterId === chapterA)).toHaveLength(0);
+      await client.query("reset role");
+      await client.query("set constraints all deferred");
+      await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'steward',$3)", [id.org, id.advisor, id.admin]);
+      await migrateLegacyStewardFixtures(client);
+      await act(id.advisor, id.advisorSession);
       const started = performance.now();
       const result = await workspace();
       const elapsed = performance.now() - started;
       expect(result.members.length).toBeGreaterThanOrEqual(1006);
-      expect(result.members.reduce((sum, entry) => sum + entry.activeCases, 0)).toBe(503);
+      // 503 active cases, less the fixture's one restricted case an Advisor counts no longer (#14655).
+      expect(result.members.reduce((sum, entry) => sum + entry.activeCases, 0)).toBe(502);
       // The product's own deadline (src/lib/loadDeadline.js), never scaled;
       // before 20261030210000 this read made 503 per-case predicate calls.
       expect(elapsed).toBeLessThan(10000);

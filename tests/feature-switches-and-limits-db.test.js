@@ -104,7 +104,7 @@ const ACTORS = [
 
 live("the live feature switches registry", () => {
   let client;
-  const ids = Object.fromEntries(["orgA", "orgB", "caseA", "deadlineSoon", "deadlineLater", ...ACTORS.flatMap(([name]) => [name, `${name}Session`])]
+  const ids = Object.fromEntries(["orgA", "orgB", "caseA", "deadlineLater", ...ACTORS.flatMap(([name]) => [name, `${name}Session`])]
     .map((key) => [key, randomUUID()]));
   const chapter = { orgA: `switches-a-${ids.orgA.slice(0, 8)}`, orgB: `switches-b-${ids.orgB.slice(0, 8)}` };
   let savepoint = 0;
@@ -360,30 +360,41 @@ live("the live feature switches registry", () => {
       [person, ids.caseA, ids.orgA, chapter.orgA, ids.adminA],
     )).toMatchObject({ ok: false, code: "23514" });
 
-    await as("adminA");
+    // The case's own Steward: an Admin who does not work the case logs nothing in it (#16125).
+    await as("stewardA");
     const log = "select category from public.casework_log_management_behavior($1, 'Manager Proof', null, null, now(), $2, 'The manager denied a representation request during a meeting.')";
     expect(await attempt(log, [ids.caseA, "Item 3"])).toMatchObject({ ok: true, rows: [{ category: "Item 3" }] });
     expect(await attempt(log, [ids.caseA, "Weingarten denial"])).toMatchObject({ ok: false, code: "22023" });
+    await as("adminA");
+    expect(await attempt(log, [ids.caseA, "Item 3"])).toMatchObject({ ok: false, code: "P0002" });
     // The admin has no table access; the admin read carries the version token.
     const token = (await client.query("select public.get_admin_organization_configuration() c")).rows[0].c
       .settings.find((item) => item.key === "lists.casework.management_behavior_categories").updatedAt;
     await client.query("select public.reset_organization_setting('lists.casework.management_behavior_categories', $1::timestamptz)", [token]);
+    await as("stewardA");
     expect(await attempt(log, [ids.caseA, "Weingarten denial"])).toMatchObject({ ok: true, rows: [{ category: "Weingarten denial" }] });
     expect(await attempt(log, [ids.caseA, "discipline"])).toMatchObject({ ok: false, code: "22023" });
   });
 
   it("looks ahead the organization's configured number of days on the due-soon tile", async () => {
     await client.query("reset role");
+    // The tile counts each case's next deadline once, by local days on the
+    // deadline's own zone (#10235), so the one deadline sits at local noon ten
+    // days out: outside the default seven-day window, inside fourteen.
     await client.query(
       `insert into public.casework_deadlines(id, case_id, organization_id, chapter_id, kind, label, due_at, status, created_by)
-       values ($1, $3, $4, $5, 'response', 'Soon', now() + interval '3 days 1 hour', 'active', $6),
-              ($2, $3, $4, $5, 'response', 'Later', now() + interval '10 days 1 hour', 'active', $6)`,
-      [ids.deadlineSoon, ids.deadlineLater, ids.caseA, ids.orgA, chapter.orgA, ids.adminA],
+       select $1, c.id, $3, $4, 'response', 'Later',
+              ((private.local_day(c.time_zone, now()) + 10) + time '12:00') at time zone c.time_zone, 'active', $5
+         from public.member_cases c where c.id = $2`,
+      [ids.deadlineLater, ids.caseA, ids.orgA, chapter.orgA, ids.adminA],
     );
-    await as("adminA");
     const buckets = async () => (await client.query("select days_out, deadline_count::int from public.casework_dashboard_deadlines_due_soon() order by days_out")).rows;
-    expect(await buckets()).toEqual([{ days_out: 3, deadline_count: 1 }]);
+    await as("stewardA");
+    expect(await buckets()).toEqual([]);
+    // The admin can set the limit; the assigned Steward can open the case.
+    await as("adminA");
     await client.query("select public.set_organization_setting('limits.casework.deadline_lookahead_days', '14'::jsonb, null)");
-    expect(await buckets()).toEqual([{ days_out: 3, deadline_count: 1 }, { days_out: 10, deadline_count: 1 }]);
+    await as("stewardA");
+    expect(await buckets()).toEqual([{ days_out: 10, deadline_count: 1 }]);
   });
 });

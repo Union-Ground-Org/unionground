@@ -1,3 +1,5 @@
+import { groupTimeZone, nextZoneMidnight } from '../../../../src/lib/zoneTime.js';
+
 // Scope exists only in the foreground process. Never send it to the widget.
 export type HomeWidgetScope = { userID: string; sessionID: string; organizationID: string; chapterID: string };
 export type HomeWidgetSnapshot = { today: number; unread: number; updatedAt: number; expiresAt: number };
@@ -8,14 +10,14 @@ export function sameWidgetScope(a: HomeWidgetScope | null, b: HomeWidgetScope | 
     && a.organizationID === b.organizationID && a.chapterID === b.chapterID;
 }
 
-export function widgetSnapshot(today: number, unread: number, now = Date.now()): HomeWidgetSnapshot {
+export function widgetSnapshot(today: number, unread: number, now = Date.now(), timeZone: string = groupTimeZone(null)): HomeWidgetSnapshot {
   if (![today, unread, now].every(Number.isSafeInteger) || today < 0 || unread < 0 || today > 2_147_483_647 || unread > 2_147_483_647 || now <= 0) {
     throw new Error('Widget counts unavailable.');
   }
-  // Today must also expire at the device's next local midnight.
-  const midnight = new Date(now);
-  midnight.setHours(24, 0, 0, 0);
-  return { today, unread, updatedAt: now, expiresAt: Math.min(now + HOME_WIDGET_TTL_MS, midnight.getTime()) };
+  // Use the same chapter day as the task query, even when the member travels.
+  const midnight = nextZoneMidnight(new Date(now), timeZone).getTime();
+  if (!Number.isFinite(midnight) || midnight <= now) throw new Error('Widget counts unavailable.');
+  return { today, unread, updatedAt: now, expiresAt: Math.min(now + HOME_WIDGET_TTL_MS, midnight) };
 }
 
 export function widgetSnapshotIsFresh(snapshot: HomeWidgetSnapshot, now = Date.now()): boolean {
@@ -29,6 +31,12 @@ type Adapter = {
   resetAsync(generation: string): Promise<void>;
   publishAsync(generation: string, today: number, unread: number, updatedAt: number, expiresAt: number): Promise<void>;
 };
+
+export class HomeWidgetError extends Error {
+  constructor(readonly reason: 'workspace' | 'read' | 'device') {
+    super(reason === 'workspace' ? 'Open your signed-in workspace first.' : 'Widget counts unavailable.');
+  }
+}
 
 // One native generation fences writes already in flight when a scope changes.
 // Consent deliberately lives only in memory: each cold launch/sign-in starts off.
@@ -73,29 +81,35 @@ export function createHomeWidgetController(adapter: Adapter, nonce: () => string
     },
     disable() { enabled = false; suspended = false; scope = null; emit(); return clear(); },
     async enable(expected: HomeWidgetScope) {
-      if (suspended || !sameWidgetScope(scope, expected)) throw new Error('Open your signed-in workspace first.');
+      if (suspended || !sameWidgetScope(scope, expected)) throw new HomeWidgetError('workspace');
       const reset = clear();
       const captured = generation;
       await reset;
-      if (suspended || captured !== generation || !sameWidgetScope(scope, expected)) return;
+      if (suspended || captured !== generation || !sameWidgetScope(scope, expected)) return false;
       enabled = true;
       emit();
+      return true;
     },
     async refresh(expected: HomeWidgetScope, read: () => Promise<HomeWidgetSnapshot>) {
-      if (!enabled || suspended || !sameWidgetScope(scope, expected)) return;
+      if (!enabled || suspended || !sameWidgetScope(scope, expected)) return false;
       const captured = generation;
       const attempt = ++request;
       const current = () => enabled && !suspended && captured === generation && attempt === request && sameWidgetScope(scope, expected);
+      let failure: HomeWidgetError['reason'] = 'device';
       try {
         await barrier;
-        if (!current()) return;
+        if (!current()) return false;
+        failure = 'read';
         const snapshot = await read();
-        if (!current()) return;
-        if (!widgetSnapshotIsFresh(snapshot)) throw new Error('Widget counts unavailable.');
+        if (!current()) return false;
+        if (!widgetSnapshotIsFresh(snapshot)) throw new HomeWidgetError('read');
+        failure = 'device';
         await adapter.publishAsync(captured, snapshot.today, snapshot.unread, snapshot.updatedAt, snapshot.expiresAt);
+        return current();
       } catch {
-        if (current()) await clear();
-        throw new Error('Widget counts unavailable. Open the app and try again.');
+        if (!current()) return false;
+        await clear().catch(() => undefined); // swallow-ok: keep the original failure after attempting to clear old counts.
+        throw new HomeWidgetError(failure);
       }
     },
   };

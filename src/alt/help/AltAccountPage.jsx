@@ -12,17 +12,23 @@ import { BusyButton } from "../../components/BusyControls.jsx";
 // settings page its classic section belongs to (WorkspaceSection's rule), so
 // sign-in, two-step, PIN, passkeys, sessions, data choices and the switch
 // back to the classic site sit exactly where they do in the classic shell.
+import { ArrivalCount, ChartArrival } from "../../components/ChartArrival.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { formatCalendarDay } from "../../lib/i18n/zonedDates.js";
+import { formatReaderMoment } from "../../lib/i18n/readerMoment.js";
+import { itemTimeZone, useGroupTimeZones, viewerTimeZone } from "../../lib/groupTimeZones.js";
+import { memberEventTimingLabel } from "../../lib/memberEventTiming.js";
+import { rewardRingLineCap, rewardTierMeter } from "../../lib/rewardProgress.js";
 import { seededTierName } from "../../lib/seededLabels.js";
 // The settings page directory the classic overview leads with, as-is.
 import { WorkspaceOverview as WorkspaceDirectory } from "../../components/WorkspacePages.jsx";
 import { BrandMark, Icon } from "../icons.jsx";
-import { formatClock, formatDay, formatNumber, toDate } from "../format.js";
+import { formatNumber, toDate } from "../format.js";
 import { HelpCrumbs, HelpSwitchRow } from "./HelpParts.jsx";
 import "../../lib/i18n/features/altHelpPagesStrings.js";
+import { ProfilePhoto } from "../../features/profilePhoto/ProfilePhoto.jsx";
 
 const RING_RADIUS = 52;
-const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 // The classic sections each block belongs to, in the hub's order. `heading`
 // is the eyebrow the classic hub draws above the block.
@@ -35,6 +41,7 @@ const MAIN_BLOCKS = [
   ["unionRows", ["settings-shortcuts"], "morehub.union"],
   ["doRows", ["settings-shortcuts"], "morehub.doSomething"],
   ["learningManage", ["overview"]],
+  ["workHoursCard", ["overview"]],
   ["messageWorkflowCard", ["settings-messages"]],
   ["navUsageCard", ["settings-appearance"]],
   ["notificationsCard", ["settings-notifications"]],
@@ -63,34 +70,55 @@ function firstName(member) {
 
 // The prototype's tier ring and three figures, from the member's rewards
 // summary. A figure the summary does not carry shows a dash, never a guess.
-function AccountKpis({ rewards, actionsThisYear = null, t, lang }) {
+function AccountKpis({ rewards, tiers, actionsThisYear = null, t, lang, fern }) {
   // The summary's own count first; else the member's point events this year
   // (SettingsView's read), never a zero it does not know.
   const actions = rewards?.actionsYtd ?? (Number.isInteger(actionsThisYear) ? actionsThisYear : null);
   const points = rewards?.totalPoints ?? null;
-  const toGo = rewards?.pointsToGo ?? null;
+  const progress = points == null ? null : rewardTierMeter(rewards, tiers);
+  const toGo = progress?.pointsToGo ?? rewards?.pointsToGo ?? null;
+  const nextTier = seededTierName(progress?.next?.name ?? rewards?.nextTierName, t);
   const top = rewards?.isMaxTier === true;
-  const pct = top ? 100 : points != null && toGo != null && points + toGo > 0 ? Math.round((points / (points + toGo)) * 100) : 0;
-  const ringLabel = top ? t("altHelpPages.kpiRingTop") : rewards?.nextTierName ? t("altHelpPages.kpiRing", { pct, tier: seededTierName(rewards.nextTierName, t) }) : t("altHelpPages.kpiNoPoints");
+  const percent = progress?.percent ?? null;
+  const arc = top ? 100 : percent == null ? null : Math.max(4, percent);
+  let ringLabel = points == null
+    ? t("altHelpPages.kpiNoPoints")
+    : t("rewards.ringAria", { points: formatNumber(points, lang) });
+  if (top) ringLabel = t("altHelpPages.kpiRingTop");
+  else if (percent != null && nextTier) ringLabel = t("altHelpPages.kpiRing", { pct: percent, tier: nextTier });
+  const streak = rewards?.weekStreak ?? null;
+  if (fern && points == null && streak == null && actions == null) return null;
   return (
     <section className="ug-wrap ug-alt-page-kpis" aria-label={t("altHelpPages.kpisLabel")}>
-      <div className="ug-kpis">
-        <div className="ug-kpi ug-alt-help-ring">
+      <ChartArrival name={fern ? "fern-settings-activity" : undefined} className={fern ? "ug-kpis fern-settings__kpis" : "ug-kpis"}>
+        {(!fern || points != null) && <div className="ug-kpi ug-alt-help-ring">
           <svg viewBox="0 0 120 120" role="img" aria-label={ringLabel}>
             <circle cx="60" cy="60" r={RING_RADIUS} fill="none" stroke="#fff" strokeWidth="12" />
-            <circle cx="60" cy="60" r={RING_RADIUS} fill="none" stroke="var(--ug-gold)" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${((pct / 100) * RING_LENGTH).toFixed(1)} ${RING_LENGTH.toFixed(1)}`} transform="rotate(-90 60 60)" />
+            {arc != null ? <circle cx="60" cy="60" r={RING_RADIUS} fill="none" stroke="var(--ug-gold)" strokeWidth="12" strokeLinecap={rewardRingLineCap(arc)} strokeDasharray={`${arc} 100`} pathLength="100" transform="rotate(-90 60 60)" /> : null}
             <text x="60" y="66" textAnchor="middle" className="ug-alt-help-ring-n">{points == null ? "—" : formatNumber(points, lang)}</text>
           </svg>
           <span>
             <small>{rewards ? t("altHelpPages.kpiTier", { n: rewards.tierNumber }) : t("altHelpPages.kpiNoPoints")}</small>
             <b>{seededTierName(rewards?.tierName, t) ?? "—"}</b>
-            <span>{top ? t("altHelpPages.kpiTop") : rewards?.nextTierName && toGo != null ? t("altHelpPages.kpiToNext", { points: formatNumber(toGo, lang), tier: seededTierName(rewards.nextTierName, t) }) : ""}</span>
+            <span>{top ? t("altHelpPages.kpiTop") : nextTier && toGo != null ? t("altHelpPages.kpiToNext", { points: formatNumber(toGo, lang), tier: nextTier }) : ""}</span>
           </span>
-        </div>
-        <div className="ug-kpi"><small>{t("altHelpPages.kpiStreak")}</small><b className="ug-tnum">{rewards ? t("altHelpPages.kpiStreakValue", { n: formatNumber(rewards.weekStreak ?? 0, lang) }) : "—"}</b><span>{t("altHelpPages.kpiStreakSub")}</span></div>
-        <div className="ug-kpi"><small>{t("altHelpPages.kpiActions")}</small><b className="ug-tnum">{actions == null ? "—" : formatNumber(actions, lang)}</b><span>{actions == null ? t("altHelpPages.kpiNotTracked") : t("altHelpPages.kpiActionsSub")}</span></div>
-        <div className="ug-kpi"><small>{t("altHelpPages.kpiRecruited")}</small><b className="ug-tnum">—</b><span>{t("altHelpPages.kpiNotTracked")}</span></div>
-      </div>
+        </div>}
+        {(!fern || streak != null) && (
+          <div className="ug-kpi">
+            <small>{t("altHelpPages.kpiStreak")}</small>
+            <b className="ug-tnum">{rewards ? t("altHelpPages.kpiStreakValue", { n: formatNumber(streak ?? 0, lang) }) : "—"}</b>
+            <span>{t("altHelpPages.kpiStreakSub")}</span>
+          </div>
+        )}
+        {(!fern || actions != null) && (
+          <div className="ug-kpi">
+            <small>{t("altHelpPages.kpiActions")}</small>
+            <b className="ug-tnum">{fern ? <ArrivalCount value={actions} /> : actions == null ? "—" : formatNumber(actions, lang)}</b>
+            <span>{t(actions == null ? "altHelpPages.kpiNotTracked" : "altHelpPages.kpiActionsSub")}</span>
+          </div>
+        )}
+        {!fern && <div className="ug-kpi"><small>{t("altHelpPages.kpiRecruited")}</small><b className="ug-tnum">—</b><span>{t("altHelpPages.kpiNotTracked")}</span></div>}
+      </ChartArrival>
     </section>
   );
 }
@@ -106,8 +134,10 @@ function panel(key, node, heading = null) {
 }
 
 export function AltAccountPage(props) {
-  const { workspace, t, data, member, roleLine, pageTitle, onOpenHome, onProfile, onSignOut, signingOut = false, go, navTarget, blocks } = props;
+  const { workspace, fern, t, data, member, roleLine, pageTitle, onOpenHome, onProfile, onSignOut, signingOut = false, go, navTarget, blocks } = props;
   const { lang } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const viewerZone = viewerTimeZone(zones, member?.chapterId);
   const section = workspace ? workspace.section : null;
   const shows = (names) => !workspace || names.includes(section);
   const accountCrumb = { label: t("altHelpPages.account"), href: "/m/settings", onOpen: () => go("settings", "/m/settings") };
@@ -125,6 +155,7 @@ export function AltAccountPage(props) {
   const openEvents = navOpen("events", "/m/events");
   const openHelp = navOpen("memberSupport", "/m/support");
 
+  const nowMs = Date.now();
   const rsvps = (data.events || [])
     .filter((item) => item.isPast !== true && !item.cancelledAt && item.rsvpStatus === "going")
     .map((item) => ({ item, at: toDate(item.startsAt ?? item.eventDate) }))
@@ -134,15 +165,16 @@ export function AltAccountPage(props) {
 
   const lede = [roleLine, member.sinceYear ? t("altHelpPages.since", { year: member.sinceYear }) : null, member.email ? t("altHelpPages.signedInAs", { email: member.email }) : null].filter(Boolean).join(" · ");
 
+  const directory = workspace && overview ? panel("directory", <WorkspaceDirectory />, t("altHelpPages.settingsTitle")) : null;
   return (
-    <div className="ug-alt-help">
-      <section className="ug-page-hero ug-alt-help-hero">
+    <div className={fern ? "ug-alt-help fern-settings" : "ug-alt-help"}>
+      <section className={fern ? "ug-page-hero ug-alt-help-hero fern-settings__account-hero" : "ug-page-hero ug-alt-help-hero"}>
         <div className="ug-wrap">
           {overview ? (
             <>
               <HelpCrumbs onOpenHome={onOpenHome} trail={[{ label: t("altHelpPages.account") }]} />
               <div className="ug-alt-help-me">
-                <span className="ug-person ug-alt-help-avatar" aria-hidden="true">{member.initials}</span>
+                <span className="ug-person ug-alt-help-avatar" aria-hidden="true"><ProfilePhoto self inline>{member.initials}</ProfilePhoto></span>
                 <div className="ug-alt-help-grow">
                   <h1>{t("altHelpPages.hi")}<span className="ug-accent">{firstName(member)}</span></h1>
                   {lede ? <p className="ug-lede">{lede}</p> : null}
@@ -162,9 +194,10 @@ export function AltAccountPage(props) {
           )}
         </div>
       </section>
-      {overview ? <AccountKpis rewards={data.rewards ?? null} actionsThisYear={props.actionsThisYear ?? null} t={t} lang={lang} /> : null}
+      {overview ? <AccountKpis rewards={data.rewards ?? null} tiers={data.rewardsCatalog?.tiers ?? []} actionsThisYear={props.actionsThisYear ?? null} t={t} lang={lang} fern={fern} /> : null}
       <section className="ug-wrap ug-split ug-alt-help-split">
         <div className="ug-alt-help-stack">
+          {fern && directory}
           {overview ? (
             <>
               <div className="ug-panel">
@@ -175,11 +208,11 @@ export function AltAccountPage(props) {
               <div className="ug-panel">
                 <h2>{t("altHelpPages.ballotsTitle")}</h2>
                 <p className="ug-alt-help-sub">{t("altHelpPages.ballotsBody")}</p>
-                {openVotes ? <button className="ug-btn ug-btn-dark ug-btn-sm" type="button" onClick={openVotes}>{t("altHelpPages.ballotsOpen")}</button> : null}
+                {openVotes ? <button className="ug-btn ug-btn-dark ug-btn-sm" type="button" onClick={openVotes}>{t("nav.voting")}</button> : null}
               </div>
             </>
           ) : null}
-          {workspace && overview ? panel("directory", <WorkspaceDirectory />, t("altHelpPages.settingsTitle")) : null}
+          {!fern && directory}
           {main}
         </div>
         <aside className="ug-alt-help-stack">
@@ -192,7 +225,10 @@ export function AltAccountPage(props) {
                     {rsvps.map(({ item, at }) => (
                       <li className="ug-li ug-alt-help-li" key={item.id}>
                         <span className="ug-av ug-av-sm ug-alt-help-av" aria-hidden="true"><Icon name="calendar" /></span>
-                        <span><b>{item.title}</b><span>{at ? `${formatDay(at, lang)}${item.startsAt ? ` · ${formatClock(at, lang)}` : ""}` : ""}</span></span>
+                        <span><b>{item.title}</b><span>{[
+                          item.eventDate ? formatCalendarDay(item.eventDate, lang) : formatReaderMoment(at, lang, viewerZone, itemTimeZone(zones, item)),
+                          memberEventTimingLabel(item, nowMs, t),
+                        ].filter(Boolean).join(" · ")}</span></span>
                       </li>
                     ))}
                   </ul>
@@ -216,7 +252,7 @@ export function AltAccountPage(props) {
             </>
           ) : (
             <div className="ug-panel-w ug-alt-help-who">
-              <span className="ug-person ug-alt-help-avatar" aria-hidden="true">{member.initials}</span>
+              <span className="ug-person ug-alt-help-avatar" aria-hidden="true"><ProfilePhoto self inline>{member.initials}</ProfilePhoto></span>
               <span><b>{member.fullName || member.initials}</b><span>{roleLine}</span></span>
               {onProfile ? <button className="ug-btn ug-btn-soft ug-btn-sm" type="button" onClick={onProfile}>{t("altHelpPages.card")}</button> : null}
             </div>
@@ -228,7 +264,8 @@ export function AltAccountPage(props) {
   );
 }
 
-function AltAlertsPage({ uid, t, member, onOpenHome, accountCrumb, topics, emailChoices, prefs, prefsBusy, togglePref, onNotificationPrefs, push, pushAvailable, pushBusy, togglePush, pushAction, onPushRefresh, authClient, smsConsented, smsStatus, smsBusy, saveSms, smsForm, smsErrorLine, onFocusSettings, focusBusy, toggleDnd, quietForm, quietChip, onAddShortcut, onCalendarRotate, calendarBody, notifSub }) {
+function AltAlertsPage({ fern, uid, t, member, sharedAccount, onOpenHome, accountCrumb, topics, emailChoices, prefs, prefsBusy, togglePref, onNotificationPrefs, push, pushAvailable, pushBusy, togglePush, pushAction, onPushRefresh, authClient, smsConsented, smsStatus, smsBusy, saveSms, smsForm, smsErrorLine, onFocusSettings, focusBusy, toggleDnd, quietForm, quietChip, onAddShortcut, onCalendarRotate, calendarBody, notifSub }) {
+  const pageName = t("setin.notifTitle");
   const memberships = Array.isArray(member.chapterMemberships) && member.chapterMemberships.length
     ? member.chapterMemberships.map((item) => ({ id: item.chapterId, name: item.name }))
     : member.chapterName ? [{ id: member.chapterId || member.chapterName, name: member.chapterName }] : [];
@@ -249,11 +286,11 @@ function AltAlertsPage({ uid, t, member, onOpenHome, accountCrumb, topics, email
     />
   );
   return (
-    <div className="ug-alt-help">
-      <section className="ug-page-hero ug-alt-help-hero">
+    <div className={fern ? "ug-alt-help fern-settings" : "ug-alt-help"}>
+      <section className={fern ? "ug-page-hero ug-alt-help-hero fern-settings__account-hero" : "ug-page-hero ug-alt-help-hero"}>
         <div className="ug-wrap">
-          <HelpCrumbs onOpenHome={onOpenHome} trail={[accountCrumb, { label: t("altHelpPages.alertsCrumb") }]} />
-          <h1>{t("altHelpPages.alertsH1Lead")}<span className="ug-accent">{t("altHelpPages.alertsH1Accent")}</span></h1>
+          <HelpCrumbs onOpenHome={onOpenHome} trail={[accountCrumb, { label: pageName }]} />
+          <h1><span className="ug-accent">{pageName}</span></h1>
           <p className="ug-lede">{t("altHelpPages.alertsLede")}</p>
         </div>
       </section>
@@ -336,7 +373,7 @@ function AltAlertsPage({ uid, t, member, onOpenHome, accountCrumb, topics, email
               {anyChannel ? null : <p className="ug-alt-help-sub">{t("altHelpPages.alertsHowNone")}</p>}
             </div>
           </div>
-          <p className="ug-alt-help-sub">{t("altHelpPages.alertsSaved")}</p>
+          {!sharedAccount && <p className="ug-alt-help-sub">{t("altHelpPages.alertsSaved")}</p>}
         </div>
         <aside className="ug-panel ug-alt-help-preview" aria-labelledby={`${uid}-alt-preview`}>
           <h3 id={`${uid}-alt-preview`}>{t("altHelpPages.previewTitle")}</h3>

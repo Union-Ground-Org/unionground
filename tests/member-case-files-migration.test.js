@@ -40,19 +40,19 @@ describe("member case file vault migration", () => {
     expect(sql).not.toContain("member_has_role(array['steward'");
   });
 
-  it("requires coordinator case visibility on the effective register, remove, write and delete paths", () => {
-    const register = effective("register_member_case_file");
+  it("requires coordinator case visibility on the effective remove, write and delete paths", () => {
+    // The one-step register_member_case_file was dropped by #12749.
+    expect(() => effective("register_member_case_file")).toThrow(/dropped without recreation/);
     const remove = effective("remove_member_case_file");
     const write = effective("private.can_write_member_case_object");
     const del = effective("private.can_delete_member_case_object");
-    for (const [name, body] of [["register", register], ["remove", remove]]) {
+    for (const [name, body] of [["remove", remove]]) {
       expect(body, name).toContain("security definer");
       expect(body, name).toContain("not private.mfa_satisfied()");
     }
-    expect(register).toContain("c.user_id = caller or (public.staff_can_see_user(c.user_id, 'coordinator') and private.member_case_visible_to_caller(c.id))");
-    expect(remove).toContain("f.user_id = caller or (public.staff_can_see_user(f.user_id, 'coordinator') and private.member_case_visible_to_caller(f.case_id))");
+    expect(remove).toContain("f.user_id = caller or (private.coordinator_covers_case_id(f.case_id) and private.member_case_visible_to_caller(f.case_id))");
     for (const [name, body] of [["write", write], ["delete", del]]) {
-      expect(body, name).toContain("f.user_id = (select auth.uid()) or (public.staff_can_see_user(f.user_id, 'coordinator') and private.member_case_visible_to_caller(f.case_id))");
+      expect(body, name).toContain("f.user_id = (select auth.uid()) or (private.coordinator_covers_case_id(f.case_id) and private.member_case_visible_to_caller(f.case_id))");
     }
   });
 

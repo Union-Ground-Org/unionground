@@ -1,0 +1,12 @@
+/* A native select is as wide as its longest option, and the world zone
+   list is long. Keep every picker inside the card down to 320 CSS px; the unit
+   list's single grid track may shrink with them. */
+.group-time-zones .xus-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.group-time-zones .xus-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}

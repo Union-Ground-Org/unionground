@@ -1,9 +1,12 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { Ionicons } from '@expo/vector-icons';
-import { usePathname } from 'expo-router';
+import { useNavigationContainerRef, usePathname } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, BackHandler, Easing, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { overlayEdges, sideBarTopOffset, useReadingRegions, useSideTabs } from '../lib/readingRegions';
+import { ANDROID_RAIL_WIDTH } from '../lib/sideTabTools';
 
 import { PREVIEW_HATS, type PreviewHatKey } from '../data/preview';
 import {
@@ -21,57 +24,82 @@ import {
   hatPillPlacementForPath,
   homeDrawerReveal,
   homeScrollOffset,
+  useCompassDrawerEngaged,
   useDockSuppressed,
   useHomeAwayFromTop,
 } from '../lib/chrome';
 import { useHatSwitcherRequests } from '../lib/hatSwitcher';
-import { HAT_MENU_CLOSE_MS, HAT_MENU_OPEN_MS, HAT_MENU_TRAVEL, closeHatSwitcherMenu, openHatSwitcherMenu } from '../lib/hatSwitcherSheetMotion';
+import { beginHatSwitchCover, endHatSwitchCover } from '../lib/hatSwitchCover';
+import { HAT_MENU_CLOSE_MS, HAT_MENU_OPEN_MS, HAT_MENU_START_SCALE, HAT_MENU_TRAVEL, closeHatSwitcherMenu, openHatSwitcherMenu } from '../lib/hatSwitcherSheetMotion';
+import { COMPACT_DEMO_LABEL_TEXT_CAP, DEMO_PILL_LABEL_FONT_SIZE, DEMO_PILL_LABEL_LINE_HEIGHT, compactDemoPillGrows, compactDemoPillWidth, demoPillLabelSize } from '../lib/chromeGeometry';
 import { pinnedHeaderLayout } from '../lib/pinnedHeaderOrder';
+import { openedPath } from '../lib/openedEdge';
 import { nativeTabPath } from '../lib/quickActions';
+import { demoRoleTipShown, demoRoleTipTop, demoRoleTipWidth } from '../lib/demoRoleTip';
+import { setFocusedTabPath, useTabRootPillCondensed } from '../lib/tabRootScroll';
+import { TRAILING_CONTROL_SHIFT, useHoldDemoPill, useTrailingControlShown } from '../lib/trailingControl';
 import { useReduceMotion } from '../lib/reduceMotion';
 import { useReduceTransparency } from '../lib/reduceTransparency';
+import { demoRoleTip, useDemoRoleTip } from '../services/demoRoleTip';
 import { haptics } from '../services/haptics';
-import { SAMPLE_HATS } from '../services/sampleSession';
+import { SAMPLE_HATS, SAMPLE_NETWORK_LIMIT, SampleNetworkLimitError } from '../services/sampleSession';
 import { storeDemoText } from '../lib/storeDemoCopy';
 import { useApp } from '../state/AppProvider';
-import { elevation, pressedScale } from '../theme/elevation';
+import { useNativeUi } from '../lib/useNativeUi';
+import { elevation } from '../theme/elevation';
 import { useTheme } from '../theme/ThemeProvider';
+import { SHINE_BORDER_WIDTH } from '../theme/shineBorder';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
+import { DemoRoleTip } from './DemoRoleTip';
+import { PressableScale } from './PressableScale';
 import { ShineBorder } from './ShineBorder';
 import { FrostedCapsule } from './TopChrome';
-import { Body } from './ui';
+import { Body, useOutcomeAnnouncement } from './ui';
 
 import { typeface } from '../theme/typeface';
+import type { HatKey } from '../lib/hatFunctions';
 // The pill is its own floating frosted capsule now, the same height as every
 // other floating control
 // (REQ-UG-MOBILE-TOP-CHROME-PROGRESSIVE-BLUR-FLOATING-PILL-20261010): the
 // 36pt pill rode a fixed strip, and on a pushed screen its compact form
 // collapsed to a two-line stack 2pt from the screen edge.
 const PILL_HEIGHT = FLOATING_CONTROL_SIZE;
-// The tap target is the anchor slot, not a hitSlop: it is 48pt wide and holds
+// The tap target is the anchor slot, not a hitSlop: it is 48pt wide (as wide as
+// the grown capsule on Android at large text, ledger 1704 / 1834) and holds
 // 48pt below the safe-area line, anchored at the capsule's top edge so it never
-// grows into the status-bar frame, where a tap is never delivered (gate round
-// 3 on pull request 4254; the 8pt of overlap is added on top, not counted).
+// grows into the status-bar frame, where a tap is never delivered (pull request 4254; the 8pt of overlap is added on top, not counted).
 // The band was 36pt, ending at the content start line, until
 // BUG-UG-NATIVE-TOUCH-TARGETS-UNDER-48PX-20261019 measured it on both
 // phones; it now runs 20pt past that line, over the title text.
 const COMPACT_PILL_WIDTH = FLOATING_CONTROL_HIT_WIDTH;
+
+// The failure can mount while the role cover is still fading. The visible
+// menu owns it after dismissal; a live region here would race that handoff.
+function SwitchFailure({ children }: { children: string }) {
+  const theme = useTheme();
+  useOutcomeAnnouncement(children);
+  return <View><Body style={[styles.status, { color: theme.destructive }]}>{children}</Body></View>;
+}
+
 // The sheen on the fill is a hint of the ring's own light, never a second
 // surface: the decorative palette would fail contrast if it carried anything.
 const PILL_SHEEN_FILL_OPACITY = 0.1;
+// Only the words fade while the pill is held, never the ring or the keyline.
+const PILL_PRESSED_LABEL_OPACITY = 0.82;
 
 // Content can pass under the pill now, so the capsule carries a frosted
-// backing under its gradient keyline and tinted fill, and a slow sheen drifts
-// across both. Its dropdown is the only fully opaque surface. The menu drops
-// from the pill it belongs to, the way a segmented picker or a nav-bar menu
-// does on iOS.
+// backing under its shining border. Its dropdown is the only fully opaque
+// surface. The menu drops from the pill it belongs to, the way a
+// segmented picker or a nav-bar menu does on iOS.
 export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }: { scrollsWithHome?: boolean; onMenuVisibilityChange?: (visible: boolean) => void }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { t, catalogLabel } = useNativeUi();
+  const safe = useSafeAreaInsets();
   const dimensions = useWindowDimensions();
+  const regions = useReadingRegions(dimensions.width, dimensions.height);
   const windowHeight = dimensions.height;
   const fontScale = dimensions.fontScale;
-  // Above the default text size the role descriptions wrap in full, and from
+  // The role descriptions wrap in full at every text size, and from
   // the larger standard sizes (about 1.24 and up) the role menu also takes the
   // screen's width; every line in it stops at the app's 2x text cap. At XXXL
   // a fixed 280 pt menu chopped each role's words mid-line (demo audit, Nov 7,
@@ -83,11 +111,14 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
   const radioOffset = Math.max(0, (ROW_TITLE_LINE_HEIGHT * menuTextScale - RADIO_SIZE) / 2);
   const listRef = useRef<ScrollView>(null);
   const pathname = usePathname();
+  const navigation = useNavigationContainerRef();
   const { mode, previewHat, switchPreviewHat, sampleHat, switchSampleHat, storeDemo, exitStoreDemo, storeDemoExitBusy, memberLanguage } = useApp();
   const demoText = storeDemoText(memberLanguage);
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [pendingHat, setPendingHat] = useState<HatKey | null>(null);
+  const [failure, setFailure] = useState<string | { text: string; switchId: number } | null>(null);
+  const switchId = useRef(0);
   // Live accounts have neither hat, so they never get a switcher.
   const activeHat = mode === 'preview' ? previewHat : sampleHat;
   const hats = mode === 'preview' ? PREVIEW_HATS : SAMPLE_HATS;
@@ -134,18 +165,66 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
   // Reduce Transparency asks for opaque chrome: the pill takes the card fill
   // and keeps its ring and keyline, so the demo boundary stays legible either way.
   const reduceTransparency = useReduceTransparency();
+  // Press feedback fades only the words, so the keyline keeps its contrast.
+  const [pressed, setPressed] = useState(false);
   const pulse = useRef(new Animated.Value(0)).current;
   const menu = useRef(new Animated.Value(0)).current;
   const homeAwayFromTop = useHomeAwayFromTop();
-  // A settled Home drawer is the top layer; the pill belongs to the sheet it
-  // rode in on and must neither paint over the drawer nor take its taps.
-  const drawerOpen = useDockSuppressed();
-  // Home, Messages, Pulse and Work centre the labelled pill. Pushed screens
-  // (including Compass, My union and Account) keep a compact trailing trigger
-  // beside Back. Both PREVIEW and SAMPLE use the same route classification.
+  // The drawer owns the pill only on Home. The retained Home scene can
+  // still publish drawer state while a destination is becoming active.
+  const homeDrawerOpen = useDockSuppressed();
+  const drawerOpen = scrollsWithHome && homeDrawerOpen;
+  const compassDrawerOpen = useCompassDrawerEngaged();
+  // Home, Messages, Pulse and Work centre the labelled pill at their top.
+  // Pushed screens (including Compass, My union and Account) keep a compact
+  // trailing trigger beside Back. Both PREVIEW and SAMPLE use the same route
+  // classification. Once Messages, Pulse or Work scrolls past the pill it
+  // condenses to that compact corner pill and comes back at the top (record
+  // 12784, option A); Home's pill travels away with its feed instead.
   const placement = hatPillPlacementForPath(pathname);
-  const compact = placement === 'pinned-trailing';
+  const tabScrolled = useTabRootPillCondensed(placement === 'floating' && !scrollsWithHome ? pathname : null);
+  const compact = placement === 'pinned-trailing' || tabScrolled;
+  // The switcher is a window overlay. Keep its trailing controls aligned
+  // with the pushed header, and its menu entirely on one side of a fold.
+  const insets = overlayEdges(dimensions, safe, regions,
+    compact ? { x: dimensions.width - safe.right, y: safe.top, width: 0, height: 0 } : null);
+  // An open Android foldable's tab pages stop at its side column (record 15462).
+  const sideTabs = useSideTabs() && (nativeTabPath(pathname) || openedPath(pathname));
+  const sideEdges = { left: insets.left, right: insets.right + (sideTabs && Platform.OS === 'android' ? ANDROID_RAIL_WIDTH : 0) };
+  // Record 13576: where a pushed screen's More circle holds the
+  // right gutter, the compact pill sits just left of it.
+  const besideMore = useTrailingControlShown() && placement === 'pinned-trailing';
+  // Ledger 1704 / 1834: on Android above the default text size the compact pill
+  // grows to hold DEMO and its chevron at their own size, since Android's
+  // shrink-to-fit ignores its floor. A pushed screen's title keeps that width
+  // clear while the pill is on screen (PinnedHeader).
+  const compactGrows = compactDemoPillGrows(fontScale, Platform.OS);
+  const compactWidth = compactDemoPillWidth(fontScale, Platform.OS);
+  useHoldDemoPill(Boolean(activeHat) && hats.length > 0);
+  // The tab in front, so a tab root learns which tab it is from its first
+  // scroll (src/lib/tabRootScroll.ts).
+  useEffect(() => {
+    setFocusedTabPath(pathname);
+    return () => { setFocusedTabPath(null); };
+  }, [pathname]);
   const pillOffScreen = scrollsWithHome && homeAwayFromTop;
+  // The one-time "tap DEMO to change the view" bubble (lib/demoRoleTip.ts).
+  const tipState = useDemoRoleTip(Boolean(activeHat));
+  const tipShown = demoRoleTipShown({ state: tipState, hasRole: Boolean(activeHat), compact, menuOpen: open, drawerOpen: drawerOpen || compassDrawerOpen, pillOffScreen });
+  const tipIn = useRef(new Animated.Value(0)).current;
+  // React Native hit-tests a view at opacity 0, so the tip takes no touch and
+  // is hidden from VoiceOver and TalkBack until it has fully arrived; a tap
+  // before it is painted would otherwise spend it unseen.
+  const [tipReady, setTipReady] = useState(false);
+  useEffect(() => {
+    if (!tipShown) { tipIn.setValue(0); setTipReady(false); return; }
+    if (reduceMotion) { tipIn.setValue(1); setTipReady(true); return; }
+    // It arrives after the pill's entry lift, so the two never compete.
+    const arrival = Animated.timing(tipIn, { toValue: 1, duration: 280, delay: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    arrival.start(({ finished }) => { if (finished) setTipReady(true); });
+    return () => { arrival.stop(); };
+  }, [reduceMotion, tipIn, tipShown]);
+  const tipWidth = demoRoleTipWidth({ windowWidth: dimensions.width - sideEdges.left - sideEdges.right, menuWidth: HAT_MENU_WIDTH, sidePadding: spacing.lg, edgeControl: minimumTouchTarget });
 
   useEffect(() => {
     onMenuVisibilityChange?.(open && Boolean(activeHat));
@@ -167,6 +246,9 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
 
   const openMenu = useCallback(() => {
     void haptics.select();
+    ++switchId.current;
+    // Whoever has found the role menu no longer needs the tip.
+    void demoRoleTip.markSeen();
     setFailure(null);
     // Reset before mounting the list, so no early native layout event can use
     // measurements from the previous role or text size.
@@ -193,6 +275,9 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
   }, [openMenu, requests]);
 
   const closeMenu = useCallback(() => {
+    // A rejection for the old menu must not speak into a reopened one.
+    ++switchId.current;
+    setFailure(null);
     closeHatSwitcherMenu(
       menu,
       reduceMotion,
@@ -221,7 +306,7 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
 
   // The offline PREVIEW roster is retired (empty); the SAMPLE roster follows
   // the server's persona list, so a live SAMPLE persona always has its roles
-  // (UB-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107).
+  // (BUG-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107).
   if (!activeHat || hats.length === 0) return null;
   const current = hats.find((item) => item.key === activeHat) ?? hats[0]!;
   const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
@@ -233,16 +318,21 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
   // Native scroll events drive both travel and visibility: a busy JS thread
   // must not leave this root sibling painted above the scene's safe viewport.
   const homePillVisibility = homeScrollOffset.interpolate({ inputRange: [0, FLOATING_CONTROL_LIFT], outputRange: [1, 0], extrapolate: 'clamp' });
-  const pillOpacity = scrollsWithHome ? Animated.multiply(pillDim, homePillVisibility) : pillDim;
+  const pillOpacity = scrollsWithHome ? Animated.multiply(pillDim, homePillVisibility) : 1;
   const menuSlide = menu.interpolate({ inputRange: [0, 1], outputRange: [HAT_MENU_TRAVEL, 0] });
+  // Record 12805 (motion-ios-028, motion-android-009): the menu grows out of the
+  // pill it hangs from, not a flat fade; under Reduce Motion it is at full
+  // size at once (the menu value snaps to 1).
+  const menuScale = menu.interpolate({ inputRange: [0, 1], outputRange: [HAT_MENU_START_SCALE, 1] });
   const chevronTurn = menu.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] });
   // Keep the shared resting position; Home travels and fades over the first
   // control-lift distance rather than moving its content start or viewport.
   const pillTop = floatingControlTop(insets.top, spacing.xs);
+  const sideBarLift = Platform.OS === 'ios' ? sideBarTopOffset(insets) : 0;
   const pillBandHeight = floatingControlHitHeight(insets.top, pillTop);
   const menuTop = hatMenuTop(pillTop, PILL_HEIGHT);
   const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'other';
-  const menuMaxHeight = hatMenuMaxHeight(windowHeight, menuTop, hatMenuBottomInset(insets.bottom, platform, nativeTabPath(pathname)), spacing.xl);
+  const menuMaxHeight = hatMenuMaxHeight(windowHeight, menuTop, hatMenuBottomInset(insets.bottom, platform, nativeTabPath(pathname) && !sideTabs), spacing.xl);
   // Visitors meet the same word as the web demo ("Guided demo"); SAMPLE stays
   // the internal name of the build and its sign-in safety marker.
   const modeLabel = mode === 'preview' ? 'PREVIEW' : 'DEMO';
@@ -258,15 +348,38 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
       closeMenu();
       return;
     }
+    const id = ++switchId.current;
     setSwitching(true);
+    setPendingHat(key);
     setFailure(null);
+    // Record 12805: one cover names the role being opened while the switch
+    // passes through the signed-out screen and the demo wait.
+    const chosen = hats.find((item) => item.key === key);
+    const attempt = beginHatSwitchCover(key, chosen ? catalogLabel(chosen.label) : key);
     try {
-      await switchSampleHat(key);
+      const switched = await switchSampleHat(key);
+      if (switched === true) {
+        // Dismissing a case restores the underlying tab (often My work).
+        // Reset the stack that owns (tabs) to a fresh Home, dropping every
+        // old detail and tab history, including Messages opened from a case.
+        navigation.reset({
+          index: 0,
+          routes: [{ name: '(tabs)', state: { index: 0, routes: [{ name: 'home' }] } }],
+        });
+      } else {
+        // No change of role: keep the current screen, even off Home.
+        endHatSwitchCover(attempt);
+      }
       closeMenu();
-    } catch {
-      setFailure('Could not switch roles. Try again.');
+    } catch (error) {
+      endHatSwitchCover(attempt);
+      if (switchId.current === id) {
+        const text = error instanceof SampleNetworkLimitError ? demoText(SAMPLE_NETWORK_LIMIT) : t('Could not switch roles. Try again.');
+        setFailure({ text, switchId: id });
+      }
     } finally {
       setSwitching(false);
+      setPendingHat(null);
     }
   }
 
@@ -276,10 +389,12 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
         pointerEvents={drawerOpen || pillOffScreen ? 'none' : 'box-none'}
         accessibilityElementsHidden={drawerOpen || open}
         importantForAccessibility={drawerOpen || open ? 'no-hide-descendants' : 'auto'}
-        style={[styles.anchor, compact ? styles.anchorTrailing : null, { top: pillTop, height: pillBandHeight }]}
+        style={[styles.anchor, sideEdges, compact ? styles.anchorTrailing : null, besideMore ? { paddingRight: pinnedHeaderLayout.trailingInset + TRAILING_CONTROL_SHIFT } : null, { top: pillTop, height: pillBandHeight }, sideBarLift ? { marginTop: sideBarLift } : null]}
       >
-        {/* The pill is part of the screen it sits on, not of the menu. */}
+        {/* Fabric can keep the last native opacity and transform after the Home
+            animation detaches. Give the pinned pill a fresh native host. */}
         <Animated.View
+          key={scrollsWithHome ? 'home' : 'pinned'}
           accessibilityElementsHidden={scrollsWithHome && homeAwayFromTop}
           importantForAccessibility={scrollsWithHome && homeAwayFromTop ? 'no-hide-descendants' : 'auto'}
           style={{
@@ -289,29 +404,31 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
               : [{ scale }, { translateY: lift }],
           }}
         >
-          <Pressable
+          {/* Record 12805 (motion-android-024): the pill's press (compression on the
+              UI thread, from the native touch-down) shows at once even while
+              the app is busy; the label still dims while it is held. */}
+          <PressableScale
             accessible
             accessibilityRole="button"
-            accessibilityLabel={mode === 'preview' ? `PREVIEW demo, switch role, ${current.label}` : `Demo, switch role, ${current.label}`}
-            accessibilityHint="Opens the demo role menu"
+            accessibilityLabel={mode === 'preview' ? t('PREVIEW demo, switch role, {role}', { role: catalogLabel(current.label) }) : t('Demo, switch role, {role}', { role: catalogLabel(current.label) })}
+            accessibilityHint={t('Opens the demo role menu')}
             // Names the signed-in demo persona for automation: the hat comes
             // from the session (sampleHatForSession), never from on-screen text.
             testID={`demo-signed-in-${activeHat}`}
             accessibilityState={{ expanded: open }}
             onAccessibilityTap={openMenu}
             onPress={open ? closeMenu : openMenu}
-            style={({ pressed }) => [
-              compact ? styles.compactTarget : styles.floatingTarget,
-              { opacity: pressed ? 0.82 : 1 },
-              pressed && !reduceMotion ? { transform: [{ scale: pressedScale }] } : null,
-            ]}
+            onPressIn={() => setPressed(true)}
+            onPressOut={() => setPressed(false)}
+            resting={elevation.level0}
+            style={compact ? [styles.compactTarget, { width: compactWidth }] : styles.floatingTarget}
           >
             {/* Frosted capsule: the backing lets the canvas through while the
                 ink still reads on it, the ring is the identity, and the sheen
                 drifts across keyline and fill together on one slow cycle. Off
-                screen, under an open menu, or under Reduce Motion the ring and
-                the sheen hold still. */}
-            <FrostedCapsule style={[styles.pill, compact ? styles.pillCompact : styles.pillLabelled]}>
+                screen, under an open menu or drawer, or under Reduce Motion the
+                ring and the sheen hold still. */}
+            <FrostedCapsule style={[styles.pill, compact ? [styles.pillCompact, { width: compactWidth }] : styles.pillLabelled]}>
               <ShineBorder
                 drift
                 duration={PILL_SHEEN_CYCLE_MS}
@@ -323,14 +440,16 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                     light themes; this keyline is the boundary that carries the
                     contrast (theme.border is 3.5:1 or better on every theme). */}
                 <View pointerEvents="none" style={[styles.keyline, { borderColor: theme.border }]} />
-                <View style={[styles.pillInner, compact ? styles.pillInnerCompact : null]}>
+                <View style={[styles.pillInner, compact ? styles.pillInnerCompact : null, { opacity: pressed ? PILL_PRESSED_LABEL_OPACITY : 1 }]}>
                   {/* iOS fits a shrink-to-fit label once; after the system text
                       size changed with the app open it kept the old fit and the
-                      label collapsed to a sliver until a restart. The font
-                      scale key makes the label draw afresh
-                      at each new size. */}
+                      label collapsed to a sliver until a restart (tooling ledger
+                      375). Keyed by the font scale, the label is drawn afresh
+                      at each new size. Where the compact pill grows (Android
+                      above the default size, ledger 1704 / 1834) the label is
+                      never shrunk: the capsule is as wide as the capped label. */}
                   {compact ? (
-                    <Text key={`demo-mode-${fontScale}`} adjustsFontSizeToFit maxFontSizeMultiplier={1.4} minimumFontScale={0.8} numberOfLines={1} style={[styles.compactMode, { color: ink }]}>{modeLabel} <Ionicons name="chevron-down" size={11} color={ink} /></Text>
+                    <Text key={`demo-mode-${fontScale}`} adjustsFontSizeToFit={!compactGrows} maxFontSizeMultiplier={COMPACT_DEMO_LABEL_TEXT_CAP} minimumFontScale={0.8} numberOfLines={1} style={[styles.compactMode, { color: ink }]}>{modeLabel} <Ionicons name="chevron-down" size={11} color={ink} /></Text>
                   ) : (
                     <>
                       {/* Android's shrink-to-fit collapses this label to a few
@@ -338,15 +457,22 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                           large (font scale 2.0, Nov 8, 2026), so there the
                           label only stops at its 1.4x cap and ends with an
                           ellipsis if a narrow screen runs out of room. */}
+                      {/* BUG-UNIONGROUND-ANDROID-DEMO-PILL-LABEL-CLIPPED-AT-LARGEST-TEXT-20261219
+                          (record 14949): Android capped the label's font at 1.4x but
+                          not its line height, so at the largest text the line
+                          outgrew the 26pt capsule and the words were drawn
+                          through its lower edge. There the label is drawn at
+                          explicit, already-capped sizes; iPhone is unchanged. */}
                       <Text
                         key={`demo-label-${fontScale}`}
                         adjustsFontSizeToFit={Platform.OS !== 'android'}
                         maxFontSizeMultiplier={1.4}
+                        allowFontScaling={Platform.OS === 'android' ? false : undefined}
                         minimumFontScale={0.7}
                         numberOfLines={1}
-                        style={[styles.pillLabel, { color: ink }]}
+                        style={[styles.pillLabel, Platform.OS === 'android' ? demoPillLabelSize(fontScale) : null, { color: ink }]}
                       >
-                        {mode === 'preview' ? <>PREVIEW · {current.label}</> : <>DEMO · {current.label}</>}
+                        {modeLabel} · {catalogLabel(current.label)}
                       </Text>
                       <Animated.View style={{ transform: [{ rotate: chevronTurn }] }}>
                         <Ionicons name="chevron-down" size={12} color={ink} />
@@ -356,9 +482,32 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                 </View>
               </ShineBorder>
             </FrostedCapsule>
-          </Pressable>
+          </PressableScale>
         </Animated.View>
       </View>
+      {tipShown ? (
+        // A sibling of the anchor, not a child: Android delivers no touch
+        // outside a parent's bounds, and the anchor is only the pill's band.
+        // On Home it hides as soon as the feed leaves its top (pillOffScreen),
+        // before the pill's lift; it does not travel with the pill.
+        <Animated.View
+          pointerEvents={tipReady ? 'box-none' : 'none'}
+          accessibilityElementsHidden={!tipReady}
+          importantForAccessibility={tipReady ? 'auto' : 'no-hide-descendants'}
+          style={[
+            styles.tipHost,
+            sideEdges,
+            sideBarLift ? { marginTop: sideBarLift } : null,
+            {
+              top: demoRoleTipTop(pillTop, pillBandHeight),
+              opacity: scrollsWithHome ? Animated.multiply(Animated.multiply(pillDim, homePillVisibility), tipIn) : tipIn,
+              transform: scrollsWithHome ? [{ translateY: homeTravel }] : [],
+            },
+          ]}
+        >
+          <DemoRoleTip onOpenMenu={openMenu} onClose={() => { void demoRoleTip.markSeen(); }} width={tipWidth} />
+        </Animated.View>
+      ) : null}
       {open ? (
         // The overlay is the modal view: VoiceOver ignores its siblings (the
         // pill and the screen), and the two-finger scrub dismisses it.
@@ -374,18 +523,20 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
           />
           <View
             pointerEvents="box-none"
-            style={[styles.menuHost, compact ? styles.menuHostTrailing : null, { top: menuTop }]}
+            style={[styles.menuHost, sideEdges, compact ? styles.menuHostTrailing : null, { top: menuTop }]}
           >
             <Animated.View
               style={[
                 styles.menu,
                 largeMenuText ? styles.menuLargeText : null,
+                sideBarLift ? { marginTop: sideBarLift } : null,
                 {
-                  maxHeight: menuMaxHeight,
+                  maxHeight: Math.max(0, menuMaxHeight - sideBarLift),
                   backgroundColor: theme.popover,
                   borderColor: theme.border,
                   opacity: menu,
-                  transform: [{ translateY: menuSlide }],
+                  transform: [{ translateY: menuSlide }, { scale: menuScale }],
+                  transformOrigin: compact ? 'right top' : 'center top',
                 },
               ]}
             >
@@ -394,11 +545,14 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                   scrolled; neither changes the caption's height, so the list
                   never moves. */}
               <View style={[styles.captionRow, { borderBottomColor: hiddenRoles.above ? theme.border : 'transparent' }]}>
-                <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.menuCaption, { color: theme.mutedForeground }]} accessibilityRole="header">
-                  Switch role
+                {/* Record 12805 (motion-ios-015): while a switch runs, the caption
+                    line says so in place of "Switch role", so the menu does not
+                    grow a new line that pushes Exit demo and Close down. */}
+                <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.menuCaption, { color: theme.mutedForeground }]} accessibilityRole="header" accessibilityLiveRegion="polite">
+                  {switching ? t('Switching…') : t('Switch role')}
                 </Text>
                 {hiddenRoles.above ? (
-                  <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} numberOfLines={1} accessibilityElementsHidden importantForAccessibility="no" style={[styles.foldHintLabel, styles.moreAbove, { color: theme.mutedForeground }]}>More above</Text>
+                  <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} numberOfLines={1} accessibilityElementsHidden importantForAccessibility="no" style={[styles.foldHintLabel, styles.moreAbove, { color: theme.mutedForeground }]}>{t('More above')}</Text>
                 ) : null}
               </View>
               <View style={styles.listFrame}>
@@ -413,11 +567,13 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                 onContentSizeChange={(_width, height) => measureList({ content: height })}
                 onScroll={(event) => measureList({ offset: event.nativeEvent.contentOffset.y })}
               >
-                <View accessibilityLabel="Switch role" style={styles.list}>
+                <View accessibilityLabel={t('Switch role')} style={styles.list}>
                   {hats.map((item, index) => {
-                    const selected = item.key === activeHat;
+                    const selected = item.key === (pendingHat ?? activeHat);
+                    const role = catalogLabel(item.label);
+                    const description = catalogLabel(item.description);
                     return (
-                      <Pressable
+                      <ReasonedPressable
                         key={item.key}
                         onLayout={(event) => {
                           const { y, height } = event.nativeEvent.layout;
@@ -429,9 +585,9 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                         accessible
                         accessibilityRole="button"
                         accessibilityState={{ selected, disabled: switching }}
-                        accessibilityLabel={item.label}
-                        accessibilityHint={`Switches the demo to ${item.label}. ${item.description}`}
-                        disabled={switching}
+                        accessibilityLabel={role}
+                        accessibilityHint={t('Switches the demo to {role}. {description}', { role, description })}
+                        disabled={switching} disabledReason={t('Switching…')} reasonShown
                         onPress={() => { void selectHat(item.key); }}
                         style={({ pressed }) => [
                           styles.row,
@@ -445,10 +601,12 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                           {selected ? <View style={[styles.radioFill, { backgroundColor: theme.primary }]} /> : null}
                         </View>
                         <View style={styles.rowCopy}>
-                          <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.rowTitle, { color: theme.foreground }]}>{item.label}</Text>
-                          <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} numberOfLines={fontScale > 1 ? undefined : 2} style={[styles.rowBody, { color: theme.mutedForeground }]}>{item.description}</Text>
+                          <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.rowTitle, { color: theme.foreground }]}>{role}</Text>
+                          {/* Record 14689, area 2: no line cap, so a longer Spanish description
+                              wraps whole instead of ending in an ellipsis. */}
+                          <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.rowBody, { color: theme.mutedForeground }]}>{description}</Text>
                         </View>
-                      </Pressable>
+                      </ReasonedPressable>
                     );
                   })}
                 </View>
@@ -456,24 +614,25 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
               {/* Over the list's bottom edge, on the menu's own fill: it hides
                   only the part of a row that is cut off anyway, and leaves no
                   band behind when the list reaches its end. */}
-              {hiddenRoles.below ? <FoldHint scale={menuTextScale} color={theme.mutedForeground} background={theme.popover} border={theme.border} /> : null}
+              {hiddenRoles.below ? <FoldHint label={t('Scroll for more roles')} scale={menuTextScale} color={theme.mutedForeground} background={theme.popover} border={theme.border} /> : null}
               </View>
-              {failure ? (
+              {typeof failure === 'string' ? (
                 <View accessibilityLiveRegion="polite">
                   <Body style={[styles.status, { color: theme.destructive }]}>{failure}</Body>
                 </View>
+              ) : failure ? (
+                <SwitchFailure key={failure.switchId}>{failure.text}</SwitchFailure>
               ) : null}
-              {switching ? <Body muted style={styles.status}>Switching…</Body> : null}
               {/* The store build's demo: the DEMO pill is its banner on every
                   screen, and Exit demo sits in its menu, returning the app to
                   the Production sign-in. */}
               {storeDemo ? (
-                <Pressable
+                <ReasonedPressable
                   accessibilityRole="button"
                   accessibilityLabel={demoText('Exit demo')}
                   accessibilityHint={demoText('Returns to the Union Ground sign-in.')}
                   accessibilityState={{ disabled: switching || storeDemoExitBusy, busy: storeDemoExitBusy }}
-                  disabled={switching || storeDemoExitBusy}
+                  disabled={switching || storeDemoExitBusy} disabledReason={t('Switching…')} reasonShown
                   onPress={() => {
                     setFailure(null);
                     void exitStoreDemo().catch(() => setFailure(demoText('The demo could not close. Try again.')));
@@ -484,23 +643,23 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                   ]}
                 >
                   <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.closeLabel, { color: theme.destructive }]}>{demoText(storeDemoExitBusy ? 'Closing the demo…' : 'Exit demo')}</Text>
-                </Pressable>
+                </ReasonedPressable>
               ) : null}
               {/* Screen readers and switch users close the menu from inside it:
                   the scrim behind a modal view is out of their reach. */}
-              <Pressable
+              <ReasonedPressable
                 accessibilityRole="button"
-                accessibilityLabel="Close role menu"
+                accessibilityLabel={t('Close role menu')}
                 accessibilityState={{ disabled: switching }}
-                disabled={switching}
+                disabled={switching} disabledReason={t('Switching…')} reasonShown
                 onPress={closeMenu}
                 style={({ pressed }) => [
                   styles.closeRow,
                   { borderTopColor: theme.border, backgroundColor: pressed ? theme.muted : 'transparent' },
                 ]}
               >
-                <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.closeLabel, { color: theme.foreground }]}>Close</Text>
-              </Pressable>
+                <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.closeLabel, { color: theme.foreground }]}>{t('Close')}</Text>
+              </ReasonedPressable>
             </Animated.View>
           </View>
         </View>
@@ -514,11 +673,11 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
 // swiping, so the hint stays out of its way.
 // It takes the touches that land on it, so a tap on the hint never selects the
 // half-hidden role beneath it.
-function FoldHint({ scale, color, background, border }: { scale: number; color: string; background: string; border: string }) {
+function FoldHint({ label, scale, color, background, border }: { label: string; scale: number; color: string; background: string; border: string }) {
   return (
     <View onStartShouldSetResponder={() => true} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.foldHint, { backgroundColor: background, borderTopColor: border }]}>
       <Ionicons name="chevron-down" size={Math.round(12 * scale)} color={color} />
-      <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.foldHintLabel, { color }]}>Scroll for more roles</Text>
+      <Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.foldHintLabel, { color }]}>{label}</Text>
     </View>
   );
 }
@@ -557,10 +716,10 @@ const styles = StyleSheet.create({
 
   keyline: {
     position: 'absolute',
-    top: 1.5,
-    right: 1.5,
-    bottom: 1.5,
-    left: 1.5,
+    top: SHINE_BORDER_WIDTH,
+    right: SHINE_BORDER_WIDTH,
+    bottom: SHINE_BORDER_WIDTH,
+    left: SHINE_BORDER_WIDTH,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
   },
@@ -574,13 +733,20 @@ const styles = StyleSheet.create({
   },
   // One line, never the two-line stack the October 9 capture showed.
   pillInnerCompact: { paddingHorizontal: spacing.xs },
-  compactMode: { fontSize: 10, lineHeight: 13, ...typeface.controlStrong },
-  pillLabel: { flexShrink: 1, fontSize: 12, lineHeight: 16, ...typeface.controlStrong, letterSpacing: 0.25 },
+  compactMode: { fontSize: 11, lineHeight: 15, ...typeface.controlStrong },
+  pillLabel: { flexShrink: 1, fontSize: DEMO_PILL_LABEL_FONT_SIZE, lineHeight: DEMO_PILL_LABEL_LINE_HEIGHT, ...typeface.controlStrong, letterSpacing: 0.25 },
   menuHost: {
     position: 'absolute',
     left: 0,
     right: 0,
     alignItems: 'center',
+  },
+  tipHost: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 30,
   },
   menuHostTrailing: {
     alignItems: 'flex-end',

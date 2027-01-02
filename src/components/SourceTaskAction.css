@@ -10,7 +10,7 @@
    thread's "Create event") when there is room, and on its own row when not. */
 .source-task--message { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 4px 8px 0 0; vertical-align: top; }
 .thread-message .source-task--message { margin-top: 8px; }
-.source-task--message [role="status"] { color: var(--muted-foreground); font-size: 11px; font-weight: 700; }
+.source-task--message [aria-live="polite"] { color: var(--muted-foreground); font-size: 11px; font-weight: 700; }
 .source-task--message [role="alert"] { padding-inline-start: 6px; border-inline-start: 3px solid var(--terra); color: var(--ink); font-size: 11px; font-weight: 700; line-height: 1.4; }
 .source-task__button { display: inline-flex; align-items: center; min-height: 48px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--green-text); font-family: inherit; font-size: 11px; font-weight: 800; cursor: pointer; }
 .source-task__button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }

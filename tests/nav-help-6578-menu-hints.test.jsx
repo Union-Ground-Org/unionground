@@ -23,7 +23,7 @@ function rail(props = {}, lang = "en") {
 
 describe("menu explanations", () => {
   it("has an English and Spanish line for each explained entry, and keeps the names", () => {
-    expect(Object.keys(NAV_HINT_KEYS)).toEqual(["compass", "voice", "member-support"]);
+    expect(Object.keys(NAV_HINT_KEYS)).toEqual(["compass", "voice", "member-support", "voting"]);
     for (const key of Object.values(NAV_HINT_KEYS)) {
       expect(catalogue.en[key], key).toEqual(expect.any(String));
       expect(catalogue.es[key], key).toEqual(expect.any(String));
@@ -41,6 +41,17 @@ describe("menu explanations", () => {
     expect(within(nav).getByRole("link", { name: es("morehub.beHeard") })).toHaveAccessibleDescription(es("nav.hint.voice"));
   });
 
+  it("shows the line under each entry on the phone All features card, without renaming it", () => {
+    render(<LanguageProvider lang="en"><MobileCardNav onNavigate={vi.fn()} onAsk={vi.fn()} onNotifications={vi.fn()} onProfile={vi.fn()} shortcutKeys={["today"]}><p>feed</p></MobileCardNav></LanguageProvider>);
+    const card = document.getElementById("card-nav-panel-features");
+    const support = within(card).getByRole("link", { name: "Worker support" });
+    expect(support).toHaveAccessibleDescription(en("nav.hint.memberSupport"));
+    expect(within(support).getByText(en("nav.hint.memberSupport"))).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Be heard" })).toHaveAccessibleDescription(en("nav.hint.voice"));
+    const compassRows = within(card).getAllByRole("button", { name: "Union Ground Guide" });
+    expect(compassRows.some((row) => row.getAttribute("aria-describedby"))).toBe(true);
+  });
+
 });
 
 describe("plain terms on Workload log and Messages", () => {
@@ -48,24 +59,15 @@ describe("plain terms on Workload log and Messages", () => {
   // (#9497): "PER" was one office's rating system; the line now says
   // performance review in plain words that fit every union.
 
-  it("rewrites the Messages layout chooser in plain words", () => {
-    expect(en("inbox.workflow.onboardingEyebrow")).toBe("Pick a layout for your messages");
-    expect(en("inbox.workflow.onboardingBody")).not.toMatch(/organization changes/);
-    expect(en("inbox.workflow.onboardingBody")).toContain("only how they are grouped");
-    expect(es("inbox.workflow.onboardingEyebrow")).toBe("Elige un diseño para tus mensajes");
-    expect(es("inbox.workflow.onboardingBody")).not.toMatch(/organización/);
-  });
-
-  // UX-UG-WORDING-AND-SPANISH-GAPS-FROM-REVIEWS-20261117 (tooling
-  // ledger 297): the inbox layout is renamed so it no longer shares a name
-  // with the held "Attention queue on the steward desk" feature.
-  it("says what the To-do inbox is, under a name apart from the held attention queue", () => {
-    expect(en("inbox.workflow.attention.title")).toBe("To-do inbox");
-    expect(es("inbox.workflow.attention.title")).toBe("Bandeja de pendientes");
-    expect(en("inbox.workflow.attention.title")).not.toMatch(/attention/i);
-    expect(es("inbox.workflow.attention.title")).not.toMatch(/atención/i);
-    expect(en("inbox.workflow.attention.summary")).toMatch(/^A to-do list for messages/);
-    expect(es("inbox.workflow.attention.summary")).toMatch(/^Una lista de pendientes/);
+  // #13571 retired the first-visit chooser and the three workflows, the To-do
+  // inbox among them; the Messages layout is Sections or Newest first, in
+  // plain words that promise only a change of order.
+  it("names the Messages layouts in plain words", () => {
+    expect(en("inbox.workflow.settingsBody")).toContain("in sections, or newest first");
+    expect(en("inbox.workflow.settingsBody")).not.toMatch(/organization changes|workflow/i);
+    expect(es("inbox.workflow.settingsBody")).not.toMatch(/organización|flujo/i);
+    expect([en("inbox.workflow.sections.title"), en("inbox.workflow.newest.title")]).toEqual(["Sections", "Newest first"]);
+    expect([es("inbox.workflow.sections.title"), es("inbox.workflow.newest.title")]).toEqual(["Secciones", "Lo más reciente primero"]);
   });
 
 });

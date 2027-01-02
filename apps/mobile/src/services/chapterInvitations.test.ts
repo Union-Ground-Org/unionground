@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, processLock, type SupabaseClient } from '@supabase/supabase-js';
+import { stubSessionWriter } from '../testing/stubSessionWriter';
 
 // BUG-UG-NATIVE-OFFICERS-CANNOT-INVITE-SCHEDULE-OR-DRAFT-ON-THE-PHONE-20261118
 // (#9099 part 4, review R-9235 R1): an invitation change belongs to the
@@ -15,13 +16,18 @@ vi.mock('../lib/config', () => ({ mobileConfig: {
 } }));
 
 import {
+  invitationDisplayStatus,
   invitationIsActionable,
+  invitationTone,
+  leadershipInvitationScope,
   loadChapterInvitations,
   resendChapterInvitation,
   revokeChapterInvitation,
   sendChapterInvitation,
   type InvitationSession,
 } from './chapterInvitations';
+import type { ChapterInvitation, InvitationChapter, InvitationStatus } from './chapterInvitations';
+import type { StatusTone } from '../theme/statusRamp';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -121,8 +127,58 @@ describe('invitation statuses', () => {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'invitations-statuses' },
       global: { fetch: async () => json(answer) },
     });
-    const desk = await loadChapterInvitations();
+    const desk = await loadChapterInvitations(stubSessionWriter(() => port.client));
     expect(desk.items.map((item) => item.status)).toEqual(['pending', 'accepting', 'accepted', 'revoked', 'delivery_failed', 'expired', 'superseded', 'unknown']);
     expect(desk.items.filter((item) => invitationIsActionable(item.status)).map((item) => item.status)).toEqual(['pending', 'delivery_failed', 'expired']);
+  });
+});
+
+// #12808 (#13549): each shown invitation status takes its
+// standards 2.8 tone; a pending link past its expiry shows as expired, due.
+describe('invitation pill tones', () => {
+  const tones: ReadonlyArray<readonly [InvitationStatus, StatusTone]> = [
+    ['accepted', 'ok'], ['pending', 'info'], ['accepting', 'info'], ['expired', 'due'],
+    ['delivery_failed', 'danger'], ['revoked', 'neutral'], ['superseded', 'neutral'], ['unknown', 'neutral'],
+  ];
+  it.each(tones)('%s is %s', (status, tone) => {
+    expect(invitationTone(status)).toBe(tone);
+  });
+
+  it('reads an expired pending link as expired, so its tone is due', () => {
+    const now = Date.parse('2026-12-09T15:00:00Z');
+    expect(invitationTone(invitationDisplayStatus({ status: 'pending', expiresAt: '2026-12-09T14:59:59Z' }, now))).toBe('due');
+    expect(invitationTone(invitationDisplayStatus({ status: 'pending', expiresAt: '2026-12-09T15:00:01Z' }, now))).toBe('info');
+  });
+});
+
+// #15250: the Admin's and President's own rows only.
+describe('leadershipInvitationScope', () => {
+  const item = (id: string, chapterId: string, initialRole: string | null, kind: string | null = 'provision'): ChapterInvitation => ({
+    id, replacesId: null, createdAt: null, email: `${id}@example.org`, fullName: id, chapterId, chapterName: chapterId,
+    status: 'pending', expiresAt: null, acceptedAt: null, revokedAt: null, kind, initialRole,
+  });
+  const chapter = (id: string, grantsAccess: boolean | null, presides: boolean | null): InvitationChapter => ({ id, name: id, grantsAccess, presides });
+  const items = [item('p', 'presided', null), item('ps', 'presided', 'steward'), item('pr', 'presided', null, 'reactivation'),
+    item('a', 'admin', 'vp'), item('x', 'advised', null), item('legacy', '', null, null)];
+
+  it('keeps presided campaigns with plain-member rows and administered campaigns whole', () => {
+    const scoped = leadershipInvitationScope({ chapter: { id: 'presided', name: 'presided' },
+      chapters: [chapter('presided', false, true), chapter('admin', true, false), chapter('advised', false, false)], items });
+    expect(scoped.chapters.map((row) => row.id)).toEqual(['presided', 'admin']);
+    expect(scoped.items.map((row) => row.id)).toEqual(['p', 'a', 'legacy']);
+    expect(scoped.chapter?.id).toBe('presided');
+  });
+
+  it('without the flag keeps the campaigns and still drops Advisor rows in a campaign the caller does not administer', () => {
+    const scoped = leadershipInvitationScope({ chapter: null, chapters: [chapter('presided', false, null), chapter('admin', true, null)], items });
+    expect(scoped.chapters.map((row) => row.id)).toEqual(['presided', 'admin']);
+    // 'x' belongs to a chapter this read does not list; the screen's
+    // leadership check (filterInvitationDeskByLeadership) decides it.
+    expect(scoped.items.map((row) => row.id)).toEqual(['p', 'a', 'x', 'legacy']);
+  });
+
+  it('leaves an older read without grantsAccess as it was', () => {
+    const scoped = leadershipInvitationScope({ chapter: null, chapters: [chapter('presided', null, null)], items: [item('ps', 'presided', 'steward', null)] });
+    expect(scoped.items.map((row) => row.id)).toEqual(['ps']);
   });
 });

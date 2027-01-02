@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { BackHandler } from 'react-native';
 
 // Follow-up 2 from the #1021 rounds. A pushed surface that opens a *view*
@@ -30,6 +30,27 @@ import { BackHandler } from 'react-native';
 type ScreenBackInterceptor = () => boolean;
 
 let interceptor: ScreenBackInterceptor | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function hasInterceptor(): boolean {
+  return interceptor !== null;
+}
+
+function updateInterceptor(next: ScreenBackInterceptor | null): void {
+  const wasActive = hasInterceptor();
+  interceptor = next;
+  if (wasActive !== hasInterceptor()) listeners.forEach(listener => listener());
+}
+
+/** Lets the pinned header name its action even when the route stack is empty. */
+export function useHasScreenBackInterceptor(): boolean {
+  return useSyncExternalStore(subscribe, hasInterceptor, () => false);
+}
 
 /**
  * Runs the registered interceptor, if any.
@@ -55,10 +76,10 @@ export function runScreenBackInterceptor(): boolean {
 export function useScreenBackInterceptor(handler: ScreenBackInterceptor | null): void {
   useEffect(() => {
     if (!handler) return;
-    interceptor = handler;
+    updateInterceptor(handler);
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => handler());
     return () => {
-      if (interceptor === handler) interceptor = null;
+      if (interceptor === handler) updateInterceptor(null);
       subscription.remove();
     };
   }, [handler]);

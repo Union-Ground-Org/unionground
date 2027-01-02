@@ -13,8 +13,6 @@ export const CONVERSATION_KINDS = Object.freeze(["steward", "personal"]);
 export const VISIBILITY_KEYS = Object.freeze({
   steward: "visibility.stewardConversation",
   personal: "visibility.personalConversation",
-  stewardShort: "visibility.stewardShort",
-  personalShort: "visibility.personalShort",
   profileDetails: "visibility.profileDetails",
   sharedContact: "visibility.sharedContact",
   qa: "visibility.qa",
@@ -42,12 +40,6 @@ function otherParticipant(t, name) {
 export function conversationVisibility(t, { kind, name = null } = {}) {
   if (kind === "personal") return t(VISIBILITY_KEYS.personal, { name: otherParticipant(t, name) });
   return t(VISIBILITY_KEYS.steward);
-}
-
-// The same answer in a thread header's few words.
-export function conversationAudience(t, { kind, name = null } = {}) {
-  if (kind === "personal") return t(VISIBILITY_KEYS.personalShort, { name: otherParticipant(t, name) });
-  return t(VISIBILITY_KEYS.stewardShort);
 }
 
 // The Privacy page's statement list, already translated.

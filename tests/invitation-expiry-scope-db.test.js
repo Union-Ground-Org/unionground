@@ -77,13 +77,13 @@ const invitation = (chapter, email, expired) => seed('public.member_invitations'
 });
 async function fixtures() {
   await q('begin'); await q("set local statement_timeout='30s'");
-  for (let i = 0; i < 2; i++) await q('insert into public.organizations(id,slug,name) values($1,$2,$3)', [O[i], `c300-fictional-${i}`, `Fictional C300 ${i}`]);
-  for (let i = 0; i < 3; i++) await q('insert into public.chapters(id,slug,name,region,organization_id,order_index) values($1,$1,$2,$3,$4,$5)', [C[i], `Fictional C300 Chapter ${i}`, 'proof', O[i === 2 ? 1 : 0], 9990 + i]);
+  for (let i = 0; i < 2; i++) await q('insert into public.organizations(id,slug,name) values($1,$2,$3)', [O[i], `expiry-fictional-${i}`, `Fictional Expiry ${i}`]);
+  for (let i = 0; i < 3; i++) await q('insert into public.chapters(id,slug,name,region,organization_id,order_index) values($1,$1,$2,$3,$4,$5)', [C[i], `Fictional Expiry Chapter ${i}`, 'proof', O[i === 2 ? 1 : 0], 9990 + i]);
   for (let i = 0; i < U.length; i++) {
     const chap = i < 2 || i === 4 ? C[0] : i === 5 ? C[1] : C[2];
     const org = i === 2 || i === 3 ? O[1] : O[0];
     await q('insert into auth.users(id,email,email_confirmed_at) values($1,$2,now())', [U[i], `c300-${i}@example.invalid`]);
-    await q('update public.member_profiles set chapter_id=$2,full_name=$3 where id=$1', [U[i], chap, `Fictional C300 Person ${i}`]);
+    await q('update public.member_profiles set chapter_id=$2,full_name=$3 where id=$1', [U[i], chap, `Fictional Expiry Person ${i}`]);
     await q("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active') on conflict do nothing", [org, U[i]]);
     await q("insert into public.member_chapter_memberships(user_id,chapter_id,status,pinned,last_selected_at) values($1,$2,'active',true,now()) on conflict do nothing", [U[i], chap]);
     sessions[U[i]] = uuid();
@@ -238,7 +238,7 @@ async function fixtureFounderEntropy() {
   assert.equal(definition.split(expression).length-1,4);
   await q(definition.replaceAll(expression,"pg_catalog.decode(pg_catalog.repeat('ab',8),'hex')"));
 }
-const founderSql="public.create_organization_founder_invitation('Fictional C304 Founder',$1,'Fictional Founder','en',$2,$3)";
+const founderSql="public.create_organization_founder_invitation('Fictional Expiry Founder',$1,'Fictional Founder','en',$2,$3)";
 async function founderCall(email,key) {
   return act('service_role',founderSql,[email,'bc'.repeat(32),key],async () => ({
     foreign:await foreignSnapshot(),

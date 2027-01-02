@@ -44,7 +44,23 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("account deletion with password re-entry", () => {
-  it("authorizes with a fresh password session for the caller's own email, ends it, then deletes", async () => {
+  it.each([
+    ["never answers", () => Promise.reject(new Error("offline")), 502, "account-lifecycle-unavailable"],
+    ["fails", () => Promise.resolve(reply({}, 503)), 502, "account-lifecycle-unavailable"],
+    // PostgREST delivers 55000 as a 500. Only the exact message is the caller's own live request.
+    ["finds an earlier request still open", () => Promise.resolve(reply({ code: "55000", message: "deletion already in progress" }, 500)), 409, "deletion-in-progress"],
+    ["finds its own hash secret missing", () => Promise.resolve(reply({ code: "55000", message: "account lifecycle subject-hash secret unavailable or invalid" }, 500)), 502, "account-lifecycle-unavailable"],
+    ["refuses", () => Promise.resolve(reply({ code: "42501" }, 403)), 403, "not-permitted"],
+  ])("answers an authorization check that %s and deletes nothing", async (_label, answer, status, error) => {
+    global.fetch = vi.fn((url) => (String(url).includes("authorize_member_account_deletion") ? answer() : Promise.reject(new Error("unexpected"))));
+    const res = responseRecorder();
+    await handler(request({}), res);
+    expect(res.statusCode).toBe(status);
+    expect(JSON.parse(res.body)).toEqual({ error });
+    expect(urls().some((url) => /claim_member_account_deletion|admin\/users/u.test(url))).toBe(false);
+  });
+
+  it.each(["correct horse battery"])("reauthenticates an aged session with password %s, authorizes with the fresh session, ends it, then deletes", async (password) => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce(caller)
       .mockResolvedValueOnce(reply(true))
@@ -84,10 +100,60 @@ describe("account deletion with password re-entry", () => {
     expect(urls()[6]).toContain(`/auth/v1/admin/users/${userId}`);
   });
 
-  // Union Ground signs in with email and password only (Codex P1 on #12):
-  // a refused password ends the request and never falls back to the caller's
-  // own session, even a fresh one the database would accept.
-  it("answers a wrong password with reauth-failed and never tries the current session", async () => {
+  // #15190: the deletion check forwards the address the way sign-in does.
+  it("checks the password once more without forwarding when Supabase refuses the secret key, and counts one attempt", async () => {
+    vi.stubEnv("SUPABASE_AUTH_FORWARD_CLIENT_IP", "1");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(caller)
+      .mockResolvedValueOnce(reply(true))
+      .mockResolvedValueOnce(reply({ message: "Forbidden use of secret API key in browser" }, 401))
+      .mockResolvedValueOnce(reply({ error_code: "invalid_credentials" }, 400));
+    const res = responseRecorder();
+    const forwarded = request({ password: "wrong password" });
+    await handler({ ...forwarded, headers: { ...forwarded.headers, "x-vercel-forwarded-for": "203.0.113.9" } }, res);
+    expect(res.statusCode).toBe(403);
+    expect(JSON.parse(res.body)).toEqual({ error: "reauth-failed" });
+    expect(urls().filter((url) => url.includes("/rpc/consume_password_signin_attempt"))).toHaveLength(1);
+    expect(urls().filter((url) => url.includes("grant_type=password"))).toHaveLength(2);
+    const [first, second] = global.fetch.mock.calls.slice(2, 4).map(([, init]) => init);
+    expect(first.headers).toMatchObject({ apikey: "sb_secret_service-role-key", "Sb-Forwarded-For": "203.0.113.9" });
+    expect(second.headers.apikey).toBe("publishable-key");
+    expect(second.headers).not.toHaveProperty("Sb-Forwarded-For");
+    expect(second.body).toBe(first.body);
+    // One time limit for both, so the route keeps its tested total.
+    expect(second.signal).toBe(first.signal);
+    expect(timeout).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/203\.0\.113\.9|example\.test|sb_secret|wrong password/);
+    expect(urls().some((url) => /claim_member_account_deletion|admin\/users/u.test(url))).toBe(false);
+  });
+
+  it("authorizes the deletion with the session of the second request", async () => {
+    vi.stubEnv("SUPABASE_AUTH_FORWARD_CLIENT_IP", "1");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(caller)
+      .mockResolvedValueOnce(reply(true))
+      .mockResolvedValueOnce(reply({ message: "Forbidden use of secret API key in browser" }, 401))
+      .mockResolvedValueOnce(reply({ access_token: freshToken, refresh_token: "r", user: { id: userId } }))
+      .mockResolvedValueOnce(reply({ requestId, deletionToken, userId }))
+      .mockResolvedValueOnce(reply(null, 204))
+      .mockResolvedValueOnce(reply({ claimed: true }))
+      .mockResolvedValueOnce(reply(null, 204))
+      .mockResolvedValueOnce(reply({ marked: true }))
+      .mockResolvedValueOnce(reply({ recorded: true }))
+      .mockResolvedValueOnce(reply({ audited: true }));
+    const res = responseRecorder();
+    const forwarded = request({ password });
+    await handler({ ...forwarded, headers: { ...forwarded.headers, "x-vercel-forwarded-for": "203.0.113.9" } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ deleted: true, audited: true });
+    expect(urls()[4]).toContain("/rpc/authorize_member_account_deletion");
+    expect(global.fetch.mock.calls[4][1].headers.Authorization).toBe(`Bearer ${freshToken}`);
+  });
+
+  it("answers a wrong password with reauth-failed when the current session cannot authorize either", async () => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce(caller)
       .mockResolvedValueOnce(reply(true))
@@ -136,6 +202,7 @@ describe("account deletion with password re-entry", () => {
       .mockResolvedValueOnce(reply({ access_token: freshToken, user: { id: userId } }))
       .mockResolvedValueOnce(reply({ requestId, deletionToken, userId }))
       .mockResolvedValueOnce(reply(null, 204))
+      .mockResolvedValueOnce(reply({ marked: true }))
       .mockResolvedValueOnce(reply({ claimed: true }))
       .mockResolvedValueOnce(reply(null, 204))
       .mockResolvedValueOnce(reply({ marked: true }))
@@ -143,10 +210,10 @@ describe("account deletion with password re-entry", () => {
       .mockResolvedValueOnce(reply({ audited: true }));
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const res = responseRecorder();
-    await handler(request({ password }), res);
+    await handler(request({ password, leadersNoticeShown: true }), res);
     expect(res.statusCode).toBe(200);
-    expect(urls().some((url) => url.includes("get_my_session_restriction"))).toBe(false);
-    expect(timeout).toHaveBeenCalledTimes(10);
+    expect(urls().some((url) => url.includes("/rpc/get_my_session_restriction"))).toBe(false);
+    expect(timeout).toHaveBeenCalledTimes(11);
     const spent = timeout.mock.calls.reduce((sum, [milliseconds]) => sum + milliseconds, 0);
     expect(spent).toBe(ACCOUNT_DELETION_SERVER_TIMEOUT_MS);
     expect(ACCOUNT_DELETION_CLIENT_TIMEOUT_MS).toBeGreaterThan(spent);
@@ -237,10 +304,10 @@ describe("account deletion with password re-entry", () => {
     const fetchImpl = vi.fn(async () => reply({ error: "reauth-failed" }, 403));
     await expect(requestAccountDeletion({ access_token: "t" }, "DELETE MY ACCOUNT", fetchImpl, "/api/account-lifecycle", { password }))
       .rejects.toMatchObject({ code: "reauth-failed" });
-    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ confirmation: "DELETE MY ACCOUNT", password });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ confirmation: "DELETE MY ACCOUNT", password, leadersNoticeShown: true });
     fetchImpl.mockResolvedValueOnce(reply({ error: "try-later" }, 429));
     await expect(requestAccountDeletion({ access_token: "t" }, "DELETE MY ACCOUNT", fetchImpl)).rejects.toMatchObject({ code: "try-later" });
-    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ confirmation: "DELETE MY ACCOUNT" });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ confirmation: "DELETE MY ACCOUNT", leadersNoticeShown: true });
   });
 });
 
@@ -249,7 +316,7 @@ describe("authorize_member_account_deletion step-up (20261017155000)", () => {
   const [factorBranch, noFactorBranch] = body.split(/\n\s*else\n/);
   it("keeps the aal2 TOTP/WebAuthn rule for a member with a verified factor", () => {
     expect(factorBranch).toContain("factor.status = 'verified'");
-    // Codex P1 on #4620: only a TOTP factor selects the aal2 branch. The app
+    // #4620: only a TOTP factor selects the aal2 branch. The app
     // can challenge no other type, so a phone- or WebAuthn-only member who
     // landed here could never delete; they take the password branch instead.
     expect(factorBranch).toMatch(/factor\.status = 'verified'\s+and factor\.factor_type = 'totp'/);

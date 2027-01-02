@@ -38,7 +38,11 @@ const revoke = (identity) => `revoke execute on function ${identity} from servic
 // A later migration replaced a repaired function's signature; the live replay
 // revokes from the function as it exists today. 20261124175100 (#9533) gave
 // the roster an optional p_chapter_only argument.
-const REPLACED = { "public.get_staff_roster()": "public.get_staff_roster(boolean)" };
+const REPLACED = {
+  "public.get_staff_roster()": "public.get_staff_roster(boolean)",
+  // #15730 gave the document save the values the person saw.
+  "public.update_chapter_document_content(uuid, text, text, text, text, text, text)": "public.update_chapter_document_content(uuid, text, text, text, text, text, text, jsonb)",
+};
 const current = (identity) => REPLACED[identity] ?? identity;
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 
@@ -63,8 +67,12 @@ describe("staff function service_role EXECUTE revoke (static)", () => {
 
   it("keeps the contract at authenticated only for each repaired function", () => {
     for (const identity of FUNCTIONS) {
-      const name = identity.split("(")[0];
-      const entries = contract.functions.filter((fn) => fn.sig.startsWith(`${name}(`));
+      // Match the exact overload: #15394 added a guarded four-argument
+      // assign_member_case beside the three-argument one this revoke repaired.
+      const target = current(identity);
+      const name = target.split("(")[0];
+      const arity = (signature) => signature.slice(signature.indexOf("(") + 1, signature.lastIndexOf(")")).split(",").filter((arg) => arg.trim()).length;
+      const entries = contract.functions.filter((fn) => fn.sig.startsWith(`${name}(`) && arity(fn.sig) === arity(target));
       expect(entries, identity).toHaveLength(1);
       expect(entries[0].exec, identity).toBe("authenticated");
       expect(entries[0].secdef, identity).toBe(true);

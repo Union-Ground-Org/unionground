@@ -190,7 +190,7 @@ live("casework deadline and alert creation audit on a disposable database", () =
       [ID.procedure, ID.org],
     );
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

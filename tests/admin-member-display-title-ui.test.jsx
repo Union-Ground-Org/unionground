@@ -24,7 +24,7 @@ function renderTitle(person, overrides = {}) {
   return api;
 }
 
-describe("officer display title in the member directory", () => {
+describe("officer display title in the worker directory", () => {
   it("offers no editor before the database returns the field", () => {
     renderTitle({ ...nadia });
     expect(screen.queryByRole("button", { name: /Set a title/ })).not.toBeInTheDocument();
@@ -53,8 +53,7 @@ describe("officer display title in the member directory", () => {
     expect(api.grantRole).not.toHaveBeenCalled();
   });
 
-  // REQ-UG-OFFICER-ROLES-VP-TREASURER-SECRETARY-20261006: owner decision
-  // October 8, 2026, the officer offices are display titles only.
+  // REQ-UG-OFFICER-ROLES-VP-TREASURER-SECRETARY-20261006: the officer offices are display titles only.
   it("suggests Vice President, Treasurer and Secretary as titles that are saved as text, not access", async () => {
     const api = renderTitle({ ...nadia, displayTitle: null, displayTitleEditable: true });
     fireEvent.click(screen.getByRole("button", { name: "Set a title for Nadia Okafor" }));
@@ -75,12 +74,12 @@ describe("officer display title in the member directory", () => {
     const input = document.querySelector("input[list]");
     expect([...document.getElementById(input.getAttribute("list")).querySelectorAll("option")].map((option) => option.value))
       .toEqual(["Vicepresidente/a", "Tesorero/a", "Secretario/a", "Secretario/a-Tesorero/a", "Presidente/a"]);
-    // #7662: office titles remain free text, independently of the neutral
-    // chapter-lead access label used when a leader has no display title.
+    // #7662: office titles remain free text, independently of the President
+    // access label (#14826, standards 2.3) used when a leader has no display title.
     expect(t("es", "admin.command.titleSuggestion.president")).toBe("Presidente/a");
-    expect(t("es", "settings.leadershipPresident")).toBe("Líder de la campaña");
+    expect(t("es", "settings.leadershipPresident")).toBe("Presidencia de campaña");
     expect(t("en", "admin.command.titleSuggestion.president")).toBe("President");
-    expect(t("en", "settings.leadershipPresident")).toBe("Chapter lead");
+    expect(t("en", "settings.leadershipPresident")).toBe("Campaign chair");
   });
 
   it("clears a title and reports a failed save", async () => {

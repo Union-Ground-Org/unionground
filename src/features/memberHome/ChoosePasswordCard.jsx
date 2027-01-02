@@ -20,6 +20,12 @@ function dismissedFor(userId, issuedAt) {
   return Boolean(entry?.dismissedAt) && entry?.issuedAt === issuedAt;
 }
 
+export function rememberPasswordNudgeDismissal(userId, issuedAt) {
+  if (typeof userId !== "string" || !userId || typeof issuedAt !== "string" || !issuedAt) return;
+  const key = historyKey(userId);
+  writeHistory(key, { ...readHistory(key), password: { issuedAt, dismissedAt: Date.now() } });
+}
+
 // The props App hands the Home views: null when the session carries no
 // emailed-password stamp (or in the preview), so the views render nothing.
 export function choosePasswordFor(session, preview, navigate) {
@@ -49,8 +55,7 @@ export function ChoosePasswordCard({ issuedAt = null, userId = null, onChoose = 
   useEffect(() => { setDismissed(active && dismissedFor(userId, issuedAt)); }, [active, userId, issuedAt]);
   if (!active || dismissed) return children;
   const dismiss = () => {
-    const key = historyKey(userId);
-    writeHistory(key, { ...readHistory(key), password: { issuedAt, dismissedAt: Date.now() } });
+    rememberPasswordNudgeDismissal(userId, issuedAt);
     setDismissed(true);
   };
   return (

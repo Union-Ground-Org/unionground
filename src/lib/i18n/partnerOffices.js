@@ -1,6 +1,5 @@
 import { partnerOfficesCatalogueSpanish } from "./locales/es/namespaces/partnerOffices.js";
-// Web-only namespace for the "offices not yet on Union Ground" panel
-// (REQ-UG-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031).
+// Web-only namespace for the "offices not yet on Union Ground" panel.
 // Kept apart from connectionSuggestions.js, which the native app also loads,
 // so the mobile catalogue budget does not carry web-only copy.
 import { lookup } from "./runtime.js";
@@ -28,7 +27,7 @@ export const partnerOfficesCatalogue = {
     "partnerOffices.partnerInvitationPending": "Invitation request waiting for Union Ground",
     "partnerOffices.partnerMakeOffer": "Leave a standing offer",
     "partnerOffices.partnerRequestInvite": "Ask Union Ground to invite them",
-    "partnerOffices.partnerReadOnly": "Advisors, administrators and campaign leads can leave offers and ask for invitations for this campaign.",
+    "partnerOffices.partnerReadOnly": "Advisors, Admins and campaign chairs can leave offers and ask for invitations for this campaign.",
     "partnerOffices.partnerOfferDialog": "Standing handshake offer",
     "partnerOffices.partnerOfferHelp": "The offer waits for {office}. When their campaign joins and is verified, it arrives as an ordinary handshake request that they accept or decline. It expires after 90 days, and you can withdraw it.",
     "partnerOffices.partnerInviteDialog": "Ask Union Ground to invite this office",
@@ -54,7 +53,7 @@ export const partnerOfficesCatalogue = {
     "partnerOffices.partnerErrorLimit": "Your campaign has reached its limit. Withdraw an offer, or wait for an invitation request to be handled.",
     "partnerOffices.partnerErrorOnPlatform": "This office is already on Union Ground. Use the suggestions to request a handshake.",
     "partnerOffices.partnerErrorOnboarding": "Your organization must finish setup before it can make offers.",
-    "partnerOffices.partnerErrorPermission": "Select this campaign with an advisor, administrator or campaign lead role to continue.",
+    "partnerOffices.partnerErrorPermission": "Select this campaign with an Advisor, Admin or campaign chair role to continue.",
     "partnerOffices.partnerErrorInvalid": "Check the fields and try again.",
     "partnerOffices.partnerErrorGeneric": "The request could not be saved. Try again.",
     "partnerOffices.partnerLedger": "Your campaign's offers and invitation requests",

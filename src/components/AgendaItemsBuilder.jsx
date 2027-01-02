@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { BusyFieldset } from "./BusyControls.jsx";
+import { BusyButton, BusyFieldset } from "./BusyControls.jsx";
 import "../lib/i18n/features/agendaItemsStrings.js";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // Small structured authoring helper over the already reviewed event agenda
 // field. Keep legacy text editable and preserve the existing minutes linkage.
 let itemSequence = 0;
+const MAX_ITEMS = 20;
 function blankItem() {
   itemSequence += 1;
   return { id: `agenda-item-${itemSequence}`, topic: "", owner: "", minutes: 10, outcome: "" };
@@ -89,15 +91,18 @@ export function AgendaItemsBuilder({ t, pending, agenda, onAppend, agendaFieldRe
         </label>)}
         <label className="xus-field">{t("agendaItems.time")}<input className="xus-input" style={{minHeight:48}} type="number" min={1} max={240} step={1} value={item.minutes} onChange={(event)=>update(index,"minutes",event.target.value)} /></label>
         <div className="xus-btnrow">
+          {/* blocked-control: the item's legend, "Agenda item 1", shows it is already first */}
           <button ref={bind(item.id,"up")} type="button" className="xus-btn" style={{minHeight:48}} disabled={index===0} onClick={()=>move(index,-1)}>{t("agendaItems.up",{number:index+1})}</button>
+          {/* blocked-control: the item's legend shows the highest number, so it is already last */}
           <button ref={bind(item.id,"down")} type="button" className="xus-btn" style={{minHeight:48}} disabled={index===items.length-1} onClick={()=>move(index,1)}>{t("agendaItems.down",{number:index+1})}</button>
-          <button type="button" className="xus-btn" style={{minHeight:48}} disabled={items.length===1} onClick={()=>remove(index)}>{t("agendaItems.remove",{number:index+1})}</button>
+          <span style={{display:"inline-grid",justifyItems:"start"}}><BusyButton type="button" className="xus-btn xus-btn--destructive" style={{minHeight:48}} pending={pending} disabled={items.length===1} disabledReason={t("agendaItems.keepOne")} onClick={()=>remove(index)}>{t("agendaItems.remove",{number:index+1})}</BusyButton></span>
         </div>
       </fieldset>)}
-      <button ref={addRef} type="button" className="xus-btn" style={{minHeight:48}} disabled={items.length>=20} onClick={()=>setItems((rows)=>[...rows,blankItem()])}>{t("agendaItems.add")}</button>
+      <BusyButton ref={addRef} type="button" className="xus-btn" style={{minHeight:48}} pending={pending} disabled={items.length>=MAX_ITEMS} disabledReason={t("agendaItems.maxItems",{max:MAX_ITEMS})} onClick={()=>setItems((rows)=>[...rows,blankItem()])}>{t("agendaItems.add")}</BusyButton>
       {reason && <p id={reasonId} className="xus-eline" role={reason==="agendaItems.tooLong" ? "alert" : undefined}>{t(reason)}</p>}
+      {/* blocked-control: the line just above Append names the rule it waits for */}
       <button type="button" className="xus-btn" style={{minHeight:48}} disabled={Boolean(reason)} aria-describedby={reason ? reasonId : undefined} onClick={append}>{t("agendaItems.append")}</button>
-      <p className="sr-only" role="status" aria-live="polite">{status}</p>
+      <SpokenMessage className="sr-only">{status}</SpokenMessage>
     </BusyFieldset>
   </details>;
 }

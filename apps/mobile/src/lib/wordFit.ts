@@ -31,6 +31,21 @@ export function wordFitMultiplier(text: string, fontSize: number, lineWidth: num
   return Math.max(1, lineWidth / (longest * fontSize * WORD_FIT_GLYPH_EM[face]));
 }
 
+// An even grid of chips at the live text size: three to a row become two where
+// a word would not fit its chip, and `multiplier` is then the one size, in
+// place of the system's, at which every chip's longest word fits (null while
+// the system size fits, or before the row is measured).
+export function fittedChipGrid(labels: readonly string[], even: number | null, { rowWidth, gap, padding, fontSize, fontScale }: {
+  rowWidth: number; gap: number; padding: number; fontSize: number; fontScale: number;
+}): { columns: number | null; multiplier: number | null } {
+  if (even === null) return { columns: null, multiplier: null };
+  const fitIn = (count: number) => Math.min(...labels.map((label) =>
+    wordFitMultiplier(label, fontSize, (rowWidth - (count - 1) * gap) / count - 2 * padding) ?? Infinity));
+  const columns = even === 3 && fitIn(3) < fontScale ? 2 : even;
+  const fit = fitIn(columns);
+  return { columns, multiplier: fit < fontScale ? fit : null };
+}
+
 // The words a Text child holds, for the fit: strings and numbers only.
 export function textOfChildren(children: unknown): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);

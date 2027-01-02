@@ -4,15 +4,15 @@ import { chromium } from "@playwright/test";
 import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { observeRailGeometry } from "../scripts/verify-demo-chrome-covenant.mjs";
-import { STAFF_ROLE_NAVIGATION } from "../src/lib/staffNavigation.js";
+import { STAFF_ROLE_NAVIGATION, visibleStaffNavigation } from "../src/lib/staffNavigation.js";
 import { TAB_PAGE_GROUPS } from "../src/lib/workspacePages.js";
 
 // Independently retained from PR1820's live rail and approved routed Work UI.
 // Never generate these fixtures from the covenant's expected destinations.
 const stewardPaths = ["/m/steward", "/m/steward/caseload", "/m/steward/requests",
   "/m/steward/appointments", "/m/steward/forms", "/m/steward/messages",
-  "/m/steward/checkins", "/m/steward/broadcasts", "/m/steward/qa",
-  "/m/steward/email-intake", "/m/steward/workload", "/m/steward/casework-hub"];
+  "/m/steward/checkins", "/m/steward/broadcasts",
+  "/m/steward/email-intake", "/m/steward/workload", "/m/steward/casework-hub", "/m/steward/workplace-issues"];
 const workspacePaths = ["/m/messages", "/m/organize", "/m/events-desk", "/m/campaigns",
   "/m/coordination", "/m/support", "/m/analytics", "/m/organization-map", "/m/actions",
   "/m/qa-queue", "/m/tasks"];
@@ -61,7 +61,7 @@ async function observe(language, hat, mutate = async () => {}) {
 
 describe("focused destination covenant browser regression", () => {
   it("pins the retained destinations to the approved product registry", () => {
-    expect(STAFF_ROLE_NAVIGATION.steward.filter((entry) => entry.viewKey === "steward").map((entry) => entry.path)).toEqual(stewardPaths);
+    expect(visibleStaffNavigation(STAFF_ROLE_NAVIGATION.steward, true).filter((entry) => entry.viewKey === "steward").map((entry) => entry.path)).toEqual(stewardPaths);
     expect(TAB_PAGE_GROUPS.tasks.tabs).toEqual(workTabs);
   });
   it.each(["en", "es"])("measures all eight routed Work controls in %s", async (language) => {

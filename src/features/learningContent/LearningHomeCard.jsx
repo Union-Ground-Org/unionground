@@ -1,5 +1,9 @@
 import { useId, useMemo, useRef, useState } from "react";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { learningContentCopy } from "../../lib/i18n/learningContent.js";
+// The words this component names come from the learningContent
+// catalogue, which must be registered here, not by another screen.
+import "../../lib/i18n/features/learningContentStrings.js";
 import { LearningContentBody, lessonHasMore } from "./LearningContentBody.jsx";
 import {
   learningScopeFrom, learningScopeKey, learningScopeReady, learningScopeTenant, learningTransportReady,
@@ -8,6 +12,7 @@ import {
 import "./learningContent.css";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // Home's one compact quote or mini-lesson card. Props come from App: the
 // member's session and App's per-session client factory (or, in tests, a
@@ -27,7 +32,8 @@ function LearningHomeSession({ scope, transport }) {
   const api = useLearningApi(scope, transport);
   const policyState = useLearningPolicy(api, scope);
   const home = useLearningHome(api, scope, policyState);
-  const tr = useMemo(() => learningContentCopy(scope.locale), [scope.locale]);
+  const organizationTranslate = useOrganizationTranslator(scope.locale);
+  const tr = useMemo(() => learningContentCopy(scope.locale, organizationTranslate), [scope.locale, organizationTranslate]);
   const [expandedId, setExpandedId] = useState(null);
   const [hideState, setHideState] = useState("idle");
   // Record 8435: a synchronous write lock, refused before React commits busy.
@@ -54,7 +60,7 @@ function LearningHomeSession({ scope, transport }) {
   if (["hidden", "restoring", "undoFailed"].includes(hideState)) {
     return (
       <section className="home-card lc-home lc-home--hidden" aria-label={tr("home.region")}>
-        <p className="lc-home__notice" role="status">{tr("home.hidden")}</p>
+        <SpokenMessage className="lc-home__notice">{tr("home.hidden")}</SpokenMessage>
         <BusyButton type="button" className="lc-button lc-button--quiet" pending={hideState === "restoring"} onClick={() => setHidden(false)}>{tr("home.undo")}</BusyButton>
         {hideState === "undoFailed" ? <p className="lc-error" role="alert">{tr("home.hideFailed")}</p> : null}
       </section>

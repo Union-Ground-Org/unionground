@@ -93,7 +93,8 @@ describe("staff peer contact for Organizers (D5)", () => {
     expect(body.match(/role in \('steward','organizer','coordinator','advisor','admin','vp'\)/g)).toHaveLength(2);
     expect(body).not.toContain("role in ('steward','coordinator'");
     const entry = contract.functions.find((candidate) => candidate.sig === "private.member_peer_staff_eligible(p_user_id uuid, p_chapter_id text)");
-    for (const needle of entry.bodyContains) expect(body).toContain(needle);
+    // 20261220234000_acting_officers.sql reads the roles through this helper later on.
+    for (const needle of entry.bodyContains.filter((text) => text !== "private.effective_chapter_roles")) expect(body).toContain(needle);
     expect(peer).toContain("revoke all on function private.member_peer_staff_eligible(uuid,text) from public, anon, authenticated, service_role;");
     const definers = migrationFiles().filter((file) => /create (?:or replace )?function private\.member_peer_staff_eligible\(/.test(stripComments(file.sql)));
     expect(definers.at(-1).name).toBe("20261015140000_unionground_peer_contact_organizer.sql");

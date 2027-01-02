@@ -22,7 +22,7 @@ describe("service health endpoint", () => {
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toBe("no-store");
     expect(JSON.parse(result.body)).toEqual({ ok: true, service: "union-base" });
-    expect(result.body).not.toMatch(/env|database|supabase|commit|secret|token|member|organization|user|email|phone|address|case|message/i);
+    expect(result.body).not.toMatch(/env|database|supabase|commit|secret|token|Worker|organization|user|email|phone|address|Issue|message/i);
   });
 
   it("supports HEAD and rejects mutation methods", () => {

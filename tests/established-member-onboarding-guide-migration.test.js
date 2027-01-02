@@ -20,7 +20,7 @@ const nudges = fnBody(sql, NUDGES);
 const previousNudges = fnBody(stripComments(loadMigrationSql("20261002134000_member_home_nudges")), NUDGES);
 const squash = (text) => text.replace(/\s+/g, " ");
 
-describe("established members are not onboarding-guide members", () => {
+describe("established members are not onboarding-guide workers", () => {
   it("is the live definition of the guide read", () => {
     expect(latestFnBody(SIGNATURE)).toBe(body);
   });
@@ -34,9 +34,9 @@ describe("established members are not onboarding-guide members", () => {
     expect(sql).toContain("grant execute on function public.get_member_onboarding_guide() to authenticated;");
   });
 
-  it("reads the program start from every step ever written, active or not, and the member's own membership and member-since year", () => {
+  it("reads the program start from every step ever written, active or not, and the worker's own membership and member-since year", () => {
     const flat = squash(body);
-    // Turning a step off or on never moves the start (G6 r1s2/r2s2).
+    // Turning a step off or on never moves the start.
     expect(flat).toContain("select pg_catalog.min(s.created_at) into program_started_at from public.organization_onboarding_steps s where s.organization_id = org;");
     expect(flat).not.toMatch(/min\(s\.created_at\)[^;]*s\.active/);
     expect(flat).toContain("from public.organization_memberships m where m.organization_id = org and m.user_id = caller;");
@@ -44,9 +44,9 @@ describe("established members are not onboarding-guide members", () => {
     expect(flat).toContain("established := coalesce(membership_created_at < program_started_at, false) or coalesce(member_since_year < pg_catalog.date_part('year', program_started_at)::integer, false);");
   });
 
-  it("counts a plan as the member's choice when they or staff assigned or started it, or it has progress", () => {
+  it("counts a plan as the worker's choice when they or staff assigned or started it, or it has progress", () => {
     const flat = squash(body);
-    // An explicit start of an existing automatic plan records 'started' (G6 r1s3/r2s3).
+    // An explicit start of an existing automatic plan records 'started'.
     expect(flat).toContain(CHOSE);
     expect(flat).toContain("if program_configured and not chose_guide then");
   });
@@ -77,7 +77,7 @@ describe("established members are not onboarding-guide members", () => {
     expect(strip(body)).toBe(squash(previous));
   });
 
-  // G6 r1s1/r2s1: the Home onboarding reminder follows the same rule.
+  // The Home onboarding reminder follows the same rule.
   it("offers no Home onboarding reminder to the guide's established member and changes nothing else in the reminder", () => {
     expect(latestFnBody(NUDGES)).toBe(nudges);
     const flat = squash(nudges);

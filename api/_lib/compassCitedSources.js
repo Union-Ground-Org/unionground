@@ -81,6 +81,20 @@ function usedTags(list) {
   return /^none$/iu.test(list) ? [] : list.split(",").map((tag) => Number.parseInt(tag.trim().slice(1), 10));
 }
 
+// BUG-UNIONGROUND-COMPASS-OWN-MODEL-CITATION-PARENTHETICAL-20261208 (#13214):
+// our own trained model copies the prompt's source line ("[S1] Article 12
+// (Contract · Article 12): …") and repeats the source's reference in
+// parentheses after its title ("Article 12 (Contract · Article 12) says …").
+// The reference adds nothing the title and the listed sources do not already
+// say, so the repeat is removed. Only a one-line parenthetical holding the
+// middle dot that joins a reference's parts is touched; ordinary prose and
+// the untrained model's answers never contain one, so they are unchanged.
+const REPEATED_REFERENCE = /[ \t]*\([^()\n·]{1,80}·[^()\n]{1,160}\)/gu;
+
+export function withoutRepeatedReferences(answer) {
+  return String(answer || "").replace(REPEATED_REFERENCE, "");
+}
+
 // Splits the model's text into the answer the reader sees and the source tags
 // it reported. `used` is null when the line is missing or malformed.
 export function splitCompassAnswerSources(content) {
@@ -88,12 +102,27 @@ export function splitCompassAnswerSources(content) {
   const lines = text.split("\n");
   const own = USED_LINE.exec(lines.at(-1) || "");
   if (own) {
-    const answer = lines.slice(0, -1).join("\n").trim();
+    const answer = withoutRepeatedReferences(lines.slice(0, -1).join("\n")).trim();
     return { answer, used: USED_TAGS.test(own[1]) ? usedTags(own[1]) : null };
   }
   const inline = USED_INLINE.exec(text);
-  if (inline) return { answer: text.slice(0, inline.index).trim(), used: usedTags(inline[1]) };
-  return { answer: text, used: null };
+  if (inline) return { answer: withoutRepeatedReferences(text.slice(0, inline.index)).trim(), used: usedTags(inline[1]) };
+  return { answer: withoutRepeatedReferences(text).trim(), used: null };
+}
+
+// whether the answer relies on any source by its own evidence:
+// a valid "Used:" line that names at least one source sent, or (with no
+// valid line) a source named by its title or article. The product guide's
+// unconditional place in compassCitedSources is not such evidence, so an
+// uncited refusal never counts as relying on a source.
+export function compassAnswerReliesOnSource(answer, sources, used = null) {
+  if (!String(answer || "").trim() || !Array.isArray(sources)) return false;
+  const sent = new Set(sources.map((source) => Number(source?.index) + 1));
+  if (Array.isArray(used) && used.every((tag) => sent.has(tag))) return used.length > 0;
+  const text = String(answer || "");
+  const cited = articlesIn(text);
+  return sources.some((source) => namesTitle(text, source?.title)
+    || [...articlesIn(`${source?.title || ""} ${source?.ref || ""}`)].some((article) => cited.has(article)));
 }
 
 // `sources` carry the prompt index each was sent under ([S${index + 1}]).

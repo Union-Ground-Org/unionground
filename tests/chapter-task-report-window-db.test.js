@@ -29,12 +29,13 @@ describe("chapter_task_report window repair (static)", () => {
     const entry = contract.functions.find(
       (item) => item.sig === "public.chapter_task_report(p_from date, p_to date)",
     );
-    // #8563 moved the same predicates onto the Eastern day.
+    // #8563 moved the same predicates onto the Eastern day; #9446 part 4b onto
+    // the chapter's own zone (v_zone).
     expect(entry.bodyContains).toContain(
-      "(t.done_at is null or private.eastern_day(t.done_at) between range_from and range_to)",
+      "(t.done_at is null or private.local_day(v_zone, t.done_at) between range_from and range_to)",
     );
     expect(entry.bodyContains).toContain(
-      "(t.due_date is null or private.eastern_day(t.done_at) between range_from and range_to or t.due_date >= range_from)",
+      "(t.due_date is null or private.local_day(v_zone, t.done_at) between range_from and range_to or t.due_date >= range_from)",
     );
   });
 });

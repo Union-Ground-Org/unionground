@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "civic_local_jurisdiction_own(p_jurisdiction uuid)": {
+      "reason": "#13047: the caller asks whether the batch 31 civic jurisdiction of their own chapter is theirs, so a neighbour call names the neighbour's jurisdiction. Members of the chapter get true; another organization's or another chapter's jurisdiction answers false as a missing one does. Unit neighbours share their chapter's jurisdiction.",
+      "arguments": {
+        "p_jurisdiction": "@b31__jurisdiction"
+      }
+    }
+  }
+}

@@ -65,6 +65,7 @@ export const ALWAYS_DROPPED_SENTINELS = Object.freeze({
 function localRecord() {
   return {
     id: 9001,
+    staging_status: "admitted",
     name: "Example Workers Local 1",
     unit: "",
     code: ALWAYS_DROPPED_SENTINELS.code,
@@ -235,6 +236,8 @@ function duplicateRecord() {
 export function emptyRecord(id, name, tier) {
   return {
     id,
+    // The research file marks every row; an export refuses one that is not admitted.
+    staging_status: "admitted",
     name,
     unit: "",
     code: "",

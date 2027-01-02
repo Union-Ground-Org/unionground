@@ -1,0 +1,65 @@
+/* Decision
+   guides. Token colours only, the procedure tree's still lines (2.12), 16
+   corners on cards and 10 on controls (2.17), 48px targets (2.4, the house
+   .cwk-btn; phone-width dialogs show the guide) and a 3px focus
+   ring (2.4). No motion of its own. */
+.decision-guide { display: grid; gap: 14px; min-width: 0; color: var(--ink); }
+.decision-guide__note { margin: 0; color: var(--sec); font-size: 14px; }
+.decision-guide__tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.decision-guide__tab { min-height: 48px; padding: 0 16px; font: inherit; font-weight: 600; color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.decision-guide__tab[aria-selected="true"] { color: var(--sg-light-brand); border: 1.5px solid var(--sg-light-brand); background: var(--green-soft); font-weight: 700; }
+.decision-guide__tab:focus-visible, .decision-guide__current:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.decision-guide__timeline { display: grid; gap: 8px; min-width: 0; }
+.decision-guide__end { margin: 0; padding: 10px 12px; background: var(--muted); border-radius: 10px; overflow-wrap: anywhere; }
+.decision-guide__end-tag { font-weight: 700; margin-inline-end: 6px; }
+.decision-guide__list, .decision-guide__branches { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.decision-guide__node { position: relative; display: grid; gap: 2px; padding: 6px 0 10px 28px; min-width: 0; }
+.decision-guide__node::before { content: ""; position: absolute; inset-inline-start: 9px; top: 24px; bottom: 0; border-inline-start: 2px solid var(--border); }
+.decision-guide__list > .decision-guide__node:last-child::before { display: none; }
+.decision-guide__marker { position: absolute; inset-inline-start: 2px; top: 9px; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--primary); background: var(--card); }
+.decision-guide__marker--decision { border-radius: 4px; transform: rotate(45deg) scale(0.85); background: var(--green-soft); }
+.decision-guide__number { font-size: 13px; color: var(--sec); font-weight: 600; }
+.decision-guide__label { font-weight: 600; overflow-wrap: anywhere; }
+.decision-guide__branches { display: grid; gap: 8px; margin-top: 6px; }
+.decision-guide__branch { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); min-width: 0; }
+.decision-guide__branch-label { display: inline-block; margin-bottom: 4px; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; color: var(--sg-light-info); background: var(--sg-light-info-soft); overflow-wrap: anywhere; }
+.decision-guide__walk { display: grid; gap: 12px; }
+.decision-guide__card { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.decision-guide__kind { margin: 0; font-size: 13px; font-weight: 700; color: var(--sec); }
+.decision-guide__current { margin: 6px 0 0; font-size: 20px; overflow-wrap: anywhere; }
+.decision-guide__prompt { margin: 8px 0 0; color: var(--sec); }
+.decision-guide__actions, .decision-guide__close, .decision-guide-attach__actions, .decision-guide-editor__row-actions, .decision-guide-editor__add, .decision-guide-editor__footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.decision-guide__actions .cwk-btn, .decision-guide__close .cwk-btn, .decision-guide__opener { min-height: 48px; }
+.decision-guide__close { margin-top: 16px; }
+.decision-guide-attach { display: grid; gap: 8px; border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; min-width: 0; }
+.decision-guide-attach legend { font-weight: 700; padding: 0 4px; }
+.decision-guide-attach .cwk-card__note { font-weight: 400; margin: 0; }
+.decision-guide-attach__summary p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.decision-guide-editor { display: grid; gap: 12px; min-width: 0; }
+.decision-guide-editor__steps { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; min-width: 0; }
+.decision-guide-editor__steps legend h3 { margin: 0; font-size: 16px; }
+.decision-guide-editor__steps legend h3:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.decision-guide-editor__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.decision-guide-editor__item { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); min-width: 0; }
+.decision-guide-editor__answers { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.decision-guide-editor__answer { display: grid; gap: 6px; min-width: 0; }
+.decision-guide-editor__answer .cwk-btn { white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.decision-guide-editor__problems { padding: 10px 12px; border-radius: 10px; color: var(--sg-light-danger); background: var(--sg-light-danger-soft); }
+.decision-guide-editor__problems p, .decision-guide-editor__problems ul { margin: 0; }
+.decision-guide-editor__problems ul { padding-inline-start: 18px; margin-top: 4px; }
+.decision-guide-editor__problems:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.decision-guide-editor__preview { padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; }
+.decision-guide-editor__preview h3 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.decision-guide-editor input, .decision-guide-attach .cwk-btn, .decision-guide-editor .cwk-btn { min-height: 48px; }
+/* After a decision: the two paths meet again (branching clarity). */
+.decision-guide__rejoin { margin: 6px 0 0; font-size: 14px; color: var(--sec); }
+/* Remove is red-edged on every host (2.17), not only inside the steward desk's .cwk-screen. */
+:is(.decision-guide-attach, .decision-guide-editor) .cwk-btn.cwk-btn--destructive { border: var(--sg-button-edge) solid var(--sg-button-destructive-edge); background: var(--sg-button-secondary-fill); color: var(--sg-button-destructive-label); }
+:is(.decision-guide-attach, .decision-guide-editor) .cwk-btn.cwk-btn--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { background: var(--sg-button-destructive-hover); }
+/* A line still to fill in, after the first Attach press, and the path that holds one. */
+.decision-guide-editor input[aria-invalid="true"] { border-color: var(--sg-light-danger); box-shadow: inset 0 0 0 1px var(--sg-light-danger); }
+.decision-guide-editor__branch--fix { color: var(--sg-light-danger); box-shadow: inset 0 0 0 1.5px var(--sg-light-danger); }
+.decision-guide-editor__where { margin-top: 4px; }
+.decision-guide-editor__undo, .decision-guide-attach__kept { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: var(--muted); }
+.decision-guide-attach__kept { display: grid; }
+.decision-guide-attach__kept p { margin: 0; }

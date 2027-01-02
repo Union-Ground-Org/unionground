@@ -7,14 +7,20 @@ import { act, createElement as h, type PropsWithChildren, type ReactNode } from 
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../lib/useNativeUi', () => ({ useNativeUi: () => ({ t: (key: string) => key }) }));
+
 vi.mock('./ui', () => ({
   StateMessage: ({ title, body, action }: { title: string; body: string; action?: ReactNode }) => h('section', null, h('h2', null, title), h('p', null, body), action),
-  Button: ({ label, onPress, disabled }: PropsWithChildren<{ label: string; onPress: () => void; disabled?: boolean }>) =>
-    h('button', { disabled, onClick: onPress }, label),
+  Button: ({ label, onPress, disabled, busy }: PropsWithChildren<{ label: string; onPress: () => void; disabled?: boolean; busy?: boolean }>) =>
+    h('button', { disabled: disabled || busy, onClick: onPress }, label),
 }));
 
 import { AccountUnavailable } from './AccountUnavailable';
+import { mfaRecoveryCodeAccepted } from '../lib/mfaRecovery';
 import { nativeUiText } from '../lib/nativeUiCopy';
+import { checkBusinessContinuation } from '../lib/businessWriteContinuation';
+import { smsConsentFailureKind, smsStatusFailureKind, type SmsConsentFeedback } from '../lib/notificationCopy';
+import type { MobileSmsConsentFailure } from '../services/supabase';
 
 // UX-UG-NATIVE-ACCOUNT-DETAILS-NO-RETRY-20261018: the account-unavailable
 // state retries in place with the same user refresh Home offers.
@@ -36,7 +42,8 @@ function operationPort() {
     (lock: { current: boolean }, kind: string, idle: null, setBusy: (value: string | null) => void, work: () => Promise<void>) => Promise<void>;
   const lock = { current: false };
   const setBusy = vi.fn<(value: string | null) => void>();
-  return { lock, setBusy, runOperation: (kind: string, work: () => Promise<void>) => complete(lock, kind, null, setBusy, work) };
+  return { lock, setBusy, smsConsentFailureKind, language: 'en', smsLive: true,
+    runOperation: (kind: string, work: () => Promise<void>) => complete(lock, kind, null, setBusy, work) };
 }
 
 describe('account write operation lifetime', () => {
@@ -82,9 +89,9 @@ describe('account write operation lifetime', () => {
     const send = vi.fn(async () => { await held; return 'recovered'; });
     const operation = operationPort();
     const action = runInNewContext(ts.transpile(`${handler}; ${name};`, { target: ts.ScriptTarget.ES2022 }), {
-      ...operation, code: '123456', recoveryCode: 'a-saved-code', mounted: { current: true },
+      ...operation, code: '123456', recoveryCode: 'UG-AAAA-BBBB-CCCC-DDDD', mounted: { current: true },
       recoveryCleanup: { current: null }, finishMfaRecovery: vi.fn(async () => true),
-      isAuthenticatorCode: () => true, getSupabaseClient: () => ({}), beginMfaRecovery: () => ({}),
+      isAuthenticatorCode: () => true, mfaRecoveryCodeAccepted, getSupabaseClient: () => ({}), beginMfaRecovery: () => ({}),
       setMessage: vi.fn(), setRecovering: vi.fn(), setRecoveryCode: vi.fn(), report: vi.fn(),
       verifyMfa: send, redeemMfaRecoveryCode: send, resolveMfaRecoveryApiOrigin: vi.fn(),
       forceReverificationRequested: false, mfaRecoveryMessage: (value: string) => value,
@@ -114,7 +121,8 @@ describe('account read ordering and unavailable proof', () => {
     const env = {
       readGeneration: { current: 0 }, smsReadGeneration: { current: 0 }, mounted: { current: true }, smsMounted: { current: true },
       loadMyMemberPinStatus: read, loadMobileSmsPreference: read, setStatus: apply, setSmsPreference: apply,
-      setLoadFailed: vi.fn(), setSmsNeedsRefresh: vi.fn(), setSmsError: vi.fn(), t: (text: string) => text,
+      setLoadFailed: vi.fn(), setSmsNeedsRefresh: vi.fn(), setSmsError: vi.fn(),
+      checkBusinessContinuation, smsStatusFailureKind, t: (text: string) => text,
     };
     const load = runInNewContext(ts.transpile(`(${callback})`, { target: ts.ScriptTarget.ES2022 }), env) as (writer: { check: () => Promise<string> }) => Promise<void>;
     const writer = { check: async () => 'current' };
@@ -204,7 +212,7 @@ describe('accepted account writes explain an unavailable refresh', () => {
         expect(failure.mock.calls.filter(([value]) => value !== null)).toEqual([]);
         const notices = feedback.mock.calls.flatMap(([value]) => value ? [value.text] : []);
         if (proof === 'unavailable') {
-          expect(notices).toEqual([`${language === 'es' ? spanish : english} ${language === 'es' ? 'Actualice su cuenta cuando vuelva la conexión.' : 'Refresh your account when your connection returns.'}`]);
+          expect(notices).toEqual([`${language === 'es' ? spanish : english} ${language === 'es' ? 'Actualiza tu cuenta cuando vuelva la conexión.' : 'Refresh your account when your connection returns.'}`]);
         } else if (proof === 'changed') {
           expect(notices).toEqual([]);
         } else if (name !== 'updateSmsConsent') {
@@ -234,30 +242,36 @@ function accountHandler(name: string, context: Record<string, unknown>) {
   return runInNewContext(ts.transpile(`${handler}; ${name};`, { target: ts.ScriptTarget.ES2022 }), context) as (value?: boolean) => Promise<void>;
 }
 
-// SEC-UG-ONLINE-PHONE-WRITES-CAN-SEND-AS-REPLACEMENT-ACCOUNT-20261119,
-// A failed SMS consent write shows the person's own
-// language, never the writer's raw English message.
-describe('a failed SMS consent write explains itself in the person language', () => {
-  const languages: ReadonlyArray<'en' | 'es'> = ['en', 'es'];
-  for (const language of languages) {
-    it.each<'current' | 'unavailable'>(['current', 'unavailable'])(`in ${language} with proof %s`, async (proof) => {
-      const failure = vi.fn<(value: unknown) => void>();
-      const failedSend = vi.fn(async () => { throw new Error('This phone write belongs to another account.'); });
-      const action = accountHandler('updateSmsConsent', {
-        // The thrown error is the test realm's, so the handler must see the
-        // same Error constructor or it could never take the raw-message path.
-        Error,
-        ...operationPort(),
-        captureSessionWriter: () => ({ check: async () => proof, isCurrent: async () => proof === 'current' }),
-        session: { user: { id: 'member-a' } }, t: nativeUiText(language), normalizedSmsPhone: '+16175550111',
-        setSmsError: failure, setSettingsNotice: vi.fn(), setSmsPhone: vi.fn(), setSmsNeedsRefresh: vi.fn(), setSmsPreference: vi.fn(),
-        setMobileSmsConsent: failedSend,
-      });
-      await action(true);
-      expect(failedSend).toHaveBeenCalledTimes(1);
-      expect(failure.mock.calls.filter(([value]) => value !== null)).toEqual([[language === 'es' ? 'No se cambió el consentimiento para SMS.' : 'SMS consent was not changed.']]);
+// 
+// Retain the cause for the owning screen so it can use the current language.
+describe('SMS consent feedback', () => {
+  it.each<[MobileSmsConsentFailure, 'current' | 'unavailable', boolean, SmsConsentFeedback]>([
+    ['unconfirmed', 'current', true, 'unconfirmed'],
+    ['unconfirmed', 'unavailable', false, 'unconfirmed'],
+    ['chapterUnavailable', 'current', true, 'chapterUnavailable'],
+    ['signIn', 'current', false, 'signIn'],
+    ['notSent', 'current', true, 'notSent'],
+    ['notSent', 'unavailable', true, 'proofUnavailable'],
+  ])('retains %s after %s proof', async (cause, proof, consented, expected) => {
+    const failure = vi.fn<(value: unknown) => void>();
+    const failedSend = vi.fn(async () => { throw new Error('Private server details', { cause }); });
+    const setSmsPhone = vi.fn();
+    const setSmsNeedsRefresh = vi.fn();
+    const setSmsPreference = vi.fn();
+    const action = accountHandler('updateSmsConsent', {
+      ...operationPort(),
+      captureSessionWriter: () => ({ check: async () => proof, isCurrent: async () => proof === 'current' }),
+      session: { user: { id: 'member-a' } }, normalizedSmsPhone: '+16175550111',
+      setSmsError: failure, setSettingsNotice: vi.fn(), setSmsPhone, setSmsNeedsRefresh, setSmsPreference,
+      setMobileSmsConsent: failedSend,
     });
-  }
+    await action(consented);
+    expect(failedSend).toHaveBeenCalledTimes(1);
+    expect(failure.mock.calls.filter(([value]) => value !== null)).toEqual([[{ action: 'consent', failure: expected }]]);
+    expect(setSmsNeedsRefresh.mock.calls).toEqual(cause === 'unconfirmed' ? [[true]] : []);
+    expect(setSmsPhone).not.toHaveBeenCalled();
+    expect(setSmsPreference).not.toHaveBeenCalled();
+  });
 });
 
 // Same record, a review note: after a language save is accepted with an
@@ -276,6 +290,7 @@ describe('a name save keeps the language the person last saved', () => {
       firstName: 'Ana María', fullName: 'Ana María Ruiz', BUSINESS_SAVED_STALE: 'Saved; refresh to see it.',
       t: (text: string) => text, captureAccountSessionGuard: () => () => true,
       setProfileBusy: vi.fn(), setProfileError: vi.fn(), setEditingProfile: vi.fn(),
+      pressProfile: () => (_said: string, draw: () => void) => { draw(); return true; },
     };
     // Mirrors AppProvider.saveProfile: an unavailable refresh keeps the
     // accepted language in memberLanguage and leaves the dashboard as it was.
@@ -318,6 +333,12 @@ describe('a name save keeps the language the person last saved', () => {
 });
 
 describe('Account details unavailable', () => {
+  it('takes account-unavailable copy from the saved-language catalogue', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/AccountUnavailable.tsx'), 'utf8');
+    expect(source).toContain("t('Account details unavailable')");
+    expect(source).toContain("t('You’re still signed in. Try again here, or sign out below.')");
+    expect(source).toContain("t(refreshing ? 'Retrying…' : 'Try again')");
+  });
   it('pressing Try again asks for the refresh and no longer sends the worker to Home', async () => {
     const onRetry = vi.fn();
     await act(async () => root.render(h(AccountUnavailable, { refreshing: false, onRetry })));

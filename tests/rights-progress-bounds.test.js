@@ -31,7 +31,7 @@ describe("member_rights_progress.completed_steps carries a bounding CHECK", () =
     // Boundary-terminated with (?!\d): a bare toContain("<= 64") would also pass
     // on a weakened "<= 640" (64 is a digit-prefix of 640), silently green while
     // the cap loosens 10x. The negative lookahead makes a trailing digit break
-    // the match. (Hole caught by adversarial review, 2026-07-25.)
+    // the match.
     expect(codeOnly).toMatch(/cardinality\(completed_steps\) <= 64(?!\d)/);
   });
 
@@ -67,7 +67,7 @@ describe("the live-DB backstop is wired into the contract", () => {
     // renders ...<= 640)) which does NOT contain "<= 64))", and an appended
     // no-op ...<= 64) OR true)) drops it too. Any numeric weakening therefore
     // fails verify:db. (A bare "<= 64" substring would have passed on 640 — the
-    // hole an adversarial review caught, 2026-07-25.)
+    // hole a review caught.)
     expect(entry.defContains).toContain("cardinality(completed_steps) <= 64))");
   });
 });

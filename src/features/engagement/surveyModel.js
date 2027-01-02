@@ -21,6 +21,34 @@ export function optionLabel(option) {
   return typeof option === "object" && option !== null ? option.label ?? option.value : option;
 }
 
+function localizedSurveyCopy(item, lang, fields) {
+  const translation = item.translations?.[lang];
+  if (!translation) return item;
+  return {
+    ...item,
+    ...Object.fromEntries(fields.flatMap((field) => {
+      const value = translation[field];
+      return typeof value === "string" && value.trim() ? [[field, value]] : [];
+    })),
+  };
+}
+
+// Only display copy changes with language. Keep the session, question IDs,
+// branch values and choice values that both clients send to the server.
+export function localizeSurvey(survey, lang) {
+  return {
+    ...localizedSurveyCopy(survey, lang, ["title", "description"]),
+    questions: (survey.questions || []).map((question) => ({
+      ...localizedSurveyCopy(question, lang, ["label", "sectionTitle", "scaleMinLabel", "scaleMaxLabel"]),
+      options: (question.options || []).map((option) => (
+        typeof option === "object" && option !== null
+          ? localizedSurveyCopy({ ...option, value: optionValue(option) }, lang, ["label"])
+          : option
+      )),
+    })),
+  };
+}
+
 function branchMatches(question, parentAnswer) {
   return Array.isArray(parentAnswer)
     ? parentAnswer.some((value) => String(value) === String(question.branchValue ?? ""))

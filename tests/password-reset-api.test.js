@@ -200,6 +200,36 @@ describe("reset request", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // Ledger 67 (b): the mail helper's own 2500 ms limit can cut a send short
+  // before the route's deadline; the provider may still have taken it, so the
+  // private record says unconfirmed, not failed.
+  it("records a send cut short by the mail helper's own time limit as unconfirmed, not failed", async () => {
+    resetAccountMailAlerts();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const calls = backend({
+      ...throttle(),
+      [`POST ${SUPABASE}/auth/v1/admin/generate_link`]: reply({ ...knownUser, hashed_token: TOKEN, verification_type: "recovery" }),
+      "POST https://api.resend.com/emails": () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+    });
+    expect(await run({ action: "request", email: "member@example.com" })).toMatchObject({ status: 200, body: { accepted: true } });
+    expect(calls.filter((call) => call.url === "https://api.resend.com/emails")).toHaveLength(2);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(line)).filter((entry) => entry.event === "account-mail-failure"))
+      .toEqual([{ event: "account-mail-failure", kind: "reset_send_unconfirmed", count: 1 }]);
+  });
+
+  // Ledger 67 (a): an INVITATION_APP_ORIGIN that is not a bare origin made the
+  // reset link throw inside the send, after the request was accepted, so
+  // nothing was sent and nothing was recorded. It now counts as missing
+  // configuration, before Auth is asked.
+  it("answers reset-unavailable for an app origin that is not a bare origin, before Auth is asked", async () => {
+    for (const origin of ["unionground.org", "https://", "not a url", "https://unionground.org/app", "https://user@unionground.org", "https://unionground.org?x=1"]) {
+      vi.stubEnv("INVITATION_APP_ORIGIN", origin);
+      const calls = backend({ ...throttle() });
+      expect(await run({ action: "request", email: "member@example.com" }), origin).toMatchObject({ status: 503, body: { error: "reset-unavailable" } });
+      expect(calls.some((call) => call.url.includes("/auth/v1/")), origin).toBe(false);
+    }
+  });
+
   it("answers a confirmed address at the same time as an unknown one even when Auth or the mail provider is slow", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     resetTiming.sleep.mockImplementation((ms) => new Promise((resolve) => { setTimeout(resolve, ms); }));
@@ -586,6 +616,8 @@ describe("signed-in account tag", () => {
 
   it("answers 503 when Auth cannot be reached", async () => {
     backend({ [`GET ${SUPABASE}/auth/v1/user`]: () => { throw new Error("down"); } });
+    expect(await run({ action: "account" }, { authorization: "Bearer member-token" })).toMatchObject({ status: 503, body: { error: "reset-unavailable" } });
+    backend({ [`GET ${SUPABASE}/auth/v1/user`]: reply({}, 503) });
     expect(await run({ action: "account" }, { authorization: "Bearer member-token" })).toMatchObject({ status: 503, body: { error: "reset-unavailable" } });
   });
 });

@@ -14,6 +14,7 @@ type ActivityCopy = {
   loadingTitle: string;
   loadingBody: string;
   loadFailedTitle: string;
+  refreshFailedTitle: string;
   tryAgain: string;
   updateError: string;
   filters: Record<ActivityFilter, string>;
@@ -23,6 +24,8 @@ type ActivityCopy = {
   emptyBody: string;
   fresh: string;
   earlier: string;
+  loadOlder: string;
+  olderLoadFailed: string;
   unreadLabel: (title: string, body: string) => string;
   openUpdate: (title: string, body: string) => string;
   unread: string;
@@ -41,11 +44,12 @@ export function activityLanguage(memberLanguage: string | null | undefined, devi
 
 export const activityCopy: Record<ActivityLanguage, ActivityCopy> = {
   en: {
-    title: 'Activity',
+    title: 'Notifications',
     subtitle: 'The latest updates for you and your campaign.',
     loadingTitle: 'Updates are loading',
     loadingBody: 'Getting your latest updates.',
     loadFailedTitle: 'Updates could not load',
+    refreshFailedTitle: 'Notifications could not be refreshed',
     tryAgain: 'Try again',
     updateError: 'That update could not be changed. Your access may have changed; try refreshing Home.',
     filters: { all: 'All', cases: 'Issues', messages: 'Messages', votes: 'Votes' },
@@ -55,8 +59,10 @@ export const activityCopy: Record<ActivityLanguage, ActivityCopy> = {
     emptyBody: 'New updates for you and your campaign will appear here.',
     fresh: 'New',
     earlier: 'Earlier',
-    unreadLabel: (title, body) => `${title}, unread, ${body}`,
-    openUpdate: (title, body) => `Open update: ${title}, ${body}`,
+    loadOlder: 'Load older updates',
+    olderLoadFailed: 'Older updates could not load. Try again.',
+    unreadLabel: (title, body) => (body ? `${title}, unread, ${body}` : `${title}, unread`),
+    openUpdate: (title, body) => (body ? `Open update: ${title}, ${body}` : `Open update: ${title}`),
     unread: 'Unread',
     markRead: 'Mark read',
     markUnread: 'Mark unread',
@@ -66,11 +72,12 @@ export const activityCopy: Record<ActivityLanguage, ActivityCopy> = {
     pushNote: 'Tapping a notification opens Union Ground, which checks that you are still signed in before showing anything private.',
   },
   es: {
-    title: 'Actividad',
+    title: 'Notificaciones',
     subtitle: 'Las novedades más recientes para ti y tu campaña.',
     loadingTitle: 'Cargando novedades',
     loadingBody: 'Estamos comprobando tu autorización actual antes de mostrar novedades protegidas.',
     loadFailedTitle: 'No se pudieron cargar las novedades',
+    refreshFailedTitle: 'No se pudieron actualizar las notificaciones',
     tryAgain: 'Inténtalo de nuevo',
     updateError: 'No se pudo cambiar esa novedad. Puede que tu acceso haya cambiado; prueba a actualizar Inicio.',
     filters: { all: 'Todas', cases: 'Asuntos', messages: 'Mensajes', votes: 'Votaciones' },
@@ -80,8 +87,10 @@ export const activityCopy: Record<ActivityLanguage, ActivityCopy> = {
     emptyBody: 'Las nuevas novedades autorizadas aparecerán aquí sin mostrar detalles protegidos en las vistas previas de las notificaciones.',
     fresh: 'Nuevas',
     earlier: 'Anteriores',
-    unreadLabel: (title, body) => `${title}, sin leer, ${body}`,
-    openUpdate: (title, body) => `Abrir novedad: ${title}, ${body}`,
+    loadOlder: 'Cargar novedades anteriores',
+    olderLoadFailed: 'No se pudieron cargar las novedades anteriores. Inténtalo de nuevo.',
+    unreadLabel: (title, body) => (body ? `${title}, sin leer, ${body}` : `${title}, sin leer`),
+    openUpdate: (title, body) => (body ? `Abrir novedad: ${title}, ${body}` : `Abrir novedad: ${title}`),
     unread: 'Sin leer',
     markRead: 'Marcar como leída',
     markUnread: 'Marcar como no leída',

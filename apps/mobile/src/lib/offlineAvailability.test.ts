@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   OFFLINE_LIMITS,
   OfflineAvailabilityError,
-  applyOfflineDraftDelete,
+  applyOfflineDraftLifecycle,
   applyOfflineDraftSave,
   asciiJSON,
   emptyOfflineRecord,
@@ -248,10 +248,10 @@ describe('personal note application', () => {
       nextID('unused'),
     ))).toBe('conflict');
 
-    // A note deleted in another part of the app is not resurrected.
-    const deleted = applyOfflineDraftDelete(advanced, 'note-a');
+    // An old editor cannot move an archived note back into the active list.
+    const archived = applyOfflineDraftLifecycle(advanced, 'archive', 'note-a', 2, NOW + 3);
     expect(codeOf(() => applyOfflineDraftSave(
-      deleted,
+      archived,
       { id: 'note-a', body: 'back from the dead', expectedRevision: 2 },
       NOW + 4,
       nextID('unused'),
@@ -284,11 +284,14 @@ describe('personal note application', () => {
     ))).toBe('invalid');
   });
 
-  it('deletes idempotently without disturbing another note', () => {
+  it('restores the same note with a new revision and only erases archived notes', () => {
     const created = applyOfflineDraftSave(enabledRecord(), { body: 'first' }, NOW, nextID('note-a')).record;
-    const cleared = created;
-    expect(applyOfflineDraftDelete(cleared, 'note-a').drafts).toHaveLength(0);
-    expect(applyOfflineDraftDelete(cleared, 'never-existed').drafts).toHaveLength(1);
+    const archived = applyOfflineDraftLifecycle(created, 'archive', 'note-a', 1, NOW + 1);
+    expect(archived.drafts).toEqual([]);
+    const restored = applyOfflineDraftLifecycle(archived, 'restore', 'note-a', 2, NOW + 2);
+    expect(restored.drafts).toEqual([{ id: 'note-a', body: 'first', createdAt: NOW, updatedAt: NOW + 2, revision: 3 }]);
+    expect(codeOf(() => applyOfflineDraftLifecycle(restored, 'erase', 'note-a', 3, NOW + 3))).toBe('conflict');
+    expect(applyOfflineDraftLifecycle(archived, 'erase', 'note-a', 2, NOW + 3).archived).toEqual([]);
   });
 });
 
@@ -296,7 +299,7 @@ describe('snapshot projection', () => {
 
   it('reports no storage in use while offline availability is off', () => {
     const snapshot = offlineSnapshot(emptyOfflineRecord(scope));
-    expect(snapshot).toEqual({ enabled: false, drafts: [], bytes: 0 });
+    expect(snapshot).toEqual({ enabled: false, drafts: [], archived: [], bytes: 0 });
   });
 
   it('copies notes out rather than sharing the stored array', () => {

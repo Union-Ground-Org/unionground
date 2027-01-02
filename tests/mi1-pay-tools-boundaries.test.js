@@ -81,6 +81,6 @@ describe("pay-tool donor and launch boundaries", () => {
       .flatMap((file) => [...file.source.matchAll(/from\s+["'](\.\.\/[^"']+)["']/g)]
         .map((match) => `${file.name} -> ${match[1]}`))
       .sort();
-    expect(outsideImports).toEqual(["authorization.js -> ../tenancy/organizationScope.js"]);
+    expect(outsideImports).toEqual(["adapter.js -> ../../lib/money.js", "authorization.js -> ../tenancy/organizationScope.js", "calculator.js -> ../../lib/money.js", "money.js -> ../../lib/money.js"]);
   });
 });

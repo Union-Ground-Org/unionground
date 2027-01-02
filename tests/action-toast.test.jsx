@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { Dialog } from "../src/components/Dialog.jsx";
 import { ActionToast, useActionNotice } from "../src/App.jsx";
 import { TOAST_LEAVE_MS, TOAST_LIFETIME_MS } from "../src/lib/useToastLifetime.js";
 
@@ -24,7 +26,7 @@ describe("repeated action notices", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  // The prototype's toast clock (an owner decision, core.js
+  // The prototype's toast clock (core.js
   // UG.toast): 4.2 s, then a .3s fade and removal at 320 ms.
   it("keeps an identical confirmation for 4.2 seconds after the latest save, then fades it out", () => {
     const { notify } = setup();
@@ -86,5 +88,118 @@ describe("repeated action notices", () => {
     advance(TOAST_LIFETIME_MS);
     advance(TOAST_LEAVE_MS);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+});
+
+
+describe("classic workspace save feedback", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function Workspace({ work = false }) {
+    const { notice, noticeId, noticeOptions, setNotice } = useActionNotice();
+    const [open, setOpen] = useState(false);
+    return <div className={work ? "sg-app sg-app--tasks" : "sg-app"}>
+      <main id="main-content" tabIndex={-1}>
+        <ActionToast workspace notice={notice} noticeId={noticeId} {...noticeOptions}
+          onDismiss={() => setNotice("")} />
+        <button type="button" onClick={() => setOpen(true)}>Edit</button>
+        <button type="button" onClick={() => setNotice("Saved")}>Save page</button>
+      </main>
+      {open && <Dialog title="Edit availability" onClose={() => setOpen(false)}>
+        <button type="button" onClick={() => setNotice("Save refused", null, { failure: true })}>Save changes</button>
+        <button type="button" onClick={() => setNotice("Saved")}>Retry save</button>
+        <button type="button" onClick={() => setNotice("Save refused", null, { failure: true, inline: true })}>Report inline</button>
+        <button type="button" onClick={() => setOpen(false)}>Done editing</button>
+      </Dialog>}
+    </div>;
+  }
+
+  it("announces a refused save inside the active dialog until dismissed", () => {
+    render(<Workspace />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const save = dialog.getByRole("button", { name: "Save changes" });
+    act(() => save.focus());
+    fireEvent.click(save);
+    const alert = dialog.getByRole("alert");
+    expect(alert).toHaveTextContent("Save refused");
+    advance(2 * (TOAST_LIFETIME_MS + TOAST_LEAVE_MS));
+    expect(alert).toBeVisible();
+    const dismiss = dialog.getByRole("button", { name: "Dismiss message" });
+    act(() => dismiss.focus());
+    fireEvent.keyDown(dismiss, { key: "Tab" });
+    expect(dialog.getByRole("button", { name: "Close" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement, { key: "Tab", shiftKey: true });
+    expect(dismiss).toHaveFocus();
+    act(() => save.focus());
+    act(() => dismiss.focus());
+    fireEvent.click(dismiss);
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    expect(save).toHaveFocus();
+  });
+
+  it("replaces a refusal with a timed confirmation that follows the user out of a dialog", async () => {
+    render(<Workspace />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Retry save" }));
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    const confirmation = dialog.getByRole("status");
+    expect(confirmation).toHaveTextContent("Saved");
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Done editing" })));
+    expect(within(screen.getByRole("main")).getByRole("status")).toBe(confirmation);
+    advance(TOAST_LIFETIME_MS);
+    advance(TOAST_LEAVE_MS);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("leaves an inline dialog result to its owner and shows the fallback after dismissal", async () => {
+    render(<Workspace />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Report inline" }));
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Done editing" })));
+    expect(within(screen.getByRole("main")).getByRole("alert")).toHaveTextContent("Save refused");
+  });
+
+  it("uses the visible viewport when the top of main is scrolled out of sight", () => {
+    render(<Workspace />);
+    const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    try {
+      bounds.mockReturnValue({ top: -400 });
+      fireEvent.click(screen.getByRole("button", { name: "Save page" }));
+      expect(screen.getByRole("status")).toHaveClass("toast--viewport");
+      bounds.mockReturnValue({ top: 20 });
+      fireEvent.scroll(window);
+      expect(screen.getByRole("status")).not.toHaveClass("toast--viewport");
+    } finally {
+      bounds.mockRestore();
+    }
+  });
+
+  it("keeps the Work toast in its usual position while scrolling", () => {
+    render(<Workspace work />);
+    const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    try {
+      bounds.mockReturnValue({ top: 20 });
+      fireEvent.click(screen.getByRole("button", { name: "Save page" }));
+      const confirmation = screen.getByRole("status");
+      expect(confirmation).toHaveTextContent("Saved");
+      expect(confirmation).not.toHaveClass("toast--viewport");
+
+      bounds.mockReturnValue({ top: -400 });
+      fireEvent.scroll(window);
+      expect(screen.getByRole("status")).toBe(confirmation);
+      expect(confirmation).not.toHaveClass("toast--viewport");
+
+      bounds.mockReturnValue({ top: 20 });
+      fireEvent.scroll(window);
+      expect(confirmation).not.toHaveClass("toast--viewport");
+    } finally {
+      bounds.mockRestore();
+    }
   });
 });

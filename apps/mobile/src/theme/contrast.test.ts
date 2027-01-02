@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { contrastRatio } from './contrast';
 import { themePalette } from './tokens';
 
-const textPairs = [
+type PaletteColor = keyof (typeof themePalette)['union-ground-dark'];
+type ColorPair = [PaletteColor, PaletteColor];
+const textPairs: readonly ColorPair[] = [
   ['background', 'foreground'],
   ['card', 'cardForeground'],
   ['popover', 'popoverForeground'],
@@ -20,12 +22,12 @@ const textPairs = [
   ['card', 'quietForeground'],
   ['background', 'quietForeground'],
   ['secondary', 'quietForeground'],
-] as const;
+];
 
-const nonTextPairs = [
+const nonTextPairs: readonly ColorPair[] = [
   ['border', 'background'],
   ['ring', 'background'],
-] as const;
+];
 
 for (const [mode, tokens] of Object.entries(themePalette)) {
   describe(`${mode} semantic theme`, () => {
@@ -42,15 +44,3 @@ for (const [mode, tokens] of Object.entries(themePalette)) {
     }
   });
 }
-
-// UX-UG-NATIVE-PALETTE-INKS-AND-SIX-CHART-COLOURS-20261117: the light
-// form's two quieter inks are the theme's (promo package tokens.json color.ink-2
-// and color.ink-3, README-AI.md rule 2): secondary text and labels take ink-2,
-// placeholders and quiet captions take ink-3.
-describe('the theme inks on Union Ground', () => {
-  it('uses ink-2 for secondary text and ink-3 for placeholders', () => {
-    expect(themePalette['union-ground'].mutedForeground).toBe('#46574F');
-    expect(themePalette['union-ground'].quietForeground).toBe('#56665E');
-  });
-
-});

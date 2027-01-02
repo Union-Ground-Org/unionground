@@ -34,7 +34,7 @@ const envelope = {
   receivedAt: "2026-08-12T12:00:00.000Z",
 };
 
-const SITE = "unionground.net";
+const SITE = "unionground.org";
 const SAMPLE_SITE = "demo.example.com";
 
 // The relay signs `<timestamp>.<site host>.<raw body>`

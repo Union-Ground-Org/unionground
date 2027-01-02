@@ -9,8 +9,8 @@ function setup() {
 
 describe("coordinator fixture casework parity", () => {
   // Union Ground issues have no grievance procedure, step advancement,
-  // stage checklists or member procedural progress (owner decision,
-  // 2026-10-13); the fixture must not offer any of them either.
+  // stage checklists or member procedural progress;
+  // the fixture must not offer any of them either.
   it("offers no procedure, step, holiday, checklist or member-progress command", () => {
     const { api } = setup();
     for (const name of [
@@ -70,4 +70,17 @@ describe("coordinator fixture casework parity", () => {
     expect(source).not.toContain("loadMemberCasework");
     expect(source).toContain("caseworkApi={demoActive ? null : memberCaseworkApi}");
   });
+});
+
+// #16739: the page compares the answer with what it sent. Without the case and the
+// kind it said that the outcome could not be confirmed, although this desk had stored it.
+it("answers a recorded outcome with the case, the kind and the words that were sent", async () => {
+  const source = readFileSync("src/App.jsx", "utf8");
+  const desk = source.slice(source.indexOf("const demoCoordinatorApi ="), source.indexOf("const demoMemberCaseworkApi ="));
+  const [, body] = desk.match(/recordCaseOutcome: (async \(caseId, fields\) => \{[\s\S]*?\n {6}\}),/);
+  const item = { id: "case-1", status: "active" };
+  // eslint-disable-next-line no-new-func -- runs this repository's own handler text
+  const record = new Function("findCase", `return ${body}`)(async () => item);
+  await expect(record("case-1", { outcome: "settled", summary: "Back pay restored" })).resolves.toMatchObject({ caseId: "case-1", outcome: "settled", summary: "Back pay restored", told: [] });
+  expect(item).toMatchObject({ status: "resolved", outcome: { kind: "settled", summary: "Back pay restored" } });
 });

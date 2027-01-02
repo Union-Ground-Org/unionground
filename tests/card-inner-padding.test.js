@@ -99,15 +99,36 @@ describe("cards whose text touched the edge (#9517)", () => {
     expect(read("src/App.jsx")).toContain("return deskFirst ? <>{desk}{guides}</> : <>{guides}{desk}</>;");
   });
 
-  it("B-14 Be heard: the title shares the body's column and the Compass workspace cards keep the column's edge", () => {
+  it("B-14 Be heard: the title shares the body's column and the Guide workspace cards keep the column's edge", () => {
     expect(declared(styles, ".bevoice-screen--desktop .bevoice-ph", "width"))
       .toBe(declared(styles, ".bevoice-screen--desktop .bevoice-body", "width"));
     expect(declared(styles, ".bevoice-screen--desktop .bevoice-ph", "margin-inline")).toBe("auto");
     expect(declared(styles, ".bevoice-screen--desktop .bevoice-ph", "box-sizing")).toBe("border-box");
     expect(sides(declared(styles, ".bevoice-ph", "padding"))).toEqual(sides(declared(styles, ".bevoice-body", "padding")));
     expect(declared(styles, ".bevoice-body > .eng-root", "margin-inline")).toBe("0");
+    for (const side of ["left", "right"]) {
+      const property = `padding-${side}`;
+      const narrow = "@media (max-width: 360px)";
+      expect(declared(styles, ".bevoice-screen > .protohead", property, narrow)).toBe("12px");
+      expect(declared(styles, ".bevoice-screen > .bevoice-ph", property, narrow)).toBe("12px");
+      expect(declared(styles, ".bevoice-body", property, narrow)).toBe("12px");
+    }
     // The engagement root is mounted straight inside the Be heard body.
     expect(read("src/features/engagement/MemberEngagement.jsx")).toContain('return <section className="eng-root" data-testid="member-engagement">');
     expect(read("src/views/VoiceView.jsx")).toMatch(/<div className="bevoice-body">[\s\S]*?<MemberEngagement [^\n]*\/>\}\n[\s\S]*?<\/div>/);
+  });
+
+  it("S-B terms re-acceptance keeps its documents and controls inside the card", () => {
+    expect(declared(styles, ".legal-acceptance", "padding")).toBe("20px");
+    expect(declared(styles, ".legal-acceptance__documents", "list-style")).toBe("none");
+    expect(declared(styles, ".legal-acceptance__documents > li", "padding")).toBe("8px 12px");
+    expect(declared(styles, ".legal-acceptance__documents > li", "border")).toBe("1px solid var(--border)");
+    expect(declared(styles, '.legal-acceptance input[type="checkbox"]::before', "width"))
+      .toBe(declared(styles, ".rqi-form .rtj-consent input", "width"));
+    expect(declared(styles, '.legal-acceptance input[type="checkbox"]', "width")).toBe("48px");
+    expect(declared(styles, ".legal-acceptance__check", "min-height")).toBe("48px");
+    expect(read("src/components/LegalAcceptancePrompt.jsx")).toContain("className=\"legal-acceptance__documents\"");
+    expect(read("src/components/LegalAcceptancePrompt.jsx")).toContain("checkLabelClassName=\"legal-acceptance__check\"");
+    expect(read("src/components/LegalAcceptancePrompt.jsx")).not.toContain('legalAcceptance.version');
   });
 });

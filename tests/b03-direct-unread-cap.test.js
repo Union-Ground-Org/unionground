@@ -38,7 +38,7 @@ const baseProfile = {
   first_name: "Darnell",
   full_name: "Darnell Foster",
   initials: "DF",
-  role_line: "Member",
+  role_line: "Worker",
   member_since: 2023,
   language: "en",
   notification_prefs: { deadlines: true, cases: true, votes: true, events: true },
@@ -79,7 +79,7 @@ import {loadDashboard} from '../apps/mobile/src/services/supabase';
 it('direct unread agrees across real loaders beyond the PostgREST row cap',async()=>{
  vi.spyOn(console,'warn').mockImplementation(()=>{});
  const messages=Array.from({length:1001},(_,i)=>({id:`m${i}`,conversation_id:'c1',user_id:'user-1',sender_kind:'steward',body:`message ${i}`,read_at:i===1000?null:'2026-08-01T00:00:00Z',created_at:new Date(Date.UTC(2025,0,1)+i*60000).toISOString()}));
- const conversation={id:'c1',title:'Steward',created_at:'2025-01-01T00:00:00Z',updated_at:messages.at(-1).created_at};
+ const conversation={id:'c1',user_id:'user-1',title:'Steward',created_at:'2025-01-01T00:00:00Z',updated_at:messages.at(-1).created_at};
  const tables=memberAppTables({member_conversations:{data:[conversation],error:null},member_conversation_summaries:{data:[{conversation_id:'c1',latest_message:messages.at(-1).body,unread_count:1}],error:null}});
  const client=fakeClient({tables,rpcs:memberAppRpcs});
  const oldFrom=client.from; const reads=[];
@@ -114,4 +114,40 @@ it('direct unread agrees across real loaders beyond the PostgREST row cap',async
  expect(reads[1].cursor).toContain(messages[1].created_at);
  expect(native.conversations[0].unreadCount).toBe(1);
  expect(web.conversations[0].unread,'web must use the same unbounded server unread summary as native').toBe(native.conversations[0].unreadCount);
+});
+
+it.each([
+  ['en', 'Message removed'],
+  ['es', 'Mensaje eliminado'],
+])('localizes the removed preview and corrects the web unread count (%s)', async (language, preview) => {
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const removed = {
+    id: 'removed',
+    conversation_id: 'c1',
+    user_id: 'user-1',
+    sender_kind: 'steward',
+    body: '',
+    read_at: null,
+    created_at: '2026-10-29T22:23:00Z',
+    redacted_at: '2026-11-24T22:17:00Z',
+  };
+  const conversation = { id: 'c1', user_id: 'user-1', title: 'Steward', updated_at: removed.created_at };
+  const client = fakeClient({
+    tables: memberAppTables({
+      member_profiles: { data: { ...baseProfile, language }, error: null },
+      member_conversations: { data: [conversation], error: null },
+      member_messages: { data: [removed], error: null },
+      member_conversation_summaries: {
+        data: [{ conversation_id: 'c1', latest_message: '', unread_count: 1 }],
+        error: null,
+      },
+    }),
+    rpcs: memberAppRpcs,
+  });
+  try {
+    const web = await loadMemberApp(client, { id: 'user-1', email: 'review@example.invalid' });
+    expect(web.conversations[0]).toMatchObject({ preview, unread: 0 });
+  } finally {
+    warnings.mockRestore();
+  }
 });

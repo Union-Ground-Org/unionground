@@ -1,0 +1,38 @@
+{
+  "note": "#13183: each person's own Home card order. These functions derive the caller, so a neighbour's saved order must never change the caller's answer.",
+  "functions": {
+    "open_my_home_layout(p_surface text)": {
+      "reason": "#13183: the caller opens their own website Home order. No row is seeded for the caller, so the answer is the default order whatever other organizations', chapters' or units' people saved.",
+      "arguments": {
+        "p_surface": "web"
+      }
+    },
+    "reset_my_home_layout(p_surface text)": {
+      "reason": "#13183: the caller returns their own website Home to the default order. The answer is the default whatever other people saved.",
+      "arguments": {
+        "p_surface": "web"
+      }
+    },
+    "set_my_home_layout(p_surface text, p_order text[])": {
+      "reason": "#13183: the caller saves their own website Home order of two card keys. The answer echoes the saved order; other people's orders must not change it.",
+      "arguments": {
+        "p_surface": "web",
+        "p_order": [
+          "today",
+          "cases"
+        ]
+      }
+    },
+    "set_my_home_layout_for_home(p_surface text, p_home text, p_order text[])": {
+      "reason": "#13183, a valid named-Home save must reach the caller's own merge and echo the same order with or without another organization's, chapter's or unit's saved rows. Generic text arguments cannot select a valid Home.",
+      "arguments": {
+        "p_surface": "web",
+        "p_home": "member",
+        "p_order": [
+          "today",
+          "cases"
+        ]
+      }
+    }
+  }
+}

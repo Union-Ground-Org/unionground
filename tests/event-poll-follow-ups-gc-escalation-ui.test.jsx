@@ -1,13 +1,14 @@
 // REQ-UG-EVENT-AND-POLL-FOLLOW-UPS-20261001 and
 // REQ-UG-GC-ESCALATION-FLAGS-20261001: the steward's draft announcements
 // and the coordinator's deadline escalation badges.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AnnouncementDrafts } from "../src/components/AnnouncementDrafts.jsx";
 import { CaseworkOperationsPanel } from "../src/components/CaseworkOperationsPanel.jsx";
 import { loadCaseworkEscalationFlags } from "../src/lib/caseworkApi.js";
 import { listAnnouncementDrafts, resolveAnnouncementDraft } from "../src/lib/memberApi.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { openCaseToolsTab } from "./helpers/caseToolsTabs.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
 const DRAFT = { id: "d1", title: "Upcoming: Contract town hall", body: "Contract town hall\n\nDate: Monday, October 5", eventId: "e1", createdAt: "2026-10-02T10:00:00Z" };
@@ -18,7 +19,7 @@ describe("announcement drafts", () => {
     expect(view.container).toBeEmptyDOMElement();
   });
 
-  it("shows an initial draft-load failure and lets the Steward retry", async () => {
+  it("shows an initial draft-load failure and lets the committee member retry", async () => {
     const api = { listDrafts: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([DRAFT]) };
     render(<LanguageProvider lang="en"><AnnouncementDrafts api={api} onUse={vi.fn()} /></LanguageProvider>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Drafts couldn’t be loaded.");
@@ -181,12 +182,18 @@ describe("coordinator escalation badges", () => {
     const data = { scope: { id: "case-1", organization_id: "org-1", chapter_id: "ch-1", step: "Intake", status: "active", is_restricted: false }, strength: [], deadlines, checklists: [], transitions: [], alerts: [], management: [], retaliation: [], links: [], reminders: [] };
     const api = { loadCaseworkCase: vi.fn().mockResolvedValue(data) };
     const english = render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" api={api} onNotice={vi.fn()} onChanged={vi.fn()} /></LanguageProvider>);
+    // The summary above the tabs carries the next deadline's badge on every tab.
     expect(await screen.findByText("Escalated: overdue")).toBeVisible();
-    expect(screen.getByText("Escalated: due within 48 hours")).toBeVisible();
-    expect(screen.getAllByText(/^Escalated:/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Escalated:/)).toHaveLength(1);
+    await openCaseToolsTab("steps");
+    const center = within(screen.getByRole("heading", { name: "Deadline center" }).closest("article"));
+    expect(center.getByText("Escalated: overdue")).toBeVisible();
+    expect(center.getByText("Escalated: due within 48 hours")).toBeVisible();
+    expect(center.getAllByText(/^Escalated:/)).toHaveLength(2);
     english.unmount();
     render(<LanguageProvider lang="es"><CaseworkOperationsPanel caseId="case-1" api={api} onNotice={vi.fn()} onChanged={vi.fn()} /></LanguageProvider>);
     expect(await screen.findByText("Escalado: vencido")).toBeVisible();
+    await openCaseToolsTab("steps");
     expect(screen.getByText("Escalado: vence en menos de 48 horas")).toBeVisible();
   });
 });
@@ -212,7 +219,7 @@ describe("announcement drafts while one is dismissed", () => {
   });
 });
 
-// #8973 review P1-1: the parent's publishing lock still holds both draft
+// #8973: the parent's publishing lock still holds both draft
 // controls; a draft cannot be used or dismissed while a broadcast publishes.
 describe("announcement drafts while their parent publishes", () => {
   it("refuses Dismiss and Use while the parent is publishing", async () => {

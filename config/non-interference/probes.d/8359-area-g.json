@@ -1,0 +1,155 @@
+{
+  "note": "#8359 area G (integrations, sign-in and platform operator functions). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "authorize_google_drive_filing(p_action text, p_target_kind text, p_target_id text)": {
+      "reason": "A steward with a connected organization Drive asks to file into the folder of a case assigned to them.",
+      "arguments": {
+        "p_action": "upload",
+        "p_target_kind": "case",
+        "p_target_id": "@member_cases__assigned"
+      }
+    },
+    "begin_constant_contact_oauth(p_state_hash text, p_code_verifier text, p_redirect_uri text, p_browser_binding_hash text, p_expires_at timestamp with time zone)": {
+      "reason": "An organization administrator starts a Constant Contact connection whose state expires ten minutes after the call.",
+      "arguments": {
+        "p_state_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_code_verifier": "fictional-area-g-code-verifier-0000000000000000",
+        "p_redirect_uri": "https://unionground.org/api/constant-contact-oauth",
+        "p_browser_binding_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_expires_at": "@b8359g__oauthExpiry"
+      }
+    },
+    "begin_google_drive_oauth(p_state_hash text, p_code_verifier text, p_redirect_uri text, p_expires_at timestamp with time zone)": {
+      "reason": "An organization administrator starts a Google Drive connection whose state expires ten minutes after the call.",
+      "arguments": {
+        "p_state_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_code_verifier": "fictional-area-g-code-verifier-0000000000000000",
+        "p_redirect_uri": "https://unionground.org/api/google-drive-oauth",
+        "p_expires_at": "@b8359g__oauthExpiry"
+      }
+    },
+    "civic_request_bill(p_org text, p_jurisdiction text, p_session text, p_identifier text)": {
+      "reason": "A chapter officer asks to track a federal bill for their own chapter.",
+      "arguments": {
+        "p_org": "$chapterId",
+        "p_jurisdiction": "us",
+        "p_session": "119",
+        "p_identifier": "HR 8359"
+      }
+    },
+    "claim_mfa_recovery_code(p_code text)": {
+      "reason": "A member claims one of their own unused recovery codes in their own session.",
+      "arguments": {
+        "p_code": "@b8359g__recoveryCode"
+      }
+    },
+    "create_integration_api_key(p_name text, p_key_hash text, p_key_prefix text)": {
+      "reason": "An organization administrator adds an API key for their own organization.",
+      "arguments": {
+        "p_name": "Fictional area G key",
+        "p_key_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_key_prefix": "ni-8359g"
+      }
+    },
+    "create_integration_webhook(p_url text, p_events text[])": {
+      "reason": "An organization administrator adds a webhook for one event of their own organization.",
+      "arguments": {
+        "p_url": "https://hooks.example.org/fictional-area-g-new",
+        "p_events": [
+          "case.opened"
+        ]
+      }
+    },
+    "download_resource_catalog_item(p_file_id uuid)": {
+      "reason": "A member downloads an approved catalog file of their own organization.",
+      "arguments": {
+        "p_file_id": "@b8359g__catalogFile"
+      }
+    },
+    "draft_field_note_packet(p_issue_key text, p_title text)": {
+      "reason": "An organization administrator drafts a packet from the included field notes of one issue of their organization.",
+      "arguments": {
+        "p_issue_key": "b8359g-packet",
+        "p_title": "Fictional area G packet"
+      }
+    },
+    "enqueue_constant_contact_sync(p_limit_count integer)": {
+      "reason": "An organization administrator queues a sync of their own connected Constant Contact account.",
+      "arguments": {
+        "p_limit_count": 25
+      }
+    },
+    "enqueue_integration_job(p_provider text, p_job_kind text, p_idempotency_key text)": {
+      "reason": "An organization administrator queues a health check of their own connected Drive.",
+      "arguments": {
+        "p_provider": "google_drive",
+        "p_job_kind": "provider_health",
+        "p_idempotency_key": "b8359066-0000-4000-8000-000000000702"
+      }
+    },
+    "enqueue_integration_webhook_test(p_webhook_id uuid, p_event_name text, p_event_id text)": {
+      "reason": "An organization administrator queues a test delivery of a subscribed event to their own webhook.",
+      "arguments": {
+        "p_webhook_id": "@b8359g__webhook",
+        "p_event_name": "case.opened",
+        "p_event_id": "test:b8359066-0000-4000-8000-000000000703"
+      }
+    },
+    "issue_scim_token(p_label text, p_token_hash text, p_token_prefix text, p_expires_in_days integer)": {
+      "reason": "An organization administrator with SCIM switched on issues a provisioning token for their own organization.",
+      "arguments": {
+        "p_label": "Fictional area G new token",
+        "p_token_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_token_prefix": "ug_scim_8359",
+        "p_expires_in_days": 30
+      },
+      "release": "features.integrations.scim"
+    },
+    "prepare_twilio_sms_send(p_member_id uuid, p_purpose text, p_body_digest text, p_idempotency_key uuid)": {
+      "reason": "An organization administrator with a connected Twilio account prepares a policy notice to a consenting member of their organization.",
+      "arguments": {
+        "p_member_id": "@b8359g__smsMember",
+        "p_purpose": "policy_notice",
+        "p_body_digest": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_idempotency_key": "b8359066-0000-4000-8000-000000000704"
+      }
+    },
+    "register_my_native_push_installation(p_installation_id uuid, p_provider text, p_environment text, p_device_token text, p_expected_user_id uuid, p_expected_session_handle text)": {
+      "reason": "A member registers a phone for push in their own current session.",
+      "arguments": {
+        "p_installation_id": "b8359066-0000-4000-8000-000000000705",
+        "p_provider": "fcm",
+        "p_environment": "production",
+        "p_device_token": "fictional-area-g-device",
+        "p_expected_user_id": "$callerId",
+        "p_expected_session_handle": "@ni27_caller_handle"
+      }
+    },
+    "revoke_scim_token(p_token_id uuid)": {
+      "reason": "An organization administrator with SCIM switched on revokes a live provisioning token of their own organization.",
+      "arguments": {
+        "p_token_id": "@b8359g__scimToken"
+      },
+      "release": "features.integrations.scim"
+    },
+    "rotate_integration_webhook_secret(p_webhook_id uuid)": {
+      "reason": "An organization administrator rotates the signing secret of their own webhook.",
+      "arguments": {
+        "p_webhook_id": "@b8359g__webhook"
+      }
+    },
+    "run_next_integration_job()": {
+      "reason": "An organization administrator runs the oldest queued health check of their own organization.",
+      "arguments": {}
+    },
+    "write_sensitive_content(p_operation text, p_arguments jsonb, p_envelopes jsonb, p_ticket uuid)": {
+      "reason": "A chapter coordinator runs the retaliation pattern scan of their own chapter with the trusted-write ticket issued for exactly that call.",
+      "arguments": {
+        "p_operation": "casework_scan_retaliation_patterns",
+        "p_arguments": "@b8359g__sensitiveArguments",
+        "p_envelopes": "{}",
+        "p_ticket": "@b8359g__sensitiveTicket"
+      }
+    }
+  }
+}

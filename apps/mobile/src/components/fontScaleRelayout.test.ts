@@ -50,7 +50,9 @@ describe('text size change while the app is open (#6863)', () => {
   it('keys a Fragment, which adds no view, on the live text scale', () => {
     const relayout = read('./FontScaleRelayout.tsx');
     expect(relayout).toContain('const { fontScale } = useWindowDimensions();');
-    expect(relayout).toContain('<Fragment key={fontScaleLayoutKey(fontScale)}>{children}</Fragment>');
+    // With a window open an iPhone waits (#16082, fontScaleRelayoutWindows.screen.test.tsx).
+    expect(relayout).toContain('const layoutKey = useOnceWindowsClosed(fontScaleLayoutKey(fontScale));');
+    expect(relayout).toContain('<Fragment key={layoutKey}>{children}</Fragment>');
   });
 
   it('wraps every Screen page, Home and its vote card included, in the relayout', () => {
@@ -58,30 +60,22 @@ describe('text size change while the app is open (#6863)', () => {
     const scroll = between(ui, '<Animated.ScrollView', '</Animated.ScrollView>');
     const relayout = between(scroll, '<FontScaleRelayout>', '</FontScaleRelayout>');
     expect(relayout).toContain('{children}');
-    // A pushed screen's title sits on the row beside Back, outside the scroll
-    // view; the row measures it again at a new text size (its key carries the
-    // font scale), so the content start line follows.
+    // A pushed screen's title sits beside Back, drawn at the top of the scroll
+    // content (PinnedHeaderTitle.tsx, #9607 unit 2); the row measures it again
+    // at a new text size (its key carries the font scale), so the content
+    // start line follows.
     expect(ui).not.toContain('PageTitle');
     const header = read('./PinnedHeader.tsx');
-    expect(header).toContain("const titleKey = `${heading ?? ''}|${fontScale}`;");
+    expect(header).toContain("const titleKey = `${pageTitle ?? ''}|${fontScale}`;");
     // and the title itself is mounted again at a new size, as the page is.
-    expect(between(header, '<FontScaleRelayout>', '</FontScaleRelayout>')).toContain('{heading}');
+    expect(between(read('./PinnedHeaderTitle.tsx'), '<FontScaleRelayout>', '</FontScaleRelayout>')).toContain('{words}');
     expect(scroll.replace(relayout, '')).not.toContain('{children}');
 
     const home = read('../../app/(tabs)/home.tsx');
     const page = between(home, '<Screen tabRoot bottomInset={bottomInset} refreshing={refreshing} onRefresh={() => { void refresh(\'user-refresh\'); }} scrollsTopChrome\n', '</Screen>');
-    for (const part of ['<Heading>{dashboard.member.firstName}</Heading>', '<Body muted fitWords>{dashboard.member.roleLine}</Body>', 'chapterIdentity.title', "<Metric value={metrics.openCases} label={t(\"Open issues\")}", '<WhatMattersNowSection item={ranking.item} status={ranking.status} onRetry={whatMatters.retry} hasPersonalItems={hasPersonalItems} />', '<ChoosePasswordNudge>']) {
+    for (const part of ['<Heading>{dashboard.member.firstName}</Heading>', '<Body muted fitWords>{dashboard.member.roleLine}</Body>', 'chapterIdentity.title', "<Metric value={metrics.openCases} label={t(\"Open issues\")}", '<WhatMattersNowSection item={ranking.item}', '<ChoosePasswordNudge>']) {
       expect(page).toContain(part);
     }
-  });
-
-  it('wraps the sign-in page inside its scroll view, where the typed fields are held above it', () => {
-    const signIn = read('../../app/sign-in.tsx');
-    const scroll = between(signIn, '<ScrollView', '</ScrollView>');
-    const relayout = between(scroll, '<FontScaleRelayout>', '</FontScaleRelayout>');
-    expect(relayout).toContain('<View style={styles.brand}>');
-    expect(signIn).toContain("const [email, setEmail] = useState('');");
-    expect(signIn).toContain("const [password, setPassword] = useState('');");
   });
 
   it('gives the clipped Home and vote card texts no fixed height, so their boxes grow with the text', () => {

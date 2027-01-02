@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatLearningInstant, instantFromLocalInput } from "../src/features/learningContent/time.js";
+import { formatLearningInstant } from "../src/features/learningContent/time.js";
 import { LearningPublicationPanel } from "../src/features/learningContent/LearningPublicationPanel.jsx";
 import { LearningHistoryPanel } from "../src/features/learningContent/LearningHistoryPanel.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { learningContentCopy } from "../src/lib/i18n/learningContent.js";
 import { normalizeLearningItem } from "../src/features/learningContent/model.js";
 
@@ -36,20 +38,19 @@ describe("Eastern publication clocks", () => {
     await waitFor(()=>expect(document.querySelector('time')).toHaveTextContent(/11:51.*EST/));
     expect(document.querySelector('time')).toHaveAttribute('datetime',winter);
   });
-  it.each(["en","es"])("names the local input zone separately and submits that zone's actual instant in %s",async(lang)=>{
+  it.each(["en","es"])("reads the schedule on the chapter's clock, named under the fields, in %s",async(lang)=>{
     vi.useFakeTimers({toFake:["Date"],now:new Date("2026-11-09T17:00:00Z")});
-    const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
     const tr=learningContentCopy(lang),api={transition:vi.fn().mockResolvedValue(item)};
-    render(<LearningPublicationPanel api={api} scope={{locale:lang,chapterId:"fixture"}} item={{...item,status:"draft"}} dirty={false} tr={tr} onChanged={vi.fn()} />);
-    const caption=screen.getByText(tr("publish.timeZone",{timezone:zone}));
-    expect(caption).toHaveTextContent(zone);
-    expect(caption).toHaveTextContent(/ET/);
+    const zones={released:true,organization:{timeZone:"America/New_York"},chapters:[{chapterId:"fixture",timeZone:"America/Los_Angeles"}],units:[],personTimeZone:"Asia/Tokyo"};
+    render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={{zones,ready:true}}>
+      <LearningPublicationPanel api={api} scope={{locale:lang,chapterId:"fixture"}} item={{...item,chapter_id:"fixture",status:"draft"}} dirty={false} tr={tr} onChanged={vi.fn()} />
+    </GroupTimeZonesProvider></LanguageProvider>);
     const starts=screen.getByLabelText(tr("publish.startsAt"));
-    expect(starts.getAttribute("aria-describedby").split(" ")).toContain(caption.id);
+    const caption=document.getElementById(starts.getAttribute("aria-describedby"));
+    expect(caption).toHaveTextContent(/Los Angeles/);
     fireEvent.change(starts,{target:{value:"2026-11-18T13:00"}});
     fireEvent.click(screen.getByRole("button",{name:tr("publish.schedule")}));
-    const expected={"America/New_York":"2026-11-18T18:00:00.000Z","America/Los_Angeles":"2026-11-18T21:00:00.000Z","Asia/Tokyo":"2026-11-18T04:00:00.000Z",UTC:"2026-11-18T13:00:00.000Z"}[zone];
-    expect(instantFromLocalInput("2026-11-18T13:00")).toBe(expected);
+    const expected="2026-11-18T21:00:00.000Z";
     await waitFor(()=>expect(api.transition).toHaveBeenCalledWith(expect.objectContaining({startsAt:expected,endsAt:null,action:"schedule"})));
   });
 });

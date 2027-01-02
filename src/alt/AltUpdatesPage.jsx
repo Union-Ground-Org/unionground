@@ -14,11 +14,19 @@
 // show only when the records name more than one place, and never name a
 // chapter the directory does not. The prototype's per-record page has no counterpart: each card
 // opens the record where the app keeps it.
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./fern-activity.css";
+import { eventTypeText } from "../lib/i18n/eventTypes.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
+import { formatReaderMoment } from "../lib/i18n/readerMoment.js";
+import { itemTimeZone, useGroupTimeZones, viewerTimeZone } from "../lib/groupTimeZones.js";
 import { loadRecordChapters } from "../lib/memberApi.js";
 import { Icon } from "./icons.jsx";
-import { formatClock, formatDay, formatNumber, relativeTime } from "./format.js";
+import { formatNumber, relativeTime } from "./format.js";
+import { foldForSearch } from "../lib/nameSearch.js";
 import { DAY, RECORD_TYPES, dayKey } from "./recordIndex.js";
 
 export const UPDATES_PAGE = 24;
@@ -85,15 +93,20 @@ export function withChapter(item, lookup) {
 // so what is coming stays listed), chapter and every search word.
 export function filterUpdates(items, { type = "all", range = "90", q = "", chapter = EVERY_CHAPTER } = {}, now = new Date()) {
   const from = range === "all" ? -Infinity : dayKey(now) - (Number(range) - 1) * DAY;
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = foldForSearch(q).split(/\s+/).filter(Boolean);
   return items.filter((item) => (type === "all" || item.type === type)
     && inChapter(item, chapter)
     && item.at.getTime() >= from
-    && (!terms.length || terms.every((term) => `${item.title} ${recordWho(item)} ${recordBody(item)}`.toLowerCase().includes(term))));
+    && (!terms.length || terms.every((term) => foldForSearch(`${item.title} ${recordWho(item)} ${recordBody(item)}`).includes(term))));
 }
 
 export default function AltUpdatesPage({ items: rawItems = [], chapters = null, client = null, memberId = null, onOpenItem = null, onOpenHome = null, now: nowProp = null }) {
   const { t, lang } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const viewerZone = viewerTimeZone(zones);
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const pageName = t("altShell.allUpdates");
+  const accentStart = pageName.lastIndexOf(" ") + 1;
   const now = nowProp ?? new Date();
   const [type, setType] = useState("all");
   const [range, setRange] = useState("90");
@@ -122,6 +135,12 @@ export default function AltUpdatesPage({ items: rawItems = [], chapters = null, 
   const card = (item) => {
     const past = item.at.getTime() < now.getTime();
     const body = recordBody(item);
+    const calendarDate = item.type === "event" ? item.source?.eventDate : null;
+    const stamp = calendarDate ? formatCalendarDay(calendarDate, lang) : formatReaderMoment(item.at, lang, viewerZone,
+      item.type === "event" || item.type === "vote" ? itemTimeZone(zones, { timeZone: item.source?.timeZone, chapterId: item.chapterId }) : null);
+    const when = calendarDate
+      ? eventTypeText(lang, item.kind === "deadline" ? "deadline" : "date_only")
+      : t(`altShell.updatesWhen_${item.type}${past ? "" : "Next"}`);
     return (
       <button key={item.id} type="button" className="ug-ev ug-on-light ug-as-link" onClick={() => onOpenItem?.(item)}>
         <div className="ug-ev-who">
@@ -132,7 +151,7 @@ export default function AltUpdatesPage({ items: rawItems = [], chapters = null, 
         <h3>{item.title}</h3>
         {body ? <p>{body}</p> : null}
         <div className="ug-ev-meta">
-          <div><Icon name="calendar" /><span>{t(`altShell.updatesWhen_${item.type}${past ? "" : "Next"}`)}<b>{formatDay(item.at, lang, { year: true })} · {formatClock(item.at, lang)}</b><span>{relativeTime(item.at, t, now)}</span></span></div>
+          <div><Icon name="calendar" /><span>{when}<b>{stamp}</b>{!calendarDate && <span>{relativeTime(item.at, t, now)}</span>}</span></div>
         </div>
       </button>
     );
@@ -142,42 +161,54 @@ export default function AltUpdatesPage({ items: rawItems = [], chapters = null, 
     <>
       <section className="ug-page-hero ug-alt-updates-hero">
         <div className="ug-wrap">
-          <nav className="ug-crumbs" aria-label={t("altShell.crumbs")}>
-            {onOpenHome ? <a href="/m" onClick={(event) => { if (!plainClick(event)) return; event.preventDefault(); onOpenHome(); }}>{t("altShell.now")}</a> : <span>{t("altShell.now")}</span>}
-            <Icon name="right" /><span aria-current="page">{t("altShell.allUpdates")}</span>
-          </nav>
-          <h1>{t("altShell.updatesH1Lead")}<span className="ug-accent">{t("altShell.updatesH1Accent")}</span>{t("altShell.updatesH1Tail")}</h1>
-          <p className="ug-lede">{t("altShell.pageLede_updates")}</p>
-          <div className="ug-toolbar">
-            <label className="ug-search-in">
-              <span className="ug-sr">{t("altShell.updatesSearch")}</span>
-              <Icon name="search" />
-              <input type="search" placeholder={t("altShell.updatesSearch")} value={q} onChange={(event) => reset(setQ)(event.target.value)} />
-            </label>
-            <div className="ug-seg" role="group" aria-label={t("altShell.tlRange")}>
-              {UPDATE_RANGES.map((value) => (
-                <button key={value} type="button" aria-pressed={range === value} onClick={() => reset(setRange)(value)}>{t(`altShell.updatesRange_${value}`)}</button>
-              ))}
+          <div className="ug-updates-intro">
+            <nav className="ug-crumbs" aria-label={t("altShell.crumbs")}>
+              {onOpenHome ? <a href="/m" onClick={(event) => { if (!plainClick(event)) return; event.preventDefault(); onOpenHome(); }}>{t("altShell.now")}</a> : <span>{t("altShell.now")}</span>}
+              <Icon name="right" /><span aria-current="page">{pageName}</span>
+            </nav>
+            <h1>{pageName.slice(0, accentStart)}<span className="ug-accent">{pageName.slice(accentStart)}</span></h1>
+            <p className="ug-lede">{t("altShell.pageLede_updates")}</p>
+            {fern && list.length > 0 && (
+              <ChartArrival as="dl" className="fern-activity-figures" name="fern-updates-matching">
+                <div>
+                  <dt>{t("altShell.updatesMatching")}</dt>
+                  <dd><ArrivalCount value={list.length} /></dd>
+                </div>
+              </ChartArrival>
+            )}
+          </div>
+          <div className="ug-updates-filters">
+            <div className="ug-toolbar">
+              <label className="ug-search-in">
+                <span className="ug-sr">{t("altShell.updatesSearch")}</span>
+                <Icon name="search" />
+                <input type="search" placeholder={t("altShell.updatesSearch")} value={q} onChange={(event) => reset(setQ)(event.target.value)} />
+              </label>
+              <div className="ug-seg" role="group" aria-label={t("altShell.tlRange")}>
+                {UPDATE_RANGES.map((value) => (
+                  <button key={value} type="button" aria-pressed={range === value} onClick={() => reset(setRange)(value)}>{t(`altShell.updatesRange_${value}`)}</button>
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="ug-chips ug-alt-updates-chips" role="group" aria-label={t("altShell.updatesType")}>
-            <button className="ug-chip" type="button" aria-pressed={type === "all"} onClick={() => reset(setType)("all")}>{t("altShell.filterAll")} <span className="ug-n">{base.length}</span></button>
-            {RECORD_TYPES.map((value) => (
-              <button key={value} className="ug-chip" type="button" aria-pressed={type === value} onClick={() => reset(setType)(value)}>
-                {t(`altShell.typePlural_${value}`)} <span className="ug-n">{base.filter((item) => item.type === value).length}</span>
-              </button>
-            ))}
-          </div>
-          {places.length ? (
-            <div className="ug-chips ug-alt-updates-chips ug-alt-updates-places" role="group" aria-label={t("altShell.updatesChapter")}>
-              <button className="ug-chip" type="button" aria-pressed={where === EVERY_CHAPTER} onClick={() => reset(setChapter)(EVERY_CHAPTER)}>{t("altShell.updatesChapterAll")}</button>
-              {places.map((place) => (
-                <button key={place.id} className="ug-chip" type="button" aria-pressed={where === place.id} onClick={() => reset(setChapter)(place.id)}>
-                  {place.name ?? t("altShell.updatesChapterOrg")} <span className="ug-n">{placeCount(place.id)}</span>
+            <div className="ug-chips ug-alt-updates-chips" role="group" aria-label={t("altShell.updatesType")}>
+              <button className="ug-chip" type="button" aria-pressed={type === "all"} onClick={() => reset(setType)("all")}>{t("altShell.filterAll")} <span className="ug-n">{base.length}</span></button>
+              {RECORD_TYPES.map((value) => (
+                <button key={value} className="ug-chip" type="button" aria-pressed={type === value} onClick={() => reset(setType)(value)}>
+                  {t(`altShell.typePlural_${value}`)} <span className="ug-n">{base.filter((item) => item.type === value).length}</span>
                 </button>
               ))}
             </div>
-          ) : null}
+            {places.length ? (
+              <div className="ug-chips ug-alt-updates-chips ug-alt-updates-places" role="group" aria-label={t("altShell.updatesChapter")}>
+                <button className="ug-chip" type="button" aria-pressed={where === EVERY_CHAPTER} onClick={() => reset(setChapter)(EVERY_CHAPTER)}>{t("altShell.updatesChapterAll")}</button>
+                {places.map((place) => (
+                  <button key={place.id} className="ug-chip" type="button" aria-pressed={where === place.id} onClick={() => reset(setChapter)(place.id)}>
+                    {place.name ?? t("altShell.updatesChapterOrg")} <span className="ug-n">{placeCount(place.id)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       </section>
       <section className="ug-wrap ug-alt-updates">

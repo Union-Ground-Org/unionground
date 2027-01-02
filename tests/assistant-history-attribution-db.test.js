@@ -48,11 +48,16 @@ describe("assistant history attribution (static)", () => {
     expect(sql).toMatch(/update public\.member_guide_messages m\s+set organization_id = st\.organization_id\s+from stamped_threads st\s+where m\.thread_id = st\.id\s+and m\.user_id = st\.user_id\s+and m\.organization_id is null;/);
   });
 
-  it("leaves the immutability trigger function as 20261003050000 defined it", () => {
+  it("keeps the stamp immutable in every version of the trigger function", () => {
     const definers = migrationFiles()
-      .filter(({ sql: text }) => /function private\.stamp_retention_member_scope\(/.test(stripComments(text)))
-      .map(({ name }) => name);
-    expect(definers).toEqual(["20261003050000_automation_minutes_exports_retention_sources.sql"]);
+      .filter(({ sql: text }) => /function private\.stamp_retention_member_scope\(/i.test(stripComments(text)));
+    // #15743 lets a new notice pass earlier; a change of an existing row is refused as before.
+    expect(definers.map(({ name }) => name.replace(/^\d+_/, ""))).toEqual([
+      "automation_minutes_exports_retention_sources.sql", "large_chapters_read_and_notify_in_time.sql"]);
+    for (const { sql: text } of definers) {
+      const body = text.slice(text.search(/function private\.stamp_retention_member_scope\(/i));
+      expect(body.slice(0, body.search(/\$(?:function)?\$;/))).toContain("retention ownership is immutable");
+    }
   });
 });
 

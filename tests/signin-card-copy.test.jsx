@@ -11,6 +11,14 @@ describe.each(["en", "es"])("sign-in card copy (%s)", (lang) => {
   const client = { auth: { setSession: vi.fn() } };
   const show = (props = {}) => render(<LanguageProvider lang={lang}><AuthScreen client={client} lang={lang} {...props} /></LanguageProvider>);
 
+  it("gives single sign-on and passkey one plain line of help each", () => {
+    for (const key of ["auth.ssoHelp", "auth.securityKeyHelp"]) {
+      const text = copy[key];
+      expect(text.split(/(?<=\.)\s+/u)).toHaveLength(1);
+      expect(text.length).toBeLessThanOrEqual(120);
+    }
+  });
+
   it("names the password method once and shows its fields directly", () => {
     show();
     const card = screen.getByRole("region", { name: copy["auth.passwordTitle"] });

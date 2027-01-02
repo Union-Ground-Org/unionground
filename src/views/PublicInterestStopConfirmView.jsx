@@ -5,8 +5,8 @@ import { runBusyWrite } from "../lib/busyWrite.js";
 import { isDemoHost } from "../lib/demoOrigin.js";
 import { useLang } from "../lib/LanguageContext.jsx";
 
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25, SINGLE-USE EMAIL CONFIRMATION). The emailed "stop public
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921.
+// The emailed "stop public
 // updates" link lands here as `/stop-updates#confirm=<token>`: fragment-only
 // delivery, the same discipline as /invite, so the secret never reaches a
 // server log, a referrer or the query string. The page scrubs the URL before

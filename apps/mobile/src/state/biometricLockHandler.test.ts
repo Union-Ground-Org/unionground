@@ -14,8 +14,9 @@ const callback = provider.match(/const setBiometricLock = useCallback\((async[\s
 if (!callback) throw new Error('Provider biometric-lock callback was not found');
 const executable = ts.transpile(`const handler = ${callback}; handler;`, { target: ts.ScriptTarget.ES2022 });
 
-function runToggle(options: { available: boolean; prompt: boolean }) {
+function runToggle(options: { available: boolean; prompt: boolean; passcode?: boolean }) {
   const biometricsAvailable = vi.fn(async () => options.available);
+  const deviceCanConfirmOwner = vi.fn(async () => options.passcode ?? false);
   const authenticateForUnlock = vi.fn(async () => options.prompt);
   const saveBiometricLockPreference = vi.fn(async () => undefined);
   const setBiometricLockEnabled = vi.fn();
@@ -23,18 +24,34 @@ function runToggle(options: { available: boolean; prompt: boolean }) {
   const select = vi.fn(async () => undefined);
   const biometricLockEnabledRef = { current: true };
   const environment = {
-    biometricsAvailable, authenticateForUnlock, saveBiometricLockPreference,
+    biometricsAvailable, deviceCanConfirmOwner, authenticateForUnlock, saveBiometricLockPreference,
     biometricLockEnabledRef, setBiometricLockEnabled, setLocked,
     haptics: { select },
   };
   const handler = runInNewContext(executable, environment) as (enabled: boolean) => Promise<boolean>;
   return {
-    handler, biometricsAvailable, authenticateForUnlock, saveBiometricLockPreference,
+    handler, biometricsAvailable, deviceCanConfirmOwner, authenticateForUnlock, saveBiometricLockPreference,
     biometricLockEnabledRef, setBiometricLockEnabled, setLocked, select,
   };
 }
 
 describe('provider biometric re-lock write boundary', () => {
+  it.each<'biometricsAvailable' | 'deviceCanConfirmOwner' | 'authenticateForUnlock'>([
+    'biometricsAvailable', 'deviceCanConfirmOwner', 'authenticateForUnlock',
+  ])(
+    'keeps the lock and reports refusal when %s rejects',
+    async (check) => {
+      const run = runToggle({ available: false, passcode: true, prompt: true });
+      run[check].mockRejectedValueOnce(new Error('Device check unavailable'));
+      await expect(run.handler(false)).resolves.toBe(false);
+      expect(run.saveBiometricLockPreference).not.toHaveBeenCalled();
+      expect(run.biometricLockEnabledRef.current).toBe(true);
+      expect(run.setBiometricLockEnabled).not.toHaveBeenCalled();
+      expect(run.setLocked).not.toHaveBeenCalled();
+      expect(run.select).not.toHaveBeenCalled();
+    },
+  );
+
   it('refuses to turn the lock off when the confirmation prompt is cancelled or fails', async () => {
     const run = runToggle({ available: true, prompt: false });
     await expect(run.handler(false)).resolves.toBe(false);
@@ -68,8 +85,23 @@ describe('provider biometric re-lock write boundary', () => {
     expect(confirmed.biometricLockEnabledRef.current).toBe(true);
   });
 
-  it('turns the lock off without a prompt on a device that has lost its enrollment', async () => {
-    const run = runToggle({ available: false, prompt: false });
+  // #14413: a refused Face ID permission or removed enrollment still leaves
+  // the device passcode, so turning the lock off asks for it.
+  it('asks for the device passcode to turn the lock off when Face ID is refused or enrollment is removed', async () => {
+    const refused = runToggle({ available: false, prompt: false, passcode: true });
+    await expect(refused.handler(false)).resolves.toBe(false);
+    expect(refused.authenticateForUnlock).toHaveBeenCalledTimes(1);
+    expect(refused.saveBiometricLockPreference).not.toHaveBeenCalled();
+    expect(refused.biometricLockEnabledRef.current).toBe(true);
+
+    const confirmed = runToggle({ available: false, prompt: true, passcode: true });
+    await expect(confirmed.handler(false)).resolves.toBe(true);
+    expect(confirmed.authenticateForUnlock).toHaveBeenCalledTimes(1);
+    expect(confirmed.saveBiometricLockPreference).toHaveBeenCalledWith(false);
+  });
+
+  it('turns the lock off without a prompt only on a phone with no passcode and no biometrics', async () => {
+    const run = runToggle({ available: false, prompt: false, passcode: false });
     await expect(run.handler(false)).resolves.toBe(true);
     expect(run.authenticateForUnlock).not.toHaveBeenCalled();
     expect(run.saveBiometricLockPreference).toHaveBeenCalledWith(false);
@@ -81,5 +113,14 @@ describe('provider biometric re-lock write boundary', () => {
     await expect(run.handler(true)).resolves.toBe(false);
     expect(run.authenticateForUnlock).not.toHaveBeenCalled();
     expect(run.saveBiometricLockPreference).not.toHaveBeenCalled();
+  });
+
+
+  it('turns the lock off without a prompt on a device that has lost its enrollment', async () => {
+    const run = runToggle({ available: false, prompt: false });
+    await expect(run.handler(false)).resolves.toBe(true);
+    expect(run.authenticateForUnlock).not.toHaveBeenCalled();
+    expect(run.saveBiometricLockPreference).toHaveBeenCalledWith(false);
+    expect(run.biometricLockEnabledRef.current).toBe(false);
   });
 });

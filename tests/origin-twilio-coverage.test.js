@@ -49,7 +49,7 @@ describe("Twilio send boundaries", () => {
   it.each([
     ["untrusted origin", { headers: { ...headers, origin: "https://attacker.test" } }, 403, "untrusted-origin"],
     ["method", { method: "GET" }, 405, "method_not_allowed"],
-    ["sample origin", { headers: { ...headers, host: SAMPLE_HOST, origin: SAMPLE_ORIGIN } }, 403, "untrusted-origin"],
+    ["sample origin", { headers: { ...headers, host: "demo.example.com", origin: "https://demo.example.com" } }, 403, "untrusted-origin"],
     ["missing bearer", { headers: { ...headers, authorization: "" } }, 400, "invalid_request"],
     ["missing body", { body: undefined }, 400, "invalid_request"],
     ["invalid member", { body: { ...body, memberId: "bad" } }, 400, "invalid_request"],
@@ -73,6 +73,11 @@ describe("Twilio send boundaries", () => {
     const calls = upstream({ claim_twilio_sms_send: reply({}, 503) });
     expect(await run({ headers: { ...headers, "idempotency-key": JOB }, body: rest })).toMatchObject({ status: 503, body: { error: "claim_failed" } });
     expect(calls[0].body).toMatchObject({ p_idempotency_key: JOB });
+  });
+  it.each([["a lost reply", () => new Error("offline")], ["a 503", () => reply({}, 503)]])("answers a prepare with %s as unavailable and sends nothing", async (_label, failure) => {
+    const calls = upstream({ prepare_twilio_sms_send: () => failure() });
+    expect(await run()).toMatchObject({ status: 503, body: { ok: false, error: "send_unavailable" } });
+    expect(calls).toHaveLength(1);
   });
   it.each([401, 403, 409])("maps prepare HTTP %i to a flat refusal without claiming", async status => {
     const calls = upstream({ prepare_twilio_sms_send: reply({}, status) });

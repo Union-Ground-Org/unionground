@@ -83,3 +83,37 @@ for (const lang of ["en", "es"]) {
     } finally { await page.close(); }
   });
 }
+
+// #12790 (U05-33, U05-39): in the export schedule form the "1fr 1fr" split gave
+// a wide date-time field its natural width and left its neighbour about 25px,
+// so "Format" and "Dataset" broke one letter per line and their selects showed
+// only a chevron. Each field now keeps at least 12rem or takes the whole row.
+it.each([1280, 1440])("keeps every export schedule field label on one line with a usable select at %i px", async (width) => {
+  const view = render(<LanguageProvider lang="en"><OrganizationCoordinationDesk actor={actor} model={model} status="ready" /></LanguageProvider>);
+  fireEvent.click(screen.getByRole("tab", { name: t("en", "coordination.tab.operations"), exact: true }));
+  const workflow = screen.getByRole("combobox", { name: t("en", "coordination.creatorWorkflow") });
+  fireEvent.change(workflow, { target: { value: "network_export_schedule" } });
+  expect(screen.getByRole("combobox", { name: t("en", "coordination.creatorFormat") })).toBeInTheDocument();
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+  await page.route("**/*", (route) => route.abort());
+  try {
+    await page.setContent(`<div class="sg-app sg-app--desktop" data-workspace-theme="union-ground"><main class="app-column" style="width:${width - 520}px">${view.container.innerHTML}</main></div>`);
+    await page.addStyleTag({ content: css });
+    // The creator form measured 360px wide in the live desk's side column.
+    await page.addStyleTag({ content: ".coord-form { width: 360px; }" });
+    const fields = await page.locator(".coord-form__split > label").evaluateAll((labels) => labels.map((label) => {
+      const text = [...label.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
+      const control = label.querySelector("select, input");
+      return { label: text.textContent.trim(), lines, controlWidth: control.getBoundingClientRect().width, inside: control.getBoundingClientRect().right <= label.closest(".coord-form").getBoundingClientRect().right + 0.5 };
+    }));
+    expect(fields.map((field) => field.label)).toEqual(expect.arrayContaining(["Format", "Dataset"]));
+    for (const field of fields) {
+      expect(field.lines, `${width}px ${field.label}`).toBe(1);
+      expect(field.controlWidth, `${width}px ${field.label}`).toBeGreaterThanOrEqual(100);
+      expect(field.inside, `${width}px ${field.label}`).toBe(true);
+    }
+  } finally { await page.close(); }
+});

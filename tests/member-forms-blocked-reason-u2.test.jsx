@@ -23,7 +23,10 @@ describe("a form's Review step (W4-17)", () => {
     const requested = c["forms.f.requested"];
     fireEvent.click(screen.getByRole("button", { name: c["forms.next"] }));
     fireEvent.click(screen.getByRole("button", { name: c["forms.next"] }));
-    expect(screen.getByRole("button", { name: c["forms.submitCta"] })).toBeDisabled();
+    const submit = screen.getByRole("button", { name: c["forms.submitCta"] });
+    expect(submit).toBeEnabled();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toHaveAccessibleDescription(c["forms.submitRequiredAnswer"]);
     expect(screen.getByText(c["forms.stillNeeded"].replace("{label}", requested))).toHaveAttribute("role", "status");
     expect(screen.getAllByText(c["forms.requiredNotAnswered"]).length).toBeGreaterThan(0);
     expect(screen.getAllByText(c["forms.notAnswered"]).length).toBeGreaterThan(0);
@@ -61,7 +64,7 @@ describe("a conversation's composer tools (W4-8)", () => {
     fireEvent.click(screen.getByText("Due.", { selector: ".inbox-row__preview" }));
     const dialog = within(screen.getByRole("dialog"));
     const resource = dialog.getByLabelText(c["inbox.shareResource"]);
-    const when = dialog.getByLabelText(c["inbox.scheduleFor"]);
+    const when = dialog.getByLabelText(new RegExp(`^${c["inbox.scheduleFor"]} \\(`));
     fireEvent.change(resource, { target: { value: "doc-1" } });
     expect(when).toBeDisabled();
     expect(dialog.getByText(c["inbox.resourceSendsNow"])).toHaveAttribute("role", "status");

@@ -1,33 +1,8 @@
 import { useLayoutEffect, useRef } from "react";
-import { dateTimeFormat, t as translate } from "../../../lib/i18n.js";
-
-const fieldStyle = {
-  minHeight: 48,
-  minWidth: 48,
-  padding: "0 16px",
-  borderRadius: 12,
-  border: "1px solid var(--control-border, var(--sg-color-border))",
-  background: "var(--sg-color-card, var(--card))",
-  color: "var(--ink, inherit)",
-  // Longhands only. The `font` shorthand also sets font-weight, and React warns
-  // when a range chip drops fontWeight while that shorthand is still set.
-  fontFamily: "inherit",
-  fontSize: "inherit",
-  fontStyle: "inherit",
-  fontStretch: "inherit",
-  fontVariant: "inherit",
-  lineHeight: "inherit",
-  fontWeight: "inherit",
-};
-
-const buttonStyle = {
-  ...fieldStyle,
-  border: 0,
-  background: "var(--green, var(--primary))",
-  color: "var(--primary-foreground, #fff)",
-  fontWeight: 800,
-  cursor: "pointer",
-};
+import { t as translate } from "../../../lib/i18n.js";
+import { formatGroupMoment } from "../../../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../../../lib/groupTimeZones.js";
+import "./accessHistory.css";
 
 const RANGES = [
   { value: 30, labelKey: "accessHistory.range30" },
@@ -35,14 +10,9 @@ const RANGES = [
   { value: 365, labelKey: "accessHistory.range365" },
 ];
 
-function formatOccurredAt(value, lang) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return dateTimeFormat(lang, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
+// What staff can see without an entry. An item goes when its place starts to
+// record (contactLog, requests, forms:; exports:).
+const NOT_RECORDED = ["summary", "contactLog", "requests", "forms", "exports"];
 
 export function AccessHistory({
   lang = "en",
@@ -51,6 +21,7 @@ export function AccessHistory({
   onRangeChange,
   onRetry,
 }) {
+  const viewerZone = useViewerTimeZone();
   const events = presentation?.events || [];
   const state = presentation?.state || "loading";
   const pageHeading = useRef(null);
@@ -76,19 +47,20 @@ export function AccessHistory({
 
   return (
     <section className="access-history" aria-labelledby="access-history-title" aria-busy={state === "loading" || undefined}>
-      <header>
+      <header className="access-history__heading">
         <h1 id="access-history-title" ref={pageHeading} tabIndex="-1">{translate(lang, "accessHistory.title")}</h1>
-        <p>{translate(lang, "accessHistory.sub")}</p>
-        {state === "loading" ? null : (
-          <p>{state === "mfa_required" ? translate(lang, "accessHistory.mfaRequired") : presentation?.message}</p>
-        )}
+        {/* The loading line sits in the header's
+            message slot, so the header keeps its height and the range buttons
+            do not move down when the message arrives. */}
+        {state === "loading"
+          ? <p className="access-history__message" data-state={state} role="status" aria-live="polite">{translate(lang, "accessHistory.loadingBody")}</p>
+          : <p className="access-history__message" data-state={state}>{state === "mfa_required" ? translate(lang, "accessHistory.mfaRequired") : presentation?.message}</p>}
       </header>
-      <div role="group" aria-label={translate(lang, "accessHistory.rangeLegend")} style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "16px 0" }}>
+      <div className="access-history__ranges" role="group" aria-label={translate(lang, "accessHistory.rangeLegend")}>
         {RANGES.map((range) => (
           <button
             key={range.value}
             type="button"
-            style={rangeDays === range.value ? buttonStyle : fieldStyle}
             aria-pressed={rangeDays === range.value}
             onClick={() => onRangeChange?.(range.value)}
           >
@@ -97,20 +69,26 @@ export function AccessHistory({
         ))}
       </div>
       {state === "retry" ? (
-        <button type="button" data-access-history-retry="" style={buttonStyle} onClick={onRetry}>{translate(lang, "accessHistory.retryAction")}</button>
+        <button type="button" data-access-history-retry="" onClick={onRetry}>{translate(lang, "accessHistory.retryAction")}</button>
       ) : null}
-      {state === "loading" ? <p role="status" aria-live="polite">{translate(lang, "accessHistory.loadingBody")}</p> : null}
-      <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 12 }}>
+      <ul className="access-history__events" role="list">
         {events.map((event) => (
-          <li key={event.id}>
-            <article>
+          <li key={event.id} className="access-history__event">
+            <article className="access-history__event-card">
               <h2>{event.label}</h2>
-              <p><time dateTime={event.occurredAt}>{formatOccurredAt(event.occurredAt, lang)}</time></p>
+              <p><time dateTime={event.occurredAt}>{formatGroupMoment(event.occurredAt, lang, viewerZone) || event.occurredAt}</time></p>
             </article>
           </li>
         ))}
       </ul>
-      <p>{presentation?.disclaimer}</p>
+      <div className="access-history__scope">
+        <p>{presentation?.disclaimer}</p>
+        <p id="access-history-not-recorded">{translate(lang, "accessHistory.notRecorded")}</p>
+        <ul aria-labelledby="access-history-not-recorded">
+          {NOT_RECORDED.map((item) => <li key={item}>{translate(lang, `accessHistory.notRecorded.${item}`)}</li>)}
+        </ul>
+        <p>{translate(lang, "accessHistory.repeatedViews")}</p>
+      </div>
     </section>
   );
 }

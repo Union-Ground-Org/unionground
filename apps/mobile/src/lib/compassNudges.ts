@@ -23,6 +23,8 @@ export function memberNudgesFrom(payload: unknown): CompassNudge[] {
     return [{
       id: 'retaliation-flag' as const,
       label: 'Open retaliation report',
+      // The panel fills it in in the reader's language, with the website's own
+      // words. Compass finds the built-in retaliation guide for both (#15551).
       prompt: 'I reported retaliation at work. What should I do while it is reviewed?',
       urgent: true,
     }];

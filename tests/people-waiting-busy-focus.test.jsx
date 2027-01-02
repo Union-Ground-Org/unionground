@@ -107,7 +107,7 @@ describe("People waiting moves focus to its status line when a success removes t
     const submit = within(item).getByRole("button", { name: "Pass the request" });
     submit.focus();
     fireEvent.click(submit);
-    const done = await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's administrators.");
+    const done = await screen.findByText("Alex Fixtureperson's request is now with Example Workers Local 12's Admins.");
     await act(async () => { await afterRenderingUpdate(); });
     expect(submit.isConnected).toBe(false);
     expect(done).toHaveFocus();

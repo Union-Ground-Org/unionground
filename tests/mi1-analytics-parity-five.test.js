@@ -148,6 +148,13 @@ describe("MI1 analytics parity five", () => {
       .toMatchObject({ state: "unavailable", reason: "privacy_floor_mismatch" });
     expect(composeAnalyticsWorkspace({ workspace: workspace({ privacyThreshold: 40 }), viewer, expectedFloor: 25 }))
       .toMatchObject({ state: "unavailable", reason: "privacy_floor_mismatch" });
+    // #15188: the server never reports a chapter health floor under 25
+    // (private.organization_limit), so the browser refuses one too.
+    for (const chapterHealthFloor of [5, 24]) {
+      expect(composeAnalyticsWorkspace({ workspace: workspace({ chapterHealthFloor }), viewer }))
+        .toMatchObject({ state: "unavailable", reason: "privacy_floor_mismatch" });
+    }
+    expect(composeAnalyticsWorkspace({ workspace: workspace({ chapterHealthFloor: 25 }), viewer }).state).not.toBe("unavailable");
     expect(validateAnalyticsChartSpec({ datasetId: "missing", chartType: "bar" }, workspace().datasets)).toBeNull();
     expect(validateAnalyticsChartSpec({ datasetId: "chapter:chapter-a:health-trend", chartType: "script" }, workspace().datasets)).toBeNull();
   });

@@ -1,0 +1,67 @@
+/* Staff desk figures, trends chart and table. The part's own
+   sheet, loaded with it. Words and numbers are ink on the card's audited
+   pairs (--card-foreground, --muted-foreground); lines take the six series
+   colours in their fixed order; a change is said in words
+   and coloured good, bad or neutral from the status tokens. Targets are at
+   least 48px (2.4); the focus ring is the shell's. No loop. */
+.ug-desk-figures { display: grid; gap: 16px; min-width: 0; }
+.ug-desk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin: 0; }
+.ug-desk-tile {
+  display: grid; align-content: start; gap: 4px; min-width: 0; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--card-foreground);
+}
+.ug-desk-tile--select { width: 100%; min-height: 48px; font: inherit; text-align: start; cursor: pointer; }
+.ug-desk-tile--select:hover { border-color: var(--ring); }
+.ug-desk-tile--select[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--ring); }
+.ug-desk-tile--select:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.ug-desk-tile__label { display: block; margin: 0; color: var(--muted-foreground); font-size: 0.875rem; font-weight: 600; }
+.ug-desk-tile__value { font-size: 1.75rem; font-weight: 750; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ug-desk-tile__value--hidden { font-size: 1.25rem; color: var(--muted-foreground); }
+.ug-desk-tile__note { display: block; margin: 0; color: var(--muted-foreground); font-size: 0.8125rem; line-height: 1.4; }
+.ug-desk-tile__change { display: block; margin: 0; font-size: 0.8125rem; font-weight: 600; line-height: 1.4; }
+.ug-desk-tile__change--good { color: var(--sg-light-ok); }
+.ug-desk-tile__change--bad { color: var(--sg-light-due); }
+.ug-desk-tile__change--neutral { color: var(--muted-foreground); }
+.ug-desk-tile--failed .ug-desk-tile__note { color: var(--sg-light-danger); }
+.ug-desk-sort {
+  min-height: 48px; padding: 8px 14px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--card-foreground); font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer;
+}
+.ug-desk-tile__retry { justify-self: start; }
+/* Chart and Table are the shared Button (system B, 2.17); the chosen one is
+   the quiet kind and also carries a ring, so it shows without colour alone. */
+.ug-desk-toggle[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ring); }
+.ug-desk-sort:hover { background: var(--secondary); }
+.ug-desk-sort:focus-visible,
+.ug-desk-table-wrap:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.ug-desk-trends { display: grid; gap: 10px; min-width: 0; }
+.ug-desk-trends__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ug-desk-trends__title { margin: 0; color: var(--card-foreground); font-size: 1.0625rem; font-weight: 650; }
+.ug-desk-trends__views { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; }
+.ug-desk-trends__views-label { float: left; margin-inline-end: 4px; padding: 0; color: var(--card-foreground); font-size: 0.875rem; font-weight: 600; }
+.ug-desk-trends__note { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; line-height: 1.45; }
+.ug-desk-trends__figure { display: grid; gap: 8px; margin: 0; min-width: 0; }
+.ug-desk-trends__plot { width: 100%; max-width: 720px; min-width: 0; overflow: hidden; }
+.ug-desk-trends__svg { display: block; max-width: none; }
+.ug-desk-trends__grid { stroke: var(--border); stroke-width: 1; }
+.ug-desk-trends__tick { fill: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ug-desk-trends__line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.ug-desk-trends__dot { fill: currentColor; }
+.ug-desk-trends__s0 { color: var(--chart-series-1); }
+.ug-desk-trends__s1 { color: var(--chart-series-2); }
+.ug-desk-trends__s2 { color: var(--chart-series-3); }
+.ug-desk-trends__s3 { color: var(--sg-theme-chart-4); }
+.ug-desk-trends__s4 { color: var(--sg-theme-chart-5); }
+.ug-desk-trends__s5 { color: var(--sg-theme-chart-6); }
+.ug-desk-trends__caption { display: grid; gap: 6px; }
+.ug-desk-trends__legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; color: var(--card-foreground); font-size: 0.875rem; }
+.ug-desk-trends__legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ug-desk-trends__swatch { display: inline-block; width: 14px; height: 4px; border-radius: 2px; background: currentColor; }
+.ug-desk-table-wrap { max-width: 100%; overflow-x: auto; }
+.ug-desk-table { width: 100%; border-collapse: collapse; color: var(--card-foreground); font-size: 0.875rem; }
+.ug-desk-table__caption { padding-bottom: 6px; text-align: start; font-weight: 650; }
+.ug-desk-table__cell { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: start; }
+.ug-desk-table__cell--number { text-align: end; font-variant-numeric: tabular-nums; }
+.ug-desk-table th .ug-desk-sort { width: 100%; text-align: inherit; padding-inline: 4px; }
+.ug-desk-sort__mark { font-size: 0.75rem; }
+@media print { .ug-desk-trends__views, .ug-desk-tile__retry { display: none; } }

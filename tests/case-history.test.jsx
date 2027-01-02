@@ -55,7 +55,277 @@ describe("case history API", () => {
   });
 });
 
+// The codes public.casework_alerts, casework_reminders, casework_entity_links
+// and casework_retaliation_reports store (20260828210000_mi1_casework_suite.sql).
+describe("codes in the history have words (#15903)", () => {
+  const codes = {
+    status: ["open", "acknowledged", "escalated", "resolved", "scheduled", "snoozed", "completed", "dismissed", "submitted", "in_review", "withdrawn", "closed"],
+    kind: ["deadline", "safety", "retaliation", "legal", "stalled", "custom"],
+    severity: ["info", "warning", "critical"],
+    target_kind: ["case", "management_person", "retaliation_report", "bargaining_workspace"],
+  };
+  it.each(["en", "es"])("in %s", (lang) => {
+    for (const [key, values] of Object.entries(codes)) {
+      const words = values.map((value) => historyValue(value, key, lang));
+      expect(words.filter((word, index) => word === values[index])).toEqual([]);
+      expect(new Set(words).size).toBe(values.length);
+    }
+    expect(historyValue("stalled", "kind", lang)).toBe(lang === "es" ? "Estancado" : "Stalled");
+    expect(historyValue("scheduled", "status", lang)).toBe(lang === "es" ? "Programado" : "Scheduled");
+    expect(historyValue("a word staff wrote", "status", lang)).toBe("a word staff wrote");
+  });
+});
+
 describe("shared staff and member case history", () => {
+  it.each([
+    ["en", "Issue activity", "Issue activity recorded.", "Issue: updated", "Recorded details"],
+    ["es", "Actividad del asunto", "Actividad del asunto registrada.", "Asunto: actualizado", "Datos registrados"],
+  ])("does not show internal names for unfamiliar history labels (%s)", async (lang, activity, recorded, updated, details) => {
+    const change = (event_id, table, op, changes = {}) => ({ ...fields, event_id, details: { table, op, changes } });
+    const rows = [
+      { ...staff, kind: "future_event_kind", details: { reason: "Keep this staff note" } },
+      change("version:table", "future_record_table", "UPDATE"),
+      change("version:op", "member_cases", "FUTURE_OPERATION"),
+      change("version:field", "member_cases", "UPDATE", {
+        future_field_name: { old: null, new: "Keep this field text" },
+        inputs: { old: null, new: { future_nested_key: "Keep this nested text" } },
+      }),
+    ];
+    const { container } = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const cards = await screen.findAllByRole("article");
+    expect(within(cards[0]).getByRole("heading", { name: activity })).toBeVisible();
+    expect(within(cards[0]).getByText("Keep this staff note")).toBeVisible();
+    expect(within(cards[1]).getByText(recorded)).toBeVisible();
+    expect(within(cards[2]).getByText(recorded)).toBeVisible();
+    expect(within(cards[3]).getByText(updated)).toBeVisible();
+    expect(within(cards[3]).getByText(details, { exact: true })).toBeVisible();
+    expect(within(cards[3]).getByText("Keep this field text")).toBeVisible();
+    expect(within(cards[3]).getByText(new RegExp(details + ": Keep this nested text"))).toBeVisible();
+    expect(container).not.toHaveTextContent(/caseHistory\.|future_event_kind|future_record_table|FUTURE_OPERATION|future field name|future nested key/);
+  });
+
+  it.each([
+    ["en", "The issue moved to a step in the updated procedure."],
+    ["es", "El asunto pasó a un paso del procedimiento actualizado."],
+  ])("names a procedure change in the worker timeline (%s)", async (lang, label) => {
+    const event = { event_id: "transition:updated-procedure", kind: "transition", at,
+      details: { from_step: "Step 1", to_step: "Step 2", outcome: "procedure_migration" } };
+    const note = { ...event, event_id: "transition:staff-outcome",
+      details: { ...event.details, outcome: "Documents received" } };
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([event, note])} memberOnly />, lang);
+    expect(await screen.findByText("Documents received")).toBeVisible();
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.queryByText("procedure_migration")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Step deadline"],
+    ["es", "Plazo del paso"],
+  ])("names the procedure deadline kind in the worker timeline (%s)", async (lang, label) => {
+    const event = { ...fields, details: {
+      table: "casework_deadlines",
+      op: "INSERT",
+      changes: { kind: { old: null, new: "procedure" } },
+    } };
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([event])} memberOnly />, lang);
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByText("procedure")).toBeNull();
+  });
+
+  it.each([
+    ["en", ["Once", "Every day", "Every week", "Every month"]],
+    ["es", ["Una vez", "Cada día", "Cada semana", "Cada mes"]],
+  ])("names every reminder interval in the staff timeline (%s)", async (lang, labels) => {
+    const intervals = ["none", "daily", "weekly", "monthly"];
+    const rows = intervals.map((interval, index) => ({
+      ...fields, event_id: `version:reminder-${interval}`, details: {
+        table: "casework_reminders",
+        op: "UPDATE",
+        changes: { recurrence: { old: intervals.at(index - 1), new: interval } },
+      },
+    }));
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const cards = await screen.findAllByRole("article");
+    cards.forEach((card, index) => {
+      expect(within(card).getByText(labels[index])).toBeVisible();
+      expect(within(card).queryByText(intervals[index])).toBeNull();
+    });
+  });
+
+  it.each([
+    ["en", "Label", "changed to"],
+    ["es", "Etiqueta", "cambió a"],
+  ])("shows both versions of a renamed checklist item (%s)", async (lang, label, relation) => {
+    const event = { ...fields, details: {
+      table: "casework_checklist_items",
+      op: "UPDATE",
+      changes: { label: { old: "Collect shift schedules", new: "Collect signed shift schedules" } },
+    } };
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([event])} />, lang);
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText(label)).toBeVisible();
+    const change = within(card).getByRole("definition");
+    expect(within(change).getByText("Collect shift schedules")).toBeVisible();
+    expect(within(change).getByText("Collect signed shift schedules")).toBeVisible();
+    expect(change.querySelector(".visually-hidden")).toHaveTextContent(relation);
+    expect(change.querySelector("[aria-hidden]")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it.each([
+    ["en", "Required", "Optional", "Sort order", "Yes", "No"],
+    ["es", "Obligatorio", "Opcional", "Orden", "Sí", "No"],
+  ])("shows checklist requirements and sort-order changes (%s)", async (lang, required, optional, order, yes, no) => {
+    const checklist = (id, op, changes) => ({
+      ...fields, event_id: `version:${id}`, details: { table: "casework_checklist_items", op, changes },
+    });
+    const rows = [
+      checklist(21, "INSERT", { label: { old: null, new: "Check the schedule" }, required: { old: null, new: true } }),
+      checklist(22, "INSERT", { label: { old: null, new: "Check notes" }, required: { old: null, new: false } }),
+      checklist(23, "UPDATE", { position: { old: 0, new: 2 } }),
+      checklist(24, "UPDATE", { required: { old: true, new: false } }),
+    ];
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const cards = await screen.findAllByRole("article");
+    expect(within(cards[0]).getByText(required)).toBeVisible();
+    expect(within(cards[1]).getByText(optional)).toBeVisible();
+    expect(within(cards[2]).getByText(order)).toBeVisible();
+    expect(within(cards[2]).getByText("1")).toBeVisible();
+    expect(within(cards[2]).getByText("3")).toBeVisible();
+    expect(within(cards[3]).getByText(required)).toBeVisible();
+    expect(within(cards[3]).getByText(yes)).toBeVisible();
+    expect(within(cards[3]).getByText(no)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Recorded details", "None"],
+    ["es", "Datos registrados", "Ninguno"],
+  ])("distinguishes structured identifiers from empty values (%s)", async (lang, recorded, none) => {
+    const event = { ...fields, details: {
+      table: "casework_strength_analyses",
+      op: "UPDATE",
+      changes: {
+        inputs: { old: {}, new: { record_id: "hidden-record" } },
+        recommendations: { old: [], new: [{ sourceId: "hidden-source" }] },
+      },
+    } };
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([event])} />, lang);
+    const card = await screen.findByRole("article");
+    expect(within(card).getAllByText(recorded)).toHaveLength(2);
+    expect(within(card).getAllByText(none)).toHaveLength(2);
+    expect(card).not.toHaveTextContent(/hidden-record|hidden-source/);
+  });
+
+  it.each([
+    ["en", "Deadline: updated", "Checklist item: updated", "Recorded details"],
+    ["es", "Plazo: actualizado", "Elemento de la lista: actualizado", "Datos registrados"],
+  ])("keeps a readable body when only identifiers change (%s)", async (lang, deadline, checklistItem, recorded) => {
+    const rows = [
+      { ...fields, details: { table: "casework_deadlines", op: "UPDATE", changes: { created_by: { old: actorId, new: null } } } },
+      { ...fields, event_id: "version:2", details: { table: "casework_checklist_items", op: "UPDATE", changes: { completed_by: { old: actorId, new: null } } } },
+    ];
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const [deadlineCard, checklistCard] = await screen.findAllByRole("article");
+    expect(within(deadlineCard).getByText(deadline)).toBeVisible();
+    expect(within(checklistCard).getByText(checklistItem)).toBeVisible();
+    for (const card of [deadlineCard, checklistCard]) {
+      expect(within(card).getByText(recorded)).toBeVisible();
+      expect(card).not.toHaveTextContent(actorId);
+    }
+  });
+
+  it.each([
+    ["en", "Checklist item: added", "Checklist item: updated", "Checklist item: removed", "Not completed", "Completed"],
+    ["es", "Elemento de la lista: añadido", "Elemento de la lista: actualizado", "Elemento de la lista: eliminado", "Sin completar", "Completado"],
+  ])("shows the recorded checklist text and completion without identifier fields (%s)", async (lang, added, updated, removed, incomplete, complete) => {
+    const change = (old, next) => ({ old, new: next });
+    const checklist = (id, op, changes) => ({
+      ...fields,
+      event_id: `version:${id}`,
+      details: { table: "casework_checklist_items", op, changes },
+    });
+    const rows = [
+      checklist(11, "INSERT", {
+        id: change(null, "13000000-0000-4000-8000-000000000001"),
+        checklist_id: change(null, "13000000-0000-4000-8000-000000000002"),
+        organization_id: change(null, "13000000-0000-4000-8000-000000000003"),
+        label: change(null, "Collect shift schedules"),
+        position: change(null, 3),
+        required: change(null, true),
+        completed_at: change(null, null),
+        completed_by: change(null, null),
+      }),
+      checklist(12, "UPDATE", {
+        completed_at: change(null, at),
+        completed_by: change(null, actorId),
+      }),
+      checklist(13, "UPDATE", { label: change("Collect shift schedules", "Collect signed shift schedules") }),
+      checklist(14, "UPDATE", {
+        completed_at: change(at, null),
+        completed_by: change(actorId, null),
+      }),
+      checklist(15, "DELETE", { label: change("Collect signed shift schedules", null), completed_at: change(at, null) }),
+    ];
+    const { container } = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(5);
+    expect(within(cards[0]).getByText(added)).toBeVisible();
+    expect(within(cards[0]).getByText(`Collect shift schedules · ${incomplete}`)).toBeVisible();
+    expect(within(cards[1]).getByText(updated)).toBeVisible();
+    expect(within(cards[1]).getByText(complete)).toBeVisible();
+    expect(within(cards[2]).getByText("Collect signed shift schedules")).toBeVisible();
+    expect(within(cards[2]).queryByText(complete)).toBeNull();
+    expect(within(cards[2]).queryByText(incomplete)).toBeNull();
+    expect(within(cards[3]).getByText(incomplete)).toBeVisible();
+    expect(within(cards[4]).getByText(removed)).toBeVisible();
+    expect(within(cards[4]).getByText(`Collect signed shift schedules · ${complete}`)).toBeVisible();
+    expect(container).not.toHaveTextContent(/13000000|5f2b9d0c|checklist id|organization id|completed by/i);
+  });
+
+  it.each([
+    ["en", ["Deadline marked met", "Deadline waived", "Deadline reopened", "Deadline missed", "Extension decided", "Deadline updated", "Marked: no deadline applies at this step", "Taken back: no deadline applies"]],
+    ["es", ["Plazo marcado como cumplido", "Plazo dispensado", "Plazo reabierto", "Plazo vencido sin cumplir", "Prórroga decidida", "Plazo actualizado", "Se indicó que en este paso no se aplica ningún plazo", "Se retiró la indicación de que no se aplica ningún plazo"]],
+  ])("labels deadline audit entries by the recorded decision (%s)", async (lang, labels) => {
+    const decisions = [
+      { decision: "met", previousStatus: "active" },
+      { decision: "waived", previousStatus: "active" },
+      { decision: "active", previousStatus: "met" },
+      { decision: "missed", automatic: true, kind: "response" },
+      { decision: "approved" },
+      { decision: "denied" },
+      {},
+      { decision: "none_applies" },
+      { decision: "none_applies_withdrawn" },
+    ];
+    const rows = decisions.map((metadata, index) => ({
+      ...staff,
+      event_id: `audit:deadline-${index}`,
+      details: { action: "deadline_decided", metadata },
+    }));
+    wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor(rows)} />, lang);
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(9);
+    const [met, waived, reopened, missed, extension, unknown, none, withdrawn] = labels;
+    for (const [index, label] of [met, waived, reopened, missed, extension, extension, unknown, none, withdrawn].entries()) {
+      expect(within(cards[index]).getByText(label)).toBeVisible();
+    }
+    expect(screen.getAllByText(extension)).toHaveLength(2);
+  });
+
+  it.each(["en", "es"])("omits identifier fields from other record changes, including nested objects (%s)", async (lang) => {
+    const changes = {
+      id: { old: null, new: "internal-record" },
+      chapter_id: { old: null, new: "internal-chapter" },
+      created_by: { old: null, new: actorId },
+      inputs: { old: null, new: { sourceId: "internal-source", context: { related_ids: ["internal-related"], remark: "Visible remark" } } },
+      reference: { old: null, new: "GRV-42" },
+    };
+    const event = { ...fields, details: { table: "casework_strength_analyses", op: "INSERT", changes } };
+    const { container } = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([event])} />, lang);
+    expect(await screen.findByText("GRV-42")).toBeVisible();
+    expect(screen.getByText(/Visible remark/)).toBeVisible();
+    expect(container).not.toHaveTextContent(/internal-|5f2b9d0c|chapter id|sourceId|related ids|created by/i);
+  });
+
   it("ships the timeline inside the operations panel used by the coordinator detail", async () => {
     // The adapter still carries the step, procedure and ULP-flag routines; the
     // panel must offer none of them (Union Ground issues have no grievance
@@ -77,14 +347,18 @@ describe("shared staff and member case history", () => {
     expect(screen.queryByRole("heading", { name: /step progression|stage checklists|unfair labor|ULP/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /advance step|change step/i })).toBeNull();
     expect(view.container.querySelector("input[name='nextStep'], textarea[name='outcome']")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New deadline" }));
     // The deadline center offers response and follow-up deadlines only.
     const kinds = within(screen.getByLabelText("Deadline type")).getAllByRole("option").map((option) => option.value);
     expect(kinds).toEqual(["response", "follow_up"]);
-    expect(api.getCaseProcedure).not.toHaveBeenCalled();
+    // The history may read the names of steps an older issue recorded; nothing is written.
+    expect(api.advanceCaseStep).not.toHaveBeenCalled();
+    expect(api.setChecklistItem).not.toHaveBeenCalled();
     expect(api.listCaseRetaliationFlags).not.toHaveBeenCalled();
   });
   it("opens history through the real steward case detail", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", memberName: "Proof member", memberInitials: "PM", status: "active", step: "Intake", updates: [], updatesTotal: 0 };
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", memberName: "Proof member", memberInitials: "PM", status: "active", step: "Intake", updates: [], updatesTotal: 0 };
     const desk = { caseload: [row], queue: [], threads: [], broadcasts: [], formsInbox: [], formTemplateVersions: [], kpis: {} };
     const api = { ...apiFor(), loadDesk: vi.fn().mockResolvedValue(desk), loadCaseworkCase: vi.fn().mockResolvedValue(caseData) };
     wrap(<StewardView data={{ member: { initials: "SO" } }} api={api} />);
@@ -107,9 +381,9 @@ describe("shared staff and member case history", () => {
     expect(coordinator, "coordinatorApi must reach the history RPC").toContain(rpc);
   });
   // An adapter key no component on the coordinator plane reads is dead wiring
-  // that reads like a feature. loadCaseworkHistory was one: only the steward's
-  // CaseworkHubPanel reads it, and the query is bounded to steward_user_id, so a
-  // coordinator could never have used it. Walk the relative imports reachable
+  // that reads like a feature. loadCaseworkHistory was one while its query was
+  // bounded to steward_user_id; the coordinator's now reads the chapter's cases
+  // (#15842) and must never be the steward's loader again. Walk the relative imports reachable
   // from CoordinatorView (adapter modules excluded, since they define the same
   // names) and require every coordinatorApi key to be read there.
   it("carries only coordinatorApi keys the coordinator plane reads", () => {
@@ -134,7 +408,8 @@ describe("shared staff and member case history", () => {
     const knownUnread = new Set(["acknowledgeAlert", "loadCaseworkHub", "createBargainingWorkspace", "createChecklistTemplate", "addBargainingProposal", "transitionBargainingProposal", "addBargainingEvent", "setBargainingStatus", "saveIntakeDraft", "scanRetaliationPatterns", "reviewRetaliationPattern"]);
     const unread = keys.filter((key) => !knownUnread.has(key) && !new RegExp(`\\b${key}\\b`).test(readers));
     expect(unread, "coordinatorApi keys no component reachable from CoordinatorView reads").toEqual([]);
-    expect(keys, "the steward-scoped history loader has no coordinator reader").not.toContain("loadCaseworkHistory");
+    expect(adapter).toContain("loadCaseworkHistory: ({ chapterId, ...options }) => loadChapterCaseHistory(supabase, chapterId, options)");
+    expect(adapter, "the steward-scoped history loader has no coordinator reader").not.toMatch(/[^:\w]loadCaseworkHistory\(/);
   });
   // The session-only demo twin has no database behind the member planes, so a
   // history panel there could only ever report its own failure. Assert that
@@ -166,11 +441,12 @@ describe("shared staff and member case history", () => {
   // are handed, no timeline. Prove that by rendering, so no rewiring of the
   // App wiring above can satisfy the invariant on source text alone.
   it("shows the feed only to a plane whose adapter carries the loader", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, files: [], updates: [{ id: "update-1", body: "Stored note", created_at: at }] };
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, files: [], updates: [{ id: "update-1", body: "Stored note", created_at: at }] };
     async function openDetail(caseworkApi) {
       const view = wrap(<CasesView data={{ cases: [row] }} caseworkApi={caseworkApi} />);
       const plane = within(view.container);
-      fireEvent.click(plane.getByRole("button", { name: /Schedule case/ }));
+      fireEvent.click(plane.getByRole("button", { name: /Schedule issue/ }));
+      fireEvent.click(plane.getByRole("tab", { name: "Timeline" }));
       return { view, detail: within(await plane.findByRole("dialog")) };
     }
     // Nothing at all, and a fixture-shaped adapter without the loader: both
@@ -195,11 +471,12 @@ describe("shared staff and member case history", () => {
     expect(live.loadCaseHistory).toHaveBeenCalledWith("case-1", { before: null });
     view.unmount();
   });
-  it("renders the member dialog with only notes, transitions and deadline changes", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
+  it("renders the worker dialog with only notes, transitions and deadline changes", async () => {
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
     const api = { ...apiFor(), loadRetaliationReports: vi.fn().mockResolvedValue([]) };
     wrap(<CasesView data={{ cases: [row] }} caseworkApi={api} />);
-    fireEvent.click(screen.getByRole("button", { name: /Schedule case/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Schedule issue/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     const history = await screen.findByRole("region", { name: "Issue history" });
     expect(await within(history).findByText("Member-visible note")).toBeInTheDocument();
     expect(within(history).getByText(historyValue("2026-09-22", "deadline"))).toBeInTheDocument();
@@ -241,11 +518,12 @@ describe("shared staff and member case history", () => {
     const spanish = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([{ ...fields, actor_role: "steward" }])} />, "es");
     await waitFor(() => expect(spanish.container.textContent).toContain("por Comité"));
   });
-  it("carries attribution through the member projection and the staff panel", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
+  it("carries attribution through the worker projection and the staff panel", async () => {
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
     const api = { ...apiFor(), loadRetaliationReports: vi.fn().mockResolvedValue([]) };
     wrap(<CasesView data={{ cases: [row] }} caseworkApi={api} />);
-    fireEvent.click(screen.getByRole("button", { name: /Schedule case/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Schedule issue/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     const history = await screen.findByRole("region", { name: "Issue history" });
     expect(await within(history).findByText("by Dana Ruiz")).toBeInTheDocument();
     expect(within(history).getByText("by Campaign lead")).toBeInTheDocument();
@@ -253,6 +531,43 @@ describe("shared staff and member case history", () => {
     const panel = { ...apiFor(), loadCaseworkCase: vi.fn().mockResolvedValue(caseData) };
     const staffView = wrap(<CaseworkOperationsPanel caseId="case-1" api={panel} />);
     await waitFor(() => expect(staffView.container.textContent).toContain("by Sam Okafor"));
+  });
+  // Found on the walk of the grievance journeys, December 24, 2026: a new
+  // case opened with 23 lines, most of them "Not set changed to Not set".
+  const newCase = { ...fields, event_id: "version:new-case", details: { table: "member_cases", op: "INSERT", changes: {
+    step: { old: null, new: "Intake" }, title: { old: null, new: "Missed break pay" }, articles: { old: null, new: "" }, deadline: { old: null, new: null },
+    incident_date: { old: null, new: "2026-12-22" }, filing_status: { old: null, new: "informal" }, description: { old: null, new: "No break on the double." },
+    is_restricted: { old: null, new: false }, restriction_reason: { old: null, new: null }, time_zone: { old: null, new: "America/New_York" }, created_at: { old: null, new: at },
+  } } };
+  it.each([
+    ["en", ["Step", "Title", "Date it happened", "Informal or filed", "What happened"], "Informal: not filed with the employer", /Not set|changed to|Recorded details|Restricted|America/],
+    ["es", ["Paso", "Título", "Fecha en que pasó", "Informal o presentado", "Qué pasó"], "Informal: no presentado ante el empleador", /Sin definir|cambió a|Datos registrados|restringido|America/i],
+  ])("says once what a new case starts with, and nothing about empty fields (%s)", async (lang, labels, filing, noise) => {
+    const view = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([newCase])} />, lang);
+    await screen.findByText("Missed break pay");
+    expect([...view.container.querySelectorAll(".case-history__changes dt")].map((node) => node.textContent)).toEqual(labels);
+    expect(screen.getByText(filing)).toBeVisible();
+    expect(screen.getByText(historyValue("2026-12-22", "incident_date", lang))).toBeVisible();
+    expect(view.container.querySelector(".case-history__changes").textContent).not.toMatch(noise);
+  });
+  it.each([["en", ["When it happened", "Category", "Summary"], "Safety"], ["es", ["Cuándo pasó", "Categoría", "Resumen"], "Seguridad"]])("keeps when it happened and what kind on a new management entry (%s)", async (lang, labels, category) => {
+    const entry = { ...fields, event_id: "version:entry", details: { table: "casework_management_entries", op: "INSERT", changes: {
+      occurred_at: { old: null, new: "2026-12-21T15:30:00Z" }, category: { old: null, new: "safety" }, summary: { old: null, new: "Asked for names." }, person_id: { old: null, new: "p-1" }, created_at: { old: null, new: at },
+    } } };
+    const report = { ...fields, event_id: "version:report", details: { table: "casework_retaliation_reports", op: "INSERT", changes: { incident_at: { old: null, new: "2026-12-20T15:30:00Z" } } } };
+    const view = wrap(<CaseHistoryTimeline caseId="case-1" api={apiFor([entry, report])} />, lang);
+    await screen.findByText("Asked for names.");
+    expect([...view.container.querySelectorAll(".case-history__changes dt")].map((node) => node.textContent)).toEqual([...labels, labels[0]]);
+    expect(screen.getByText(category)).toBeVisible();
+    expect(screen.getByText(historyValue("2026-12-20T15:30:00Z", "incident_at", lang))).toBeVisible();
+  });
+  it("tells the worker that the case was opened, without an empty deadline that never changed", async () => {
+    const untouched = { ...newCase, event_id: "version:untouched", details: { table: "member_cases", op: "UPDATE", changes: { deadline: { old: null, new: null }, step: { old: "Intake", new: "Step 1" } } } };
+    const view = wrap(<CaseHistoryTimeline caseId="case-1" memberOnly api={apiFor([newCase, untouched])} />);
+    expect(await screen.findByText("Issue: added")).toBeVisible();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(view.container.querySelector(".case-history__changes")).toBeNull();
+    expect(view.container).not.toHaveTextContent(/Not set|Missed break pay|Recorded details/);
   });
   it("supports loading, failure, retry, empty and Spanish states", async () => {
     const api = apiFor();
@@ -274,13 +589,13 @@ describe("shared staff and member case history", () => {
     expect(await screen.findByText("Access granted")).toBeInTheDocument();
     expect(api.loadCaseHistory).toHaveBeenLastCalledWith("case-1", { before: at });
   });
-  it("discards late responses from a previous case", async () => {
+  it("discards late responses from a previous issue", async () => {
     let finish;
     const api = apiFor();
-    api.loadCaseHistory.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValue({ rows: [{ ...note, details: { body: "Second case" } }], nextBefore: null });
+    api.loadCaseHistory.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValue({ rows: [{ ...note, details: { body: "Second issue" } }], nextBefore: null });
     const view = wrap(<CaseHistoryTimeline caseId="case-1" api={api} />);
     view.rerender(<LanguageProvider lang="en"><CaseHistoryTimeline caseId="case-2" api={api} /></LanguageProvider>);
-    expect(await screen.findByText("Second case")).toBeInTheDocument();
+    expect(await screen.findByText("Second issue")).toBeInTheDocument();
     finish({ rows: [note], nextBefore: null });
     await waitFor(() => expect(screen.queryByText("Member-visible note")).not.toBeInTheDocument());
   });
@@ -322,7 +637,8 @@ describe("shared staff and member case history", () => {
     expect(text).toContain("Confirma el respaldo en política o ley");
     expect(text).not.toMatch(/apoyo contractual/i);
     expect(text).toContain("Necesita evidencia");
-    expect(text).toContain("Ninguno");
+    // A new record states what it starts with; it had no earlier value.
+    expect(text).not.toContain("Ninguno");
     expect(text).toContain(historyValue(due, "due_at", "es"));
     expect(text).toContain(historyValue("2026-09-22", "deadline", "es"));
     expect(text).toContain("Private restriction");
@@ -386,7 +702,7 @@ describe("case history value formatting", () => {
     expect(value({}, "inputs")).toBe("None");
     expect(value({ summary: "Kept verbatim" }, "payload", "es")).toContain("Resumen: Kept verbatim");
     expect(value({ facts: 1, extra_factor: 2 }, "inputs")).toContain("Clear facts: 1");
-    expect(value({ facts: 1, extra_factor: 2 }, "inputs")).toContain("extra factor: 2");
+    expect(value({ facts: 1, extra_factor: 2 }, "inputs")).toContain("Recorded details: 2");
     expect(value(["strengthen_documentation", "call_the_member"], "recommendations", "es")).toContain("Refuerza la documentación");
     expect(value(["strengthen_documentation", "call_the_member"], "recommendations", "es")).toContain("call_the_member");
     expect(value(["one", "two"], "articles")).toBe("one and two");

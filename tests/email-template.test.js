@@ -8,6 +8,12 @@ import { CHROME, EYEBROW, renderEmail, renderText, settingsUrlFor } from "../api
 import { TEMPLATES } from "../api/notifications-dispatch.js";
 import { deskInvitationNames, invitationEmail, sendInvitationEmail, signInPasswordEmail } from "../api/_lib/memberInvitations.js";
 import { NOTIFICATION_TOPIC_KEYS } from "../src/lib/memberApi.js";
+import { JSDOM } from "jsdom";
+import { templateFor } from "../api/notifications-dispatch.js";
+import { writeFileSync } from "node:fs";
+
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
 
 // F1 — the mailer sent `text:` only, so 38 bilingual comps were art nobody
 // received. This file guards the JOIN between the mailer and the shell, which
@@ -46,7 +52,11 @@ describe("invitation identity and next steps", () => {
           expect(body).toContain(locale === "es" ? "funciona una sola vez" : "works once");
           if (source !== "administrator") expect(body).not.toContain("Alex Rivera");
         }
-        expect(mail.text).not.toMatch(/\{organization\}|\{inviter\}/);
+        expect(mail.text).not.toMatch(/\{organization\}|\{inviter\}|\{lifetime\}/);
+        // #15826: how long the link works is a line of its own beside the link, in both forms of the email.
+        const lifetime = locale === "es" ? "Este enlace privado vence en 15 minutos y funciona una sola vez." : "This private link expires in 15 minutes and works once.";
+        expect(mail.text.split("\n")).toContain(lifetime);
+        expect(htmlText).toMatch(new RegExp(`</a><p style="[^"]*font-weight:700[^"]*">${lifetime}</p>`, "u"));
       });
     }
   }
@@ -157,6 +167,42 @@ describe("invitation identity and next steps", () => {
     expect(mail.text).toContain("sistema de acceso de tu organización");
     expect(mail.text).not.toContain("sb_secret_test");
   });
+
+  // REQ-UNIONGROUND-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
+  it("names the asking chapter and its standing offer only on a founder invitation", () => {
+    const link = "https://unionground.org/app/invite#invite=secret";
+    const en = invitationEmail("en", link, null, { organization: "Riverside Transit Workers", source: "founder", partnerChapter: "Garage 7", partnerOffer: "Shared training" });
+    expect(en.text).toContain("Union Ground is inviting you to set up Riverside Transit Workers as its first administrator. Garage 7 asked Union Ground to invite you, so the two of you can work together here. Garage 7 also left a standing handshake offer for you: \"Shared training\". Once your organization is set up and verified on Union Ground, you can accept or decline it there. Nothing is accepted for you. Union Ground is a workspace");
+    expect(en.html).toContain("Garage 7 also left a standing handshake offer for you: &quot;Shared training&quot;.");
+    const es = invitationEmail("es", link, null, { organization: "Riverside", source: "founder", partnerChapter: "Garage 7" });
+    expect(es.text).toContain("Garage 7 pidió a Union Ground que te invitara para que puedan trabajar juntos aquí.");
+    expect(es.text).not.toContain("oferta de acuerdo permanente");
+    for (const names of [{ source: "administrator", inviter: "Alex", partnerChapter: "Garage 7", partnerOffer: "Shared training" },
+      { source: "founder", partnerChapter: "Bad\u0007name", partnerOffer: "Shared training" }]) {
+      const mail = invitationEmail("en", link, null, { organization: "Riverside", ...names });
+      expect(mail.text).not.toContain("Garage 7");
+      expect(mail.text).not.toContain("Shared training");
+      expect(mail.text).not.toContain("  ");
+    }
+  });
+
+  // REQ-UNIONGROUND-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
+  it("names the asking chapter and its standing offer only on a founder invitation", () => {
+    const link = "https://app.unionground.test/app/invite#invite=secret";
+    const en = invitationEmail("en", link, null, { organization: "Riverside Transit Workers", source: "founder", partnerChapter: "Garage 7", partnerOffer: "Shared training" });
+    expect(en.text).toContain("Union Ground is inviting you to set up Riverside Transit Workers as its first administrator. Garage 7 asked Union Ground to invite you, so the two of you can work together here. Garage 7 also left a standing handshake offer for you: \"Shared training\". Once your organization is set up and verified on Union Ground, you can accept or decline it there. Nothing is accepted for you. Union Ground is a workspace");
+    expect(en.html).toContain("Garage 7 also left a standing handshake offer for you: &quot;Shared training&quot;.");
+    const es = invitationEmail("es", link, null, { organization: "Riverside", source: "founder", partnerChapter: "Garage 7" });
+    expect(es.text).toContain("Garage 7 pidió a Union Ground que te invitara para que puedan trabajar juntos aquí.");
+    expect(es.text).not.toContain("oferta de acuerdo permanente");
+    for (const names of [{ source: "administrator", inviter: "Alex", partnerChapter: "Garage 7", partnerOffer: "Shared training" },
+      { source: "founder", partnerChapter: "Bad\u0007name", partnerOffer: "Shared training" }]) {
+      const mail = invitationEmail("en", link, null, { organization: "Riverside", ...names });
+      expect(mail.text).not.toContain("Garage 7");
+      expect(mail.text).not.toContain("Shared training");
+      expect(mail.text).not.toContain("  ");
+    }
+  });
 });
 
 describe("the shell agrees with the mailer", () => {
@@ -230,24 +276,24 @@ describe("the shell agrees with the mailer", () => {
 });
 
 describe("the links resolve", () => {
-  it("does not double the member prefix", () => {
+  it("does not double the worker prefix", () => {
     // APP_URL already ends in /m. The drop-in appended `/m/settings`, so both
     // the footer link and the List-Unsubscribe header pointed at /m/m/settings
     // — a 404 on the one link a member follows when they want the mail to stop.
-    expect(settingsUrlFor(APP_URL)).toBe("https://app.unionground.test/m/settings");
-    expect(settingsUrlFor("https://app.unionground.test/m/")).toBe("https://app.unionground.test/m/settings");
+    expect(settingsUrlFor(APP_URL)).toBe("https://app.unionground.test/m/settings/notifications");
+    expect(settingsUrlFor("https://app.unionground.test/m/")).toBe("https://app.unionground.test/m/settings/notifications");
     expect(renderEmail({ kind: "cases", lang: "en", subject: "S", body: "B", appUrl: APP_URL }))
       .not.toContain("/m/m/");
   });
 
-  it("puts the logo at the site root, not under the member prefix", () => {
+  it("puts the logo at the site root, not under the worker prefix", () => {
     // vercel.json serves /design outside the SPA catch-all; /m/design is the
     // app, which answers with the SPA shell rather than a PNG.
     const html = renderEmail({ kind: "cases", lang: "en", subject: "S", body: "B", appUrl: APP_URL });
     expect(html).toContain('src="https://app.unionground.test/design/email-logo.png"');
   });
 
-  it("makes no third-party request from the member's inbox", () => {
+  it("makes no third-party request from the worker's inbox", () => {
     // The drop-in loaded Archivo from fonts.googleapis.com — a request fired by
     // the mail client on open, i.e. a read receipt for a third party on union
     // mail, in an app that self-hosts its fonts specifically to avoid that.
@@ -296,8 +342,8 @@ describe("bilingual chrome", () => {
       // The wordmark beside the logo is the product's own, never a retired name.
       expect(html).toContain(">UNION&nbsp;GROUND</td>");
       expect(html).not.toMatch(/PRE(?:&nbsp;|\s)?SOLID|UNION(?:&nbsp;|\s)BASE/i);
-      expect(html).not.toMatch(/509|SEIU|Local 509/i);
-      expect(renderText({ body: "B", appUrl: APP_URL, lang })).not.toMatch(/509|SEIU|Local 509/i);
+      expect(html).not.toMatch(/Local \d+/i);
+      expect(renderText({ body: "B", appUrl: APP_URL, lang })).not.toMatch(/Local \d+/i);
     }
   });
 
@@ -306,7 +352,7 @@ describe("bilingual chrome", () => {
       const invite = invitationEmail(lang, "https://app.unionground.test/invite#invite=x", "https://app.unionground.test");
       const password = signInPasswordEmail(lang, "p", "https://app.unionground.test");
       for (const part of [invite.subject, invite.text, invite.html, password.subject, password.text, password.html]) {
-        expect(part).not.toMatch(/509|SEIU|Local 509/i);
+        expect(part).not.toMatch(/Local \d+/i);
       }
       expect(invite.html).toContain("UNION GROUND");
     }
@@ -334,7 +380,7 @@ describe("bilingual chrome", () => {
     expect(reissue.text).not.toContain("/get-app");
   });
 
-  // REQ-UG-SELF-SERVICE-PASSWORD-RESET-20261006 (reissue half).
+  // REQ-UNIONGROUND-SELF-SERVICE-PASSWORD-RESET-20261006 (reissue half).
   it("says a reissued password replaces earlier ones and when it was sent, in Eastern time", () => {
     const sentAt = new Date("2026-10-06T22:58:10Z");
     const english = signInPasswordEmail("en", "p", undefined, { reissuedAt: sentAt });
@@ -392,7 +438,7 @@ describe("bilingual chrome", () => {
   });
 
   it("holds the glossary across every shipping surface, not just this chrome", () => {
-    // Sol-review finding 2 on the capítulo sweep: the assertion above only
+    // The assertion above only
     // sees CHROME/EYEBROW, so an inverted string in the i18n catalogue or a
     // dispatcher subject would ship unnoticed. Scan the sources themselves,
     // comments stripped (the glossary comments legitimately NAME the banned
@@ -474,6 +520,104 @@ describe("text and html cannot disagree about the message", () => {
     const text = renderText({ body, appUrl: APP_URL, lang: "en" });
     expect(html).toContain(body);
     expect(text.startsWith(body)).toBe(true);
+  });
+
+  it.each(["en", "es"])("includes the same body, preferences link and expanded placeholders in %s", (lang) => {
+    const outbox = [];
+    for (const kind of Object.keys(TEMPLATES)) {
+      for (const event of kind === "workload" ? ["receipt", "reminder"] : [null]) {
+        const metadata = event === "receipt" ? { event, receiptCode: "abcd1234" } : event ? { event } : null;
+        const template = templateFor(kind, lang, metadata);
+        const options = { ...template, kind, lang, appUrl: APP_URL };
+        const html = renderEmail(options);
+        const text = renderText(options);
+        const dom = new JSDOM(html);
+        try {
+          const document = dom.window.document;
+          expect(document.querySelector(".sg-card > p").textContent).toBe(template.body);
+          expect(text.startsWith(`${template.body}\n\n`)).toBe(true);
+          const link = document.querySelector(".sg-foot a");
+          expect(link.textContent).toBe(CHROME[lang].settings);
+          expect(link.href).toBe("https://app.unionground.test/m/settings/notifications");
+          expect(text).toContain(`${link.textContent}: ${link.href}`);
+          expect(text).toContain(`${CHROME[lang].cta}: ${document.querySelector(".sg-btn a").href}`);
+          for (const part of [document.body.textContent, text]) expect(part).not.toMatch(/\{[a-z_]+\}/i);
+          outbox.push({ kind, event, lang, ...template, html, text });
+        } finally { dom.window.close(); }
+      }
+    }
+    if (process.env.EMAIL_TEXT_CAPTURE_DIR) writeFileSync(join(process.env.EMAIL_TEXT_CAPTURE_DIR, `notification-alternatives-${lang}.json`), JSON.stringify(outbox, null, 2));
+  });
+
+  it("preserves custom footer settings, suppression and English fallback in both alternatives", () => {
+    for (const lang of ["en", "es", "fr"]) {
+      for (const settings of [undefined, "Email choices", "", null, false]) {
+        const chrome = { cta: "Fixture action", why: "Fixture reason", ...(settings === undefined ? {} : { settings }) };
+        const options = { kind: "issues", lang, subject: "Fixture subject", body: "Fixture body", appUrl: `${APP_URL}/`, chrome, address: "Fixture postal line" };
+        const html = renderEmail(options);
+        const text = renderText(options);
+        const label = settings === undefined ? CHROME[lang === "es" ? "es" : "en"].settings : settings;
+        if (label) {
+          expect(html).toContain(`href="${APP_URL}/settings/notifications"`);
+          expect(text).toContain(`${label}: ${APP_URL}/settings/notifications`);
+        } else {
+          expect(html).not.toContain(`${APP_URL}/settings`);
+          expect(text).not.toContain(`${APP_URL}/settings`);
+        }
+        expect(text).toContain(`Fixture action: ${APP_URL}/`);
+        expect(text).toContain("Fixture reason");
+        expect(text.endsWith("Fixture postal line")).toBe(true);
+      }
+    }
+  });
+
+  it.each(["en", "es"])("includes the same body, preferences link and expanded placeholders in %s", (lang) => {
+    const outbox = [];
+    for (const kind of Object.keys(TEMPLATES)) {
+      for (const event of kind === "workload" ? ["receipt", "reminder"] : [null]) {
+        const metadata = event === "receipt" ? { event, receiptCode: "abcd1234" } : event ? { event } : null;
+        const template = templateFor(kind, lang, metadata);
+        const options = { ...template, kind, lang, appUrl: APP_URL };
+        const html = renderEmail(options);
+        const text = renderText(options);
+        const dom = new JSDOM(html);
+        try {
+          const document = dom.window.document;
+          expect(document.querySelector(".sg-card > p").textContent).toBe(template.body);
+          expect(text.startsWith(`${template.body}\n\n`)).toBe(true);
+          const link = document.querySelector(".sg-foot a");
+          expect(link.textContent).toBe(CHROME[lang].settings);
+          expect(link.href).toBe("https://app.unionground.test/m/settings/notifications");
+          expect(text).toContain(`${link.textContent}: ${link.href}`);
+          expect(text).toContain(`${CHROME[lang].cta}: ${document.querySelector(".sg-btn a").href}`);
+          for (const part of [document.body.textContent, text]) expect(part).not.toMatch(/\{[a-z_]+\}/i);
+          outbox.push({ kind, event, lang, ...template, html, text });
+        } finally { dom.window.close(); }
+      }
+    }
+    if (process.env.EMAIL_TEXT_CAPTURE_DIR) writeFileSync(join(process.env.EMAIL_TEXT_CAPTURE_DIR, `notification-alternatives-${lang}.json`), JSON.stringify(outbox, null, 2));
+  });
+
+  it("preserves custom footer settings, suppression and English fallback in both alternatives", () => {
+    for (const lang of ["en", "es", "fr"]) {
+      for (const settings of [undefined, "Email choices", "", null, false]) {
+        const chrome = { cta: "Fixture action", why: "Fixture reason", ...(settings === undefined ? {} : { settings }) };
+        const options = { kind: "issues", lang, subject: "Fixture subject", body: "Fixture body", appUrl: `${APP_URL}/`, chrome, address: "Fixture postal line" };
+        const html = renderEmail(options);
+        const text = renderText(options);
+        const label = settings === undefined ? CHROME[lang === "es" ? "es" : "en"].settings : settings;
+        if (label) {
+          expect(html).toContain(`href="${APP_URL}/settings/notifications"`);
+          expect(text).toContain(`${label}: ${APP_URL}/settings/notifications`);
+        } else {
+          expect(html).not.toContain(`${APP_URL}/settings`);
+          expect(text).not.toContain(`${APP_URL}/settings`);
+        }
+        expect(text).toContain(`Fixture action: ${APP_URL}/`);
+        expect(text).toContain("Fixture reason");
+        expect(text.endsWith("Fixture postal line")).toBe(true);
+      }
+    }
   });
 });
 

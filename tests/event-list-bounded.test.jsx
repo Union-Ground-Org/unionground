@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventAuthoringCard } from "../src/components/EventAuthoringCard.jsx";
+import { ConnectedRecordActions } from "../src/features/connectedWorkflows/ConnectedRecordActions.jsx";
+import { connectedWorkflowsT } from "../src/lib/i18n/connectedWorkflows.js";
+import { t } from "../src/lib/i18n.js";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { eventEndedSince, eventIsPast } from "../src/lib/eventModel.js";
+import { eventEndedSince, eventIsPast, eventTimingStatus } from "../src/lib/eventModel.js";
 
 // UX-UG-LONG-PAGES-RENDER-EVERY-ROW-EXPANDED-WITH-NO-PAGING-20261122
 // (findings A-3 and B-42): Admin Events and the Events desk drew every event,
@@ -24,14 +27,18 @@ const upcomingEvents = Array.from({ length: 12 }, (_, index) => event(`u${String
 // Every past event here ended more than a week ago, so the fold starts closed.
 const pastEvents = Array.from({ length: 23 }, (_, index) => event(`p${String(index + 1).padStart(2, "0")}`, -(index + 8)));
 
-function card(events, { lang = "en", showHeading = true } = {}) {
+function card(events, {
+  lang = "en",
+  showHeading = true,
+  renderConnectedActions = (item) => <button type="button">Actions for {item.title}</button>,
+} = {}) {
   const api = {
     updateEvent: vi.fn(), cancelEvent: vi.fn(), restoreEvent: vi.fn(), deleteEvent: vi.fn(), createEvent: vi.fn(),
     loadEventQuorum: vi.fn().mockResolvedValue([]), setEventQuorum: vi.fn(),
   };
   return <LanguageProvider lang={lang}>
     <EventAuthoringCard events={events} api={api} onNotice={vi.fn()} reload={vi.fn()} showHeading={showHeading}
-      renderConnectedActions={(item) => <button type="button">Actions for {item.title}</button>} />
+      renderConnectedActions={renderConnectedActions} />
   </LanguageProvider>;
 }
 const show = ({ events = [...pastEvents, ...upcomingEvents], lang = "en", showHeading = true } = {}) => render(card(events, { lang, showHeading }));
@@ -42,6 +49,34 @@ const rowOf = (title) => screen.getByText(title, { selector: ".xus-etitle" }).cl
 afterEach(() => { cleanup(); clearDeviceParityState(); vi.useRealTimers(); });
 
 describe("bounded meetings list", () => {
+  it.each([
+    ["en", "Manage meeting changes the meeting itself. In meeting tools, use Actions under Follow up to see what is available for that meeting."],
+    ["es", "Administrar reunión cambia la reunión en sí. En Herramientas de la reunión, abre Acciones en Seguimiento para ver las opciones de esa reunión."],
+  ])("describes the event-specific Actions menu in %s", async (lang, hint) => {
+    const api = { context: vi.fn().mockResolvedValue({
+      available: true, canRemind: true, canCreateTask: true, canManageOrganizer: true,
+    }) };
+    render(card([upcomingEvents[0]], {
+      lang,
+      renderConnectedActions: (item) => <ConnectedRecordActions
+        reference={{ kind: "event", id: item.id }}
+        api={api}
+        staffAccess
+      />,
+    }));
+
+    fireEvent.click(screen.getByText(t(lang, "admin.eventTools")));
+    const followUp = within(screen.getByRole("region", { name: new RegExp(`^${t(lang, "admin.eventFollowUpTitle")}: `) }));
+    const button = (key) => connectedWorkflowsT(lang, key);
+    fireEvent.click(followUp.getByRole("button", { name: button("connectedWorkflows.actions.actions") }));
+    expect(await followUp.findByRole("button", { name: button("connectedWorkflows.actions.remind") })).toBeVisible();
+    expect(followUp.getByRole("button", { name: button("connectedWorkflows.actions.createTask") })).toBeVisible();
+    expect(followUp.getByRole("button", { name: button("connectedWorkflows.eventContact.edit") })).toBeVisible();
+    expect(followUp.queryByRole("button", { name: button("connectedWorkflows.actions.message") })).not.toBeInTheDocument();
+    expect(followUp.queryByRole("button", { name: button("connectedWorkflows.actions.discussion") })).not.toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeVisible();
+  });
+
   it("shows the first ten upcoming meetings and keeps older past meetings folded", () => {
     show();
     expect(shownTitles()).toEqual(upcomingEvents.slice(0, 10).map((item) => item.title));
@@ -148,7 +183,7 @@ describe("bounded meetings list", () => {
     show({ events: upcomingEvents.slice(0, 2) });
     expect(screen.getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual(["Meeting u01", "Meeting u02"]);
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(screen.queryByRole("button", { name: /past event/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /past meeting/ })).toBeNull();
   });
 
   it("says one past meeting in the singular, in English and Spanish", () => {
@@ -168,6 +203,52 @@ describe("bounded meetings list", () => {
 // is folded away.
 describe("which meetings count as past", () => {
   const noonEastern = Date.parse("2026-11-23T12:00:00-05:00");
+
+  it.each([
+    ["2026-11-26T01:00:00Z", "en", "Under way"],
+    ["2026-11-25T23:30:00Z", "en", "Ended"],
+    [null, "en", "Started"],
+    ["2026-11-26T01:00:00Z", "es", "En curso"],
+    ["2026-11-25T23:30:00Z", "es", "Finalizada"],
+    [null, "es", "Iniciada"],
+  ])("shows the timing status for an upcoming event ending at %s (%s)", (endsAt, lang, status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-11-26T00:29:00Z"));
+    show({ lang, events: [{
+      ...event("briefing", 0), startsAt: "2026-11-25T22:30:00Z", endsAt,
+    }] });
+    expect(rowOf("Meeting briefing").querySelector(".xus-eline")).toHaveTextContent(`· ${status} · Hall`);
+  });
+
+  it("omits timing status for future, date-only, cancelled, and past meetings", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(noonEastern);
+    show({ events: [
+      event("future", 1),
+      { ...event("date-only", 0), eventKind: "deadline", eventDate: "2026-11-23" },
+      { ...event("cancelled", 0), startsAt: iso(-1 / 24), endsAt: null, cancelledAt: iso(-2 / 24) },
+      event("past", -1),
+    ] });
+    for (const id of ["future", "date-only", "cancelled", "past"]) {
+      expect(rowOf(`Meeting ${id}`).querySelector(".xus-eline")).not.toHaveTextContent(/Under way|Ended|Started/);
+    }
+  });
+
+  it("uses the calendar grace boundary and omits ambiguous timing", () => {
+    const start = "2026-11-23T09:00:00-05:00";
+    const end = "2026-11-23T10:00:00-05:00";
+    const finished = { startsAt: start, endsAt: end };
+    expect(eventTimingStatus(finished, Date.parse(start))).toBeNull();
+    expect(eventTimingStatus(finished, Date.parse(end))).toBe("ended");
+    expect(eventTimingStatus(finished, Date.parse(end) + 6 * HOUR)).toBe("ended");
+    expect(eventTimingStatus(finished, Date.parse(end) + 6 * HOUR + 1)).toBeNull();
+    expect(eventTimingStatus({ startsAt: start }, Date.parse(start) + 6 * HOUR)).toBe("started");
+    expect(eventTimingStatus({ startsAt: start }, Date.parse(start) + 6 * HOUR + 1)).toBeNull();
+    for (const item of [{}, { startsAt: "invalid" }, { ...finished, endsAt: "invalid" }, { ...finished, eventKind: "deadline" }]) {
+      expect(eventTimingStatus(item, noonEastern)).toBeNull();
+    }
+    expect(eventTimingStatus(finished, NaN)).toBeNull();
+  });
 
   it("keeps an meeting later today and one under way since this morning upcoming", () => {
     vi.useFakeTimers({ toFake: ["Date"] });

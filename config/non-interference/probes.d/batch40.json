@@ -1,11 +1,23 @@
 {
-  "note": "#8359 batch 40, member-facing first, in batch 39's reviewed shape. Each answer is a seeded row, void or a literal, never a new generated id, and each is the success path it is counted for: no duplicate, already-done or not-eligible answer counts (the deciding read of batch 40). The fresh member owns one chapter-scope Pulse chart (b40__chart) and the chapter has one open thread (b40__thread); the fresh organization has one active organization-wide contract-page prompt that every fixture persona answered 30 days ago, outside its cooldown. Every \"@\" argument names an existing neighbour row (batch40NeighbourFor: the neighbour member's personal chart and a thread of the neighbour's chapter), and the \"batch 40 neighbour targets\" phase fails the run on a null, missing or own one, except in the unit pair, which shares the chapter and so its thread. The \"batch 40 foreign row state\" phase calls every function as every persona of each pair, with own and neighbour arguments while the neighbour exists, asserts that no neighbour row any of them writes changes, and reads the caller's own side around each own call. stateControls declares each function a writer (every answered own call changes an own row and none is refusal-shaped) or a reader (it changes nothing and answers something that is not refusal-shaped), and names each pair where no persona may call it with its own arguments, with the reason; every other pair must answer (stateControlGaps, a review note). Left on the unreachable list: submit_member_request and evaluate_contextual_pulse_in_context (their success path returns a new request or event id) and undo_my_learning_action (its success path needs a running learning period in the caller's organization, which would turn every staff writer of the sweep into practice and hold member notices).",
+  "note": "#8359 batch 40, member-facing first, in batch 39's reviewed shape. Each answer is a seeded row, void or a literal, never a new generated id, and each is the success path it is counted for: no duplicate, already-done or not-eligible answer counts (the deciding read of batch 40). The fresh member owns one chapter-scope Pulse chart (b40__chart) and the chapter has one open thread (b40__thread); the fresh organization has one active organization-wide contract-page prompt that was shown to every fixture persona 30 days ago and is still unanswered. Every \"@\" argument names an existing neighbour row (batch40NeighbourFor: the neighbour member's personal chart and a thread of the neighbour's chapter), and the \"batch 40 neighbour targets\" phase fails the run on a null, missing or own one, except in the unit pair, which shares the chapter and so its thread. The \"batch 40 foreign row state\" phase calls every function as every persona of each pair, with own and neighbour arguments while the neighbour exists, asserts that no neighbour row any of them writes changes, and reads the caller's own side around each own call. stateControls declares each function a writer (every answered own call changes an own row and none is refusal-shaped) or a reader (it changes nothing and answers something that is not refusal-shaped), and names each pair where no persona may call it with its own arguments, with the reason; every other pair must answer (stateControlGaps, a review note). Left on the unreachable list: submit_member_request and evaluate_contextual_pulse_in_context (their success path returns a new request or event id) and undo_my_learning_action (its success path needs a running learning period in the caller's organization, which would turn every staff writer of the sweep into practice and hold member notices).",
   "functions": {
+    "archive_pulse_chart(p_id uuid)": {
+      "reason": "#11120: archive the existing owned chart through the RPC that does not exist on older databases.",
+      "arguments": {
+        "p_id": "@b40__chart"
+      }
+    },
     "evaluate_contextual_pulse(p_event_key text, p_context_key text)": {
-      "reason": "#8359 batch 40: the caller's organization has an active contract-page prompt the caller answered 30 days ago, outside its cooldown, so the page shows it again: the caller's own event is updated and its seeded id, the prompt and its options come back.",
+      "reason": "#8359 batch 40: the caller's organization has an active contract-page prompt last shown to the caller 30 days ago, outside its cooldown. The unanswered delivery refreshes in place and returns its seeded id, prompt and options.",
       "arguments": {
         "p_event_key": "contract.page",
         "p_context_key": "contract.page"
+      }
+    },
+    "list_archived_pulse_charts(p_hat text, p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "#11120: the caller lists only their archived chart's metadata, even with a neighbour archive in the same chapter.",
+      "arguments": {
+        "p_hat": "member"
       }
     },
     "preview_pulse_chart(p_spec jsonb, p_hat text)": {
@@ -30,7 +42,14 @@
         "p_undo": false
       }
     },
-    "save_pulse_chart(p_id uuid, p_title text, p_spec jsonb, p_scope text, p_pinned boolean, p_home boolean, p_hat text)": {
+    "restore_pulse_chart(p_id uuid, p_hat text)": {
+      "reason": "#11120: restore the existing caller-owned archive row. The neighbour has a separate archive that cannot be restored by the caller.",
+      "arguments": {
+        "p_id": "@b40__archived_chart",
+        "p_hat": "member"
+      }
+    },
+    "save_pulse_chart(p_id uuid, p_title text, p_spec jsonb, p_scope text, p_pinned boolean, p_home boolean, p_hat text, p_create_key uuid)": {
       "reason": "#8359 batch 40: the owner renames the seeded chart in place (the row changes; its own id comes back); no new chart is made.",
       "arguments": {
         "p_id": "@b40__chart",
@@ -40,6 +59,36 @@
         "p_pinned": false,
         "p_home": false,
         "p_hat": "member"
+      }
+    },
+    "save_pulse_chart_note(p_id uuid, p_month text, p_revision integer, p_action text, p_text text, p_hat text)": {
+      "reason": "#14480: the owner saves a first private note for November 2026 on the seeded monthly chapter chart (revision 0, unshared; the row's notes change and the month, text and revision come back).",
+      "arguments": {
+        "p_id": "@b40__chart",
+        "p_month": "2026-11",
+        "p_revision": 0,
+        "p_action": "save",
+        "p_text": "Fictional batch 40 note",
+        "p_hat": "member"
+      }
+    },
+    "set_pulse_chart_goal(p_id uuid, p_goal integer, p_hat text)": {
+      "reason": "#14480: the owner sets a monthly goal of 12 on the seeded monthly chapter chart (the row's goal changes; the literal goal comes back).",
+      "arguments": {
+        "p_id": "@b40__chart",
+        "p_goal": 12,
+        "p_hat": "member"
+      }
+    },
+    "set_pulse_chart_goal_checked(p_id uuid, p_goal integer, p_hat text, p_expected_scope text, p_expected_spec jsonb, p_expected_goal integer)": {
+      "reason": "#14614: the seeded chapter chart has no goal; save one with its reviewed audience and measure under lock.",
+      "arguments": {
+        "p_id": "@b40__chart",
+        "p_goal": 18,
+        "p_hat": "member",
+        "p_expected_scope": "chapter",
+        "p_expected_spec": "{\"measure\":\"published_actions\",\"breakdown\":\"month\"}",
+        "p_expected_goal": null
       }
     },
     "share_pulse_chart(p_id uuid, p_hat text, p_kind text, p_target uuid)": {
@@ -53,8 +102,17 @@
     }
   },
   "stateControls": {
+    "archive_pulse_chart(p_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the fresh member owns the chart; the unit pair's one persona is the unit steward"
+      }
+    },
     "evaluate_contextual_pulse(p_event_key text, p_context_key text)": {
       "effect": "writes"
+    },
+    "list_archived_pulse_charts(p_hat text, p_before timestamp with time zone, p_before_id uuid)": {
+      "effect": "reads"
     },
     "preview_pulse_chart(p_spec jsonb, p_hat text)": {
       "effect": "reads"
@@ -62,16 +120,40 @@
     "read_pulse_chart(p_id uuid, p_hat text, p_export boolean)": {
       "effect": "reads"
     },
-    "save_pulse_chart(p_id uuid, p_title text, p_spec jsonb, p_scope text, p_pinned boolean, p_home boolean, p_hat text)": {
+    "remove_pulse_chart(p_id uuid, p_undo boolean)": {
       "effect": "writes",
       "refusedPairs": {
         "unit": "only the chart's owner, the fresh member, may change or share it; the unit pair's one persona is the unit steward"
       }
     },
-    "remove_pulse_chart(p_id uuid, p_undo boolean)": {
+    "restore_pulse_chart(p_id uuid, p_hat text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the fresh member owns the archived chart; the unit pair's one persona is the unit steward"
+      }
+    },
+    "save_pulse_chart(p_id uuid, p_title text, p_spec jsonb, p_scope text, p_pinned boolean, p_home boolean, p_hat text, p_create_key uuid)": {
       "effect": "writes",
       "refusedPairs": {
         "unit": "only the chart's owner, the fresh member, may change or share it; the unit pair's one persona is the unit steward"
+      }
+    },
+    "save_pulse_chart_note(p_id uuid, p_month text, p_revision integer, p_action text, p_text text, p_hat text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the chart's owner, the fresh member, may change or share it; the unit pair's one persona is the unit steward"
+      }
+    },
+    "set_pulse_chart_goal(p_id uuid, p_goal integer, p_hat text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the chart's owner, the fresh member, may change or share it; the unit pair's one persona is the unit steward"
+      }
+    },
+    "set_pulse_chart_goal_checked(p_id uuid, p_goal integer, p_hat text, p_expected_scope text, p_expected_spec jsonb, p_expected_goal integer)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the chart's owner, the fresh member, may change the goal; the unit pair's one persona is the unit steward"
       }
     },
     "share_pulse_chart(p_id uuid, p_hat text, p_kind text, p_target uuid)": {

@@ -16,21 +16,21 @@ describe("organization terms", () => {
   it("renames the chapter and worksite words inside catalogue strings, keeping each word's case", () => {
     const overrides = { "term.chapter": "Shop", "term.worksite": "garage" };
     expect(say("en", overrides, "unions.setup.addRow")).toBe("Add a shop or office");
-    expect(say("en", overrides, "admin.noChapterYet.link")).toBe("Add a shop in Organization & shops");
+    expect(say("en", overrides, "admin.noChapterYet.link")).toBe("Add a shop in Organization & campaigns");
     expect(say("en", overrides, "units.chapter")).toBe("Shop");
-    expect(say("en", overrides, "units.sub")).toBe("Garages, crews, departments and garages inside a shop. They stay inside their shop and are not new shops.");
+    expect(say("en", overrides, "units.sub")).toBe("Garages, crews, departments and worksites inside a shop. They stay inside their shop and are not new campaigns.");
   });
 
   it("uses a saved plural over the singular plus s, and keeps an acronym's capitals", () => {
     expect(say("en", { "term.chapter": "Bargaining unit", "term.chapters": "Bargaining units" }, "analytics.insightPositive.attendance_vs_cases"))
       .toBe("Bargaining units with higher attendance also carry more open issues.");
-    expect(say("en", { "term.chapter": "DCF office" }, "admin.noChapterYet.link")).toBe("Add a DCF office in Organization & DCF offices");
+    expect(say("en", { "term.chapter": "DCF office" }, "admin.noChapterYet.link")).toBe("Add a DCF office in Organization & campaigns");
   });
 
   it("never rewrites a member's own text passed into a string", () => {
-    const text = say("en", { "term.chapter": "Shop" }, "admin.chapterLifecycle.memberContext", { chapter: "Worcester Chapter", roles: "Steward" });
-    expect(text).toContain("Worcester Chapter");
-    expect(text).toMatch(/^Home shop: Worcester Chapter/);
+    const text = say("en", { "term.chapter": "Shop" }, "admin.chapterLifecycle.memberContext", { chapter: "Harborview Chapter", roles: "Steward" });
+    expect(text).toContain("Harborview Chapter");
+    expect(text).toMatch(/^Home shop: Harborview Chapter/);
   });
 
   it("renames in one pass, so one renamed word is never renamed again by another", () => {
@@ -38,21 +38,28 @@ describe("organization terms", () => {
     expect(say("en", overrides, "units.chapter")).toBe("Worksite");
     expect(say("en", overrides, "units.kind.worksite")).toBe("Garage");
     expect(say("en", { "term.chapter": "Worksite", "term.worksite": "Depot" }, "units.chapter")).toBe("Worksite");
-    expect(say("en", { "term.chapter": "Worksite", "term.worksite": "Depot" }, "units.sub")).toBe("Garages, crews, departments and depots inside a worksite. They stay inside their worksite and are not new worksites.");
+    expect(say("en", { "term.chapter": "Worksite", "term.worksite": "Depot" }, "units.sub")).toBe("Garages, crews, departments and worksites inside a worksite. They stay inside their worksite and are not new campaigns.");
   });
 
   it("leaves text outside the catalogue (organization-authored form titles and labels) exactly as written", () => {
     expect(say("en", { "term.chapter": "Shop" }, "Chapter dues authorization")).toBe("Chapter dues authorization");
     expect(say("en", { "term.chapter": "Shop" }, "Boston Chapter contact")).toBe("Boston Chapter contact");
-    expect(say("es", { "term.chapter": "Taller" }, "Formulario del capítulo")).toBe("Formulario del capítulo");
+    expect(say("es", { "term.chapter": "Taller" }, "Formulario del campaña")).toBe("Formulario del campaña");
   });
 
-  it("renames the Spanish word too", () => {
-    expect(say("es", { "term.chapter": "Taller" }, "units.chapter")).toBe("Taller");
-    // The edition's Spanish noun is feminine ("una campaña") and the renamer swaps
-    // nouns, not articles, so the check is that the noun itself is renamed.
-    expect(say("es", { "term.chapter": "Taller" }, "units.sub")).toContain("taller");
-    expect(say("es", { "term.chapter": "Taller" }, "units.sub")).not.toContain("campaña");
+  it("keeps the Spanish catalogue word for an English-only organization override", () => {
+    expect(say("es", { "term.chapter": "Taller" }, "units.chapter")).toBe("Campaña");
+    expect(say("es", { "term.chapter": "Taller" }, "units.sub")).toContain("dentro de una campaña.");
+  });
+
+  it("does not guess a Spanish plural from a singular override", () => {
+    expect(say("es", { "term.chapter": "unidad" }, "units.sub")).toContain("campañas nuevas");
+  });
+
+  it("keeps registry designation and subunit labels outside organization term replacement", () => {
+    const overrides = { "term.chapter": "Unit" };
+    expect(say("en", overrides, "unions.designation.CH")).toBe("Chapter");
+    expect(say("en", overrides, "unions.subunitKind.chapter")).toBe("Chapter");
   });
 
   it("keeps a missing var missing, leaves non-catalogue text alone in any language, and keeps an unmapped word", () => {
@@ -63,8 +70,8 @@ describe("organization terms", () => {
     expect(text).not.toMatch(/[\uE000\uE001]/u);
     // Organization text stays verbatim in Spanish and in a language with no
     // catalogue of its own.
-    expect(say("es", { "term.chapter": "Taller" }, "Worcester chapter grievance form")).toBe("Worcester chapter grievance form");
-    expect(say("fr", { "term.chapter": "Atelier" }, "Worcester chapter grievance form")).toBe("Worcester chapter grievance form");
+    expect(say("es", { "term.chapter": "Taller" }, "Harborview chapter grievance form")).toBe("Harborview chapter grievance form");
+    expect(say("fr", { "term.chapter": "Atelier" }, "Harborview chapter grievance form")).toBe("Harborview chapter grievance form");
     // The replacer keeps a word its rule set does not map.
     expect(rules[0].replace("Garage")).toBe("Garage");
   });

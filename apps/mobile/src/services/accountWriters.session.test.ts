@@ -5,10 +5,12 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { exactSessionIdentity, exactSessionIdentityMatches } from './sessionResume';
+import { authRequestFailureKind, MFA_SERVICE_UNAVAILABLE } from './authFetch';
+import { PASSWORD_SIGN_IN_RATE_LIMITED, PASSWORD_SIGN_IN_UNREACHABLE } from './passwordSignIn';
 import { accessTokensShareSessionLineage } from '../lib/sessionLineage';
 type SupabaseSdk = typeof import('@supabase/supabase-js');
 
-const port = vi.hoisted(() => ({ shared: null as SupabaseClient | null, fetch: null as typeof globalThis.fetch | null }));
+const port = vi.hoisted(() => ({ shared: null as SupabaseClient | null, fetch: null as typeof globalThis.fetch | null, guarded: false }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('react-native-url-polyfill/auto', () => ({}));
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { releaseEnvironment: 'development' } } } }));
@@ -17,7 +19,7 @@ vi.mock('../lib/secureSessionStorage', () => ({ createBackendScopedSessionStorag
 vi.mock('@supabase/supabase-js', async (original) => {
   const sdk = await original<SupabaseSdk>();
   return { ...sdk, createClient: (...args: Parameters<SupabaseSdk['createClient']>) => args[2]?.auth?.storage
-    ? port.shared : sdk.createClient(args[0], args[1], { ...args[2], global: { ...args[2]?.global, fetch: (input: RequestInfo | URL, init?: RequestInit) => port.fetch!(input, init) } }) };
+    ? port.shared : port.guarded ? sdk.createClient(...args) : sdk.createClient(args[0], args[1], { ...args[2], global: { ...args[2]?.global, fetch: (input: RequestInfo | URL, init?: RequestInit) => port.fetch!(input, init) } }) };
 });
 import { captureSessionWriter, setMobileSmsConsent, updateSignedInPassword, verifyMfaCode, setMobileChapterPin } from './supabase';
 
@@ -64,6 +66,9 @@ beforeEach(async () => {
       return json({ id: lineage });
     }
     if (path.endsWith('/verify')) return json({ access_token: token(A, 'mfa'), refresh_token: 'mfa-a', token_type: 'bearer', expires_in: 3600, user });
+    if (path.endsWith('/rpc/set_my_sms_consent')) {
+      return json({ activationStatus: 'active', publicMessage: '', consented: true, phoneLast4: '0111', updatedAt: null });
+    }
     return json({ phoneE164: '+16175550111', consented: true });
   };
   const sdk = await vi.importActual<SupabaseSdk>('@supabase/supabase-js');
@@ -71,7 +76,7 @@ beforeEach(async () => {
   stopObserving = port.shared.auth.onAuthStateChange((_event, session) => { nativeAuthGate.observe(session); }).data.subscription.unsubscribe;
   expect((await port.shared.auth.setSession({ access_token: aToken, refresh_token: 'refresh-a' })).error).toBeNull();
 });
-afterEach(() => { stopObserving?.(); stopObserving = null; vi.unstubAllGlobals(); });
+afterEach(() => { port.guarded = false; stopObserving?.(); stopObserving = null; vi.unstubAllGlobals(); });
 async function session() { return (await port.shared!.auth.getSession()).data.session!; }
 async function replace() {
   const pending = port.shared!.auth.setSession({ access_token: bToken, refresh_token: 'refresh-b' });
@@ -85,7 +90,16 @@ const writers = [
   ['campaign pin writer binding', (s: Session) => setMobileChapterPin(captureSessionWriter(s), lineage, true)],
 ] as const;
 
-it('hands the real staged AAL2 installation to the provider before establishing MFA success', async () => {
+const mfaRequests = ['initial seed', 'list factors', 'challenge seed', 'challenge', 'verify seed', 'verify'];
+type MfaOutcome = { outcome: string; refusal?: { status: number; index: number } };
+const mfaOutcomes: MfaOutcome[] = ['success', 'no reply at seed', 'no reply at verify', 'malformed seed',
+  'malformed verify success', 'answered outage', 'answered wrong code', 'readable rate limit'].map(outcome => ({ outcome }));
+for (const status of [422, 429]) {
+  mfaRequests.forEach((stage, index) => mfaOutcomes.push({ outcome: `unreadable HTTP ${status} at ${stage}`, refusal: { status, index } }));
+}
+
+it.each(mfaOutcomes)(
+  'keeps the actual MFA transport and provider outcomes distinct: $outcome', async ({ outcome, refusal }) => {
   const source = readFileSync(new URL('../state/AppProvider.tsx', import.meta.url), 'utf8');
   const tree = ts.createSourceFile('AppProvider.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let verify = ''; let listener = '';
@@ -101,7 +115,31 @@ it('hands the real staged AAL2 installation to the provider before establishing 
     expect(exactSessionIdentityMatches(observedAuthIdentity.current, exactSessionIdentity(installed))).toBe(true);
     expect((await port.shared!.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel).toBe('aal2');
   });
+  let guardedRequests = 0;
+  let refusalPath: string | null = null;
+  if (outcome !== 'success') {
+    port.guarded = true;
+    const originalTransport = port.fetch!;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
+      const pathname = new URL(String(url)).pathname;
+      if (refusal && guardedRequests++ === refusal.index) {
+        refusalPath = pathname;
+        return new Response('{', { status: refusal.status });
+      }
+      if (outcome === 'no reply at seed' && pathname === '/auth/v1/user') throw new TypeError('Network request failed');
+      if (outcome === 'malformed seed' && pathname === '/auth/v1/user') return new Response('{');
+      if (pathname.endsWith('/verify')) {
+        if (outcome === 'malformed verify success') return new Response('{');
+        if (outcome === 'readable rate limit') return new Response(JSON.stringify({ msg: 'Rate limit exceeded' }), { status: 429 });
+        if (outcome === 'no reply at verify') throw new TypeError('Network request failed');
+        if (outcome === 'answered outage') return new Response('gateway unavailable', { status: 503 });
+        if (outcome === 'answered wrong code') return new Response(JSON.stringify({ msg: 'Invalid TOTP code' }), { status: 422 });
+      }
+      return originalTransport(url, init);
+    }));
+  }
   const env = {
+    authRequestFailureKind, MFA_SERVICE_UNAVAILABLE, PASSWORD_SIGN_IN_RATE_LIMITED, PASSWORD_SIGN_IN_UNREACHABLE,
     active: true, deletionReceipt: { current: false }, nativeAuthGate,
     providerMounted: { current: true }, session: composing, observedAuthIdentity,
     authIdentityFor: exactSessionIdentity, accessTokensShareSessionLineage,
@@ -113,6 +151,21 @@ it('hands the real staged AAL2 installation to the provider before establishing 
   const subscription = port.shared!.auth.onAuthStateChange(authEvent).data.subscription;
   try {
     const verifyMfa = runInNewContext(ts.transpile(`(${verify})`, { target: ts.ScriptTarget.ES2022 }), env) as (code: string) => Promise<void>;
+    if (outcome !== 'success') {
+      const expectedMessage = refusal?.status === 429 || outcome === 'readable rate limit' ? PASSWORD_SIGN_IN_RATE_LIMITED
+        : outcome.startsWith('no reply') ? PASSWORD_SIGN_IN_UNREACHABLE
+          : outcome.startsWith('malformed') || outcome === 'answered outage'
+            ? 'Two-step sign-in is unavailable right now. Try again later.'
+            : 'That authenticator code could not be verified.';
+      await expect(verifyMfa('123456')).rejects.toThrow(expectedMessage);
+      if (refusal) {
+        expect(refusalPath).toBe(refusal.index === 3 ? `/auth/v1/factors/${lineage}/challenge`
+          : refusal.index === 5 ? `/auth/v1/factors/${lineage}/verify` : '/auth/v1/user');
+      }
+      expect(establishSession).not.toHaveBeenCalled();
+      expect(env.haptics.warning).toHaveBeenCalledOnce();
+      return;
+    }
     await expect(verifyMfa('123456')).resolves.toBeUndefined();
     expect(establishSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ access_token: token(A, 'mfa'), refresh_token: 'mfa-a' }));
     expect(env.haptics.success).toHaveBeenCalledOnce();
@@ -231,4 +284,40 @@ it('accepted native password metadata never installs A over B at the real Auth l
     await updateSignedInPassword('New-secret-for-test-2026', 'Current-secret-for-test', composing);
     expect((await session()).user.id).toBe(B);
   } finally { port.shared!.auth.setSession = install; }
+});
+
+
+it('hands the real staged AAL2 installation to the provider before establishing MFA success', async () => {
+  const source = readFileSync(new URL('../state/AppProvider.tsx', import.meta.url), 'utf8');
+  const tree = ts.createSourceFile('AppProvider.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let verify = ''; let listener = '';
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'verifyMfa' && node.initializer && ts.isCallExpression(node.initializer)) verify = node.initializer.arguments[0]!.getText(tree);
+    if (ts.isCallExpression(node) && node.expression.getText(tree).endsWith('.onAuthStateChange')) listener = node.arguments[0]!.getText(tree);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  const composing = await session();
+  const observedAuthIdentity = { current: exactSessionIdentity(composing) };
+  const establishSession = vi.fn(async (installed: Session) => {
+    expect(exactSessionIdentityMatches(observedAuthIdentity.current, exactSessionIdentity(installed))).toBe(true);
+    expect((await port.shared!.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel).toBe('aal2');
+  });
+  const env = {
+    active: true, deletionReceipt: { current: false }, nativeAuthGate,
+    providerMounted: { current: true }, session: composing, observedAuthIdentity,
+    authIdentityFor: exactSessionIdentity, accessTokensShareSessionLineage,
+    authIdentityMatches: (identity: ReturnType<typeof exactSessionIdentity>, next: Session) => exactSessionIdentityMatches(identity, exactSessionIdentity(next)),
+    pendingAuthTransition: { current: null }, verifyMfaCode, establishSession,
+    setError: vi.fn(), haptics: { success: vi.fn(), warning: vi.fn() },
+  };
+  const authEvent = runInNewContext(ts.transpile(`(${listener})`, { target: ts.ScriptTarget.ES2022 }), env) as (event: string, next: Session | null) => void;
+  const subscription = port.shared!.auth.onAuthStateChange(authEvent).data.subscription;
+  try {
+    const verifyMfa = runInNewContext(ts.transpile(`(${verify})`, { target: ts.ScriptTarget.ES2022 }), env) as (code: string) => Promise<void>;
+    await expect(verifyMfa('123456')).resolves.toBeUndefined();
+    expect(establishSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ access_token: token(A, 'mfa'), refresh_token: 'mfa-a' }));
+    expect(env.haptics.success).toHaveBeenCalledOnce();
+    expect(env.haptics.warning).not.toHaveBeenCalled();
+  } finally { subscription.unsubscribe(); }
 });

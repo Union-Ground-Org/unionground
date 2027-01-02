@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { PORTAL_HOST, SAMPLE_HOST } from "./helpers/fictional-provider.js";
 
-// REQ-UG-VISIBLE-ANALYTICS-OPT-OUT-20261016: the opt-out relies on
+// REQ-UNIONGROUND-VISIBLE-ANALYTICS-OPT-OUT-20261016: the opt-out relies on
 // the send gate over PostHog's request funnel. An SDK build without that hook
 // could not honor a later opt-out for queued events, so it is never started.
 const posthog = vi.hoisted(() => ({
@@ -23,9 +22,9 @@ describe("PostHog without the send hook", () => {
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "public-test-token");
     vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.test");
     const observability = await import("../src/lib/observability.js");
-    observability.initObservability({
-      hostname: SAMPLE_HOST,
-      location: { href: `https://${SAMPLE_HOST}/` },
+    await observability.initObservability({
+      hostname: "demo.example.com",
+      location: { href: "https://demo.example.com/" },
       history: { state: null, replaceState: vi.fn() },
       storage: window.localStorage,
       automated: false,
@@ -46,9 +45,9 @@ describe("PostHog without the send hook", () => {
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "public-test-token");
     vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.test");
     const observability = await import("../src/lib/observability.js");
-    observability.initObservability({
-      hostname: SAMPLE_HOST,
-      location: { href: `https://${SAMPLE_HOST}/` },
+    await observability.initObservability({
+      hostname: "demo.example.com",
+      location: { href: "https://demo.example.com/" },
       history: { state: null, replaceState: vi.fn() },
       storage: window.localStorage,
       automated: false,

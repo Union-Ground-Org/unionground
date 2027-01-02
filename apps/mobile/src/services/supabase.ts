@@ -1,24 +1,37 @@
-import { businessRpc } from './businessWriters';
+import { asksForSignIn } from '../lib/sessionRestriction';
+import { DEFAULT_LANGUAGE, isShippedLanguage } from '../../../../src/lib/languages.js';
+import { attachBusinessRpcProvenance, businessRpc } from './businessWriters';
+import { collectPages } from './pagination';
 import { createSessionBoundWriter } from '../../../../src/lib/sessionBoundWriter.js';
+import { guardSignal } from '../../../../src/lib/transportGuard.js';
 import { NEW_PASSWORD_MIN, NEW_PASSWORD_RULE } from "../../../../src/lib/passwordPolicy.js";
+import { groupTimeZone, zoneDay, zoneMidnight } from '../../../../src/lib/zoneTime.js';
 import { aggregateMessageReactions, isMessageReactionKind } from '../lib/messagingShared';
 import 'react-native-url-polyfill/auto';
 
 import { createClient, processLock, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
-import { createFailClosedAuthFetch } from './authFetch';
-import { accessTokensShareSessionLineage } from '../lib/sessionLineage';
+import { authRequestFailureKind, createFailClosedAuthFetch } from './authFetch';
+import { nativeRequestIdFetch } from './requestIdFetch';
+import { doubtingRefusals, ofCasePart } from '../lib/accessDoubt';
+import { demoPracticeFetch } from '../lib/demoPracticeAnswer';
+import { setNativeErrorReportSender } from './troubleshootingCapture';
+import { accessTokensShareSessionLineage, sessionIDFromAccessToken } from '../lib/sessionLineage';
 
 import { mobileConfig } from '../lib/config';
 import { authStorageKeyFor } from '../lib/storeDemo';
 import { isLiveSampleBackend } from './sampleSession';
 import { sessionRequiresTotp } from '../lib/authPolicy';
-import { calendarRecordGone } from '../lib/calendarExportFailure';
+import { AppointmentHistoryReadError, CalendarExportAuthorizationError, calendarRecordGone } from '../lib/calendarExportFailure';
+import { MEMBER_APPOINTMENT_LIST_LIMIT, SUPERVISED_APPOINTMENT_LIST_LIMIT } from '../lib/appointmentListLimits';
 import { normalizeChapterBinding, normalizeUnionOrganizations } from '../lib/chapterLifecycle';
+import { isMissingRpcError } from '../../../../src/features/unionCatalog/catalogSearch.js';
 import { buildRegistryQuery, registrySearchPlan } from '../../../../src/features/unionCatalog/registryQuery.js';
 import {
   DIRECTORY_PAGE_LIMIT,
+  MOBILE_CHAPTER_OFFICES,
   type MobileAdminScope,
+  type MobileChapterOffice,
   type MobileChapterUnit,
   type MobileChapterRole,
   type MobileDirectoryCursor,
@@ -31,8 +44,10 @@ import {
   normalizeDirectoryMembers,
 } from '../lib/chapterAdministration';
 import { MEMBER_ORG_RPC_NAMES } from '../lib/memberOrgContract';
+import { COMPASS_ANSWER_LIMIT, compassAnswerWithNotes, compassScopeCodes } from '../lib/compassScopeNotes';
 import { compassSourcesWithDestinations } from '../lib/compassSourceNavigation';
-import { notificationDestination } from '../lib/notificationKinds';
+import { nativeUiText } from '../lib/nativeUiCopy';
+import { isOrganizationScopedNotice, notificationDestination } from '../lib/notificationKinds';
 import {
   NOTIFICATION_PREFERENCES_COLUMNS,
   notificationPreferencesFromRow,
@@ -44,7 +59,7 @@ import { createBackendScopedSessionStorage } from '../lib/secureSessionStorage';
 import { nativeAuthGate } from '../lib/nativeAuthGate';
 import { resolvePortalApiOrigin } from '../lib/portalApiOrigin';
 import { directUnreadCount, projectMessageBody, projectMessagePreview } from '../lib/messagingShared';
-import { initialsForName } from '../models/member';
+import { initialsForName, MAX_DASHBOARD_CASES, MAX_DASHBOARD_CONVERSATIONS, MAX_DASHBOARD_NOTIFICATIONS } from '../models/member';
 import {
   currentNativeDirectAudience,
   isStewardRoleRefusal,
@@ -55,9 +70,11 @@ import {
   type StewardDirectPage,
 } from './stewardDirectInbox';
 import { OPEN_STEP_DEADLINE_STATUSES, withNextDeadlines, type StepDeadlineRow } from '../lib/whatMattersShared';
+import { storedNoticeText } from '../lib/storedNoticeWords';
+import { withReadDeadline } from '../lib/readDeadline';
 import { readWithTimeZoneFallback } from '../lib/timeZoneColumn';
-import { loadCaseStepLabels, loadCaseStepLabelsByScope } from '../lib/caseStepLabels';
-import { isAuthoritativeReadRefusal, isReadRefusal } from '../lib/readRefusal';
+import { loadCaseProcedureRead, loadCaseStepLabelsByScope } from '../lib/caseStepLabels';
+import { isAuthoritativeReadRefusal, isReadRefusal, secondStepNeededError } from '../lib/readRefusal';
 import type { CalendarExportPayload } from './nativeCalendarExport';
 import { classifySignOutFailure, tagSignOutProvenance } from './signOutFailure';
 import { signInThroughPortalPasswordProxy, type NativeSignInPlatform } from './passwordSignIn';
@@ -76,6 +93,11 @@ import type {
   MemberNotification,
   MemberProfile,
 } from '../models/member';
+import { compareCodeUnits, compareStamps } from '../lib/compareText';
+import { announceWorkChanged } from '../lib/workChanged';
+
+// A profile's saved language as a shipped code (the shared list), else the default.
+const memberLanguage = (language: unknown) => (isShippedLanguage(language) ? language : DEFAULT_LANGUAGE) as 'en' | 'es';
 
 type ProfileRow = {
   id: string;
@@ -95,6 +117,10 @@ type NotificationRow = {
   kind: string | null;
   copy_key?: string | null;
   peer_conversation_id?: string | null;
+  // Added by migration 20261221067094 (#16000); null on notices written before it.
+  member_conversation_id?: string | null;
+  organization_id?: string | null;
+  source_chapter_id?: string | null;
   read_at: string | null;
   created_at: string;
 };
@@ -113,6 +139,17 @@ type CaseRow = {
   chapter_id?: string | null;
   // The zone the case's dates are counted in .
   time_zone?: string | null;
+  // Who has the case, for the procedure tree's current step (#13236): the
+  // stamped names, and the ids that tell an unnamed assignee from no one.
+  steward_name?: string | null;
+  coordinator_name?: string | null;
+  steward_user_id?: string | null;
+  coordinator_user_id?: string | null;
+  articles?: string | null;
+  description?: string | null;
+  incident_date?: string | null;
+  remedy_sought?: string | null;
+  filing_status?: string | null;
 };
 
 type ActionRow = {
@@ -126,11 +163,13 @@ type CaseUpdateRow = {
   case_id: string;
   body: string;
   created_at: string;
+  occurred_on: string | null;
 };
 
 type ConversationRow = {
   id: string;
   steward_user_id: string | null;
+  organization_id?: string | null;
   title: string;
   initials: string;
   created_at: string;
@@ -155,6 +194,8 @@ type MessageRow = {
   redaction_reason?: string | null;
   edited_at?: string | null;
   parent_message_id?: string | null;
+  /** Read for staff only. */
+  sender_id?: string | null;
 };
 
 export type MobileIntegrationProvider = {
@@ -188,6 +229,8 @@ export type MobileChapterMembership = {
   roles: MobileStaffRole[];
   organizationRoles: MobileStaffRole[];
   chapterRoles: MobileStaffRole[];
+  // Named beside the person's roles and nothing else; absent when none.
+  offices?: MobileChapterOffice[];
 };
 
 export type MobileHandshake = {
@@ -245,6 +288,9 @@ export type MobileHealthChapter = {
   revisedAt?: string | null;
   revisedBy?: string | null;
   coaching: { id: string; summary: string; nextAction: string; attentionLevel: string; createdAt: string; authorName?: string }[];
+  // #14987: false when the reader may not record measurements or coaching
+  // for this chapter (a region chapter read as a Regional rep). Absent: manageable.
+  canManage?: boolean;
 };
 
 export type MobileHealthDrivers = {
@@ -298,10 +344,13 @@ export type MobileBallot = {
   id: string;
   chapterId?: string | null;
   title: string;
+  titleEs?: string | null;
   closesAt: string;
   closed: boolean;
   receiptCode: string | null;
-  options: { id: string; label: string; orderIndex: number }[];
+  // #9504: how many options this voter may choose; 1 for a one-choice ballot.
+  maxSelections?: number;
+  options: { id: string; label: string; labelEs?: string | null; orderIndex: number }[];
 };
 
 type MobileChapterMembershipWire = {
@@ -321,28 +370,47 @@ type MobileChapterMembershipWire = {
 let client: SupabaseClient | null = null;
 let mobileSessionStorage: ReturnType<typeof createBackendScopedSessionStorage> | null = null;
 const mobileAuthStorageKey = 'org.unionground.app.auth';
-const MAX_DASHBOARD_NOTIFICATIONS = 200;
-const MAX_DASHBOARD_CASES = 200;
-const MAX_DASHBOARD_CONVERSATIONS = 200;
+const NOTIFICATION_HISTORY_PAGE = 50;
+const MEMBER_CASE_HISTORY_PAGE = 50;
+const MEMBER_CASE_COLUMNS = 'id,user_id,reference,title,deadline,case_type,step,status,updated_at,organization_id,chapter_id,time_zone';
+const NOTIFICATION_COLUMNS = 'id,title,body,kind,copy_key,peer_conversation_id,member_conversation_id,organization_id,source_chapter_id,read_at,created_at';
+
+export type NotificationHistoryCursor = Pick<MemberNotification, 'id' | 'createdAt'>;
+export type NotificationHistoryPage = {
+  notifications: MemberNotification[];
+  earlierCursor: NotificationHistoryCursor | null;
+};
+
+export type MemberCaseHistoryCursor = Pick<MemberCase, 'id' | 'updatedAt'>;
+export type MemberCaseHistoryPage = {
+  cases: MemberCase[];
+  earlierCursor: MemberCaseHistoryCursor | null;
+};
 
 function memberNotification(row: NotificationRow): MemberNotification {
   const kind = row.kind ?? 'general';
-  // REQ-UNION-BASE-MOBILE-MEMBER-PARITY-20260814 F2: a live row carries no
+  // A live row carries no
   // target column, so its destination is the feature its kind belongs to
   // (notificationDestination); a kind with no feature stays text-only. The
   // destination screen performs its own reauthorization; nothing protected is
   // copied into the notification.
-  // A private two-person message notice  names its conversation, and
-  // opens it; that screen reads the member's own list before showing it.
-  const href = notificationDestination(kind, row.copy_key, row.peer_conversation_id);
+  // A private two-person message notice (#9173) or a member–Steward message
+  // notice (#16000) names its conversation and opens it; that screen checks
+  // the reader's own access before showing the thread.
+  const href = notificationDestination(kind, row.copy_key, row.peer_conversation_id, row.id, row.member_conversation_id);
   return {
     id: row.id,
-    title: row.title,
-    body: row.body,
+    title: storedNoticeText(row.title),
+    body: storedNoticeText(row.body),
     kind,
+    copyKey: row.copy_key,
     readAt: row.read_at,
     createdAt: row.created_at,
     ...(href ? { href } : {}),
+    // #16124: a notice of a new case is worded by the chapter that is open now.
+    ...(row.source_chapter_id ? { sourceChapterID: row.source_chapter_id } : {}),
+    // Ledger 1690: the notices screen opens it only in its own organization.
+    ...(isOrganizationScopedNotice(row.copy_key) ? { organizationScoped: true, organizationID: row.organization_id ?? null } : {}),
   };
 }
 
@@ -367,6 +435,7 @@ function memberCase(row: CaseRow): MemberCase {
     status: row.status,
     updatedAt: row.updated_at,
     timeZone: row.time_zone ?? null,
+    chapterID: row.chapter_id ?? null,
   };
 }
 
@@ -386,6 +455,7 @@ function memberMessage(row: MessageRow): MemberMessage {
     redactionReason: projected.reason,
     editedAt: row.edited_at ?? null,
     parentMessageID: row.parent_message_id ?? null,
+    ...(row.sender_id ? { senderID: row.sender_id } : null),
   };
 }
 
@@ -396,6 +466,7 @@ function conversationSummary(row: ConversationRow, messages: MessageRow[]): Memb
     id: row.id,
     counterpartRole: 'steward',
     stewardUserId: row.steward_user_id ?? null,
+    organizationId: row.organization_id ?? null,
     title: row.title,
     initials: row.initials,
     createdAt: row.created_at,
@@ -408,11 +479,13 @@ function conversationSummary(row: ConversationRow, messages: MessageRow[]): Memb
   };
 }
 
+let errorReportSenderBound = false;
+
 export function getSupabaseClient(): SupabaseClient | null {
   if (!mobileConfig.backendConfigured || !mobileConfig.supabaseUrl) return null;
   mobileSessionStorage ??= createBackendScopedSessionStorage(mobileConfig.supabaseUrl, nativeAuthGate.canWrite);
   client ??= createClient(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey, {
-    global: { fetch: createFailClosedAuthFetch(mobileConfig.supabaseUrl), headers: { 'X-Client-Info': 'union-ground-expo/0.3' } },
+    global: { fetch: demoPracticeFetch(mobileConfig.supabaseUrl, nativeRequestIdFetch(createFailClosedAuthFetch(mobileConfig.supabaseUrl))), headers: { 'X-Client-Info': 'union-ground-expo/0.3' } },
     auth: {
       storage: mobileSessionStorage,
       storageKey: mobileAuthStorageKey,
@@ -428,6 +501,25 @@ export function getSupabaseClient(): SupabaseClient | null {
       lockAcquireTimeout: -1,
     },
   });
+  // #12625 part 4b: error reports go through the signed-in client; the
+  // function refuses a caller without a session, and nothing is sent while
+  // capture is off (troubleshootingCapture.ts).
+  if (!errorReportSenderBound) {
+    errorReportSenderBound = true;
+    // Only a signed-in person's report is sent (#12660): without a
+    // session the report is dropped before any request.
+    setNativeErrorReportSender(async (report, owner) => {
+      if (!owner?.current()) return;
+      const checked = await client?.auth.getSession();
+      const session = checked?.data.session;
+      if (checked?.error || !session || !owner.current() || session.user.id !== owner.userID
+        || sessionIDFromAccessToken(session.access_token) !== owner.sessionID) return;
+      // Pin the checked login. The shared SDK could otherwise read a staged
+      // replacement before the app's account guard hears about it.
+      return createCapturedSessionRpcClient(session).rpc('record_client_error', { p_report: report })
+        .abortSignal(guardSignal(new AbortController().signal, owner.current));
+    });
+  }
   return client;
 }
 
@@ -511,14 +603,15 @@ export function watchMemberNotificationInserts(userID: string, onInsert: () => v
   };
 }
 
-export function createCapturedSessionRpcClient(capturedSession: Session): SupabaseClient {
+export function createCapturedSessionRpcClient(capturedSession: Session, transport?: typeof fetch): SupabaseClient {
   if (!mobileConfig.backendConfigured || !mobileConfig.supabaseUrl || !capturedSession.access_token) {
     throw new Error('The secure mobile backend is not configured.');
   }
   const capturedAccessToken = capturedSession.access_token;
   return createClient(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey, {
     accessToken: async () => capturedAccessToken,
-    global: { fetch: createFailClosedAuthFetch(mobileConfig.supabaseUrl), headers: { 'X-Client-Info': 'union-ground-expo/0.3-captured-session' } },
+    // Every save of a person goes through here: a refused one may mean that access to the open case has ended.
+    global: { fetch: doubtingRefusals(demoPracticeFetch(mobileConfig.supabaseUrl, nativeRequestIdFetch(createFailClosedAuthFetch(mobileConfig.supabaseUrl, transport), capturedSession))), headers: { 'X-Client-Info': 'union-ground-expo/0.3-captured-session' } },
     auth: {
       autoRefreshToken: false,
       persistSession: false,
@@ -616,7 +709,7 @@ export async function capturedSessionIsGone(capturedSession: Session): Promise<b
   if (!mobileConfig.backendConfigured || !mobileConfig.supabaseUrl || !capturedSession.access_token) return false;
   try {
     const probe = createClient(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey, {
-      global: { fetch: createFailClosedAuthFetch(mobileConfig.supabaseUrl) },
+      global: { fetch: nativeRequestIdFetch(createFailClosedAuthFetch(mobileConfig.supabaseUrl), capturedSession) },
       auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     });
     const { error } = await probe.auth.getUser(capturedSession.access_token);
@@ -688,15 +781,17 @@ export async function assertFreshMobileCalendarSession(): Promise<string> {
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const { data: userData, error: userError } = await supabase.auth.getUser();
   const userID = typeof userData.user?.id === 'string' ? userData.user.id.trim() : '';
-  if (userError || !userID) throw new Error('Calendar export requires a current session.');
+  if (userError || !userID) throw new CalendarExportAuthorizationError('unverified', 'Calendar export requires a current session.');
   const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   if (
     assuranceError
     || !assurance
     || !['aal1', 'aal2'].includes(String(assurance.currentLevel ?? ''))
     || !['aal1', 'aal2'].includes(String(assurance.nextLevel ?? ''))
-  ) throw new Error('Calendar export assurance could not be confirmed.');
-  if (sessionRequiresTotp(assurance)) throw new Error('Calendar export requires MFA revalidation.');
+  ) throw new CalendarExportAuthorizationError('unverified', 'Calendar export assurance could not be confirmed.');
+  if (sessionRequiresTotp(assurance)) {
+    throw new CalendarExportAuthorizationError('two-step-required', 'Calendar export requires MFA revalidation.');
+  }
   return userID;
 }
 
@@ -771,7 +866,7 @@ export async function signInWithEmailPassword(
 export async function verifyCapturedMobileSession(session: Session) {
   if (!mobileConfig.supabaseUrl) throw new Error('The secure mobile backend is not configured.');
   const probe = createClient(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey, {
-    global: { fetch: createFailClosedAuthFetch(mobileConfig.supabaseUrl) },
+    global: { fetch: nativeRequestIdFetch(createFailClosedAuthFetch(mobileConfig.supabaseUrl), session) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
   try { return await probe.auth.getUser(session.access_token); }
@@ -792,14 +887,15 @@ async function accountSession(writer: MobileSessionWriter, initiatingSession?: S
   return current;
 }
 
-async function accountAuthClient(writer: MobileSessionWriter, initiatingSession?: Session | null): Promise<SupabaseClient> {
+async function accountAuthClient(writer: MobileSessionWriter, initiatingSession?: Session | null, reportServiceFailure = false): Promise<SupabaseClient> {
   const current = await accountSession(writer, initiatingSession);
   if (!mobileConfig.supabaseUrl) throw new Error('The secure mobile backend is not configured.');
   const isolated = createClient(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey, {
-    global: { fetch: createFailClosedAuthFetch(mobileConfig.supabaseUrl) },
+    global: { fetch: nativeRequestIdFetch(createFailClosedAuthFetch(mobileConfig.supabaseUrl), current) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
   const seeded = await isolated.auth.setSession(current);
+  if (reportServiceFailure && authRequestFailureKind(seeded.error)) throw seeded.error;
   if (seeded.error || seeded.data.session?.user.id !== writer.userId) throw new Error('Sign in again.');
   return isolated;
 }
@@ -854,24 +950,52 @@ function mobileStaffRoles(value: unknown): MobileStaffRole[] {
   )))];
 }
 
+// The roster office is held (features.member_invitations.roster_office), so it
+// is not named here.
+function mobileChapterOffices(value: unknown): { offices?: MobileChapterOffice[] } {
+  const held = Array.isArray(value) ? MOBILE_CHAPTER_OFFICES.filter((office) => value.includes(office)) : [];
+  return held.length ? { offices: held } : {};
+}
+
+async function readChapterMembershipRows(supabase: SupabaseClient): Promise<MobileChapterMembershipWire[]> {
+  const { data, error, status }: { data: unknown; error: object | null; status: number } = await supabase.rpc('get_my_chapter_memberships');
+  if (error) throw Object.assign(error, typeof status === 'number' ? { status } : {});
+  if (!Array.isArray(data)) throw new Error('Campaign authorization could not be confirmed.');
+  return data as MobileChapterMembershipWire[];
+}
+
+// #17411: the list is also empty, without an error, while the session lacks its
+// second step (private.mfa_satisfied). get_my_session_restriction asks the same
+// question and is refused for that reason alone, so its answer tells the two
+// apart. Any other failure leaves the list unread.
+async function confirmSecondStep(supabase: SupabaseClient): Promise<void> {
+  const { error, status }: { error: { code?: string; message?: string } | null; status: number } = await supabase.rpc('get_my_session_restriction');
+  if (!error) return;
+  if (error.code === '42501' && error.message === 'authentication required') throw secondStepNeededError();
+  throw Object.assign(error, typeof status === 'number' ? { status } : {});
+}
+
 export async function loadMobileChapterMemberships(
   onSelection?: (selected: MobileMembershipSelection[]) => void,
   onReadAvailability?: (available: boolean) => void,
 ): Promise<MobileChapterMembership[]> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error, status } = await supabase.rpc('get_my_chapter_memberships');
-  if (error) throw Object.assign(error, typeof status === 'number' ? { status } : {});
-  if (!Array.isArray(data)) throw new Error('Campaign authorization could not be confirmed.');
+  let data = await readChapterMembershipRows(supabase);
+  if (data.length === 0) {
+    await confirmSecondStep(supabase);
+    // Read once more: the code may have been accepted after the first answer.
+    data = await readChapterMembershipRows(supabase);
+  }
   // Keep organization-only rows out of chapter navigation, but do not discard
   // their independently confirmed ownership boundary when staff reads fail.
-  onSelection?.((data as MobileChapterMembershipWire[]).flatMap((entry) => (
+  onSelection?.(data.flatMap((entry) => (
     entry.selected === true && typeof entry.name === 'string' && typeof entry.joinedAt === 'string'
       && (typeof entry.chapterId === 'string' || (entry.chapterId === null && typeof entry.organizationId === 'string'))
       ? [{ chapterID: typeof entry.chapterId === 'string' ? entry.chapterId : null, organizationID: typeof entry.organizationId === 'string' ? entry.organizationId : null }]
       : []
-  )).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-  const memberships = (data as MobileChapterMembershipWire[]).flatMap((entry) => {
+  )).sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b))));
+  const memberships = data.flatMap((entry) => {
     if (
       typeof entry.chapterId !== 'string'
       || typeof entry.name !== 'string'
@@ -889,9 +1013,10 @@ export async function loadMobileChapterMemberships(
       roles: mobileStaffRoles(entry.roles),
       organizationRoles: mobileStaffRoles(entry.organizationRoles),
       chapterRoles: mobileStaffRoles(entry.chapterRoles),
+      ...mobileChapterOffices(entry.roles),
     }];
   });
-  onReadAvailability?.(data.every((entry: MobileChapterMembershipWire) => (
+  onReadAvailability?.(data.every((entry) => (
     ((typeof entry.chapterId === 'string' && entry.chapterId.length > 0)
       || (entry.chapterId === null && typeof entry.organizationId === 'string' && entry.organizationId.length > 0))
     && typeof entry.name === 'string' && typeof entry.joinedAt === 'string' && typeof entry.selected === 'boolean'
@@ -985,11 +1110,12 @@ export async function loadMobileMemberOrganizationStructure(): Promise<unknown> 
   return securityDefinerRpc(MEMBER_ORG_RPC_NAMES.organizationStructure);
 }
 
-export async function startMobileMemberStewardConversation(writer: MobileSessionWriter, stewardUserID: string, body: string): Promise<unknown> {
+export async function startMobileMemberStewardConversation(writer: MobileSessionWriter, stewardUserID: string, body: string, operationID: string): Promise<unknown> {
   const client = await writer.client();
   const { data, error } = await client.rpc(MEMBER_ORG_RPC_NAMES.stewardConversation, {
     p_steward_user_id: stewardUserID,
     p_body: body,
+    p_operation_id: operationID,
   });
   if (error) throw error;
   return data;
@@ -1001,6 +1127,12 @@ export async function loadMobileCollectiveActions(selectedHat: string, limit = 2
     p_limit: limit,
     p_offset: offset,
   }), 'Collective actions');
+}
+
+export async function loadMobileCollectiveActionGoalBreakdown(actionID: string): Promise<Record<string, unknown>> {
+  return objectPayload(await securityDefinerRpc('get_digital_action_goal_breakdown', {
+    p_action_id: actionID,
+  }), 'Collective action goal breakdown');
 }
 
 export async function saveMobileOrganizationChartNode(writer: MobileSessionWriter, selectedHat: string, input: Record<string, unknown>): Promise<void> {
@@ -1086,25 +1218,31 @@ export type MobileOperationsJobHealth = {
   remediation: 'acknowledge' | 'request_retry' | null;
 };
 
+export type MobileOperationsAuditCursor = Pick<MobileOperationsAuditEvent, 'id' | 'occurredAt'>;
+const MOBILE_OPERATIONS_AUDIT_PAGE_SIZE = 50;
+
 function auditReviewStatus(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== 'object') return null;
   const value = (metadata as Record<string, unknown>).reviewStatus;
   return typeof value === 'string' ? value : null;
 }
 
-export async function loadMobileOperationsAudit(): Promise<MobileOperationsAuditEvent[]> {
+export async function loadMobileOperationsAudit(before: MobileOperationsAuditCursor | null = null): Promise<{
+  events: MobileOperationsAuditEvent[];
+  nextCursor: MobileOperationsAuditCursor | null;
+}> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const { data, error } = await supabase.rpc('list_organization_audit_ledger', {
-    p_limit: 50,
-    p_before: null,
-    p_before_id: null,
+    p_limit: MOBILE_OPERATIONS_AUDIT_PAGE_SIZE,
+    p_before: before?.occurredAt ?? null,
+    p_before_id: before?.id ?? null,
     p_domain: null,
     p_action: null,
   });
   if (error) throw error;
   if (!Array.isArray(data)) throw new Error('The organization audit log could not be confirmed.');
-  return data.flatMap((row: unknown) => {
+  const events = data.flatMap((row: unknown) => {
     if (!row || typeof row !== 'object') return [];
     const item = row as Record<string, unknown>;
     if (
@@ -1121,6 +1259,11 @@ export async function loadMobileOperationsAudit(): Promise<MobileOperationsAudit
       reviewStatus: auditReviewStatus(item.metadata),
     }];
   });
+  const last = events.at(-1);
+  const nextCursor = data.length === MOBILE_OPERATIONS_AUDIT_PAGE_SIZE && last
+    ? { occurredAt: last.occurredAt, id: last.id }
+    : null;
+  return { events, nextCursor };
 }
 
 export async function loadMobileOperationsJobHealth(): Promise<MobileOperationsJobHealth[]> {
@@ -1243,6 +1386,38 @@ export async function shareMobileHandshakeDocument(writer: MobileSessionWriter, 
   if (error) throw new Error('document-share-failed');
 }
 
+const missingPartnerFunction = (error: { code?: string } | null) => error?.code === 'PGRST202' || error?.code === '42883';
+
+async function verifiedPartnerChapters(
+  supabase: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  chapterIDs?: readonly string[],
+) {
+  const listed = await supabase.rpc('list_verified_partner_chapters');
+  if (!missingPartnerFunction(listed.error)) return listed;
+  const baseQuery = supabase.from('chapter_union_org_bindings')
+    .select('chapter_id,union_orgs(id,name,city,state,affiliation)')
+    .eq('status', 'verified');
+  const table = chapterIDs?.length
+    ? await baseQuery.in('chapter_id', [...chapterIDs])
+    : await baseQuery.limit(250);
+  if (table.error) return table;
+  const rows = (Array.isArray(table.data) ? table.data : []).flatMap((row: Record<string, unknown>) => {
+    const raw = Array.isArray(row.union_orgs) ? row.union_orgs[0] : row.union_orgs;
+    if (typeof row.chapter_id !== 'string' || !raw || typeof raw !== 'object') return [];
+    const organization = raw as Record<string, unknown>;
+    if (typeof organization.id !== 'string' || typeof organization.name !== 'string') return [];
+    return [{
+      chapter_id: row.chapter_id,
+      id: organization.id,
+      name: organization.name,
+      city: typeof organization.city === 'string' ? organization.city : null,
+      state: typeof organization.state === 'string' ? organization.state : null,
+      affiliation: typeof organization.affiliation === 'string' ? organization.affiliation : null,
+    }];
+  });
+  return { data: rows, error: null };
+}
+
 export async function loadMobileHandshakes(currentChapterID: string): Promise<MobileHandshake[]> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
@@ -1256,16 +1431,13 @@ export async function loadMobileHandshakes(currentChapterID: string): Promise<Mo
     typeof row.chapter_id === 'string' ? [row.chapter_id] : []
   )))];
   const { data: bindings, error: bindingError } = chapterIDs.length
-    ? await supabase.from('chapter_union_org_bindings')
-      .select('chapter_id,union_orgs(name)')
-      .eq('status', 'verified')
-      .in('chapter_id', chapterIDs)
+    ? await verifiedPartnerChapters(supabase, chapterIDs)
     : { data: [], error: null };
   if (bindingError) throw bindingError;
   const organizationByChapter = new Map((Array.isArray(bindings) ? bindings : []).flatMap((row: Record<string, unknown>) => {
-    const raw = Array.isArray(row.union_orgs) ? row.union_orgs[0] : row.union_orgs;
-    if (typeof row.chapter_id !== 'string' || !raw || typeof raw !== 'object' || !('name' in raw)) return [];
-    return [[row.chapter_id, String((raw as { name?: unknown }).name ?? 'Sister campaign')] as const];
+    if (typeof row.chapter_id !== 'string' || typeof row.name !== 'string') return [];
+    if (!chapterIDs.includes(row.chapter_id)) return [];
+    return [[row.chapter_id, row.name] as const];
   }));
   return data.flatMap((row: Record<string, unknown>) => {
     if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.purpose !== 'string'
@@ -1293,22 +1465,16 @@ export async function loadMobileHandshakes(currentChapterID: string): Promise<Mo
 export async function loadMobileHandshakeTargets(currentChapterID: string): Promise<MobileHandshakeTarget[]> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error } = await supabase.from('chapter_union_org_bindings')
-    .select('chapter_id,union_orgs(id,name,city,state,affiliation)')
-    .eq('status', 'verified')
-    .limit(250);
+  const { data, error } = await verifiedPartnerChapters(supabase);
   if (error) throw error;
   return (Array.isArray(data) ? data : []).flatMap((row: Record<string, unknown>) => {
     if (row.chapter_id === currentChapterID) return [];
-    const raw = Array.isArray(row.union_orgs) ? row.union_orgs[0] : row.union_orgs;
-    if (!raw || typeof raw !== 'object') return [];
-    const organization = raw as Record<string, unknown>;
-    if (typeof organization.id !== 'string' || typeof organization.name !== 'string') return [];
+    if (typeof row.id !== 'string' || typeof row.name !== 'string') return [];
     return [{
-      id: organization.id,
-      name: organization.name,
-      location: [organization.city, organization.state].filter((part) => typeof part === 'string' && part).join(', '),
-      affiliation: typeof organization.affiliation === 'string' ? organization.affiliation : '',
+      id: row.id,
+      name: row.name,
+      location: [row.city, row.state].filter((part) => typeof part === 'string' && part).join(', '),
+      affiliation: typeof row.affiliation === 'string' ? row.affiliation : '',
     }];
   });
 }
@@ -1320,16 +1486,13 @@ export async function requestMobileHandshake(writer: MobileSessionWriter, fields
   dataScope: MobileHandshake['dataScope'];
   idempotencyKey: string;
 }): Promise<void> {
-  const supabase = await writer.client();
-  if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { error } = await supabase.rpc('request_chapter_handshake', {
+  await businessRpc(writer, 'request_chapter_handshake', {
     p_partner_org_id: fields.partnerOrgID,
     p_title: fields.title.trim(),
     p_purpose: fields.purpose.trim(),
     p_data_scope: fields.dataScope,
     p_idempotency_key: fields.idempotencyKey,
   });
-  if (error) throw new Error('The sister campaign is no longer verified or the request was not confirmed. Refresh and try again.');
 }
 
 export async function respondMobileHandshake(writer: MobileSessionWriter, handshakeID: string, decision: 'accept' | 'decline', idempotencyKey: string): Promise<void> {
@@ -1362,8 +1525,8 @@ export async function closeMobileHandshake(writer: MobileSessionWriter, handshak
 export async function loadMobileHealthPortfolio(): Promise<MobileHealthChapter[]> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error } = await supabase.rpc('get_chapter_health_portfolio');
-  if (error) throw error;
+  const { data, error, status } = await supabase.rpc('get_chapter_health_portfolio');
+  if (error) throw attachBusinessRpcProvenance(error, status);
   if (!Array.isArray(data)) throw new Error('Campaign health dates could not be verified.');
   if (data.some((entry) => (
     !entry || typeof entry !== 'object' || Array.isArray(entry)
@@ -1398,7 +1561,7 @@ export async function addMobileHealthCoaching(writer: MobileSessionWriter, chapt
   const { error } = await supabase.rpc('add_chapter_health_coaching', {
     p_chapter_id: chapterID, p_summary: summary.trim(), p_next_action: nextAction.trim(), p_attention_level: attentionLevel,
   });
-  if (error) throw new Error('The coaching note was not confirmed. Refresh your authorization and try again.');
+  if (error) throw new Error('The coaching note was not confirmed. Refresh your authorization and try again.', { cause: error });
 }
 
 export async function loadMobileAppointments(): Promise<MobileAppointment[]> {
@@ -1407,7 +1570,7 @@ export async function loadMobileAppointments(): Promise<MobileAppointment[]> {
   const { data, error } = await supabase.from('member_appointments')
     .select('id,starts_at,ends_at,status,appointment_type,reason_category')
     .order('starts_at', { ascending: false })
-    .limit(100);
+    .limit(MEMBER_APPOINTMENT_LIST_LIMIT);
   if (error) throw error;
   return (Array.isArray(data) ? data : []).map((row) => ({
     id: row.id, startsAt: row.starts_at, endsAt: row.ends_at, status: row.status,
@@ -1421,7 +1584,7 @@ export async function loadMobileSupervisedAppointments(): Promise<MobileAppointm
   const { data, error } = await supabase.rpc('list_chapter_appointments', {
     p_after_starts: null,
     p_after_id: null,
-    p_limit: 50,
+    p_limit: SUPERVISED_APPOINTMENT_LIST_LIMIT,
   });
   if (error) throw error;
   return (Array.isArray(data) ? data : []).map((row) => ({
@@ -1438,13 +1601,11 @@ export async function loadMobileSupervisedAppointments(): Promise<MobileAppointm
 export async function loadMobileAppointmentHistory(appointmentID: string, before: { createdAt: string; id: string } | null = null): Promise<MobileAppointmentHistory> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error } = await supabase.rpc('get_appointment_history', {
+  const { data, error, status } = await supabase.rpc('get_appointment_history', {
     p_appointment_id: appointmentID, p_before: before?.createdAt ?? null, p_before_id: before?.id ?? null, p_limit: 30,
   });
-  //: 42501 "history unavailable" is the RPC's answer for an appointment
-  // that is gone or not this account's; only that is tagged gone.
-  if (error?.code === '42501' && /history unavailable/i.test(error.message ?? '')) throw calendarRecordGone('One-on-one history could not be loaded.');
-  if (error || !data || typeof data !== 'object') throw new Error('One-on-one history could not be loaded.');
+  if (error) throw new AppointmentHistoryReadError(error, status);
+  if (!data || typeof data !== 'object') throw new Error('One-on-one history could not be loaded.');
   return data as unknown as MobileAppointmentHistory;
 }
 
@@ -1462,7 +1623,7 @@ export async function prepareAuthorizedAppointmentCalendarExport(
     p_limit: 1,
   });
   if (await assertFreshMobileCalendarSession() !== authorizedUserID) {
-    throw new Error('Calendar export authorization changed.');
+    throw new CalendarExportAuthorizationError('account-changed', 'Calendar export authorization changed.');
   }
   const rawAppointment = data && typeof data === 'object' && !Array.isArray(data)
     ? (data as Record<string, unknown>).appointment
@@ -1514,13 +1675,16 @@ export async function loadMobileConnectionReadiness(): Promise<MobileConnectionR
   })) as MobileConnectionReadiness[];
 }
 
-export async function requestMobileConnectionSetup(writer: MobileSessionWriter, capability: MobileConnectionReadiness['capability'], providerLabel = ''): Promise<void> {
+// Answers whether the connection was already active: then the request changed
+// nothing and an Admin's approval stands (#15535).
+export async function requestMobileConnectionSetup(writer: MobileSessionWriter, capability: MobileConnectionReadiness['capability'], providerLabel = ''): Promise<{ alreadyActive: boolean }> {
   const supabase = await writer.client();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { error } = await supabase.rpc('request_chapter_connection_setup', {
+  const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('request_chapter_connection_setup', {
     p_capability: capability, p_provider_label: providerLabel,
   });
-  if (error) throw new Error('The setup request was not confirmed. Refresh your admin authorization and try again.');
+  if (error) throw new Error('The setup request was not confirmed. Refresh your Admin authorization and try again.');
+  return { alreadyActive: Boolean(data && typeof data === 'object' && 'status' in data && data.status === 'active') };
 }
 
 // Chapter-membership administration. Every call below is one audited RPC
@@ -1532,7 +1696,7 @@ export async function loadMobileAdminChapterScope(): Promise<MobileAdminScope | 
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const { data, error } = await supabase.rpc('get_admin_org_structure');
-  if (error) throw new Error('Your administrator scope could not be confirmed.');
+  if (error) throw new Error('Your Admin scope could not be confirmed.');
   return normalizeAdminScope(data);
 }
 
@@ -1625,62 +1789,145 @@ export async function setMobileChapterRole(
   if (error) throw membershipRpcFailure(error, 'chapter-role-refused');
 }
 
-export async function loadMobileBallots(): Promise<MobileBallot[]> {
-  const supabase = getSupabaseClient();
+function demoBallotArchiveFloor(nowMs: number): number | null {
+  const zone: string = groupTimeZone(null);
+  const today = zoneDay(nowMs, zone);
+  if (!today) return null;
+  // Move the calendar date, then resolve midnight in SAMPLE's group zone.
+  const anniversary = new Date(`${today}T00:00:00Z`);
+  const month = anniversary.getUTCMonth();
+  anniversary.setUTCFullYear(anniversary.getUTCFullYear() - 1);
+  if (anniversary.getUTCMonth() !== month) anniversary.setUTCDate(0);
+  // utc-day: the UTC date encodes the group's civil calendar date.
+  return zoneMidnight(anniversary.toISOString().slice(0, 10), zone)?.getTime() ?? null;
+}
+
+export async function loadMobileBallots(archive?: Pick<MobileSessionWriter, 'client' | 'isCurrent'>): Promise<MobileBallot[]> {
+  const supabase = archive ? await archive.client() : getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const [ballotsResult, receiptsResult] = await Promise.all([
-    supabase.from('member_ballots')
-      .select('id,title,closes_at,active,campaign_state,chapter_id,member_ballot_options(id,label,order_index)')
-      .order('order_index')
-      .limit(100),
-    supabase.from('member_ballot_receipts').select('ballot_id,receipt_code').limit(100),
+  const nowMs = Date.now();
+  const closeGraceMs = 14 * 86_400_000;
+  const archiveFloor = archive ? demoBallotArchiveFloor(nowMs) : null;
+
+  const pageSize = 100;
+  type BallotRead = PromiseLike<{ data: unknown; error: unknown }>;
+  async function readRows(build: () => { limit: (size: number) => BallotRead; range: (from: number, to: number) => BallotRead }) {
+    const rows = async (read: BallotRead) => {
+      const { data, error } = await read;
+      if (error) throw error;
+      return Array.isArray(data) ? data as Record<string, unknown>[] : [];
+    };
+    // Home and Search read the current projection. Demo Voting can walk every
+    // page on its captured account so a role switch cannot mix two receipts.
+    return archive
+      ? collectPages((from, to) => rows(build().range(from, to)), pageSize)
+      : rows(build().limit(pageSize));
+  }
+  const [ballots, receipts] = await Promise.all([
+    readRows(() => supabase.from('member_ballots')
+      .select('id,title,title_es,closes_at,closed_at,active,campaign_state,chapter_id,max_selections,member_ballot_options(id,label,label_es,order_index)')
+      .order('order_index').order('id')),
+    readRows(() => supabase.from('member_ballot_receipts')
+      .select('ballot_id,receipt_code').order('ballot_id')),
   ]);
-  if (ballotsResult.error) throw ballotsResult.error;
-  if (receiptsResult.error) throw receiptsResult.error;
-  const receiptByBallot = new Map((Array.isArray(receiptsResult.data) ? receiptsResult.data : []).flatMap((row: Record<string, unknown>) => (
+  if (archive && !(await archive.isCurrent())) throw new Error('The vote history changed accounts.');
+  const receiptByBallot = new Map(receipts.flatMap((row: Record<string, unknown>) => (
     typeof row.ballot_id === 'string' && typeof row.receipt_code === 'string'
       ? [[row.ballot_id, row.receipt_code] as const]
       : []
   )));
-  return (Array.isArray(ballotsResult.data) ? ballotsResult.data : []).flatMap((row: Record<string, unknown>) => {
+  return ballots.flatMap((row: Record<string, unknown>) => {
     if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.closes_at !== 'string') return [];
+    const closesAtMs = new Date(row.closes_at).getTime();
+    const closed = row.active === false || row.campaign_state === 'closed' || closesAtMs <= nowMs;
+    const closeReference = typeof row.closed_at === 'string' ? row.closed_at : row.closes_at;
+    const closeReferenceMs = new Date(closeReference).getTime();
+    const recent = Number.isFinite(closeReferenceMs) && nowMs - closeReferenceMs <= closeGraceMs;
+    const inArchive = archiveFloor !== null && closeReferenceMs >= archiveFloor;
+    const kept = receiptByBallot.has(row.id) || !closed || recent || inArchive;
+    if (!kept) return [];
     const options = (Array.isArray(row.member_ballot_options) ? row.member_ballot_options : []).flatMap((option: Record<string, unknown>) => (
       typeof option.id === 'string' && typeof option.label === 'string' && typeof option.order_index === 'number'
-        ? [{ id: option.id, label: option.label, orderIndex: option.order_index }]
+        ? [{
+          id: option.id,
+          label: option.label,
+          labelEs: typeof option.label_es === 'string' ? option.label_es.trim() || null : null,
+          orderIndex: option.order_index,
+        }]
         : []
     )).sort((left, right) => left.orderIndex - right.orderIndex);
     return [{
       id: row.id,
       title: row.title,
+      titleEs: typeof row.title_es === 'string' ? row.title_es.trim() || null : null,
       closesAt: row.closes_at,
       chapterId: typeof row.chapter_id === 'string' ? row.chapter_id : null,
-      closed: row.active === false || row.campaign_state === 'closed' || new Date(row.closes_at).getTime() <= Date.now(),
+      closed,
       receiptCode: receiptByBallot.get(row.id) ?? null,
+      maxSelections: typeof row.max_selections === 'number' && Number.isInteger(row.max_selections) && row.max_selections > 1 ? row.max_selections : 1,
       options,
     }];
   });
 }
 
-export async function submitMobileBallotVote(writer: MobileSessionWriter, ballotID: string, optionID: string): Promise<string> {
+// #9504: a ballot that lets each voter choose several options sends a list,
+// all in one final vote through submit_ballot_choices (at most the ballot's
+// max_selections), even a list of one; a one-choice ballot sends its one id
+// through submit_ballot_vote.
+// #15527: only an answer from the server is a refusal (22023 is every ballot
+// rule's code). A lost connection or an outage leaves the vote unknown.
+export async function submitMobileBallotVote(writer: MobileSessionWriter, ballotID: string, optionIDs: string | string[]): Promise<string> {
+  const unconfirmed = 'The vote could not be confirmed. Refresh to see whether it was counted.';
+  // An expired sign-in that cannot renew offline is not a changed account.
+  if (await writer.check() === 'unavailable') throw new Error(unconfirmed);
   const supabase = await writer.client();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('submit_ballot_vote', {
-    p_ballot_id: ballotID,
-    p_option_id: optionID,
-  });
-  if (error) throw new Error('That vote changed, closed, or already has your choice. Refresh and review it again.');
+  const { data, error }: { data: unknown; error: { code?: string } | null } = Array.isArray(optionIDs)
+    ? await supabase.rpc('submit_ballot_choices', { p_ballot_id: ballotID, p_option_ids: optionIDs.filter((id) => id.length > 0) })
+    : await supabase.rpc('submit_ballot_vote', { p_ballot_id: ballotID, p_option_id: optionIDs });
+  if (error) {
+    throw new Error(error.code === '22023' || isReadRefusal(error)
+      ? 'That vote changed, closed, or already has your choice. Refresh and review it again.'
+      : unconfirmed);
+  }
   if (!data || typeof data !== 'object' || !('receiptCode' in data) || typeof data.receiptCode !== 'string') {
     throw new Error('The vote could not be confirmed with a receipt. Refresh before trying again.');
   }
+  announceWorkChanged();
   return data.receiptCode;
+}
+
+function isMobileSmsPreference(data: unknown): data is MobileSmsPreference {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const value = data as Partial<MobileSmsPreference>;
+  return value.activationStatus !== undefined
+    && ['unset', 'configuring', 'active', 'error', 'disabled'].includes(value.activationStatus)
+    && typeof value.consented === 'boolean'
+    && typeof value.publicMessage === 'string'
+    && (value.phoneLast4 === null || typeof value.phoneLast4 === 'string')
+    && (value.updatedAt === null || typeof value.updatedAt === 'string');
+}
+
+export type MobileSmsReadFailure = 'connection' | 'signIn' | 'access' | 'rateLimit' | 'service' | 'unknown';
+
+function smsReadFailure(status: number): MobileSmsReadFailure {
+  switch (status) {
+    case 0: return 'connection';
+    case 401: return 'signIn';
+    case 403: return 'access';
+    case 429: return 'rateLimit';
+    default: return status >= 500 ? 'service' : 'unknown';
+  }
 }
 
 export async function loadMobileSmsPreference(): Promise<MobileSmsPreference> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error } = await supabase.rpc('get_my_sms_preference');
-  if (error || !data || typeof data !== 'object') throw new Error('SMS status could not be loaded.');
-  return data as unknown as MobileSmsPreference;
+  const { data, error, status } = await supabase.rpc('get_my_sms_preference');
+  if (error || !isMobileSmsPreference(data)) {
+    throw new Error('SMS status could not be loaded.', { cause: error ? smsReadFailure(status) : 'unknown' });
+  }
+  return data;
 }
 
 export function normalizeMobileSmsPhone(input: string): string | null {
@@ -1688,16 +1935,29 @@ export function normalizeMobileSmsPhone(input: string): string | null {
   return /^\+[1-9][0-9]{7,14}$/.test(phone) ? phone : null;
 }
 
+export type MobileSmsConsentFailure = 'invalidPhone' | 'chapterUnavailable' | 'signIn' | 'notSent' | 'unconfirmed';
+
+function smsConsentError(cause: MobileSmsConsentFailure): Error {
+  return Object.assign(new Error(cause === 'unconfirmed' ? 'SMS consent could not be confirmed.' : 'SMS consent was not changed.'), { cause });
+}
+
 export async function setMobileSmsConsent(phoneInput: string | null, consented: boolean, writer?: MobileSessionWriter): Promise<MobileSmsPreference> {
   const phone = consented ? normalizeMobileSmsPhone(phoneInput ?? '') : null;
-  if (consented && phone === null) throw new Error('SMS consent was not changed.');
-  if (!writer) throw new Error('SMS consent was not changed.');
-  const supabase = await writer.client();
-  const { data, error } = await supabase.rpc('set_my_sms_consent', {
-    p_phone_e164: phone, p_consented: consented,
-  });
-  if (error || !data || typeof data !== 'object') throw new Error('SMS consent was not changed.');
-  return data as unknown as MobileSmsPreference;
+  if (consented && phone === null) throw smsConsentError('invalidPhone');
+  if (!writer) throw smsConsentError('notSent');
+  const supabase = await writer.client().catch(() => { throw smsConsentError('notSent'); });
+  const { data, error, status }: { data: unknown; error: { code?: string; message?: string } | null; status: number } =
+    await supabase.rpc('set_my_sms_consent', { p_phone_e164: phone, p_consented: consented })
+      .then(result => result, () => { throw smsConsentError('unconfirmed'); });
+  if (error && (status === 0 || status >= 500)) throw smsConsentError('unconfirmed');
+  if (error && status === 401) throw smsConsentError('signIn');
+  if (error?.code === '22023' && error.message === 'valid E.164 phone required') throw smsConsentError('invalidPhone');
+  if (error?.code === '22023' && error.message === 'sms is not active for this chapter') throw smsConsentError('chapterUnavailable');
+  if (error?.code === 'PGRST301' || error?.code === 'PGRST303'
+    || (error?.code === '42501' && asksForSignIn(error.message))) throw smsConsentError('signIn');
+  // A transport error or an unreadable receipt can follow a committed change.
+  if (error || !isMobileSmsPreference(data) || data.consented !== consented) throw smsConsentError('unconfirmed');
+  return data;
 }
 
 export async function sessionNeedsMfa(): Promise<boolean> {
@@ -1717,7 +1977,7 @@ export async function sessionNeedsMfa(): Promise<boolean> {
 
 export async function verifyMfaCode(rawCode: string, initiatingSession?: Session | null, onAdopt?: (session: Session) => void): Promise<Session> {
   const writer = captureSessionWriter(initiatingSession ?? null);
-  const supabase = await accountAuthClient(writer, initiatingSession);
+  const supabase = await accountAuthClient(writer, initiatingSession, true);
   try {
     const code = rawCode.replace(/\s+/g, '');
     const { data: factorData, error: listError } = await supabase.auth.mfa.listFactors();
@@ -1815,6 +2075,17 @@ async function readDashboard(
     }
     return promise;
   };
+  // The lists are sufficient to render the dashboard. An unavailable count
+  // only disables the total beyond its list; it is not a required-read refusal.
+  const optionalCount = async (read: () => PromiseLike<{ count: number | null; error: unknown }>): Promise<number | null> => {
+    try {
+      const { count, error } = await read();
+      return !error && typeof count === 'number' && Number.isFinite(count) ? count : null;
+    } catch {
+      // swallow-ok: the loaded lists supply the totals when a count is unavailable.
+      return null;
+    }
+  };
 
   // Start all four RLS-scoped reads together, but surface the member's language
   // as soon as the profile succeeds. Account can then render notification
@@ -1824,16 +2095,20 @@ async function readDashboard(
       .eq('id', userID)
       .single());
   const notificationsPromise = observed(supabase.from('member_notifications')
-      .select('id,title,body,kind,copy_key,peer_conversation_id,read_at,created_at')
+      .select(NOTIFICATION_COLUMNS)
       .eq('user_id', userID)
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(MAX_DASHBOARD_NOTIFICATIONS));
-  const casesPromise = observed(readWithTimeZoneFallback('id,user_id,reference,title,deadline,case_type,step,status,updated_at,organization_id,chapter_id,time_zone',
-    (columns) => supabase.from('member_cases')
-      .select(columns)
-      .eq('user_id', userID)
-      .order('updated_at', { ascending: false })
-      .limit(MAX_DASHBOARD_CASES)));
+  const casesPromise = observed<OwnCaseRows>(readOwnCaseRows(supabase, userID, MAX_DASHBOARD_CASES));
+  const unreadNotificationCountPromise = optionalCount(() => supabase.from('member_notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userID)
+    .is('read_at', null));
+  const openCaseCountPromise = optionalCount(() => supabase.from('member_cases')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userID)
+    .eq('status', 'active'));
   const actionsPromise = observed(supabase.from('member_action_log')
       .select('action_key,action_kind,occurred_at')
       .eq('user_id', userID)
@@ -1841,14 +2116,10 @@ async function readDashboard(
       .order('occurred_at', { ascending: false }));
   const stewardDirect = currentNativeDirectAudience() === 'steward';
   const conversationsPromise: Promise<{ data: unknown; error: { message?: string } | null }> = observed(stewardDirect
-    //  (gate stage 456, r5s1): the steward list keeps its empty page on a
+    // The steward list keeps its empty page on a
     // 42501, but the refusal itself still reaches the provider.
     ? loadStewardDirectConversations(onQueryError).then((rows) => ({ data: rows, error: null }))
-    : supabase.from('member_conversations')
-      .select('id,steward_user_id,title,initials,created_at,updated_at')
-      .eq('user_id', userID)
-      .order('updated_at', { ascending: false })
-      .limit(MAX_DASHBOARD_CONVERSATIONS));
+    : readOwnDirectRows(supabase, userID, MAX_DASHBOARD_CONVERSATIONS));
 
   const profileResult = await profilePromise;
   if (profileResult.error) throw profileResult.error;
@@ -1862,7 +2133,7 @@ async function readDashboard(
     roleLine: profile.role_line,
     memberSince: profile.member_since,
     chapterID: profile.chapter_id,
-    language: profile.language === 'es' ? 'es' : 'en',
+    language: memberLanguage(profile.language),
   };
   onMemberLanguage?.(member.language);
 
@@ -1878,8 +2149,7 @@ async function readDashboard(
   const error = errors.find(isAuthoritativeReadRefusal) ?? errors.find(isReadRefusal) ?? errors.find(Boolean);
   if (error) throw error;
   const notifications = (notificationsResult.data as NotificationRow[]).map(memberNotification);
-  // Union Ground shows issues without legal filing deadlines or ULP flags.
-  const cases = (casesResult.data as CaseRow[]).map(memberCase);
+  const cases = await projectOwnCases(supabase, casesResult.data as CaseRow[]);
   const conversations = stewardDirect
     ? conversationsResult.data as MemberConversation[]
     : await projectMemberConversations(
@@ -1891,8 +2161,63 @@ async function readDashboard(
     actionKind: row.action_kind,
     occurredAt: row.occurred_at,
   }));
+  const [unreadNotificationCount, openCaseCount] = await Promise.all([unreadNotificationCountPromise, openCaseCountPromise]);
 
-  return { member, notifications, cases, conversations, weeklyActions };
+  return {
+    member,
+    notifications,
+    cases,
+    conversations,
+    weeklyActions,
+    ...(unreadNotificationCount !== null ? {
+      unreadNotificationsBeyondList: Math.max(0, unreadNotificationCount - notifications.filter((item) => !item.readAt).length),
+    } : {}),
+    ...(openCaseCount !== null ? {
+      openCasesBeyondList: Math.max(0, openCaseCount - cases.filter((item) => item.status === 'active').length),
+    } : {}),
+  };
+}
+
+// Use the same order for the first page, foreground poll and older pages.
+function readOwnDirectRows(supabase: SupabaseClient, userID: string, limit: number, before?: StewardDirectCursor | null) {
+  let query = supabase.from('member_conversations')
+    .select('id,steward_user_id,organization_id,title,initials,created_at,updated_at')
+    .eq('user_id', userID);
+  if (before) {
+    const at = JSON.stringify(before.updatedAt);
+    const id = JSON.stringify(before.id);
+    query = query.or(`updated_at.lt.${at},and(updated_at.eq.${at},id.lt.${id})`);
+  }
+  return query.order('updated_at', { ascending: false }).order('id', { ascending: false }).limit(limit);
+}
+
+export async function loadMemberDirectPage(
+  userID: string,
+  before: StewardDirectCursor | null,
+  ownsSession: () => boolean,
+): Promise<StewardDirectPage> {
+  const refused = { rows: [], next: null, total: null, refused: true };
+  if (!ownsSession()) return refused;
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  try {
+    const result = await withReadDeadline(Promise.resolve(readOwnDirectRows(supabase, userID, MAX_DASHBOARD_CONVERSATIONS + 1, before)));
+    if (!ownsSession()) return refused;
+    if (result.error) throw result.error;
+    const eligible = result.data as ConversationRow[];
+    const page = eligible.slice(0, MAX_DASHBOARD_CONVERSATIONS);
+    const tail = page.at(-1);
+    const rows = await withReadDeadline(projectMemberConversations(supabase, page));
+    if (!ownsSession()) return refused;
+    return {
+      rows,
+      next: eligible.length > MAX_DASHBOARD_CONVERSATIONS && tail ? { id: tail.id, updatedAt: tail.updated_at } : null,
+      total: null,
+    };
+  } catch (error) {
+    if (!ownsSession() || isReadRefusal(error)) return refused;
+    throw error;
+  }
 }
 
 // The conversation half of the dashboard projection, shared by loadDashboard
@@ -1919,6 +2244,7 @@ async function projectMemberConversations(
       id: row.id,
       counterpartRole: 'steward' as const,
       stewardUserId: row.steward_user_id ?? null,
+      organizationId: row.organization_id ?? null,
       title: row.title,
       initials: row.initials,
       createdAt: row.created_at,
@@ -1937,11 +2263,7 @@ export async function loadConversationSummaries(userID: string): Promise<MemberC
   if (currentNativeDirectAudience() === 'steward') return loadStewardDirectConversations();
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const { data, error } = await supabase.from('member_conversations')
-    .select('id,steward_user_id,title,initials,created_at,updated_at')
-    .eq('user_id', userID)
-    .order('updated_at', { ascending: false })
-    .limit(MAX_DASHBOARD_CONVERSATIONS);
+  const { data, error } = await readOwnDirectRows(supabase, userID, MAX_DASHBOARD_CONVERSATIONS);
   if (error) throw error;
   return projectMemberConversations(supabase, data as ConversationRow[]);
 }
@@ -1959,6 +2281,118 @@ export async function loadCase(userID: string, caseID: string): Promise<MemberCa
   return memberCase(data as CaseRow);
 }
 
+// Ledger 1495 a: a case read's error keeps the reply's HTTP status, so a
+// gateway answer with no code (a 502 page) reads as the server's side and
+// never as a lost connection; a request that got no answer stays at status 0.
+function withReplyStatus(result: { error: unknown; status?: unknown }): unknown {
+  const { error, status } = result;
+  if (typeof status !== 'number' || !error || typeof error !== 'object' || 'status' in error) return error;
+  return Object.assign(error, { status });
+}
+
+// Export cannot rely on the screen's bounded note list. PostgREST applies a
+// row cap even to successful reads, and a row offset shifts when a note comes
+// or goes between pages. So each page starts after the last note read, its
+// exact count must be what the first count leaves, and a closing count must
+// still equal the first.
+type ExportCaseNote = Pick<CaseUpdateRow, 'body' | 'created_at' | 'occurred_on'>;
+export async function loadMemberCaseExportTimeline(
+  client: SupabaseClient, userID: string, caseID: string, current: () => boolean,
+): Promise<ExportCaseNote[]> {
+  const pageSize = 500;
+  const incomplete = () => new Error('The complete issue timeline could not be read.');
+  const seen = new Set<string>();
+  const notes: ExportCaseNote[] = [];
+  let total: number | undefined;
+  let after: { id: string; at: string } | undefined;
+  do {
+    if (!current()) throw new Error('Issue timeline access changed.');
+    let page = client.from('member_case_updates')
+      .select('id,body,created_at,occurred_on', { count: 'exact' })
+      .eq('case_id', caseID).eq('user_id', userID);
+    if (after) {
+      const at = JSON.stringify(after.at);
+      page = page.or(`created_at.gt.${at},and(created_at.eq.${at},id.gt.${JSON.stringify(after.id)})`);
+    }
+    const { data, count, error } = await page
+      .order('created_at', { ascending: true }).order('id', { ascending: true })
+      .limit(pageSize)
+      .returns<(ExportCaseNote & Pick<CaseUpdateRow, 'id'>)[]>();
+    if (!current() || error || !data || count === null || !Number.isSafeInteger(count) || count < 0
+      || (total !== undefined && count !== total - notes.length)
+      || data.length !== Math.min(pageSize, count)) throw incomplete();
+    total ??= count;
+    for (const { id, body, created_at, occurred_on } of data) {
+      if (!id || !created_at || seen.has(id)) throw incomplete();
+      seen.add(id);
+      after = { id, at: created_at };
+      notes.push({ body, created_at, occurred_on });
+    }
+  } while (notes.length < total);
+  if (total > pageSize) {
+    if (!current()) throw new Error('Issue timeline access changed.');
+    const { count, error } = await client.from('member_case_updates')
+      .select('id', { count: 'exact', head: true })
+      .eq('case_id', caseID).eq('user_id', userID);
+    if (!current() || error || count !== total) throw incomplete();
+  }
+  return notes;
+}
+
+// #15864: the member's name beside a case a staff member opens, through the
+// same profile rule the website's desk reads it by. The case never waits on it
+// for long and never fails with it.
+// #16112: when the member moved to another chapter, their profile is closed to
+// the coordinator who keeps the case. The server still gives that coordinator,
+// and nobody else, the name on the case.
+// A refusal is an answer: whoever loses the role loses the name. Only a read
+// without an answer says so, and then the page may keep the name it shows.
+const NO_NAME_FOR_YOU = ['42501', 'P0002', 'PGRST202', '42883'];
+type CaseMemberName = Pick<MemberCaseDetail, 'memberName' | 'memberNameUnread'>;
+async function readCaseMemberName(supabase: SupabaseClient, caseID: string, memberID: string): Promise<CaseMemberName> {
+  const without = (error: { code?: string } | null): CaseMemberName =>
+    error && !NO_NAME_FOR_YOU.includes(error.code ?? '') ? { memberName: null, memberNameUnread: true } : { memberName: null };
+  const read = async (): Promise<CaseMemberName> => {
+    const { data, error } = await supabase.from('member_profiles')
+      .select('full_name').eq('id', memberID).maybeSingle<{ full_name: string | null }>();
+    if (error) return without(error);
+    const own = data?.full_name?.trim();
+    if (own) return { memberName: own };
+    const onCase: { data: unknown; error: { code?: string } | null } = await supabase.rpc('casework_desk_case_details', { p_case_ids: [caseID] });
+    const row: unknown = Array.isArray(onCase.data) ? onCase.data[0] : null;
+    const name = row && typeof row === 'object' && 'memberName' in row ? row.memberName : null;
+    const given = typeof name === 'string' ? name.trim() : '';
+    return given ? { memberName: given } : without(onCase.error);
+  };
+  try {
+    return await withReadDeadline(read(), 5_000);
+  } catch {
+    // swallow-ok: the page says the name is not available; the case itself has loaded.
+    return { memberName: null, memberNameUnread: true };
+  }
+}
+
+// The one question whether a person may open a case: the row itself, their own
+// unless they read it in a staff role. The page asks it alone (caseIsOpen), and
+// the whole read of a case goes by its answer before any other part's.
+function readCaseRow(supabase: SupabaseClient, columns: string, userID: string, caseID: string, coordinatorAccess: boolean) {
+  const query = supabase.from('member_cases').select(columns).eq('id', caseID);
+  return (coordinatorAccess ? query : query.eq('user_id', userID)).maybeSingle();
+}
+
+export async function caseIsOpen(userID: string, caseID: string, coordinatorAccess: boolean): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  const row = await readCaseRow(supabase, 'id', userID, caseID, coordinatorAccess);
+  if (row.error) throw withReplyStatus(row);
+  return row.data !== null;
+}
+
+// A part of the case that failed, or was refused, says nothing about the case.
+function unreadCasePart(reply: Parameters<typeof withReplyStatus>[0]) {
+  return ofCasePart(withReplyStatus(reply));
+}
+
 export async function loadCaseDetail(
   userID: string,
   caseID: string,
@@ -1966,51 +2400,102 @@ export async function loadCaseDetail(
 ): Promise<MemberCaseDetail | null> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const caseQuery = supabase.from('member_cases')
-    .select('id,user_id,reference,title,deadline,case_type,step,status,updated_at')
-    .eq('id', caseID);
   const updatesQuery = supabase.from('member_case_updates')
-    .select('id,case_id,body,created_at')
+    .select('id,case_id,body,created_at,occurred_on')
     .eq('case_id', caseID);
-  const [caseResult, updatesResult] = await Promise.all([
-    Promise.resolve((coordinatorAccess ? caseQuery : caseQuery.eq('user_id', userID)).maybeSingle()),
-    Promise.resolve((coordinatorAccess ? updatesQuery : updatesQuery.eq('user_id', userID))
-      .order('created_at', { ascending: true })),
-  ]);
-  if (caseResult.error) throw caseResult.error;
-  if (updatesResult.error) throw updatesResult.error;
+  const updatesRead = Promise.resolve((coordinatorAccess ? updatesQuery : updatesQuery.eq('user_id', userID))
+    .order('created_at', { ascending: true }));
+  updatesRead.catch(() => undefined); // swallow-ok: read below when there is a case; without one nobody waits for it.
+  const caseResult = await readWithTimeZoneFallback('id,user_id,reference,title,deadline,case_type,step,status,updated_at,steward_name,coordinator_name,steward_user_id,coordinator_user_id,chapter_id,time_zone,articles'
+      + ',description,incident_date,remedy_sought,filing_status', (columns) => readCaseRow(supabase, columns, userID, caseID, coordinatorAccess));
+  if (caseResult.error) throw withReplyStatus(caseResult);
   if (!caseResult.data) return null;
+  const updatesResult = await updatesRead;
+  if (updatesResult.error) throw unreadCasePart(updatesResult);
   const updates: MemberCaseUpdate[] = (updatesResult.data as CaseUpdateRow[]).map((row) => ({
     id: row.id,
     caseID: row.case_id,
     body: row.body,
     createdAt: row.created_at,
+    occurredOn: row.occurred_on ?? null,
   }));
   // Resolve the owned/authorized case before reading its operational history.
   // RLS remains authoritative for each child table, with no staff RPC involved.
-  // The recorded outcome is read under the owner's select policy .
-  const [deadlinesResult, transitionsResult, stepLabels, outcomeResult] = await Promise.all([
-    supabase.from('casework_deadlines').select('id,kind,label,due_at,status')
-      .eq('case_id', caseID).order('due_at', { ascending: true }),
+  // The recorded outcome is read under the owner's select policy (#7195).
+  const caseRow = caseResult.data as CaseRow;
+  // Procedure names are optional for the case and packet. Bound this read
+  // separately so an unresponsive procedure cannot hold the whole case.
+  const procedureReading = loadCaseProcedureRead(id => withReadDeadline(Promise.resolve(caseProcedureRequest(supabase)(id)), 5_000), caseID);
+  const [deadlinesResult, transitionsResult, procedureRead, outcomeResult, memberName] = await Promise.all([
+    readWithTimeZoneFallback('id,kind,label,due_at,status,time_zone', (columns) => supabase.from('casework_deadlines')
+      .select(columns).eq('case_id', caseID).order('due_at', { ascending: true })),
     supabase.from('casework_step_transitions').select('id,from_step,to_step,outcome,created_at')
       .eq('case_id', caseID).order('created_at', { ascending: true }),
-    // Soft: a failed procedure read leaves every step as stored .
-    loadCaseStepLabels(caseProcedureRequest(supabase), caseID),
+    procedureReading,
     supabase.from('member_case_outcomes').select('outcome,summary,recorded_at,updated_at')
       .eq('case_id', caseID).maybeSingle(),
+    coordinatorAccess && caseRow.user_id && caseRow.user_id !== userID ? readCaseMemberName(supabase, caseRow.id, caseRow.user_id) : undefined,
   ]);
-  if (deadlinesResult.error) throw deadlinesResult.error;
-  if (transitionsResult.error) throw transitionsResult.error;
-  if (outcomeResult.error) throw outcomeResult.error;
-  const caseRow = caseResult.data as CaseRow;
+  if (deadlinesResult.error) throw unreadCasePart(deadlinesResult);
+  if (transitionsResult.error) throw unreadCasePart(transitionsResult);
+  if (outcomeResult.error) throw unreadCasePart(outcomeResult);
+  const stepLabels = procedureRead.labels;
+  const deadlines = (deadlinesResult.data ?? []) as NonNullable<MemberCaseDetail['deadlines']>;
   const item = withStepLabel(memberCase(caseRow), stepLabels.get(String(caseRow.step ?? '').trim()));
   return {
     item,
     updates,
-    deadlines: (deadlinesResult.data ?? []) as MemberCaseDetail['deadlines'],
+    intake: {
+      description: caseRow.description ?? null,
+      incidentDate: caseRow.incident_date ?? null,
+      remedySought: caseRow.remedy_sought ?? null,
+      filingStatus: caseRow.filing_status ?? null,
+    },
+    ...memberName,
+    ...(!coordinatorAccess && caseRow.user_id === userID ? { packetDetails: {
+      articles: caseRow.articles ?? null,
+      description: caseRow.description ?? null,
+      incidentDate: caseRow.incident_date ?? null,
+      remedySought: caseRow.remedy_sought ?? null,
+      filingStatus: caseRow.filing_status ?? null,
+      stewardName: caseRow.steward_name ?? null,
+      coordinatorName: caseRow.coordinator_name ?? null,
+    } } : {}),
+    deadlines,
     transitions: (transitionsResult.data ?? []) as MemberCaseDetail['transitions'],
     stepLabels,
+    procedure: procedureRead.procedure,
+    assignees: {
+      // The account decides who is on the case: a deleted account leaves its name on the row.
+      steward: caseRow.steward_user_id ? caseRow.steward_name?.trim() || null : '',
+      coordinator: caseRow.coordinator_user_id ? caseRow.coordinator_name?.trim() || null : '',
+    },
+    procedureFailed: procedureRead.failed,
     outcome: (outcomeResult.data ?? null) as MemberCaseDetail['outcome'],
+  };
+}
+
+export async function loadEarlierMemberNotifications(userID: string, before: NotificationHistoryCursor): Promise<NotificationHistoryPage> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  const at = JSON.stringify(before.createdAt);
+  const id = JSON.stringify(before.id);
+  const { data, error } = await withReadDeadline(Promise.resolve(supabase.from('member_notifications')
+    .select(NOTIFICATION_COLUMNS)
+    .eq('user_id', userID)
+    .or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${id})`)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(NOTIFICATION_HISTORY_PAGE + 1)));
+  if (error) throw error;
+  const rows = (data ?? []) as NotificationRow[];
+  const notifications = rows.slice(0, NOTIFICATION_HISTORY_PAGE).map(memberNotification);
+  const oldest = notifications.at(-1);
+  return {
+    notifications,
+    earlierCursor: rows.length > NOTIFICATION_HISTORY_PAGE && oldest
+      ? { id: oldest.id, createdAt: oldest.createdAt }
+      : null,
   };
 }
 
@@ -2026,7 +2511,7 @@ export async function setNotificationReadState(
     .update({ read_at: read ? new Date().toISOString() : null })
     .eq('user_id', userID)
     .eq('id', notificationID)
-    .select('id,title,body,kind,copy_key,peer_conversation_id,read_at,created_at')
+    .select('id,title,body,kind,copy_key,peer_conversation_id,member_conversation_id,organization_id,source_chapter_id,read_at,created_at')
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('That update is no longer available to this session.');
@@ -2050,7 +2535,7 @@ export async function loadConversationThread(
     const source = data as { available?: boolean; state?: string } | null;
     if (!source?.available || source.state === 'removed') return null;
   }
-  let conversationQuery = supabase.from('member_conversations').select('id,user_id,steward_user_id,title,initials,created_at,updated_at').eq('id', conversationID);
+  let conversationQuery = supabase.from('member_conversations').select('id,user_id,steward_user_id,organization_id,title,initials,created_at,updated_at').eq('id', conversationID);
   if (!staff) conversationQuery = conversationQuery.eq('user_id', userID);
   const [conversationResult, messagesResult] = await Promise.all([
     Promise.resolve(conversationQuery.maybeSingle<ConversationRow & { user_id: string }>()),
@@ -2065,18 +2550,21 @@ export async function loadConversationThread(
   const earlierCursor = historyCursor(newestFirst);
   const rows = [...newestFirst].reverse();
   if (options.messageID) {
-    let exact = supabase.from('member_messages').select('id,conversation_id,sender_kind,sender_name,body,read_at,created_at,redacted_at,redaction_reason,edited_at,parent_message_id').eq('conversation_id', conversationID).eq('id', options.messageID);
+    let exact = supabase.from('member_messages').select<string, MessageRow>(threadMessageColumns(staff)).eq('conversation_id', conversationID).eq('id', options.messageID);
     if (!staff) exact = exact.eq('user_id', userID);
     const result = await exact.maybeSingle<MessageRow>();
     if (result.error) throw result.error;
     if (!result.data || result.data.redacted_at) return null;
     if (!rows.some((row) => row.id === options.messageID)) rows.push(result.data as MessageRow);
-    rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    rows.sort((a, b) => compareStamps(a.created_at, b.created_at) || compareCodeUnits(a.id, b.id));
   }
   const summaryRows = [...rows].sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
   return {
     readerIsStaff: staff && conversationResult.data.user_id !== userID,
-    conversation: conversationSummary(conversationResult.data as ConversationRow, summaryRows),
+    conversation: {
+      ...conversationSummary(conversationResult.data as ConversationRow, summaryRows),
+      ownerUserId: conversationResult.data.user_id,
+    },
     messages: await withMessageReactions(supabase, rows, userID),
     earlierCursor,
   };
@@ -2089,9 +2577,11 @@ export async function loadConversationThread(
 // RLS stays authoritative for both.
 export const THREAD_MESSAGE_PAGE = 200;
 const THREAD_MESSAGE_COLUMNS = 'id,conversation_id,sender_kind,sender_name,body,read_at,created_at,redacted_at,redaction_reason,edited_at,parent_message_id';
+// Every Steward's message carries the same sender name, so a staff read also asks which account wrote it.
+const threadMessageColumns = (staff: boolean): string => staff ? `${THREAD_MESSAGE_COLUMNS},sender_id` : THREAD_MESSAGE_COLUMNS;
 
 function threadMessagePage(supabase: SupabaseClient, userID: string, conversationID: string, staff: boolean, before: MessageHistoryCursor | null) {
-  let query = supabase.from('member_messages').select(THREAD_MESSAGE_COLUMNS).eq('conversation_id', conversationID);
+  let query = supabase.from('member_messages').select<string, MessageRow>(threadMessageColumns(staff)).eq('conversation_id', conversationID);
   if (!staff) query = query.eq('user_id', userID);
   if (before) {
     const at = JSON.stringify(before.createdAt);
@@ -2148,7 +2638,44 @@ export async function markConversationRead(writer: MobileSessionWriter, userID: 
   if (error) throw error;
 }
 
-export async function sendMemberMessage(writer: MobileSessionWriter, conversationID: string, body: string): Promise<void> {
+/**
+ * Mark as unread on a steward conversation (record #13572): the newest
+ * unredacted message from the steward loses its read time, so the shared rule
+ * (src/features/messaging/unread.js) counts it unread again on every device.
+ * The member's own column grant and row policy (member_messages_update_own)
+ * allow it; no migration is needed. Returns false when the conversation holds
+ * no message from the steward, so there is nothing to mark.
+ */
+export async function markConversationUnread(writer: MobileSessionWriter, userID: string, conversationID: string): Promise<boolean> {
+  const supabase = await writer.client();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  const newest = await supabase.from('member_messages')
+    .select('id')
+    .eq('user_id', userID)
+    .eq('conversation_id', conversationID)
+    .eq('sender_kind', 'steward')
+    .is('redacted_at', null)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1);
+  if (newest.error) throw newest.error;
+  const message = ((newest.data ?? []) as { id: string }[])[0];
+  if (!message) return false;
+  const marked = await supabase.from('member_messages')
+    .update({ read_at: null })
+    .eq('user_id', userID)
+    .eq('id', message.id)
+    .select('id');
+  if (marked.error) throw marked.error;
+  // A row the policy refused comes back empty, not as an error: that is a failure too.
+  if (!((marked.data ?? []) as unknown[]).length) throw new Error('The conversation was not marked unread.');
+  return true;
+}
+
+// #15782: every message carries the key its screen made for those words, so a
+// send repeated after a lost answer gets the first message back instead of
+// storing a second one.
+export async function sendMemberMessage(writer: MobileSessionWriter, conversationID: string, body: string, operationID: string): Promise<void> {
   const supabase = await writer.client();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const cleanBody = body.trim();
@@ -2156,13 +2683,14 @@ export async function sendMemberMessage(writer: MobileSessionWriter, conversatio
   const { error } = await supabase.rpc('send_member_message', {
     p_conversation_id: conversationID,
     p_body: cleanBody,
+    p_operation_id: operationID,
   });
   if (error) throw error;
 }
 
 // A steward reply on a member's conversation. The member's own send stays
 // send_member_message. The server checks the steward role and visibility.
-export async function sendStewardReply(writer: MobileSessionWriter, conversationID: string, body: string): Promise<void> {
+export async function sendStewardReply(writer: MobileSessionWriter, conversationID: string, body: string, operationID: string): Promise<void> {
   const supabase = await writer.client();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const cleanBody = body.trim();
@@ -2170,16 +2698,17 @@ export async function sendStewardReply(writer: MobileSessionWriter, conversation
   const { error } = await supabase.rpc('send_steward_reply', {
     p_conversation_id: conversationID,
     p_body: cleanBody,
+    p_operation_id: operationID,
   });
   if (error) throw error;
 }
 
-export async function startMemberConversation(writer: MobileSessionWriter, body: string): Promise<string> {
+export async function startMemberConversation(writer: MobileSessionWriter, body: string, operationID: string): Promise<string> {
   const supabase = await writer.client();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const cleanBody = body.trim();
   if (!cleanBody || cleanBody.length > 4_000) throw new Error('Messages must be between 1 and 4,000 characters.');
-  const { data, error } = await supabase.rpc('start_member_conversation', { p_body: cleanBody });
+  const { data, error } = await supabase.rpc('start_member_conversation', { p_body: cleanBody, p_operation_id: operationID });
   if (error) throw error;
   const conversationID = (data as { conversationId?: unknown } | null)?.conversationId;
   if (typeof conversationID !== 'string') throw new Error('The conversation could not be confirmed.');
@@ -2225,7 +2754,7 @@ export async function updateMemberProfile(
     roleLine: profile.role_line,
     memberSince: profile.member_since,
     chapterID: profile.chapter_id,
-    language: profile.language === 'es' ? 'es' : 'en',
+    language: memberLanguage(profile.language),
   };
 }
 
@@ -2264,7 +2793,7 @@ export async function saveMemberNotificationPreferences(
 
 export class CompassPausedError extends Error {
   constructor() {
-    super('The Guide is paused by an administrator.');
+    super('The Guide is paused by your organization’s Admin or by Union Ground.');
     this.name = 'CompassPausedError';
   }
 }
@@ -2274,10 +2803,77 @@ export class CompassPausedError extends Error {
 // reservation. That is the member's to reword, not an outage.
 export const COMPASS_QUESTION_WITHHELD_MESSAGE = "The Guide can't send that question as written. Ask it as a general organizing question, with no names and no personal health, discipline or immigration details, or try one of the suggested questions or ask the committee.";
 
+// BUG-UNIONGROUND-COMPASS-MINIMIZER-REFUSES-ORDINARY-CONTRACT-TOPIC-QUESTIONS-20261206
+// (#12562): the API names the kind of detail its minimizer withheld (a
+// category, never the member's words), so the panel says what to remove. The
+// same sentences as the website's guide.errorQuestionWithheld* copy.
+export type CompassWithheldReason = 'private' | 'contact' | 'number' | 'name';
+const COMPASS_QUESTION_WITHHELD_REASON_MESSAGES: Readonly<Record<CompassWithheldReason, string>> = Object.freeze({
+  private: "The Guide can't send that question because it includes a personal health, discipline or immigration detail. Ask it as a general question with no personal details, such as \"What does the contract say about sick leave?\", or ask a committee member.",
+  contact: "The Guide can't send that question because it includes contact details, such as a phone number or an email address. Remove them and ask again.",
+  number: "The Guide can't send that question because it includes a number, such as an issue, ID or address number. Remove it and ask again; a date, an article or a count of hours or days is fine.",
+  name: "The Guide can't send that question because it seems to include a name (a capitalized word in the middle of the question). Remove names and ask it as a general question about your contract.",
+});
+
+export function compassWithheldReason(value: unknown): CompassWithheldReason | null {
+  return typeof value === 'string' && Object.hasOwn(COMPASS_QUESTION_WITHHELD_REASON_MESSAGES, value) ? value as CompassWithheldReason : null;
+}
+
+// Ledger 1130: when the API found several kinds, one sentence names them all,
+// so removing one kind does not lead straight to a second refusal.
+const COMPASS_QUESTION_WITHHELD_DETAILS: Readonly<Record<CompassWithheldReason, string>> = Object.freeze({
+  private: 'a personal health, discipline or immigration detail',
+  contact: 'contact details, such as a phone number or an email address',
+  number: 'a number, such as an issue, ID or address number (a date, an article or a count of hours or days is fine)',
+  name: 'a name',
+});
+const COMPASS_WITHHELD_ORDER = Object.keys(COMPASS_QUESTION_WITHHELD_DETAILS) as CompassWithheldReason[];
+
+// The known kinds, in the API's order, without repeats: a list, or one value.
+export function compassWithheldReasons(value: unknown): CompassWithheldReason[] {
+  const listed: unknown[] = Array.isArray(value) ? value : [value];
+  return COMPASS_WITHHELD_ORDER.filter((kind) => listed.some((item) => compassWithheldReason(item) === kind));
+}
+
+export const COMPASS_QUESTION_WITHHELD_SEVERAL = "The Guide can't send that question because it includes: {details}. Remove them and ask it as a general question about your contract.";
+
+// `label` is the panel's catalogue lookup (nativeCatalogLabel for the member's
+// language), applied to each fixed sentence and clause before they are joined,
+// so a Spanish member reads every part in Spanish (#12576). Only these
+// app-owned strings pass through it, never the member's words.
+export function compassQuestionWithheldMessage(reasons: unknown, label: (text: string) => string = (text) => text): string {
+  const known = compassWithheldReasons(reasons);
+  const [only] = known;
+  if (!only) return label(COMPASS_QUESTION_WITHHELD_MESSAGE);
+  if (known.length === 1) return label(COMPASS_QUESTION_WITHHELD_REASON_MESSAGES[only]);
+  const details = known.map((kind) => label(COMPASS_QUESTION_WITHHELD_DETAILS[kind])).join('; ');
+  return label(COMPASS_QUESTION_WITHHELD_SEVERAL).replace('{details}', () => details);
+}
+
+// Ledger 1133: the panel keeps the English sentence and translates it when it
+// renders, so a member who changes language while the refusal is showing reads
+// it in the new language. Each withheld sentence maps back to exactly the kinds
+// that built it; any other text goes through the catalogue as before.
+const COMPASS_WITHHELD_SENTENCE_KINDS: ReadonlyMap<string, CompassWithheldReason[]> = new Map(
+  Array.from({ length: 2 ** COMPASS_WITHHELD_ORDER.length }, (_, mask) => COMPASS_WITHHELD_ORDER.filter((__, bit) => mask & (1 << bit)))
+    .map((kinds) => [compassQuestionWithheldMessage(kinds), kinds] as const),
+);
+
+export function compassErrorLabel(text: string, label: (text: string) => string): string {
+  const kinds = COMPASS_WITHHELD_SENTENCE_KINDS.get(text);
+  return kinds ? compassQuestionWithheldMessage(kinds, label) : label(text);
+}
+
 export class CompassQuestionWithheldError extends Error {
-  constructor() {
-    super(COMPASS_QUESTION_WITHHELD_MESSAGE);
+  readonly reason: CompassWithheldReason | null;
+  readonly reasons: CompassWithheldReason[];
+
+  constructor(reason: unknown = null, reasons: unknown = null) {
+    const known = compassWithheldReasons(Array.isArray(reasons) ? reasons : reason);
+    super(compassQuestionWithheldMessage(known));
     this.name = 'CompassQuestionWithheldError';
+    this.reason = known[0] ?? null;
+    this.reasons = known;
   }
 }
 
@@ -2308,7 +2904,7 @@ export function isCompassPausedError(error: unknown): error is CompassPausedErro
   return error instanceof CompassPausedError;
 }
 
-export function isCompassQuestionWithheldError(error: unknown): boolean {
+export function isCompassQuestionWithheldError(error: unknown): error is CompassQuestionWithheldError {
   return error instanceof CompassQuestionWithheldError;
 }
 
@@ -2364,7 +2960,28 @@ export async function askCompassAboutCase(writer: MobileSessionWriter, caseID: s
   return { answer: payload.answer, sources: compassSourcesWithDestinations(payload.sources) };
 }
 
-export async function askCompass(writer: MobileSessionWriter, question: string, history: CompassMessage[]): Promise<CompassReply> {
+// #14106, LEDGER-1694: which suggested questions the question path would
+// ground for this member (api/_lib/compassSuggestionCheck.js on the portal).
+// Returns the grounded questions; any failure throws, and the panel offers none.
+export async function checkCompassSuggestions(session: Session, questions: readonly string[]): Promise<string[]> {
+  if (questions.length === 0) return [];
+  if (!mobileConfig.compassNetworkEnabled) throw new Error('Guide is not enabled for this secure backend yet.');
+  const response = await fetch(`${resolvePortalApiOrigin()}/api/guide`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'suggestion_check', questions }),
+  });
+  const payload: unknown = await response.json().catch(() => null); // swallow-ok: an unreadable body has no grounded list, so the check throws below
+  const grounded = payload && typeof payload === 'object' ? (payload as { grounded?: unknown }).grounded : undefined;
+  if (!response.ok || !Array.isArray(grounded)) throw new Error('Guide could not check its suggested questions.');
+  const listed: readonly unknown[] = grounded;
+  return listed.flatMap((question) => (typeof question === 'string' && questions.includes(question) ? [question] : []));
+}
+
+// `page` is one of the server's own page names (compassPages.ts), never an
+// address or anything on the page; the server uses it only where the
+// organization's page-aware help is on.
+export async function askCompass(writer: MobileSessionWriter, question: string, history: CompassMessage[], page: string | null = null): Promise<CompassReply> {
   if (!mobileConfig.compassNetworkEnabled) {
     throw new Error('The Guide is not enabled for this secure backend yet.');
   }
@@ -2379,21 +2996,22 @@ export async function askCompass(writer: MobileSessionWriter, question: string, 
     body: JSON.stringify({
       question: question.slice(0, 1_200),
       history: compactCompassHistory(history),
+      ...(page ? { page } : {}),
     }),
   });
 
   if (!response.ok) {
-    let payload: { code?: unknown } | null = null;
+    let payload: { code?: unknown; reason?: unknown; reasons?: unknown } | null = null;
     try {
-      payload = await response.json() as { code?: unknown };
+      payload = await response.json() as { code?: unknown; reason?: unknown; reasons?: unknown };
     } catch {
       // A non-JSON gateway response remains a generic availability failure.
     }
-    if (payload?.code === 'compass_paused') {
+      if (payload?.code === 'compass_paused') {
       throw new CompassPausedError();
     }
     if (payload?.code === 'question_withheld') {
-      throw new CompassQuestionWithheldError();
+      throw new CompassQuestionWithheldError(payload.reason, payload.reasons);
     }
     if (payload?.code === 'role_rate_limit') {
       throw new CompassRateLimitError('role');
@@ -2406,9 +3024,16 @@ export async function askCompass(writer: MobileSessionWriter, question: string, 
     // gateway_unavailable) all stay the generic availability failure.
     throw new Error('The Guide is unavailable right now.');
   }
-  const payload = await response.json() as { answer?: unknown; sources?: unknown };
+  const payload = await response.json() as { answer?: unknown; answer_language?: unknown; sources?: unknown; scope_notices?: unknown };
   if (typeof payload.answer !== 'string') throw new Error('The Guide returned an invalid answer.');
-  return { answer: payload.answer, sources: compassSourcesWithDestinations(payload.sources) };
+  // #16169: an answer whose language the server named arrives whole: its notes
+  // are added here in that language, not later in the reader's.
+  const answerLanguage = payload.answer_language === 'en' || payload.answer_language === 'es' ? payload.answer_language : null;
+  if (answerLanguage) {
+    const answer = compassAnswerWithNotes(payload.answer, compassScopeCodes(payload.scope_notices), nativeUiText(answerLanguage), COMPASS_ANSWER_LIMIT);
+    return { answer, answerLanguage, sources: compassSourcesWithDestinations(payload.sources), scopeCodes: [] };
+  }
+  return { answer: payload.answer, sources: compassSourcesWithDestinations(payload.sources), scopeCodes: compassScopeCodes(payload.scope_notices) };
 }
 
 // No local reaction is treated as confirmed. Success and denial both reconcile
@@ -2430,6 +3055,62 @@ export async function reactToConversationMessage(writer: MobileSessionWriter, us
 
 async function loadStewardDirectConversations(onRefusal?: (error: unknown) => void): Promise<MemberConversation[]> {
   return (await loadStewardDirectPage({ onRefusal })).rows;
+}
+
+function readOwnCaseRows(supabase: SupabaseClient, userID: string, limit: number, before?: MemberCaseHistoryCursor) {
+  return readWithTimeZoneFallback(MEMBER_CASE_COLUMNS, (columns) => {
+    let query = supabase.from('member_cases').select(columns).eq('user_id', userID);
+    if (before) {
+      const at = JSON.stringify(before.updatedAt);
+      const id = JSON.stringify(before.id);
+      query = query.or(`updated_at.lt.${at},and(updated_at.eq.${at},id.lt.${id})`);
+    }
+    return query.order('updated_at', { ascending: false }).order('id', { ascending: false }).limit(limit);
+  });
+}
+
+type OwnCaseRows = Awaited<ReturnType<typeof readOwnCaseRows>>;
+
+async function projectOwnCases(supabase: SupabaseClient, rows: CaseRow[]): Promise<MemberCase[]> {
+  const stepNames = await loadCaseStepLabelsByScope(caseProcedureRequest(supabase), rows);
+  return rows.map((row) => {
+    const item = withStepLabel(memberCase(row), stepNames.labels.get(row.id));
+    return stepNames.unread.has(row.id) ? { ...item, stepNameUnavailable: true } : item;
+  });
+}
+
+export async function loadEarlierMemberCases(userID: string, before: MemberCaseHistoryCursor): Promise<MemberCaseHistoryPage> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  const { data, error } = await withReadDeadline(readOwnCaseRows(supabase, userID, MEMBER_CASE_HISTORY_PAGE + 1, before));
+  if (error) throw error;
+  const rows = data as CaseRow[];
+  const page = rows.slice(0, MEMBER_CASE_HISTORY_PAGE);
+  const oldest = page.at(-1);
+  return {
+    cases: await projectOwnCases(supabase, page),
+    earlierCursor: rows.length > MEMBER_CASE_HISTORY_PAGE && oldest ? { id: oldest.id, updatedAt: oldest.updated_at } : null,
+  };
+}
+
+// A retry refreshes the loaded case IDs even if their update time moved.
+// Recheck ownership on every batch before reading the step names.
+export async function refreshMemberCaseProjections(userID: string, caseIDs: readonly string[]): Promise<MemberCase[]> {
+  const ids = [...new Set(caseIDs)];
+  if (!ids.length) return [];
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('The secure mobile backend is not configured.');
+  const batches: Promise<MemberCase[]>[] = [];
+  for (let offset = 0; offset < ids.length; offset += MEMBER_CASE_HISTORY_PAGE) {
+    const batch = ids.slice(offset, offset + MEMBER_CASE_HISTORY_PAGE);
+    const rows = readWithTimeZoneFallback(MEMBER_CASE_COLUMNS, columns => supabase.from('member_cases')
+      .select(columns).eq('user_id', userID).in('id', batch).limit(batch.length));
+    batches.push(withReadDeadline(rows).then(({ data, error }) => {
+      if (error) throw error;
+      return projectOwnCases(supabase, data as CaseRow[]);
+    }));
+  }
+  return (await Promise.all(batches)).flat();
 }
 
 // Steward Direct reads the existing invoker RPC. It does not select
@@ -2467,19 +3148,19 @@ export async function loadStewardDirectPage(options: {
 
 export async function readStepDeadlinePages(
   fetchPage: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>,
-): Promise<StepDeadlineRow[]> {
+): Promise<StepDeadlineRow[] | null> {
   const rows: StepDeadlineRow[] = [];
   try {
     for (let page = 0; page < STEP_DEADLINE_MAX_PAGES; page += 1) {
       const from = page * STEP_DEADLINE_PAGE;
       const { data, error } = await fetchPage(from, from + STEP_DEADLINE_PAGE - 1);
-      if (error || !Array.isArray(data)) return [];
+      if (error || !Array.isArray(data)) return null;
       rows.push(...(data as StepDeadlineRow[]));
       if (data.length < STEP_DEADLINE_PAGE) return rows;
     }
-    return [];
+    return null;
   } catch {
-    return [];
+    return null;
   }
 }
 const STEP_DEADLINE_MAX_PAGES = 20;

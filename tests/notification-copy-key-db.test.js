@@ -41,13 +41,17 @@ describe("notification copy key migration", () => {
     expect(body).toContain("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);");
     expect(body).toContain("from private.member_stress_ledger l");
     expect(body).toContain("raise exception 'unknown notification copy key: %', p_key;");
-    expect(squash(stripComments(latestFnBody(SIG)))).toBe(body);
+    const latest = squash(stripComments(latestFnBody(SIG)));
+    expect(latest).toContain("then p_args ->> 'notice_case_chapter_id' else private.current_member_chapter() end,");
+    expect(latest).toContain("notice_ballot_id");
   });
 
   it("pins the new body and keeps copy_key out of the member's writable columns", () => {
     const entry = contract.functions.find((row) => row.sig === "private.notify_member(p_user_id uuid, p_key text, p_args jsonb, p_kind text)");
-    expect(entry).toMatchObject({ bodyMd5: "ae8e0d849a9e0e355b817187289d6367", sourceMd5: "cecb4c57a8a8aee9820e58658810bb21", exec: "" });
-    expect(entry.bodyContains).toContain("insert into public.member_notifications (user_id, title, body, kind, copy_key, source_chapter_id)");
+    // #12677 moved its null-recipient refusal ahead of the case-graph gate;
+    // #15601 keeps whom the notice names beside it; #16459 takes a new case's chapter from its caller.
+    expect(entry).toMatchObject({ bodyMd5: "b961f16955d3d8c95005de9897a9a8d8", sourceMd5: "b53ec21b3170d2d9486d0eb0226cd4c7", exec: "" });
+    expect(entry.bodyContains).toContain("insert into public.member_notifications (user_id, title, body, kind, copy_key, source_chapter_id, notice_ballot_id)");
     const update = contract.columnGrants.find((row) => row.table === "public.member_notifications" && row.privilege === "UPDATE");
     expect(update.columns).toBe("read_at");
     expect(update.denied).toEqual(expect.arrayContaining(["copy_key", "source_chapter_id"]));
@@ -100,7 +104,7 @@ live("notify_member records the copy key the member can read but not change", ()
     await client.query("update public.member_profiles set chapter_id = $2 where id = $1", [publisher, chapter]);
     await client.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ role: "authenticated", sub: publisher })]);
     await client.query(
-      "select private.notify_member($1, 'institutional.minutes.published', jsonb_build_object('title', 'Copy key minutes'), 'general')",
+      "select private.notify_member($1, 'institutional.minutes.published', jsonb_build_object('title', 'Copy key minutes', 'notice_case_chapter_id', 'ignored'), 'general')",
       [user],
     );
     // A scheduled or service writer has no chapter.
@@ -130,6 +134,27 @@ live("notify_member records the copy key the member can read but not change", ()
     const star = await attempt("select * from public.member_notifications where user_id = $1", [user]);
     expect(star.ok).toBe(true);
     expect(star.rows.map((row) => row.copy_key)).toEqual(["institutional.minutes.published", "institutional.minutes.published"]);
+  });
+
+  it("sends a Spanish reader to Ajustes in the three PIN notices (#15684)", async () => {
+    await client.query("savepoint pin_words");
+    try {
+      await client.query("reset role");
+      await client.query("select set_config('request.jwt.claims','',true)");
+      await client.query("update public.member_profiles set language = 'es' where id = $1", [user]);
+      for (const key of ["set", "changed", "removed"]) await client.query("select private.notify_member($1, $2, '{}'::jsonb, 'general')", [user, `security.member_pin_${key}`]);
+      const { rows } = await client.query("select copy_key, body from public.member_notifications where user_id = $1 and copy_key like 'security.member_pin_%'", [user]);
+      expect(Object.fromEntries(rows.map((row) => [row.copy_key, row.body]))).toEqual({
+        "security.member_pin_set": "Si no fuiste tú, elimina el PIN en Ajustes y cambia tu contraseña.",
+        "security.member_pin_changed": "Si no fuiste tú, elimina el PIN en Ajustes y cambia tu contraseña.",
+        "security.member_pin_removed": "Ya no puedes iniciar sesión con un PIN. Puedes crear uno nuevo en Ajustes.",
+      });
+      const { rows: left } = await client.query("select key from private.notification_copy where lang = 'es' and (title || ' ' || body) ~ 'Configuración'");
+      expect(left).toEqual([]);
+    } finally {
+      await client.query("rollback to savepoint pin_words");
+      await client.query("release savepoint pin_words");
+    }
   });
 
   it("refuses a member write to the copy key while read_at stays writable", async () => {

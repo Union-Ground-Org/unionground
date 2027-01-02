@@ -151,7 +151,8 @@ describe("every scheduled route", () => {
   it.each(cronPaths)("%s uses the shared rule and refuses the placeholder", async (path) => {
     const file = `../api${path.replace(/^\/api/, "")}.js`;
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    expect(source).toMatch(/from "\.\/_lib\/cronAuth\.js"/);
+    // isVercelCron in backend.js applies the same rule (see the boolean helpers above).
+    expect(source).toMatch(/from "\.\/_lib\/cronAuth\.js"|import \{[^}]*\bisVercelCron\b[^}]*\} from "\.\/_lib\/backend\.js"/);
     expect(source).not.toMatch(/process\.env\.CRON_SECRET/);
     const { default: handler } = await import(file);
     let status = 0;
@@ -171,7 +172,8 @@ describe("every scheduled route", () => {
       query: {},
       headers: { "x-vercel-cron": "1", authorization: `Bearer ${OLD_EXAMPLE}` },
     }, response);
-    expect(status || response.statusCode).toBe(503);
+    // The observer answers with the helper's plain refusal; the others name the bad configuration.
+    expect(status || response.statusCode).toBe(/\bisVercelCron\b/.test(source) ? 401 : 503);
     expect(fetcher).not.toHaveBeenCalled();
     const text = typeof body === "string" ? body : JSON.stringify(body ?? {});
     expect(text).not.toContain(OLD_EXAMPLE);

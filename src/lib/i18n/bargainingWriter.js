@@ -195,7 +195,7 @@ export const bargainingWriterCatalogue = {
     "bargainingWriter.location": "Lugar (opcional)",
     "bargainingWriter.agenda": "Agenda (restringida)",
     "bargainingWriter.sessionStatus": "Resultado",
-    "bargainingWriter.memberUpdate": "Actualización segura para miembros",
+    "bargainingWriter.memberUpdate": "Actualización segura para trabajadores",
     "bargainingWriter.minutes": "Actas internas (restringidas)",
     "bargainingWriter.agreement": "Propuesta de acuerdo tentativo",
     "bargainingWriter.agreementHash": "SHA-256 del acuerdo",

@@ -1,0 +1,15 @@
+{
+  "note": "#15526: the pattern review that names the review the caller last saw.",
+  "functions": {
+    "casework_review_retaliation_pattern(p_pattern_id uuid, p_status text, p_disposition text, p_note text, p_expected_reviewed_at timestamp with time zone)": {
+      "reason": "#15526: the four-argument probe's own chapter pattern, which nobody has reviewed yet, so the review last seen is none. Generic arguments name a time, which that pattern refuses as changed.",
+      "arguments": {
+        "p_pattern_id": "@casework_retaliation_patterns__review",
+        "p_status": "investigating",
+        "p_disposition": null,
+        "p_note": null,
+        "p_expected_reviewed_at": null
+      }
+    }
+  }
+}

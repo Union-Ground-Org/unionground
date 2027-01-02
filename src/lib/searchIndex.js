@@ -1,9 +1,9 @@
 // Client-side member search (PR8, gap J). Pure functions over the member-app
 // data snapshot — every indexed surface is already in memory (loadMemberApp
 // fetches eagerly), so search works with zero network calls and therefore
-// offline. Text is single-language per item (DB content is author-language;
-// form templates arrive already resolved to the member's language), so the
-// index holds what the member actually sees, not a parallel translation.
+// offline. The index uses the text shown on screen. Authored text keeps its
+// original language. System notifications also keep their stored wording
+// searchable when the display text is translated.
 //
 // Matching is diacritic-insensitive ("lección" matches "leccion" and vice
 // versa) and token-based: every whitespace token of the query must appear
@@ -11,10 +11,17 @@
 // ties keep the index's own recency-ish ordering.
 
 import { caseRowLine } from "./caseRowLine.js";
-import { FORM_TEMPLATES } from "./formTemplates.js";
+import { rightsLessonTopicLabel } from "../data/rightsLabels.js";
+import { messageWords } from "../features/messaging/sharedChart.js";
+import { withSystemSenderLabels } from "../features/messaging/systemLabels.js";
+import { FORM_TEMPLATES, templateByKey as builtInTemplate } from "./formTemplates.js";
+import { builtInNameTemplate, formIsScoped, templateMatchesForm } from "./formTemplateScope.js";
 import { FEATURE_GROUPS } from "./mobileNav.js";
+import { foldForSearch, searchFindsWord, wordFormForSearch } from "./nameSearch.js";
+import { FIND_STEWARD_PATH } from "./homeStewardShortcut.js";
 import { siteGuideEnabled } from "./siteGuide.js";
 import { leadershipRoleLine } from "./chapterLeadership.js";
+import { formatGroupMoment } from "./i18n/zonedDates.js";
 
 const TYPE_ORDER = [
   "page", "person",
@@ -30,24 +37,44 @@ const FORM_STATUS_KEYS = {
   returned: "forms.statusReturned",
 };
 
+// Where the menu's Notifications and Profile rows lead from a search result:
+// the notices panel, and the Settings page that holds the same details.
+const PAGE_ACTION_FOCUS = Object.freeze({
+  notifications: Object.freeze({ notifications: true }),
+  profile: Object.freeze({ view: "settings", path: "/m/settings/profile" }),
+});
+
 export function normalizeText(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase();
+  return foldForSearch(value);
+}
+
+// Ledger 1271 (audit U10-R2-33): checklist text carries ballot-box glyphs
+// ("Checklist: ☐ Bring a case … ☐ Lunch provided"), and a snippet showed
+// them raw. A snippet is a preview, so it drops them; the item itself keeps
+// its text. Only the snippet changes; matching still reads the full text.
+const SNIPPET_GLYPHS = /[\u2610-\u2612][ \t]?/gu;
+export function snippetText(value) {
+  return String(value ?? "").replace(SNIPPET_GLYPHS, "").replace(/[ \t]{2,}/g, " ");
 }
 
 function entry(type, id, title, snippet, meta, focus, extraHaystack = "") {
-  const snippetSource = String(snippet || "");
+  const snippetSource = snippetText(snippet || "");
+  const titleText = String(title || "");
+  const titleFolded = normalizeText(titleText);
+  const haystack = normalizeText(`${titleText} ${snippet} ${extraHaystack}`);
   return {
     id: `${type}:${id}`,
     type,
-    title: String(title || ""),
-    snippet: snippetSource.slice(0, 160),
+    title: titleText,
+    // Cut at whole characters, never inside an emoji's surrogate pair.
+    snippet: Array.from(snippetSource).slice(0, 160).join(""),
     snippetSource,
     meta: String(meta || ""),
     focus,
-    haystack: normalizeText(`${title} ${snippet} ${extraHaystack}`),
+    titleFolded,
+    titleWords: wordFormForSearch(titleFolded),
+    haystack,
+    haystackWords: wordFormForSearch(haystack),
   };
 }
 
@@ -59,8 +86,8 @@ export function caseFocus(caseId) {
   return { view: "cases", path: `/m/cases?case=${caseId}`, caseId, filter: "all" };
 }
 
-// Union Ground issues carry no contract articles and no grievance step
-// (owner decision, 2026-10-13), so neither is shown or indexed. A result shows
+// Union Ground issues carry no contract articles and no grievance step,
+// so neither is shown or indexed. A result shows
 // its reference and type, never its topic; `line` is the server's neutral line
 // for a server row, and a local row composes it from the type.
 function caseEntry(item, t, line = caseRowLine({ caseType: item.type }, t)) {
@@ -84,30 +111,44 @@ function caseEntry(item, t, line = caseRowLine({ caseType: item.type }, t)) {
 // blurbKey are catalogue keys; DB-sourced templates carry already-resolved
 // text there — the `source: "db"` marker tells them apart). Members must be
 // able to find a form by its displayed name, not its registry key.
-export function buildSearchIndex(data, t = (key) => key, { memberRequests = false, dues = true } = {}) {
+//
+// Notices are indexed only when the caller passes `notices`, the
+// `notificationBody.js` module (or its two presenters). That module holds every
+// system notice's wording, setback notices included, and stays out of the
+// member shell: the Search page imports it with its own chunk, and the
+// command palette loads it when it opens. Without it no notice is indexed, so
+// none can show in its stored, untranslated form.
+/** @param {{ memberRequests?: boolean, dues?: boolean, lang?: string, notices?: { notificationPresentation: Function, notificationBody: Function } | null }} [options] */
+export function buildSearchIndex(data, t = (key) => key, { memberRequests = false, dues = true, lang = "en", notices = null } = {}) {
   if (!data) return [];
   const entries = [];
 
   // Only the member catalog is eligible here. Staff navigation, arbitrary
   // configured links and profile/task directories are not member search data.
   for (const page of FEATURE_GROUPS.flatMap((group) => group.items)) {
-    if (!page.path || page.key === "search") continue;
+    if (page.key === "search") continue;
     const view = page.viewKey ?? page.key;
+    // Two menu rows are actions with no path of their own. They give
+    // way: a fragment such as "f" lists only a few pages, and these never take
+    // the place of one that was found before them.
+    const actionFocus = PAGE_ACTION_FOCUS[page.action];
+    if (actionFocus) entries.push({ ...entry("page", page.key, t(page.labelKey), "", "", actionFocus), givesWay: true });
+    if (!page.path) continue;
     if (view === "siteGuide" && !siteGuideEnabled(data.organizationConfiguration)) continue;
     if (view === "dues" && !dues) continue;
     entries.push(entry("page", page.key, t(page.labelKey), "", "", { view, path: page.path }));
   }
 
   // Find-my-steward roster (get_member_chapter_stewards, the Home card). Name
-  // and role only, never the contact fields; the result opens Home, where the
-  // card offers the member's contact route.
+  // and role only, never the contact fields; the result opens Home at that
+  // card, which offers the member's contact route.
   const indexedPeople = new Set();
   for (const steward of data.chapterStewards || []) {
     if (!steward?.id || !steward.name?.trim()) continue;
     indexedPeople.add(normalizeText(steward.name));
     const role = t(`today.stewardRole_${steward.roleLabel === "steward" ? "steward" : "other"}`);
     entries.push(entry("person", `steward:${steward.id}`, steward.name, [role, steward.chapterLabel].filter(Boolean).join(" · "),
-      t("today.findSteward"), { view: "today", path: "/m" }));
+      t("today.findSteward"), { view: "today", path: FIND_STEWARD_PATH }));
   }
 
   // This projection is already authorized by get_member_organization_structure.
@@ -168,30 +209,34 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
   const templateText = (template, field) =>
     (template?.source === "db" ? template?.[field] : t(template?.[field])) || "";
   const templateByKey = new Map(templates.map((template) => [template.key, template]));
+  // The form's own template title, or "" when its template is missing. A form
+  // that names its template scope never takes another template's; one
+  // on a shared default keeps the built-in name when its row was not read. A
+  // missing template never surfaces its registry key as the title; the key
+  // stays in the haystack below, so it remains searchable.
   const versionedTitle = (row) => {
-    const pinned = (data.formTemplateVersions || []).find(
-      (template) => template.key === row.templateKey && template.version === row.templateVersion,
-    );
-    return templateText(pinned || templateByKey.get(row.templateKey), "titleKey")
-      || row.templateKey.replace(/_/g, " ");
+    const pinned = (data.formTemplateVersions || []).find((template) => templateMatchesForm(template, row));
+    return templateText(pinned || (formIsScoped(row) ? builtInNameTemplate(row, builtInTemplate) : templateByKey.get(row.templateKey)), "titleKey");
   };
 
   for (const item of data.cases || []) entries.push(caseEntry(item, t));
 
   for (const item of data.conversations || []) {
+    const preview = messageWords(item.preview, t);
+    const messages = (item.messages || []).map((message) => ({ ...message, body: messageWords(message.body, t) }));
     const result = entry(
-      "conversation", item.id, item.sender, item.preview, item.dateLabel,
+      "conversation", item.id, item.sender, preview, item.dateLabel,
       { view: "messages", path: "/m/messages", tab: "inbox", conversationId: item.id },
-      (item.messages || []).map((message) => message.body).join(" "),
+      messages.map((message) => message.body).join(" "),
     );
-    result.searchMessages = (item.messages || []).filter((message) => typeof message.body === "string" && message.body);
-    if (item.preview) result.searchMessages.push({ body: item.preview });
+    result.searchMessages = messages.filter((message) => typeof message.body === "string" && message.body);
+    if (preview) result.searchMessages.push({ body: preview });
     entries.push(result);
   }
 
   for (const item of data.broadcasts || []) {
     entries.push(entry(
-      "broadcast", item.id, item.title, item.body, item.sender,
+      "broadcast", item.id, item.title, item.body, withSystemSenderLabels(item, t).sender,
       { view: "messages", path: "/m/messages", tab: "broadcasts", broadcastId: item.id },
     ));
   }
@@ -203,7 +248,7 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
       // ?event= address the record index and connected workflows open.
       { view: "events", path: `/m/events?event=${encodeURIComponent(item.id)}` },
       // The location is printed on the result card, so it must also match a
-      // query ("Worcester" should find the meeting held there).
+      // query ("Harborview" should find the meeting held there).
       `${item.location || ""} ${item.dateLabel || ""}`,
     ));
   }
@@ -211,7 +256,7 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
   for (const item of data.appointments || []) {
     entries.push(entry(
       "appointment", item.id, t(`appt.type.${item.type}`),
-      `${item.dateLabel || ""} · ${item.timeLabel || ""}`.trim(),
+      formatGroupMoment(item.startsAt, lang, item.timeZone),
       item.stewardName || "",
       { view: "appointments", path: "/m/appointments" },
       `${item.stewardName || ""} ${item.status || ""}`,
@@ -228,32 +273,46 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
   }
 
   for (const item of data.rights?.lessonRecords || []) {
+    const topic = rightsLessonTopicLabel(item, t);
     entries.push(entry(
-      "lesson", item.id, item.title, item.description, item.label,
+      "lesson", item.id, item.title, item.description, topic,
       { view: "rights", path: "/m/rights", lessonLabel: item.label },
-      `${item.label} ${(item.steps || []).join(" ")} ${item.script || ""}`,
+      `${topic} ${item.label} ${(item.steps || []).join(" ")} ${item.script || ""}`,
     ));
   }
 
   for (const item of data.forms || []) {
-    const status = Object.hasOwn(FORM_STATUS_KEYS, item.status) ? t(FORM_STATUS_KEYS[item.status]) : item.status;
+    const status = Object.hasOwn(FORM_STATUS_KEYS, item.status)
+      ? t(FORM_STATUS_KEYS[item.status])
+      : (item.status ? t("forms.statusUnavailable") : "");
     const note = String(item.reviewNote || "").trim();
     const normalizedNote = normalizeText(note);
     const repeatsStatus = [item.status, status].some((label) => normalizeText(label) === normalizedNote);
-    entries.push(entry(
-      "form", item.id, versionedTitle(item), repeatsStatus ? "" : note, status,
+    const templateTitle = versionedTitle(item);
+    const formEntry = entry(
+      "form", item.id, templateTitle || t("forms.nameUnavailable"), repeatsStatus ? "" : note, status,
       { view: "forms", path: "/m/forms", templateKey: item.templateKey, formId: item.id },
       // Sealed FMLA answers (#5747) stay out of the search index.
       `${item.status || ""} ${status || ""} ${item.templateKey.replace(/_/g, " ")} ${item.sealed ? "" : Object.values(item.answers || {}).map((value) => String(value ?? "")).join(" ")}`,
-    ));
+    );
+    // An unnamed form still ranks by its key as a title would, so an exact key
+    // query keeps it ahead of note matches; the key itself is never shown.
+    if (!templateTitle) formEntry.scoreTitle = `${formEntry.title} ${item.templateKey.replace(/_/g, " ")}`;
+    entries.push(formEntry);
   }
 
   for (const item of templates) {
-    entries.push(entry(
-      "template", item.key, templateText(item, "titleKey") || item.key, templateText(item, "blurbKey"), "",
+    const shownTitle = templateText(item, "titleKey");
+    // An untitled template is also found by its literal key (fmla_self); a
+    // named one keeps matching as before, by its title and spaced key only.
+    const keySpellings = shownTitle ? item.key.replace(/_/g, " ") : `${item.key} ${item.key.replace(/_/g, " ")}`;
+    const templateEntry = entry(
+      "template", item.key, shownTitle || t("forms.nameUnavailable"), templateText(item, "blurbKey"), "",
       { view: "forms", path: "/m/forms", templateKey: item.key },
-      item.key.replace(/_/g, " "),
-    ));
+      keySpellings,
+    );
+    if (!shownTitle) templateEntry.scoreTitle = `${templateEntry.title} ${keySpellings}`;
+    entries.push(templateEntry);
   }
 
   for (const item of data.kbArticles || []) {
@@ -264,10 +323,21 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
     ));
   }
 
-  for (const item of data.notifications || []) {
+  for (const item of notices ? data.notifications || [] : []) {
+    const { notificationPresentation, notificationBody } = notices;
+    const { title, body } = notificationPresentation(item, {
+      chapterId: data.member?.chapterId,
+      labelOverrides: data.organizationConfiguration?.labelOverrides,
+      lang,
+    });
+    const previousBody = notificationBody(item);
+    // A query typed before a language switch still finds the same notice.
+    const storedSearchText = title === item.title && body === previousBody
+      ? ""
+      : `${item.title ?? ""} ${previousBody ?? ""}`;
     entries.push(entry(
-      "notification", item.id, item.title, item.body, "",
-      { notifications: true },
+      "notification", item.id, title, body, "",
+      { notifications: true }, storedSearchText,
     ));
   }
 
@@ -296,9 +366,10 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
   // REQ-UG-INVITATION-SUGGESTIONS-AND-ACCESS-REQUESTS-20261030: any
   // signed-in member can suggest an invitation or ask for a staff role, where
   // the page is drawn (not the fixture demo, SAMPLE or a restricted session).
+  // It is a member's own page, so it is listed under Pages, not Admin tools.
   if (data.member && memberRequests === true) {
     entries.push(entry(
-      "tool", "member-requests", t("search.tool.requests"), t("search.tool.requestsSub"), "",
+      "page", "member-requests", t("search.tool.requests"), t("search.tool.requestsSub"), "",
       { view: "settings", path: "/m/settings/requests" },
       `${t("requests.title")} invite invitation suggest request role access steward coordinator invitar invitacion sugerir solicitud rol acceso`,
     ));
@@ -316,6 +387,14 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
       `${t("admin.inviteTitle")} ${inviteKeywords}`,
     ));
   }
+  // The Advisor desk's Invite people.
+  if ((data.roles || []).includes("advisor")) {
+    entries.push(entry(
+      "tool", "invite-members-advisor", t("search.tool.invite"), t("search.tool.inviteSubAdvisor"), "",
+      { staffView: "advisor", path: "/m/advisor/invite", sectionId: "vp-invitations" },
+      `${t("advisor.inviteTitle")} ${inviteKeywords}`,
+    ));
+  }
   if ((data.roles || []).includes("vp")) {
     entries.push(entry(
       "tool", "invite-members-president", t("search.tool.invite"), t("search.tool.inviteSubPresident"), "",
@@ -324,12 +403,14 @@ export function buildSearchIndex(data, t = (key) => key, { memberRequests = fals
     ));
   }
 
-  for (const item of data.recognitionCatalog?.rules || []) {
   // The recognition catalogue, not a points catalogue: Union Ground retired
   // point minting, so an entry carries the rule's description and no score.
+  for (const item of data.recognitionCatalog?.rules || []) {
+    const key = `rewards.kind.${item.actionKind}`;
+    const translated = lang === "es" ? t(key) : key;
     entries.push(entry(
-      "reward", item.recognitionKind, item.label, item.description, "",
-      { view: "rewards", path: "/m/rewards" },
+      "reward", item.recognitionKind, translated === key ? item.label : translated, item.description, "",
+      { view: "rewards", path: "/m/rewards" }, item.label,
     ));
   }
 
@@ -346,7 +427,7 @@ export const SNIPPET_MARK_CLOSE = "]]";
 // [{ text, highlight }] — every segment in order, so the caller can render the
 // marked runs with <mark> and the rest as plain text.
 export function snippetSegments(snippet) {
-  const source = String(snippet ?? "");
+  const source = snippetText(snippet);
   const segments = [];
   let at = 0;
   while (at < source.length) {
@@ -433,7 +514,7 @@ const EXCERPT_TEXT_LIMIT = 238; // Reserve room for two ellipses.
 
 function clippedWordSegments(word, tokens, hasBefore, hasAfter) {
   const normalized = normalizeText(word);
-  const token = tokens.find((value) => normalized.includes(value));
+  const token = tokens.find((value) => searchFindsWord(value, word));
   const offset = token ? normalized.indexOf(token) : 0;
   const characters = Array.from(word);
   // Convert the normalized match offset back to original code points.
@@ -456,10 +537,11 @@ function clippedWordSegments(word, tokens, hasBefore, hasAfter) {
 function matchingSegments(source, tokens, excerpt = true) {
   const text = String(source || "");
   const parts = (excerpt ? text.trim() : text).split(/(\s+)/);
-  const matches = (part) => tokens.some((token) => normalizeText(part).includes(token));
+  const matches = (part) => tokens.some((token) => searchFindsWord(token, part));
   const first = parts.findIndex(matches);
   let from = 0, to = parts.length;
-  if (excerpt) {
+  // A text that fits is shown whole, wherever the match stands in it.
+  if (excerpt && text.trim().length > EXCERPT_TARGET) {
     from = Math.max(0, first);
     to = from + 1;
     let length = parts[from].length;
@@ -502,8 +584,8 @@ function matchingExcerpt(item, source, tokens) {
 
 function matchingMessageResult(item, tokens) {
   const messages = item.searchMessages || [];
-  const message = messages.find(({ body }) => tokens.every((token) => normalizeText(body).includes(token)))
-    || messages.find(({ body }) => tokens.some((token) => normalizeText(body).includes(token)));
+  const message = messages.find(({ body }) => tokens.every((token) => searchFindsWord(token, body)))
+    || messages.find(({ body }) => tokens.some((token) => searchFindsWord(token, body)));
   // Title-only matches keep the existing snippet (empty for guide threads),
   // and mark the title so the result identifies the field that matched.
   return {
@@ -512,24 +594,68 @@ function matchingMessageResult(item, tokens) {
   };
 }
 
-export function searchEntries(entries, query, { limitPerType = 5, highlightLocal = false } = {}) {
+// The kinds an empty search can browse, in result order, each with how many
+// entries the index holds. Pinned server rows only answer a query, so they are left out.
+export function browseKinds(entries) {
+  const counts = new Map();
+  for (const item of entries) {
+    if (item.pinned) continue;
+    counts.set(item.type, (counts.get(item.type) ?? 0) + 1);
+  }
+  return TYPE_ORDER.filter((type) => counts.has(type)).map((type) => ({ type, count: counts.get(type) }));
+}
+
+// One kind's entries for an empty search, in index order, at most `limit`.
+export function browseEntries(entries, type, limit = 10) {
+  const all = entries.filter((item) => !item.pinned && item.type === type);
+  return { type, items: all.slice(0, limit), total: all.length };
+}
+
+// `pageWordRank` (searchWordRank in featureSearchWords.js) says how well a
+// page answers to a plain word that is not in its name. Such a hit always
+// ranks under a page found by its own text and is marked `wordHit`.
+/** @param {{ limitPerType?: number, highlightLocal?: boolean, pageWordRank?: ((key: string, query: string) => number) | null }} [options] */
+export function searchEntries(entries, query, { limitPerType = 5, highlightLocal = false, pageWordRank = null } = {}) {
   const tokens = normalizeText(query).split(/\s+/).filter(Boolean);
   if (!tokens.length) return [];
+  const compiled = tokens.map((raw) => ({
+    raw,
+    word: raw.length <= 3 && /[a-z]/.test(raw) ? wordFormForSearch(raw) : null,
+  }));
   const scored = [];
   for (const item of entries) {
     if (item.pinned) {
       scored.push({ item, score: PINNED_SCORE - (item.serverOrder ?? 0) });
       continue;
     }
-    const title = normalizeText(item.title);
+    // scoreTitle ranks an unnamed form or template by its key as a title
+    // would; it is never displayed.
+    const hasScoreTitle = item.scoreTitle != null;
+    const title = hasScoreTitle ? normalizeText(item.scoreTitle) : (item.titleFolded ?? normalizeText(item.title));
+    let titleWords = hasScoreTitle ? null : (item.titleWords ?? null);
+    let haystackWords = item.haystackWords ?? null;
     let score = 0;
     let matched = true;
-    for (const token of tokens) {
-      if (title.includes(token)) score += 2;
-      else if (item.haystack.includes(token)) score += 1;
+    for (const token of compiled) {
+      if (token.word) {
+        titleWords ??= wordFormForSearch(title);
+        if (titleWords.includes(token.word)) score += 2;
+        else {
+          haystackWords ??= wordFormForSearch(item.haystack);
+          if (haystackWords.includes(token.word)) score += 1;
+          else { matched = false; break; }
+        }
+      } else if (title.includes(token.raw)) score += 2;
+      else if (item.haystack.includes(token.raw)) score += 1;
       else { matched = false; break; }
     }
+    // Under every page found by its own text, over one found by a plain word.
+    if (matched && item.givesWay) score = 0.9;
     if (matched) scored.push({ item: ["conversation", "guide"].includes(item.type) ? matchingMessageResult(item, tokens) : item, score });
+    else if (pageWordRank && item.type === "page") {
+      const rank = pageWordRank(item.id.slice("page:".length), query);
+      if (rank) scored.push({ item: { ...item, wordHit: true }, score: rank / 10 });
+    }
   }
   scored.sort((a, b) => b.score - a.score);
 

@@ -7,6 +7,7 @@ import { missingSentences } from "../components/LegalAcceptancePrompt.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { isResidenceRegion } from "../lib/residenceRegions.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { typedInto, useUnsentForm } from "../lib/unsentForm.js";
 import { loadTurnstile, requestOpenSignup, TURNSTILE_ACTION, TURNSTILE_SITE_KEY } from "../lib/openSignup.js";
 
 const FAILURE_KEYS = {
@@ -59,6 +60,7 @@ export function OpenSignupView({
   const [sent, setSent] = useState(false);
   const [failure, setFailure] = useState("");
   const [checkExpired, setCheckExpired] = useState(false);
+  useUnsentForm(!sent && typedInto({ email }, { email: "" }));
 
   useEffect(() => {
     if (!available) return undefined;

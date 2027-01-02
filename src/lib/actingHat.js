@@ -1,4 +1,4 @@
-import { STAFF_PLANES, STAFF_TOOL_ROLES } from "./staffPlanes.js";
+import { STAFF_PLANES, STAFF_DESK_ROLES } from "./staffPlanes.js";
 import { CHAPTER_OFFICE_ROLES } from "./chapterOfficeRoles.js";
 
 // REQ-UG-TYPED-ADDRESS-ROLE-DESK-BOUNCE-20261030: the hat a person
@@ -9,7 +9,7 @@ import { CHAPTER_OFFICE_ROLES } from "./chapterOfficeRoles.js";
 // it is bound to the account that chose it.
 export const ACTING_HAT_STORAGE_KEY = "ug.actingHat";
 
-const HATS = new Set(["member", ...STAFF_TOOL_ROLES, ...CHAPTER_OFFICE_ROLES]);
+const HATS = new Set(["member", ...STAFF_DESK_ROLES, ...CHAPTER_OFFICE_ROLES]);
 
 function sessionStore() {
   try {

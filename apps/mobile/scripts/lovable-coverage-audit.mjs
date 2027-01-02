@@ -83,8 +83,9 @@ const chapterAdminFeatures = exportedArray(featureSource, 'CHAPTER_ADMIN_FEATURE
 const integrationFeatures = exportedArray(featureSource, 'INTEGRATION_FEATURE_KEYS');
 const operationsFeatures = exportedArray(featureSource, 'OPERATIONS_FEATURE_KEYS');
 const stewardDeskTools = exportedArray(featureSource, 'STEWARD_DESK_TOOL_FEATURE_KEYS');
+const coordinatorDeskTools = exportedArray(featureSource, 'COORDINATOR_DESK_TOOL_FEATURE_KEYS');
 const chapterNoticeFeatures = exportedArray(featureSource, 'CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS');
-const memberFeatures = actualFeatures.filter((key) => ![...staffDesks, ...staffTools, ...leadershipFeatures, ...chapterAdminFeatures, ...integrationFeatures, ...operationsFeatures, ...stewardDeskTools, ...chapterNoticeFeatures].includes(key));
+const memberFeatures = actualFeatures.filter((key) => ![...staffDesks, ...staffTools, ...leadershipFeatures, ...chapterAdminFeatures, ...integrationFeatures, ...operationsFeatures, ...stewardDeskTools, ...coordinatorDeskTools, ...chapterNoticeFeatures].includes(key));
 const actualModes = typeUnion(appSource, 'AppMode');
 const actualLegalPages = typeUnion(legalSource, 'LegalPageKey');
 const previewBlock = previewSource.match(/export const PREVIEW_HATS:[\s\S]*?=\s*\[([\s\S]*?)\n\];/);
@@ -121,6 +122,7 @@ exactArray(chapterAdminFeatures, accessByID['chapter-admin'], 'chapter-admin acc
 exactArray(integrationFeatures, accessByID['admin-or-president'], 'admin-or-president access group');
 exactArray(operationsFeatures, accessByID['admin-only'], 'admin-only access group');
 exactArray(stewardDeskTools, accessByID['exact-committee-hat'], 'exact Committee-hat access group');
+exactArray(coordinatorDeskTools, accessByID['exact-coordinator-hat'], 'exact coordinator-hat access group');
 exactArray(chapterNoticeFeatures, accessByID['chapter-admin-or-president'], 'chapter admin-or-president access group');
 
 const requiredStates = ['empty', 'populated', 'loading', 'success', 'error', 'disabled', 'selected', 'detail', 'modal-or-system-sheet', 'destructive-or-cancel', 'long-content', 'revoked-access'];

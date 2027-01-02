@@ -19,11 +19,36 @@ const MIGRATION = "20261117121800_functions_utc_day_casts_eastern";
 const LATER_EASTERN_DEFINITIONS = {
   "public.submit_weekly_question": "20261120031506_weekly_poll_submission_chapter_scope.sql",
   "public.submit_weekly_poll_question": "20261120031506_weekly_poll_submission_chapter_scope.sql",
+  // #8388 scopes the reward lookup but leaves the Eastern week untouched.
+  "public.list_weekly_questions": "20261201175318_reward_economy_per_organization.sql",
+  "public.promote_weekly_question": "20261201175318_reward_economy_per_organization.sql",
 };
 // #9446 part 4a restates a moved function so a case deadline automation
-// counts on the case's own zone; its task branches keep the Eastern day.
+// counts on the case's own zone, and part 4b moves its task branches onto each
+// task's chapter's zone: it reads no fixed zone any more, only each record's.
+// #9530 moves new event draft dates off Eastern and onto their chapter's zone.
+// Weekly questions move to the chapter's week, the usage digest to each organization's.
+const GROUP_CLOCKS = migrationNames().find((name) => name.endsWith("_group_clocks_for_notices_reports_and_reminders.sql"));
 const LATER_ZONE_DEFINITIONS = {
-  "private.automation_v2_candidates": "20261123104000_case_deadline_time_zones.sql",
+  "private.route_steward_email_intake": "20261216120400_task_history_and_service_updates_part4.sql",
+  "public.record_member_home_return": "20261216120400_task_history_and_service_updates_part4.sql",
+  // #15869 re-emits it: a contact with management or somebody else no longer counts; the zone reads are unchanged.
+  "private.automation_v2_candidates": migrationNames().find((name) => name.endsWith("_with_whom_a_contact_was_and_the_deadline_a_page_saw.sql")),
+  // #16097 lets the poll results go out in portions and #16077 names the poll's union; the zone reads are unchanged.
+  "private.engagement_follow_up_sweep": migrationNames().find((name) => name.endsWith("_event_poll_and_minutes_notices_in_portions.sql")),
+  "private.drive_meeting_folder_name": migrationNames().find((name) => name.endsWith("_appointments_workload_reminders_quiet_hours_person_zones.sql")),
+  // The published quarter is on the chapter's report clock (private.report_clock_changes).
+  "private.chapter_connection_previous_quarter": GROUP_CLOCKS,
+  "public.set_chapter_connection_source_tags": GROUP_CLOCKS,
+  "public.submit_weekly_question": GROUP_CLOCKS,
+  "public.submit_weekly_poll_question": GROUP_CLOCKS,
+  "public.list_weekly_questions": GROUP_CLOCKS,
+  "public.boost_weekly_question": GROUP_CLOCKS,
+  "public.promote_weekly_question": GROUP_CLOCKS,
+  "private.usage_digest_windows": GROUP_CLOCKS,
+  "private.usage_digest_bucket": GROUP_CLOCKS,
+  "private.usage_digest_window_publishable": GROUP_CLOCKS,
+  "private.generate_analytics_usage_digests": GROUP_CLOCKS,
 };
 
 const MOVED = [
@@ -53,9 +78,13 @@ const KEPT = {
   "public.get_my_member_pin_status": ["20261003040000", 1, "reads auth.sessions' UTC-naive refreshed_at as an instant"],
   "private.native_push_session_eligible": ["20261003045000", 1, "reads auth.sessions' UTC-naive refreshed_at as an instant"],
   "public.list_stale_assurance_accounts": ["20260813131000", 1, "an ISO-8601 instant with a Z suffix, for machines"],
-  "public.get_organization_coordination_export_payload": ["20261028080000", 1, "a to-the-second file-name stamp, not a day"],
-  "public.record_workspace_page_view": ["20261028080000", 2, "a rate-limit minute key and the UTC page-view day bucket that #8568 part D keeps"],
-  "public.get_organization_analytics_snapshot": ["20261123061000", 4, "reads the UTC page-view buckets and their events on the same UTC day"],
+  // #9687 unit 2 (20261202234440) restates it with only the organization resolver changed.
+  "public.get_organization_coordination_export_payload": ["20261202234440", 1, "a to-the-second file-name stamp, not a day"],
+  // #14556 re-emits it to accept the Regional rep hat; both UTC casts are kept.
+  "public.record_workspace_page_view": ["20261218175000", 2, "a rate-limit minute key and the UTC page-view day bucket that #8568 part D keeps"],
+  // #9687 unit 2 (20261202234440) restates it with only the organization resolver changed.
+  // #14556 re-emits it to accept the Regional rep hat; its UTC casts are kept.
+  "public.get_organization_analytics_snapshot": ["20261221067237", 4, "reads the UTC page-view buckets and their events on the same UTC day (#10095, #15725 and #15809 re-emitted it; the four casts are unchanged)"],
   "public.list_chapter_appointment_reassignment_candidates": ["20260925030000", 2, "a day either side of the UTC date already contains the steward's local date"],
   "public.reassign_chapter_appointment": ["20260925030000", 2, "a day either side of the UTC date already contains the steward's local date"],
   "public.reschedule_appointment": ["20261111184200", 2, "a day either side of the UTC date already contains the steward's local date"],
@@ -72,11 +101,12 @@ const utcCasts = (fn) => (fn.source.replace(/--[^\n]*/g, "").match(UTC_CAST) || 
 describe("the 28 UTC-day functions of #8876", () => {
   it("guards both chapter-scoped weekly restatements by their exact reviewed Eastern bodies", () => {
     const predecessors = parseFunctions(loadMigrationSql(MIGRATION), `${MIGRATION}.sql`);
-    const sql = readFileSync(new URL(`../supabase/migrations/${LATER_EASTERN_DEFINITIONS["public.submit_weekly_question"]}`, import.meta.url), "utf8");
+    const chapterScopeMigration = LATER_EASTERN_DEFINITIONS["public.submit_weekly_question"];
+    const sql = readFileSync(new URL(`../supabase/migrations/${chapterScopeMigration}`, import.meta.url), "utf8");
     const guard = sql.match(/do \$preflight\$([\s\S]*?)\$preflight\$;/)?.[1];
     expect(guard).toBeTruthy();
     expect(sql.indexOf("do $preflight$")).toBeLessThan(sql.indexOf("alter table public.member_weekly_questions"));
-    for (const name of Object.keys(LATER_EASTERN_DEFINITIONS)) {
+    for (const [name] of Object.entries(LATER_EASTERN_DEFINITIONS).filter(([, file]) => file === chapterScopeMigration)) {
       const body = predecessors.find((fn) => fn.name === name)?.source;
       expect(body, name).toBeDefined();
       expect(guard, name).toContain(createHash("md5").update(body).digest("hex"));
@@ -92,17 +122,28 @@ describe("the 28 UTC-day functions of #8876", () => {
     expect(new Set([...MOVED, ...Object.keys(KEPT)]).size).toBe(28);
   });
 
-  it("moves seventeen to the Eastern calendar in this migration, with no UTC cast left but the legacy bounds", () => {
+  it("keeps seventeen off the UTC calendar, with no UTC cast left but the legacy bounds", () => {
     // The monthly privacy check also removes a stored week's people on its UTC
     // bounds, because a week stored before this migration was counted on
     // them. Those two casts are the only ones.
     const legacy = { "private.usage_digest_window_publishable": 2 };
+    // #9446 part 6c: the usage engine prunes visit marks a day before the UTC
+    // day (one utc-day cast).
+    const zoneOuter = { "private.generate_analytics_usage_digests": 1 };
     for (const name of MOVED) {
       const fn = latest.get(name);
-      expect(fn?.file, name).toBe(LATER_EASTERN_DEFINITIONS[name] ?? LATER_ZONE_DEFINITIONS[name] ?? `${MIGRATION}.sql`);
-      expect(utcCasts(fn), name).toBe(legacy[name] ?? 0);
+      expect(fn?.file, name).toBe(LATER_ZONE_DEFINITIONS[name] ?? LATER_EASTERN_DEFINITIONS[name] ?? `${MIGRATION}.sql`);
+      expect(utcCasts(fn), name).toBe((legacy[name] ?? 0) + (zoneOuter[name] ?? 0));
+      if (zoneOuter[name]) expect(fn.source.match(/-- utc-day:/g)?.length ?? 0, name).toBeGreaterThanOrEqual(zoneOuter[name]);
       if (legacy[name]) expect(fn.source).toContain("-- legacy-utc-bounds:");
-      expect(fn.source, name).toMatch(/private\.eastern_day\(|at time zone 'America\/New_York'/);
+      if (name === "private.engagement_follow_up_sweep") {
+        expect(fn.source, name).toContain("private.group_time_zone(ev.organization_id, ev.chapter_id)");
+        expect(fn.source, name).not.toContain("America/New_York");
+      } else {
+        expect(fn.source, name).toMatch(LATER_ZONE_DEFINITIONS[name]
+          ? /private\.(?:local_day|record_time_zone|chapter_local_day|person_time_zone|report_day|report_day_start|chapter_connection_previous_quarter)\(|at time zone (?:v_zone|p_time_zone|org_zone|zone)\b|\bp_today\b/
+          : /private\.eastern_day\(|at time zone 'America\/New_York'/);
+      }
     }
   });
 

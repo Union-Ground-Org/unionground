@@ -1,3 +1,4 @@
+import { unreadDirectProviderFixture } from '../testing/unreadDirectProviderFixture';
 // @vitest-environment jsdom
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import * as biometric from '../lib/biometricAvailability';
 import * as privacy from '../lib/appStatePrivacyCover';
 import * as unavailable from '../lib/sessionUnavailableCopy';
 import * as resumeDraftHolder from '../lib/resumeDraftHolder';
+import * as typedTextStore from '../lib/typedTextStore';
 import * as resumeDraftOwnership from '../lib/resumeDraftOwnership';
 import * as readRefusal from '../lib/readRefusal';
 import * as readDeadline from '../lib/readDeadline';
@@ -27,7 +29,7 @@ import { useSessionCheckRecovery } from './useSessionCheckRecovery';
 import { useSharedDemoVisit } from './useSharedDemoVisit';
 
 // BUG-UG-NATIVE-STALLED-PROVIDER-REREAD-HIDES-HELD-DRAFTS-20261120
-// (#9358, the final of pull request #9359, r3s1 and r4s1): the real provider,
+// (#9358, the final of pull request #9359): the real provider,
 // the real resume-draft holder and the REAL dashboard, membership and staff
 // adapters. Only the Supabase client is a stand-in, answering each table and
 // RPC on a timer the test controls, so one dashboard query can hang or fail
@@ -84,8 +86,15 @@ const rpcAnswers = new Map<string, () => Promise<Reply>>();
 const staffDefault: { value: unknown } = { value: null };
 function query(table: string) {
   const builder: Record<string, unknown> = {};
-  for (const method of ['select', 'eq', 'order', 'limit', 'gte', 'in', 'range', 'single']) builder[method] = () => builder;
+  let countOnly = false;
+  for (const method of ['eq', 'is', 'order', 'limit', 'gte', 'in', 'range', 'single']) builder[method] = () => builder;
+  builder.select = (_columns: string, options?: { head?: boolean }) => {
+    countOnly = options?.head === true;
+    return builder;
+  };
   builder.then = (resolve: (value: Reply) => unknown, reject: (error: unknown) => unknown) => {
+    // A count does not consume the test's one-shot reply for the list read.
+    if (countOnly) return Promise.resolve({ data: null, error: null, count: null }).then(resolve, reject);
     const next = answers.get(table);
     answers.delete(table);
     return (next ? next() : Promise.resolve(settledReply(table))).then(resolve, reject);
@@ -114,11 +123,12 @@ function harness() {
     'purgeAttachmentCache', 'purgeAttachmentCacheForSessionLoss', 'purgeAttachmentCacheForSignOut',
     'saveBiometricLockPreference', 'preparePendingSharedAttachmentUploadForSessionEstablishment',
     'preparePendingSharedAttachmentUploadForSessionLoss', 'discardAllPendingSharedAttachments',
-    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember',
+    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember', 'openBlockedPeople',
     'syncNativePushRegistration', 'clearLocalNotificationPreference',
     'clearNativePushPreferenceForSignOut', 'recordLifecycleEvent',
   ].map(name => [name, ok]));
   const modules: Record<string, object> = {
+    '../features/useUnreadDirectConversations': unreadDirectProviderFixture,
     react: React, 'react-native': reactNative,
     'expo-crypto': { randomUUID: () => 'test-id' },
     'expo-secure-store': { getItemAsync: async () => null, setItemAsync: ok },
@@ -132,6 +142,7 @@ function harness() {
     '../lib/appStatePrivacyCover': privacy,
     '../lib/sessionUnavailableCopy': unavailable,
     '../lib/resumeDraftHolder': resumeDraftHolder,
+    '../lib/typedTextStore': typedTextStore,
     '../lib/resumeDraftOwnership': resumeDraftOwnership,
     '../lib/readRefusal': readRefusal,
     '../lib/readDeadline': readDeadline,
@@ -159,14 +170,14 @@ function harness() {
       loadMobileDuesContext: async () => null, readPersistedMobileSession: async () => session,
       clearCapturedMobileSessionLocally: async () => true,
     },
-    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false },
+    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false, loadMobileOrganizationDuesStanding: async () => ({ runsDues: false, nextDueOn: null }) },
     '../services/sampleSession': { isLiveSampleBackend: () => false, sampleHatForSession: () => null },
     '../lib/storeDemo': { isStoreDemo: () => false, endStoreDemo: async () => undefined },
     '../lib/conversationUnread': { conversationUnreadStore: { reset, publish: reset, conversations: () => [] },
       createConversationUnreadPoller: () => ({ start: stop, stop, invalidate: stop, dispose: stop, setPolicy: stop }) },
     '../lib/foregroundSessionRevocationWatch': { createForegroundSessionRevocationWatch: () => ({ start: stop, stop }) },
     '../services/stewardDirectInbox': { nativeDirectAudience: () => 'member', setNativeDirectAudience: () => false, replaceDirectRows: (rows: unknown) => rows, stewardDirectRefusalEpoch: () => 0 },
-    '../data/liveChannels': { liveChannelStore: { resetForSession: reset } },
+    '../data/liveChannels': { liveChannelStore: { resetForSession: reset, bindOpenChapter: () => () => undefined, openChapterPublished: () => undefined } },
     '../lib/noBackendMode': { noBackendMode: () => 'signedOut' },
   };
   const exports: Record<string, unknown> = {};
@@ -242,10 +253,42 @@ const TRANSPORT_LOOKING = { code: '', message: 'TypeError: Failed to fetch', det
 const AUTHORITATIVE = { code: '42501', message: 'permission denied for table', details: null, hint: null };
 const BEARER = { code: 'PGRST301', message: 'JWT expired', details: null, hint: null };
 
+it('confirms a My issues refresh only when that request publishes for the requested scope', async () => {
+  const t = await signedInWithHeldWork('android');
+  const scope = { userId: 'a', organizationId: 'org-a', chapterId: 'chapter-a' };
+  const oldCases = t.f.snapshot().dashboard?.cases;
+  const start = async (wait: number, chapterId = scope.chapterId) => {
+    answers.set('member_cases', after(wait, settledReply('member_cases')));
+    const result = { promise: Promise.resolve(false) };
+    await act(async () => {
+      result.promise = t.f.snapshot().refreshMyCases({ ...scope, chapterId });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    return result;
+  };
+
+  const superseded = await start(1);
+  const current = await start(5);
+  await t.advance(1);
+  expect(await superseded.promise).toBe(false);
+  expect(t.f.snapshot().dashboard?.cases).toBe(oldCases);
+  expect(resumeDraftHolder.resumeDraftReadsFailed()).toBe(false);
+
+  await t.advance(4);
+  expect(await current.promise).toBe(true);
+  const published = t.f.snapshot().dashboard?.cases;
+  expect(published).not.toBe(oldCases);
+
+  const wrongScope = await start(1, 'chapter-b');
+  await t.advance(1);
+  expect(await wrongScope.promise).toBe(false);
+  expect(t.f.snapshot().dashboard?.cases).not.toBe(published);
+});
+
 describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter on %s', platform => {
-  // r3s1, word for word: member_profiles answers HTTP 401 with the code-less
+  // word for word: member_profiles answers HTTP 401 with the code-less
   // plain-text body 'Failed to fetch'; membership and staff are unchanged.
-  it.each([false, true])('r3s1: a refused profile request whose body says Failed to fetch conceals and keeps the held work (late=%s)', async late => {
+  it.each([false, true])('a refused profile request whose body says Failed to fetch conceals and keeps the held work (late=%s)', async late => {
     const t = await signedInWithHeldWork(platform);
     const refusal: Reply = { data: null, error: { code: '', message: 'Failed to fetch', details: '', hint: '' }, status: 401 };
     answers.set('member_profiles', late ? after(readDeadline.READ_DEADLINE_MS + 1_000, refusal) : after(1, refusal));
@@ -263,9 +306,9 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     expect(t.f.snapshot().refreshing).toBe(false);
   });
 
-  // r4s1, first order, word for word: the profile fails as transport at one
+  // first order, word for word: the profile fails as transport at one
   // second, then the already-started member_cases read refuses at 21 seconds.
-  it('r4s1: a transport-looking profile error at 1 s cannot hide a member_cases refusal at 21 s', async () => {
+  it('a transport-looking profile error at 1 s cannot hide a member_cases refusal at 21 s', async () => {
     const t = await signedInWithHeldWork(platform);
     answers.set('member_profiles', after(1_000, { data: null, error: TRANSPORT_LOOKING, status: 0 }));
     answers.set('member_cases', after(21_000, { data: null, error: AUTHORITATIVE, status: 403 }));
@@ -278,9 +321,9 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     expect(t.kept()).toBe(false);
   });
 
-  // r4s1, second order: the profile succeeds, notifications fail as transport
+  // second order: the profile succeeds, notifications fail as transport
   // and cases refuse; the old error selector chose notifications first.
-  it.each([1, 21_000])('r4s1: a notifications transport error cannot mask a member_cases refusal arriving at %i ms', async at => {
+  it.each([1, 21_000])('a notifications transport error cannot mask a member_cases refusal arriving at %i ms', async at => {
     const t = await signedInWithHeldWork(platform);
     answers.set('member_notifications', after(1, { data: null, error: TRANSPORT_LOOKING, status: 0 }));
     answers.set('member_cases', after(at, { data: null, error: AUTHORITATIVE, status: 403 }));
@@ -290,7 +333,7 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     expect(t.kept()).toBe(false);
   });
 
-  // The deadline form of r4s1: one query hangs past the deadline, which ends
+  // The deadline form: one query hangs past the deadline, which ends
   // the read and restores nothing; a sibling then refuses at 21 seconds.
   for (const hang of ['member_profiles', 'member_notifications']) {
     for (const refuser of ['member_notifications', 'member_cases', 'member_action_log', 'member_conversations'].filter(table => table !== hang)) {
@@ -351,13 +394,13 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     expect(t.kept()).toBe(true);
   });
 
-  // Gate stage 456, r5s1 and r6s1: the steward list turned a 42501 into an
+  // The steward list turned a 42501 into an
   // empty page, so the provider never saw the refusal. It still keeps the
   // empty page, but the refusal reaches the provider early, in time or late.
   const stewardCases: Array<[string, string | null, number]> = [['in time', null, 1_000],
     ['while the profile hangs', 'member_profiles', 1_000], ['after the deadline while the profile hangs', 'member_profiles', 21_000]];
   for (const [label, hang, at] of stewardCases) {
-    it(`r5s1: a committee member list 42501 ${label} conceals and retires the held work`, async () => {
+    it(`a committee member list 42501 ${label} conceals and retires the held work`, async () => {
       setNativeDirectAudience('steward');
       const t = await signedInWithHeldWork(platform);
       if (hang) answers.set(hang, never());
@@ -381,10 +424,10 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     });
   }
 
-  // Gate stage 456, r6s2: a confirmed membership answer removes the admin
+  // A confirmed membership answer removes the admin
   // grant while the staff-scope read hangs. The deadline keeps no staff fact,
   // and the next confirmed answer with the new roles retires the admin work.
-  it('r6s2: a stalled staff-scope read after an admin grant is revoked restores no staff access', async () => {
+  it('a stalled staff-scope read after an admin grant is revoked restores no staff access', async () => {
     staffDefault.value = { organizationId: 'org-a', roles: ['admin'], chapterRoles: ['admin'], staffAuthorized: true };
     const t = await signedInWithHeldWork(platform);
     expect(t.f.snapshot().authorizedRoles).toContain('admin');
@@ -403,7 +446,7 @@ describe.each(['android', 'ios'])('dashboard sibling queries on the real adapter
     expect(t.visible()).toBeNull();
   });
 
-  // #9381 round 1 (r1s1, r2s1): a render error remounts the provider after a
+  // #9381: a render error remounts the provider after a
   // stall; the new instance confirms the same person, who starts a new draft.
   // A late 42501 from the old instance's request retires nothing.
   it('a late dashboard refusal from an unmounted provider keeps the new instance\'s draft', async () => {

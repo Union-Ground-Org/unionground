@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 const PREFIX = "f7360000";
@@ -100,6 +101,7 @@ live("member_case_updates_select is its readable-parent branch alone (#7360)", (
     await db.query(`insert into public.chapters(id,name,region,is_default,order_index,organization_id,slug)
       select '${PREFIX}-ch-'||n,'Equivalence chapter '||n,'scale',false,9800+n,case when n <= 5 then $1::uuid else $2::uuid end,'${PREFIX}-ch-'||n
       from generate_series(1, 6) n`, [orgId, otherOrg]);
+    await openStewardReadingLikeBefore(db, [orgId, otherOrg]);
     const userSql = `('${PREFIX}-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid`;
     const chapterSql = "case when n > 40 then 6 else ((n - 1) % 5) + 1 end";
     await db.query(`insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,is_sso_user,is_anonymous)
@@ -172,7 +174,7 @@ live("member_case_updates_select is its readable-parent branch alone (#7360)", (
     // Stewards may not see grievances in chapter four, so its restricted case
     // reaches only organization hats. A chapter-three steward holds an
     // explicit grant on that chapter's unassigned restricted case.
-    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ($1,false)", [chapter(4)]);
+    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [chapter(4)]);
     await db.query(`insert into public.casework_access_grants(id,case_id,organization_id,chapter_id,grantee_user_id,reason,granted_at)
       values (gen_random_uuid(),$1,$2,$3,$4,'Equivalence grant',now())`, [id("f7360ca5", 5), orgId, chapter(3), callers.grantedSteward.id]);
 
@@ -196,7 +198,7 @@ live("member_case_updates_select is its readable-parent branch alone (#7360)", (
       await db.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values ($1,$2,now(),now(),'aal2')", [caller.session, caller.id]);
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { buildGuideMessages } from "../api/_lib/compassPrompts.js";
+import { memberSuggestedQuestions } from "../apps/mobile/src/lib/compassSuggestions.ts";
 import { Assistant } from "../src/components/FloatingControls.jsx";
 import {
   DEFAULT_SUGGESTED_QUESTIONS,
@@ -14,6 +15,7 @@ import {
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
 import { compassAssistantCatalogue } from "../src/lib/i18n/compassAssistant.js";
+import { asksCaseFigures, classifyDataTopics } from "../src/features/compass/dataTopics.js";
 
 const migration = readFileSync("supabase/migrations/20261003054000_compass_role_suggested_questions.sql", "utf8");
 const nativeDefaults = readFileSync("apps/mobile/src/lib/compassSuggestions.ts", "utf8");
@@ -68,7 +70,17 @@ describe("role suggested questions", () => {
   it("ships the organizing defaults in both locales and on native", () => {
     for (const role of ["member", "steward", "admin"]) {
       DEFAULT_SUGGESTED_QUESTIONS[role].forEach((question, index) => {
-        expect(compassAssistantCatalogue.en[`compass.suggested.${role}.${index + 1}`]).toBe(question);
+        // The stored third Admin question asks for issue figures, which the Guide
+        // never gives an Admin, so people read another one in its place.
+        const read = compassAssistantCatalogue.en[`compass.suggested.${role}.${index + 1}`];
+        if (role === "admin" && index === 2) {
+          expect(asksCaseFigures(question, classifyDataTopics(question))).toBe(true);
+          for (const lang of ["en", "es"]) {
+            const shown = compassAssistantCatalogue[lang]["compass.suggested.admin.3"];
+            expect(asksCaseFigures(shown, classifyDataTopics(shown)), shown).toBe(false);
+            expect(classifyDataTopics(shown), shown).toEqual(["health"]);
+          }
+        } else expect(read).toBe(question);
         expect(compassAssistantCatalogue.es[`compass.suggested.${role}.${index + 1}`]).toMatch(/\S/);
         expect(question.length).toBeLessThanOrEqual(80);
       });
@@ -118,12 +130,47 @@ describe("role suggested questions", () => {
   it("shows product defaults in the reader's language and an admin's own list verbatim", () => {
     const es = (key) => t("es", key);
     expect(suggestedQuestionsFor(configuration({}), "member", (key) => t("en", key))).toEqual([...DEFAULT_SUGGESTED_QUESTIONS.member]);
+    expect(suggestedQuestionsFor(configuration({}), "member")).toEqual([...DEFAULT_SUGGESTED_QUESTIONS.member]);
+    expect(suggestedQuestionsFor(configuration({}), "member", (key) => key)).toEqual([...DEFAULT_SUGGESTED_QUESTIONS.member]);
     expect(suggestedQuestionsFor(configuration({}), "steward", es)[0]).toBe("¿Cuántos asuntos están abiertos y cuántos están resueltos?");
     const edited = ["Who is my steward?", "When is the next meeting?"];
     expect(suggestedQuestionsFor(configuration({ [SUGGESTED_QUESTION_LIST_KEYS.admin]: edited }), "vp", es)).toEqual(edited);
     expect(suggestedQuestionsFor(configuration({ [SUGGESTED_QUESTION_LIST_KEYS.member]: edited }), "admin", es)).toEqual(
       DEFAULT_SUGGESTED_QUESTIONS.admin.map((_, index) => t("es", `compass.suggested.admin.${index + 1}`)),
     );
+  });
+
+  it.each(["en", "es"])("shows all six member defaults once on web and native in %s when saved with a repeat", (lang) => {
+    const defaults = DEFAULT_SUGGESTED_QUESTIONS.member;
+    const expected = defaults.map((_, index) => compassAssistantCatalogue[lang][`compass.suggested.member.${index + 1}`]);
+    const [first, second, ...rest] = defaults;
+    for (const list of [[...defaults, second], [first, second, "HOW do I  raise an issue?", ...rest]]) {
+      const saved = configuration({ [SUGGESTED_QUESTION_LIST_KEYS.member]: list });
+      expect(suggestedQuestionsFor(saved, "member", (key) => t(lang, key))).toEqual(expected);
+      expect(memberSuggestedQuestions(saved, lang)).toEqual(expected);
+    }
+  });
+
+  it("leaves reordered or edited member questions in their saved wording and order on web and native", () => {
+    const defaults = [...DEFAULT_SUGGESTED_QUESTIONS.member];
+    const [first, second, ...rest] = defaults;
+    const es = (key) => t("es", key);
+    for (const list of [[second, first, ...rest], [...defaults, "When is the next meeting?"], [first.toUpperCase(), second, ...rest]]) {
+      const saved = configuration({ [SUGGESTED_QUESTION_LIST_KEYS.member]: list });
+      expect(suggestedQuestionsFor(saved, "member", es)).toEqual(list);
+      expect(memberSuggestedQuestions(saved, "es")).toEqual(list);
+    }
+  });
+
+  it.each(["en", "es"])("keeps the first wording and order of distinct custom member starters on web and native in %s", (lang) => {
+    const first = "What does our  contract say about weekend overtime?";
+    const second = "How can I contact the evening steward?";
+    const distinct = "What does our contract say about holiday overtime?";
+    const list = [first, second, first.replace("our  contract", "our contract"), distinct, first.toUpperCase(), second];
+    const saved = configuration({ [SUGGESTED_QUESTION_LIST_KEYS.member]: list });
+    const expected = [first, second, distinct];
+    expect(memberSuggestedQuestions(saved, lang)).toEqual(expected);
+    expect(suggestedQuestionsFor(saved, "member", (key) => t(lang, key))).toEqual(expected);
   });
 
   it("returns none when the admin turns suggestions off, and defers to built-ins without configuration", () => {
@@ -150,23 +197,26 @@ describe("role suggested questions", () => {
 describe("Compass panel suggestions", () => {
   it("renders the organization's list as starters that only fill the composer", () => {
     const onSend = vi.fn();
-    const list = ["How do I file a grievance?", "How do I find my steward?"];
+    const list = ["How do I file a grievance?", "How do I find my committee contact?"];
     render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={onSend} suggestions={list} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Open the full Guide page" }));
     const group = screen.getByRole("group", { name: t("en", "compass.chipsLabel") });
     expect(group.querySelectorAll("button")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "How do I find my steward?" }));
-    expect(screen.getByRole("textbox", { name: t("en", "compass.askAria") })).toHaveValue("How do I find my steward?");
+    fireEvent.click(screen.getByRole("button", { name: "How do I find my committee contact?" }));
+    expect(screen.getByRole("textbox", { name: t("en", "compass.askAria") })).toHaveValue("How do I find my committee contact?");
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.queryByText(t("en", "compass.chipTelework"))).toBeNull();
   });
 
   it("renders no suggestion group when the organization turned them off", () => {
     render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={vi.fn()} suggestions={[]} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Open the full Guide page" }));
     expect(screen.queryByRole("group", { name: t("en", "compass.chipsLabel") })).toBeNull();
   });
 
   it("keeps the built-in starters when no list is provided (demo)", () => {
-    render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={vi.fn()} /></LanguageProvider>);
+    render(<LanguageProvider lang="en"><Assistant demo threads={[]} onClose={vi.fn()} onSend={vi.fn()} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Open the full Guide page" }));
     expect(screen.getByRole("button", { name: t("en", "compass.chipTelework") })).toBeInTheDocument();
   });
 });

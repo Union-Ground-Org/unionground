@@ -7,11 +7,14 @@
 // Nothing here is a dialog and nothing moves focus; each speaks once, politely,
 // and the card speaks only after an in-app move to its page.
 import { useEffect, useId, useRef, useState } from "react";
-import { CircleCheck, Info, OctagonX, UserRound } from "lucide-react";
+import { CircleCheck, ExternalLink, Info, OctagonX, UserRound } from "lucide-react";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { publicContact } from "../../lib/publicContact.js";
 import { renderGuideCopy } from "./memberAdapter.js";
+import { PracticeLink } from "./MemberGuideLayers.jsx";
 import "./MemberGuideLayers.css";
 import "./StaffGuides.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 function Polite({ text }) {
   const [said, setSaid] = useState("");
@@ -20,13 +23,13 @@ function Polite({ text }) {
     const timer = window.setTimeout(() => setSaid(text), 50);
     return () => window.clearTimeout(timer);
   }, [text]);
-  return <span className="sr-only" role="status" aria-live="polite">{said}</span>;
+  return <SpokenMessage as="span" className="sr-only">{said}</SpokenMessage>;
 }
 
-function Group({ icon: Icon, heading, items }) {
+function Group({ icon: Icon, heading, items, tone }) {
   if (!items.length) return null;
   return (
-    <div className="member-guide-card__group">
+    <div className="member-guide-card__group" data-tone={tone}>
       <h3><Icon aria-hidden="true" size={18} />{heading}</h3>
       <ul>{items.map((line) => <li key={line}>{line}</li>)}</ul>
     </div>
@@ -41,7 +44,7 @@ function Group({ icon: Icon, heading, items }) {
  * says where it stands and opens its own screen through `onOpenPart`.
  * `announce` is false on a first paint: the card then stays quiet.
  */
-export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSeen, announce = true }) {
+export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSeen, practiceHrefFor, announce = true }) {
   const { lang, t } = useLang();
   const id = useId();
   const item = guides?.showing ?? null;
@@ -54,9 +57,15 @@ export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSe
   }, [stepId, showingAs]);
   if (!item) return null;
   const r = (entry) => renderGuideCopy(lang, entry, t);
-  const name = r(item.title);
+  const accessGuide = item.stepId === "admin.people";
+  const name = r(accessGuide ? { key: "admin.rolesTitle" } : item.title);
+  const support = publicContact("support");
+  const ask = accessGuide
+    ? support ? r({ key: "admin.accessGuideSupport", params: { email: support.email } }) : null
+    : r({ key: "guideEngine.fg.askLine", params: { who: item.askWho } });
   const doneBefore = item.doneBeforeOpened && showingAs === "first";
   const several = item.lines.length > 1;
+  const practiceHref = practiceHrefFor?.(item.stepId);
   return (
     <section className="member-guide-card staff-guide-card" data-guide-surface="staff-feature-guide" aria-labelledby={`${id}-title`}>
       {/* B-52 (#9525): the heading is "About {feature}", so it never repeats
@@ -73,7 +82,8 @@ export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSe
         <div key={line.role} className="member-guide-card__groups">
           {several && <p className="staff-guide-card__role"><span className="member-guide-card__chip">{r(line.roleLabel)}</span></p>}
           <Group icon={CircleCheck} heading={r({ key: "guideEngine.fg.youCan" })} items={line.canDo.map(r)} />
-          <Group icon={OctagonX} heading={r({ key: "guideEngine.fg.never" })} items={line.neverDo.map(r)} />
+          {/* The Never list's icon and bullets are red, not the You can list's green. */}
+          <Group icon={OctagonX} heading={r({ key: "guideEngine.fg.never" })} items={line.neverDo.map(r)} tone="danger" />
         </div>
       ))}
       {item.about?.length > 0 && (
@@ -95,10 +105,13 @@ export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSe
         </ol>
       )}
       <div className="member-guide-card__groups">
-        <Group icon={UserRound} heading={r({ key: "guideEngine.fg.askHeading" })} items={[r({ key: "guideEngine.fg.askLine", params: { who: item.askWho } })]} />
+        <Group icon={UserRound} heading={r({ key: "guideEngine.fg.askHeading" })} items={[ask]} />
       </div>
       <div className="member-guide-card__actions">
-        {!item.done && !item.parts && <button type="button" className="member-guide-card__primary" onClick={() => onPrimary?.(item)}>{r(item.firstLabel)}</button>}
+        {practiceHref && <PracticeLink href={practiceHref} className="member-guide-card__primary">{t("demo.practice.launch")}</PracticeLink>}
+        {/* One primary per card; beside Practice
+            in demo the in-app first step is the secondary. */}
+        {!item.done && !item.parts && <button type="button" className={practiceHref ? "member-guide-card__quiet" : "member-guide-card__primary"} onClick={() => onPrimary?.(item)}>{r(item.firstLabel)}</button>}
         <button type="button" className="member-guide-card__quiet" onClick={() => onGotIt?.(item)}>{r({ key: "guideEngine.fg.gotIt" })}</button>
       </div>
       {announce && <Polite text={r({ key: "guideEngine.fg.announce", params: { feature: name } })} />}
@@ -106,13 +119,12 @@ export function StaffFeatureGuide({ guides, onPrimary, onOpenPart, onGotIt, onSe
   );
 }
 
-function Row({ item, onOpen, r, isNext }) {
+function Row({ item, onOpen, r, isNext, practiceHref, practiceLabel }) {
   const state = item.done
     ? r(item.doneBeforeOpened ? { key: "guideEngine.fg.doneBeforeOpened" } : { key: "guideEngine.row.done" })
     : r({ key: isNext ? "guideEngine.sf.nextWord" : "guideEngine.fg.notYet" });
-  return (
-    <li>
-      <button type="button" className="member-guide-list__row" onClick={() => onOpen?.(item)}>
+  const contents = (
+    <>
         <span className="member-guide-list__name">
           <strong>{r(item.title)}</strong>
           {(item.roleChip || item.countsForAll) && (
@@ -122,9 +134,17 @@ function Row({ item, onOpen, r, isNext }) {
             </span>
           )}
           <span className="member-guide-list__why">{item.done ? r(item.why) : r(item.firstLabel)}</span>
+          {/* The row's link reads as a link, not a second heading. */}
+          {practiceHref && <span className="member-guide-list__practice">{practiceLabel}<ExternalLink size={14} aria-hidden="true" /></span>}
         </span>
         <span className={`member-guide-list__state${isNext ? " staff-guide-list__state--next" : ""}`}>{state}</span>
-      </button>
+    </>
+  );
+  return (
+    <li>
+      {practiceHref
+        ? <PracticeLink href={practiceHref} className="member-guide-list__row">{contents}</PracticeLink>
+        : <button type="button" className="member-guide-list__row" onClick={() => onOpen?.(item)}>{contents}</button>}
     </li>
   );
 }
@@ -135,7 +155,7 @@ function Row({ item, onOpen, r, isNext }) {
  * and, for staff who hold a member plan, their member steps as their own
  * collapsed group. A person with several roles sees which hat this is.
  */
-export function StaffGuideList({ guides, onOpen, onFirstSwitch }) {
+export function StaffGuideList({ guides, onOpen, onFirstSwitch, practiceHrefFor }) {
   const { lang, t } = useLang();
   const id = useId();
   const [showDone, setShowDone] = useState(false);
@@ -149,6 +169,8 @@ export function StaffGuideList({ guides, onOpen, onFirstSwitch }) {
   if (!guides || guides.total === 0) return null;
   const r = (entry) => renderGuideCopy(lang, entry, t);
   const allDone = guides.items.length === 0;
+  const row = (item, isNext = false) => <Row key={item.stepId} item={item} onOpen={onOpen} r={r} isNext={isNext}
+    practiceHref={practiceHrefFor?.(item.stepId)} practiceLabel={t("demo.practice.launch")} />;
   return (
     <section className="member-guide-list staff-guide-list" data-staff-guide-list={guides.role} aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`}>{r({ key: "guideEngine.sf.yourGuides" })}</h2>
@@ -159,14 +181,14 @@ export function StaffGuideList({ guides, onOpen, onFirstSwitch }) {
       </p>
       {allDone && <p className="staff-guide-list__note">{r({ key: "guideEngine.sf.cardAllDone" })}</p>}
       {guides.items.length > 0 && (
-        <ul>{guides.items.map((item, index) => <Row key={item.stepId} item={item} onOpen={onOpen} r={r} isNext={index === 0} />)}</ul>
+        <ul>{guides.items.map((item, index) => row(item, index === 0))}</ul>
       )}
       {guides.done.length > 0 && (
         <>
           <button type="button" className="member-guide-list__fold" aria-expanded={showDone} aria-controls={`${id}-done`} onClick={() => setShowDone((value) => !value)}>
             {r({ key: "guideEngine.fg.doneGroup", params: { n: guides.done.length } })}
           </button>
-          {showDone && <ul id={`${id}-done`}>{guides.done.map((item) => <Row key={item.stepId} item={item} onOpen={onOpen} r={r} isNext={false} />)}</ul>}
+          {showDone && <ul id={`${id}-done`}>{guides.done.map((item) => row(item))}</ul>}
         </>
       )}
       {guides.memberSteps && (

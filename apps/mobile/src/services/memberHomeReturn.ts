@@ -4,12 +4,14 @@
 // BUG-UG-WELCOME-BACK-ACTIVITY-CACHE-20261002: the display/dismissal
 // decision and the activity mark are separate. The decision lasts for the app
 // run (a dismissed welcome stays dismissed); the activity is recorded at most
-// once per UTC calendar day, so an app kept running or resumed on a later day
+// once per personal calendar day, so an app kept running or resumed on a later day
 // records again and evaluates the return then.
 
 import type { Session } from '@supabase/supabase-js';
 
+import { readHomeReturnDay } from '../../../../src/features/memberHome/welcomeBack.js';
 import { WELCOME_BACK_RPC, normalizeWelcomeBack } from '../lib/welcomeBackShared';
+import { readUpcomingHomeEvents } from './memberHomeAttention';
 import { createCapturedSessionRpcClient, getSupabaseClient, loadMobileBallots } from './supabase';
 
 export type HomeReturnRpcClient = {
@@ -20,10 +22,6 @@ type Decision = 'welcome' | 'seen';
 const decisions = new Map<string, Decision>();
 const recordedOn = new Map<string, string>();
 const pending = new Map<string, Promise<Decision>>();
-
-function homeReturnDay(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
-}
 
 export function homeReturnDecision(userID: string): Decision | null {
   return decisions.get(userID) ?? null;
@@ -39,16 +37,21 @@ export function forgetHomeReturnDecisions(): void {
   pending.clear();
 }
 
-export function recordMemberHomeReturn(
+export async function recordMemberHomeReturn(
   session: Session,
-  client: HomeReturnRpcClient = createCapturedSessionRpcClient(session),
-  today: string = homeReturnDay(),
+  { client = createCapturedSessionRpcClient(session), day, stillHere = () => true }: {
+    client?: HomeReturnRpcClient;
+    day?: string;
+    stillHere?: () => boolean;
+  } = {},
 ): Promise<Decision> {
   const userID = session.user.id;
+  const today: string | null = day ?? await readHomeReturnDay(client);
+  if (!today || !stillHere()) return decisions.get(userID) ?? 'seen';
   // Days compare as YYYY-MM-DD strings. Today or an earlier day than the one
   // already recorded asks nothing.
   const recorded = recordedOn.get(userID);
-  if (recorded !== undefined && recorded >= today) return Promise.resolve(decisions.get(userID) ?? 'seen');
+  if (recorded !== undefined && recorded >= today) return decisions.get(userID) ?? 'seen';
   const attempt = `${userID}:${today}`;
   const inFlight = pending.get(attempt);
   if (inFlight) return inFlight;
@@ -56,6 +59,7 @@ export function recordMemberHomeReturn(
     .then(({ data, error }) => !error && normalizeWelcomeBack(data).welcomeBack)
     .catch(() => false)
     .then((welcome): Decision => {
+      if (pending.get(attempt) !== request) return decisions.get(userID) ?? 'seen';
       pending.delete(attempt);
       // An older day's answer that settles after a later day's (an app
       // suspended with day D's read in flight and resumed on day D+1) is
@@ -76,35 +80,23 @@ export function recordMemberHomeReturn(
 }
 
 export type WelcomeBackExtras = {
-  openPolls: { id: string; title: string }[];
-  events: { id: string; title: string; startsAt: string }[];
+  // null is an unavailable read; an empty array is a confirmed empty result.
+  openPolls: { id: string; title: string }[] | null;
+  events: { id: string; title: string; startsAt: string }[] | null;
 };
 
 // Open votes and the next two weeks of events, both through the same RLS the
 // Voting and Events screens use. Read once, only for a welcome back.
 export async function loadWelcomeBackExtras(chapterID: string | null, nowMs: number = Date.now()): Promise<WelcomeBackExtras> {
   const supabase = getSupabaseClient();
-  if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const [ballots, eventsResult] = await Promise.all([
-    loadMobileBallots().catch(() => []),
-    supabase.from('member_events')
-      .select('id,title,starts_at,chapter_id,is_public_across_agencies')
-      .gte('starts_at', new Date(nowMs).toISOString())
-      .lte('starts_at', new Date(nowMs + 14 * 86_400_000).toISOString())
-      .is('cancelled_at', null)
-      .order('starts_at', { ascending: true })
-      .limit(10),
+  if (!supabase) return { openPolls: null, events: null };
+  const [ballotRead, eventRead] = await Promise.allSettled([
+    loadMobileBallots(),
+    readUpcomingHomeEvents(supabase, { chapterID, nowMs, days: 14, limit: 10 }),
   ]);
-  const events = eventsResult.error ? [] : (Array.isArray(eventsResult.data) ? eventsResult.data : []).flatMap((row: { id: unknown; title: unknown; starts_at: unknown; chapter_id: unknown; is_public_across_agencies: unknown }) => (
-    typeof row.id === 'string' && typeof row.title === 'string' && typeof row.starts_at === 'string'
-      // Same Home relevance as the web: the member's chapter plus events
-      // published across every agency.
-      && (!chapterID || row.chapter_id == null || row.chapter_id === chapterID || row.is_public_across_agencies === true)
-      ? [{ id: row.id, title: row.title, startsAt: row.starts_at }]
-      : []
-  ));
+  const ballots = ballotRead.status === 'fulfilled' ? ballotRead.value : null;
   return {
-    openPolls: ballots.filter((item) => !item.closed && item.receiptCode === null).map((item) => ({ id: item.id, title: item.title })),
-    events,
+    openPolls: ballots?.filter((item) => !item.closed && item.receiptCode === null).map((item) => ({ id: item.id, title: item.title })) ?? null,
+    events: eventRead.status === 'fulfilled' ? eventRead.value : null,
   };
 }

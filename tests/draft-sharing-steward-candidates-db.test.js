@@ -77,7 +77,7 @@ live("draft sharing lists stewards from steward candidates only (#9781)", () => 
 
   async function helperCalls(run) {
     const calls = async () => Number((await db.query(
-      // The exact helper (Sol pre-read note 3): its oid, not a name match.
+      // The exact helper: its oid, not a name match.
       "select coalesce(sum(calls),0)::integer as n from pg_stat_xact_user_functions where funcid = 'private.draft_steward_covers_member(uuid,uuid,text)'::regprocedure",
     )).rows[0].n);
     const before = await calls();

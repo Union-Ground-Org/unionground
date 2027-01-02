@@ -91,6 +91,32 @@ describe('rights resume bookmark', () => {
     expect(outcome).toEqual({ kind: 'open', lessonID: 'weingarten', anchor: null, changed: true, message: RIGHTS_RESUME_COPY.changedTop });
   });
 
+  it('maps the steps group only from the matching alternate edition', () => {
+    const spanish = { ...weingarten, title: 'Reunión disciplinaria sorpresa', steps: ['Pide un miembro del comité.', 'Espera para responder.'] };
+    const bookmark = rightsBookmarkFor(weingarten, anchorOf(weingarten, 0));
+    expect(resolveRightsResume(bookmark, [{ ...spanish, alternate: weingarten }])).toEqual({
+      kind: 'resumed', lessonID: weingarten.id, anchor: anchorOf(spanish, 0),
+    });
+    expect(resolveRightsResume(bookmark, [{ ...spanish, alternate: { ...weingarten, description: 'A newer version.' } }])).toEqual({
+      kind: 'changed', lessonID: weingarten.id, anchor: null,
+    });
+    expect(resolveRightsResume(bookmark, [{ ...spanish, steps: spanish.steps.slice(0, 1), alternate: weingarten }])).toEqual({
+      kind: 'languageUnmapped', lessonID: weingarten.id, anchor: null,
+    });
+  });
+
+  it('keeps the original place when the translated script has multiple possible sections', async () => {
+    const spanish = { ...weingarten, script: 'Esperaré a un miembro del comité.\n\nSolicito representación.' };
+    const store = createRightsBookmarkStore(memoryStorage());
+    const bookmark = rightsBookmarkFor(weingarten, anchorOf(weingarten, 2));
+    await store.save(scope, bookmark);
+    await expect(resumeRightsReading(store, scope, async () => [{ ...spanish, alternate: weingarten }])).resolves.toEqual({
+      kind: 'open', lessonID: weingarten.id, anchor: null, changed: true, message: RIGHTS_RESUME_COPY.languageTop,
+    });
+    expect(await store.read(scope)).toEqual(bookmark);
+    await expect(resumeRightsReading(store, scope, async () => [weingarten])).resolves.toMatchObject({ anchor: bookmark.anchor, changed: false });
+  });
+
   it('clears an unavailable lesson without naming it', async () => {
     const storage = memoryStorage();
     const store = createRightsBookmarkStore(storage);

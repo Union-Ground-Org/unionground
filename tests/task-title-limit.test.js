@@ -17,7 +17,7 @@ describe("limitTaskTitle", () => {
     expect(limitTaskTitle(title)).toBe(title);
   });
 
-  // Gate review of #9042, P1-1: an insertion into a full title must not cut
+  // #9042: an insertion into a full title must not cut
   // its end off; the box keeps the title it had, as maxLength does.
   it("refuses an insertion before the end of a full title instead of cutting its end", () => {
     const full = `${"a".repeat(TASK_TITLE_MAX - 1)}X`;
@@ -28,7 +28,7 @@ describe("limitTaskTitle", () => {
     expect(limitTaskTitle(`Q${full.slice(1)}`, full)).toBe(`Q${full.slice(1)}`);
   });
 
-  // Gate re-check of #9042, P2: a replacement keeps the part of the typed text
+  // #9042: a replacement keeps the part of the typed text
   // that fits, as maxLength does, and the rest of the title.
   it("keeps the fitting start of text that replaces a selection in a full title", () => {
     const full = `${"a".repeat(TASK_TITLE_MAX - 1)}X`;

@@ -77,7 +77,9 @@ async function setRole(client, role, userId = null, aal = "aal2") {
   await client.query(`set local role ${role}`);
 }
 
-async function expectState(client, label, statement, values, state) {
+// A message, when given, must match exactly: several refusals share one
+// SQLSTATE, and only the message shows which rule refused.
+async function expectState(client, label, statement, values, state, message = null) {
   const savepoint = `mi1_ext_${label.replace(/[^a-z0-9]/gi, "_")}`;
   await client.query(`savepoint ${savepoint}`);
   try {
@@ -85,6 +87,7 @@ async function expectState(client, label, statement, values, state) {
     throw new Error(`${label}: expected SQLSTATE ${state}`);
   } catch (error) {
     assert(error.code === state, `${label}: expected SQLSTATE ${state}, got ${error.code || error.message}`);
+    assert(message === null || error.message === message, `${label}: expected "${message}", got "${error.message}"`);
   } finally {
     await client.query(`rollback to savepoint ${savepoint}`);
     await client.query(`release savepoint ${savepoint}`);
@@ -261,6 +264,25 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
         ($1,$10,'steward',$3),($2,$10,'steward',$4)
     `, [ids.orgA, ids.orgB, ids.orgAdminA, ids.orgAdminB, ids.orgDeleteA, ids.orgDeleteB,
       ids.deleteTarget, ids.revoker, ids.revokerBackup, ids.multi]);
+    // An organization steward reaches only the units assigned to it
+    // (20261113115000_stewards_require_unit_with_carry_over.sql); the
+    // dual-hatted steward is assigned Org B's default unit. This fixture cannot
+    // be written with triggers on: the table takes rows only from
+    // that migration's backfill, and its a01_reject_organization_assignment_insert
+    // trigger refuses every later insert, whoever makes it. Organization steward
+    // grants without a unit are refused too, so no runtime path creates one.
+    // The row therefore stands for a backfilled assignment, written with
+    // triggers off inside the rolled-back transaction, as the fixtures above
+    // are. Disabling only that trigger would be DDL that locks the table for
+    // the rest of the proof.
+    await observer.query("set local session_replication_role = replica");
+    await observer.query(`
+      insert into private.organization_steward_unit_assignments (organization_id,user_id,role,chapter_id,unit_id)
+      select $1, $2, 'steward', unit.chapter_id, unit.id
+      from private.chapter_units unit
+      where unit.chapter_id = 'mi1-ext-b1' and unit.is_default
+    `, [ids.orgB, ids.multi]);
+    await observer.query("set local session_replication_role = origin");
     await observer.query(`
       insert into public.member_roles (user_id,role,chapter_id,granted_by) values
         ($1,'admin','mi1-ext-a1',$2),($3,'coordinator','mi1-ext-a1',$2),
@@ -476,6 +498,11 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
     // Reward ownership protects PII, mutations, RLS, and server-side effects.
     await setRole(observer, "postgres");
     stage = "tenant-owned rewards: item fixtures";
+    // Item keys are registered first (20261201175318_reward_economy_per_organization.sql).
+    await observer.query(`
+      insert into private.reward_item_keys (key)
+      values ('mi1-owned-reward'), ('mi1-admin-reward'), ('mi1-chapter-reward')
+    `);
     await observer.query(`
       insert into public.member_reward_items
         (key,label_en,label_es,icon,bucket,min_tier,fulfillment,active,sort,effect_kind,effect_config)
@@ -486,13 +513,13 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
     `);
     await setRole(observer, "authenticated", ids.multi, "aal2");
     stage = "tenant-owned rewards: Org A claim";
-    let claimed = await observer.query("select public.claim_reward('mi1-owned-reward','Org A','123 Example Street') value");
+    let claimed = await observer.query("select public.claim_reward_for_organization($1,'mi1-owned-reward',null,'123 Example Street','Org A') value", [ids.orgA]);
     const grantA = claimed.rows[0].value.grantId;
     await setRole(observer, "postgres");
     await observer.query("update public.member_profiles set chapter_id='mi1-ext-b1' where id=$1", [ids.multi]);
     await setRole(observer, "authenticated", ids.multi, "aal2");
     stage = "tenant-owned rewards: Org B claim";
-    claimed = await observer.query("select public.claim_reward('mi1-owned-reward','Org B','456 Example Avenue') value");
+    claimed = await observer.query("select public.claim_reward_for_organization($1,'mi1-owned-reward',null,'456 Example Avenue','Org B') value", [ids.orgB]);
     const grantB = claimed.rows[0].value.grantId;
     assert(grantA !== grantB, "same reward item could not be owned independently by two tenants");
     await setRole(observer, "postgres");
@@ -582,6 +609,7 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
       "42501",
     );
 
+    stage = "first-wave feature tenant and privacy boundaries: immutable case owner";
     await setRole(observer, "postgres", ids.ordinaryA, "aal2");
     result = await observer.query(`
       insert into public.member_cases (user_id,reference,title,case_type,articles)
@@ -614,25 +642,23 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
     );
     await observer.query("update public.member_profiles set chapter_id='mi1-ext-a1' where id=$1", [ids.ordinaryA]);
 
+    stage = "first-wave feature tenant and privacy boundaries: legacy ownerless case";
     await observer.query("update public.member_profiles set chapter_id='mi1-ext-orphan' where id=$1", [ids.revoker]);
-    result = await observer.query(`
-      insert into public.member_cases (user_id,reference,title,case_type,articles)
-      values ($1,'MI1-LEGACY','MI1 legacy compatibility case','grievance','')
-      returning id,organization_id,chapter_id
-    `, [ids.revoker]);
-    const legacyCase = result.rows[0].id;
-    assert(
-      result.rows[0].organization_id === null && result.rows[0].chapter_id === null,
-      "legacy case insert escaped ownerless quarantine",
+    // A case is never stored without an organization chapter (BUG #8784,
+    // 20261113142500_casework_refusals_equal_for_missing_and_foreign.sql), so
+    // an owner whose chapter has no organization is refused and nothing is
+    // written; ownerless legacy cases can no longer be created to update.
+    await expectState(
+      observer,
+      "legacy_ownerless_case_refused",
+      `insert into public.member_cases (user_id,reference,title,case_type,articles)
+       values ($1,'MI1-LEGACY','MI1 legacy compatibility case','grievance','')`,
+      [ids.revoker],
+      "23514",
+      "case owner requires a current organization chapter",
     );
-    await observer.query("update public.member_cases set status='resolved' where id=$1", [legacyCase]);
-    result = await observer.query("select status,organization_id,chapter_id from public.member_cases where id=$1", [legacyCase]);
-    assert(
-      result.rows[0].status === "resolved"
-        && result.rows[0].organization_id === null
-        && result.rows[0].chapter_id === null,
-      "legacy case update was blocked or assigned fictional ownership",
-    );
+    result = await observer.query("select count(*)::int count from public.member_cases where reference='MI1-LEGACY'");
+    assert(result.rows[0].count === 0, "refused ownerless case insert left a row behind");
     await observer.query("update public.member_profiles set chapter_id=null where id=$1", [ids.revoker]);
 
     await setRole(observer, "authenticated", ids.ordinaryA, "aal2");
@@ -784,6 +810,22 @@ export async function runMi1XdbSecurityExtensions(url, observer) {
       !JSON.stringify(result.rows[0].value).includes("MI1 deleted reply secret body")
         && result.rows[0].value.replyCount === 0,
       "deleted Q&A reply remained in the projection",
+    );
+    // #12411: removing one's own reply now archives it (a qa_edited audit), so
+    // the knowledge/delete classification below needs a real removal: an
+    // officer removing another author's reply, which stays a qa_deleted delete.
+    await setRole(observer, "authenticated", ids.ordinaryA, "aal2");
+    result = await observer.query(
+      "select public.reply_member_qa_follow_up($1,'MI1 moderated follow-up body',gen_random_uuid()) value",
+      [qaQuestion],
+    );
+    const moderatedReply = result.rows[0].value.replies.find((item) => item.body === "MI1 moderated follow-up body")?.id;
+    assert(moderatedReply, "Q&A follow-up for the moderation proof was not created");
+    await setRole(observer, "authenticated", ids.orgAdminA, "aal2");
+    result = await observer.query("select public.remove_member_qa_reply($1,$2) value", [moderatedReply, "Posted to the wrong question."]);
+    assert(
+      !JSON.stringify(result.rows[0].value).includes("MI1 moderated follow-up body"),
+      "a moderator-removed Q&A reply remained in the projection",
     );
     const deletedQuestionKey = "50920000-0000-4000-8000-000000000302";
     await setRole(observer, "authenticated", ids.ordinaryA, "aal2");

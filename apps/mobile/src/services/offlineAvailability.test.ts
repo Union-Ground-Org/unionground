@@ -94,7 +94,7 @@ import {
   OFFLINE_LIMITS,
   OfflineAvailabilityError,
   activateOfflineScope as activateScope,
-  deleteOfflineLearningDraft,
+  changeOfflineLearningDraft,
   purgeOfflineAvailability,
   readOfflineAvailability,
   resetOfflineAvailabilityStateForTests,
@@ -194,7 +194,7 @@ describe('encrypted storage requirement', () => {
     expect(await codeOf(() => readOfflineAvailability(alpha))).toBe('unavailable');
     expect(await codeOf(() => setOfflineAvailability(alpha, true))).toBe('unavailable');
     expect(await codeOf(() => saveOfflineLearningDraft(alpha, { body: 'note' }))).toBe('unavailable');
-    expect(await codeOf(() => deleteOfflineLearningDraft(alpha, 'note-1'))).toBe('unavailable');
+    expect(await codeOf(() => changeOfflineLearningDraft(alpha, 'archive', 'note-1', 1))).toBe('unavailable');
     expect(storedKeys()).toEqual([]);
 
     // Sign-out must still succeed where nothing can have been stored.
@@ -217,7 +217,7 @@ describe('encrypted storage requirement', () => {
 describe('opt-in', () => {
   it('stores nothing and reports nothing until offline availability is turned on', async () => {
     await expect(readOfflineAvailability(alpha)).resolves.toEqual({
-      enabled: false, drafts: [], bytes: 0,
+      enabled: false, drafts: [], archived: [], bytes: 0,
     });
     expect(storedKeys()).toEqual([]);
 
@@ -231,7 +231,7 @@ describe('opt-in', () => {
     expect(scopeKeys(alpha).length).toBeGreaterThan(0);
 
     await expect(setOfflineAvailability(alpha, false)).resolves.toEqual({
-      enabled: false, drafts: [], bytes: 0,
+      enabled: false, drafts: [], archived: [], bytes: 0,
     });
     expect(scopeKeys(alpha)).toEqual([]);
     await expect(readOfflineAvailability(alpha)).resolves.toMatchObject({ enabled: false });
@@ -239,7 +239,7 @@ describe('opt-in', () => {
 });
 
 describe('personal learning notes', () => {
-  it('creates, edits and deletes notes while holding createdAt fixed', async () => {
+  it('archives an edited note outside the active list without restarting its expiry', async () => {
     await enable(alpha);
     const created = await saveOfflineLearningDraft(alpha, { body: 'first version' });
     expect(created.draft.revision).toBe(1);
@@ -253,10 +253,35 @@ describe('personal learning notes', () => {
     expect(edited.draft.updatedAt).toBe(START + 2 * DAY_MS);
     expect(edited.draft.revision).toBe(2);
 
-    const afterDelete = await deleteOfflineLearningDraft(alpha, created.draft.id);
-    expect(afterDelete.drafts).toEqual([]);
-    // Deleting again is not an error.
-    await expect(deleteOfflineLearningDraft(alpha, created.draft.id)).resolves.toMatchObject({ drafts: [] });
+    const archived = await changeOfflineLearningDraft(alpha, 'archive', created.draft.id, edited.draft.revision);
+    expect(archived).toMatchObject({
+      drafts: [],
+      archived: [{ id: created.draft.id, body: 'second version', createdAt: START, archivedAt: now, revision: 3 }],
+    });
+    await expect(readOfflineAvailability(alpha)).resolves.toMatchObject(archived);
+    now = START + 7 * DAY_MS;
+    expect(await codeOf(() => changeOfflineLearningDraft(alpha, 'restore', created.draft.id, 3))).toBe('conflict');
+    await expect(readOfflineAvailability(alpha)).resolves.toMatchObject({ drafts: [], archived: [] });
+  });
+
+  it('keeps a bounded archive, refuses a restore into a full list, and purges the archive on sign-out', async () => {
+    await enable(alpha);
+    const first = await saveOfflineLearningDraft(alpha, { body: 'archive this note' });
+    await changeOfflineLearningDraft(alpha, 'archive', first.draft.id, 1);
+    for (let index = 0; index < OFFLINE_LIMITS.maxDrafts; index++) {
+      await saveOfflineLearningDraft(alpha, { body: `active ${index}` });
+    }
+    expect(await codeOf(() => changeOfflineLearningDraft(alpha, 'restore', first.draft.id, 2))).toBe('limit');
+    const active = (await readOfflineAvailability(alpha)).drafts;
+    for (const draft of active.slice(0, OFFLINE_LIMITS.maxArchivedDrafts - 1)) {
+      await changeOfflineLearningDraft(alpha, 'archive', draft.id, draft.revision);
+    }
+    const last = active.at(-1)!;
+    expect(await codeOf(() => changeOfflineLearningDraft(alpha, 'archive', last.id, last.revision))).toBe('limit');
+    const restored = await changeOfflineLearningDraft(alpha, 'restore', first.draft.id, 2);
+    expect(restored.drafts).toContainEqual(expect.objectContaining({ id: first.draft.id, body: first.draft.body, createdAt: START, revision: 3 }));
+    await purgeOfflineAvailability();
+    expect(scopeKeys(alpha)).toEqual([]);
   });
 
   it('rejects a save that raced another editor of the same note', async () => {
@@ -380,7 +405,7 @@ describe('durability of the encrypted record', () => {
     // A single flipped chunk must not read back as partial data.
     mocks.store.set(`${base}.${manifest.slot}.0`, '{"version":1,"accountID":"acc');
     await expect(readOfflineAvailability(alpha)).resolves.toEqual({
-      enabled: false, drafts: [], bytes: 0,
+      enabled: false, drafts: [], archived: [], bytes: 0,
     });
 
     // A garbage manifest is equally inert.
@@ -657,7 +682,7 @@ describe('local-only guarantee', () => {
     await activateOfflineScope(alpha);
 
     await expect(readOfflineAvailability(alpha)).resolves.toEqual({
-      enabled: false, drafts: [], bytes: 0,
+      enabled: false, drafts: [], archived: [], bytes: 0,
     });
     await enable(alpha);
     const second = await saveOfflineLearningDraft(alpha, { body: 'written on phone two' });

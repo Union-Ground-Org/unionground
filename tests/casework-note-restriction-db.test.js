@@ -40,14 +40,21 @@ const STEWARD_GATES = [
   "or not private.casework_staff_can_access(v_case.id) then",
 ];
 
+// #15766: three of these writers keep their body in private.*_once; the public
+// function only asks first whether the same note was saved seconds ago.
+const bodyEntry = (sig) => {
+  const inner = sig.replace(/^public\.(\w+)\(/, "private.$1_once(");
+  return contract.functions.find((fn) => fn.sig === inner) ?? contract.functions.find((fn) => fn.sig === sig);
+};
+
 describe("casework note restriction contract", () => {
   it("pins both note writers behind the visibility-gated coordinator helper and the gated read surfaces", () => {
     for (const sig of NOTE_WRITERS) {
-      const entry = contract.functions.find((fn) => fn.sig === sig);
+      const entry = bodyEntry(sig);
       expect(entry, sig).toBeDefined();
       expect(entry.bodyContains, sig).toContain(GATE);
     }
-    const steward = contract.functions.find((fn) => fn.sig === STEWARD_NOTE_WRITER);
+    const steward = bodyEntry(STEWARD_NOTE_WRITER);
     expect(steward, STEWARD_NOTE_WRITER).toBeDefined();
     expect(steward.bodyContains).toEqual(expect.arrayContaining(STEWARD_GATES));
     const gate = contract.functions.find((fn) => fn.sig === "private.coordinator_case_for_update(p_case_id uuid)");
@@ -184,7 +191,7 @@ live("a restricted case's note thread follows the case row", () => {
       );
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -272,27 +279,29 @@ live("a restricted case's note thread follows the case row", () => {
   it("finds no client-callable note writer that skips the visibility-gated coordinator helper", async () => {
     await client.query("reset role");
     const writers = (await client.query(
-      `select n.nspname || '.' || p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')' as sig, p.prosrc
+      `select n.nspname || '.' || p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')' as sig, coalesce(body.prosrc, p.prosrc) as prosrc
          from pg_catalog.pg_proc p
          join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+         left join pg_catalog.pg_proc body on body.pronamespace = 'private'::pg_catalog.regnamespace
+          and n.nspname = 'public' and body.proname = p.proname || '_once'
         where n.nspname not in ('pg_catalog', 'information_schema')
-          and p.prosrc ~* 'insert\\s+into\\s+public\\.member_case_updates'
+          and coalesce(body.prosrc, p.prosrc) ~* 'insert\\s+into\\s+public\\.member_case_updates'
           and pg_catalog.has_function_privilege('authenticated', p.oid, 'execute')
         order by 1`,
     )).rows;
     // The member's own note path (20261104075000) is gated on owning the
     // case and on the same case-row visibility the scoped-parent policy uses.
     const OWN_NOTE_WRITER = "public.add_my_case_update(p_case_id uuid, p_body text, p_occurred_on date)";
-    expect(writers.map((row) => row.sig)).toEqual([
-      OWN_NOTE_WRITER,
-      "public.casework_add_case_note(p_case_id uuid, p_body text, p_mention_ids uuid[])",
-      "public.coordinator_add_case_note(p_case_id uuid, p_body text)",
-      STEWARD_NOTE_WRITER,
-    ]);
+    // The forms with a key (20261221067218) reach the same bodies, so they are
+    // held to the same gates. casework_add_case_note's calls the form listed here.
+    const keyed = (sig) => sig.replace(/\)$/, ", p_operation_id uuid)");
+    expect(writers.map((row) => row.sig).sort()).toEqual([
+      OWN_NOTE_WRITER, ...NOTE_WRITERS, keyed(NOTE_WRITERS[0]), STEWARD_NOTE_WRITER, keyed(STEWARD_NOTE_WRITER),
+    ].sort());
     for (const row of writers) {
       if (row.sig === OWN_NOTE_WRITER) {
         for (const gate of ["c.id = p_case_id and c.user_id = caller", "private.chapter_case_readable(case_row)"]) expect(row.prosrc, row.sig).toContain(gate);
-      } else if (row.sig === STEWARD_NOTE_WRITER) for (const gate of STEWARD_GATES) expect(row.prosrc, row.sig).toContain(gate);
+      } else if ([STEWARD_NOTE_WRITER, keyed(STEWARD_NOTE_WRITER)].includes(row.sig)) for (const gate of STEWARD_GATES) expect(row.prosrc, row.sig).toContain(gate);
       else expect(row.prosrc, row.sig).toContain(GATE);
     }
   });

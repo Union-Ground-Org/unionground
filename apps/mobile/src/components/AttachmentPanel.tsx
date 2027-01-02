@@ -1,6 +1,13 @@
+import { loadTaskFileArchive, restoreTaskFile, type ArchivedTaskFile } from '../services/taskArchive';
+import { canWriteAssignedStewardCaseFiles, loadCaseFileArchive, restoreCaseFile } from '../services/caseFileArchive';
+import { taskEditFailure } from '../services/taskEditing';
 import { useApp } from '../state/AppProvider';
 import { captureSessionWriter } from '../services/supabase';
+import { accessDoubted } from '../lib/accessDoubt';
 import { useNativeUi } from '../lib/useNativeUi';
+import { useNativeGroupClock } from '../lib/useNativeGroupClock';
+import { withReadDeadline } from '../lib/readDeadline';
+import { nativeCatalogLabel, type NativeUiKey } from '../lib/nativeUiCopy';
 import { useBusinessOperation } from '../lib/useBusinessWriter';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,6 +16,7 @@ import { Text, TextInput } from './Text';
 
 import type { TaskAttachmentFailure, TaskAttachmentProducerPhase } from '../lib/taskDocumentHandoff';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
+import { DEMO_ATTACHMENT_PRACTICE } from '../lib/demoAttachmentPractice';
 import {
   ATTACHMENT_UPLOAD_FAILED_MESSAGE,
   discardedMessage,
@@ -60,7 +68,7 @@ import { haptics } from '../services/haptics';
 import { recordLifecycleEvent } from '../services/lifecycleDiagnostics';
 import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
-import { Body, Button, Card, Heading, StateMessage } from './ui';
+import { Body, Button, ButtonRow, Card, Heading, StateMessage } from './ui';
 
 import { typeface } from '../theme/typeface';
 /**
@@ -68,7 +76,7 @@ import { typeface } from '../theme/typeface';
  * about. Its bytes sit in the app-private attachment cache under an opaque
  * name; nothing has been sent anywhere yet.
  */
-type StagedSelection = {
+export type StagedSelection = {
   /** The record this file was chosen for. A different record never inherits it. */
   targetKey: string;
   kind: AttachmentPickKind;
@@ -81,6 +89,9 @@ type StagedSelection = {
   pendingUploadID?: string;
 };
 
+/** A staged file and the name typed for it, as a route-level owner keeps them (#13716). */
+export type HeldStagedSelection = { selection: StagedSelection; stem: string };
+
 export type DocumentPickerHandoff = {
   picking: boolean;
   kind?: AttachmentPickKind;
@@ -92,30 +103,73 @@ export type DocumentPickerHandoff = {
   choose(): void;
   take(candidate: AttachmentCandidate): boolean;
   discard(): void;
+  /**
+   * #13716: a route-level owner that keeps a staged file and its typed
+   * name while this panel goes away for a session check. It answers false (and
+   * the panel releases the file, as before) unless the same person's access to
+   * this record is confirmed or being checked; it releases the file itself on
+   * a real denial, a change of person, organization, chapter or role set,
+   * leaving the route, or closing the attachments.
+   */
+  holdStaged?(held: HeldStagedSelection): boolean;
+  /** Takes a held file back, once, when this record is authorized again. */
+  restoreStaged?(): HeldStagedSelection | null;
+  /** The owner holds a file for this record that may be taken back now. */
+  heldStaged?: boolean;
 };
 
-export function AttachmentPanel(props: {
+export type AttachmentChoice = Pick<AuthorizedAttachment, 'id' | 'filename'>;
+type AttachmentPanelProps = {
   target: AttachmentTarget;
   canWrite: boolean;
+  ownCaseUploadsOnly?: boolean;
+  /** The reader's own case: opening its files needs no entry in anybody's access history (#15959). */
+  ownCase?: boolean;
   documentHandoff?: DocumentPickerHandoff;
   /** Called once after this panel attaches or removes a file (#9120). */
   onChanged?: () => void;
-}) {
-  const { session } = useApp();
-  return <OwnedAttachmentPanel key={`${session?.user.id ?? 'signed-out'}:${props.target.kind}:${props.target.id}`} {...props} />;
+  onDocuments?: (documents: AttachmentChoice[] | null) => void;
+};
+
+export function AttachmentPanel(props: AttachmentPanelProps) {
+  const { session, sharedDemoVisit } = useApp();
+  const writeScope = props.ownCaseUploadsOnly ? 'own' : 'record';
+  return <OwnedAttachmentPanel key={`${session?.user.id ?? 'signed-out'}:${sharedDemoVisit?.key ?? 'ordinary'}:${props.target.kind}:${props.target.id}:${writeScope}`} practice={Boolean(sharedDemoVisit)} {...props} />;
 }
 
-function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: {
-  target: AttachmentTarget;
-  canWrite: boolean;
-  documentHandoff?: DocumentPickerHandoff;
-  /** Called once after this panel attaches or removes a file (#9120). */
-  onChanged?: () => void;
-}) {
+function OwnedAttachmentPanel(props: AttachmentPanelProps & { practice: boolean }) {
+  const { target, ownCaseUploadsOnly = false, ownCase = false, documentHandoff, onChanged, practice } = props;
+  const eligibleToWrite = props.canWrite;
   const { session } = useApp();
-  const { t } = useNativeUi();
+  const { t, language, catalogLabel } = useNativeUi();
+  const [writeAccess, setWriteAccess] = useState<'loading' | 'allowed' | 'denied' | 'failed'>('loading');
+  const [writeAccessRetry, setWriteAccessRetry] = useState(0);
+  const writeSession = useRef(session);
+  writeSession.current = session;
+  const needsWriteAccess = eligibleToWrite && ownCaseUploadsOnly && !practice;
+  useEffect(() => {
+    if (!needsWriteAccess) return;
+    let current = true;
+    void withReadDeadline(canWriteAssignedStewardCaseFiles(captureSessionWriter(writeSession.current), target.id))
+      .then((allowed) => { if (current) setWriteAccess(allowed ? 'allowed' : 'denied'); })
+      .catch(() => { if (current) setWriteAccess('failed'); });
+    return () => { current = false; };
+  }, [needsWriteAccess, writeAccessRetry, target.id]);
+  const canWrite = eligibleToWrite && (!needsWriteAccess || writeAccess === 'allowed');
+  const canArchive = canWrite && (!ownCaseUploadsOnly || !practice);
+  const currentUserID = session?.user.id;
+  const canRemoveFile = (row: AuthorizedAttachment) => canArchive
+    && (!ownCaseUploadsOnly || Boolean(currentUserID && row.uploadedBy === currentUserID));
   const theme = useTheme();
-  const queueAnnouncement = useAccessibilityAnnouncementQueue(`attachment:${target.kind}:${target.id}`);
+  const speak = useAccessibilityAnnouncementQueue(`attachment:${target.kind}:${target.id}`);
+  // #15531: this panel's words arrive as plain English sentences from the
+  // attachment service and its message constants. They are looked up here and
+  // where they are drawn; words already in Spanish pass through unchanged.
+  // The language is read from a ref, so a language change never repeats a
+  // failure that was already reported.
+  const spokenLanguage = useRef(language);
+  spokenLanguage.current = language;
+  const queueAnnouncement = useCallback((message: string) => speak(nativeCatalogLabel(spokenLanguage.current, message)), [speak]);
   const mounted = useRef(true);
   const selectionLifecycleRef = useRef<AttachmentSelectionLifecycle | null>(null);
   if (!selectionLifecycleRef.current) selectionLifecycleRef.current = new AttachmentSelectionLifecycle();
@@ -123,10 +177,32 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   selectionLifecycle.updateTarget(target);
   const targetKey = `${target.kind}:${target.id}`;
   const [attachments, setAttachments] = useState<AuthorizedAttachment[] | null>(null);
+  const { formatMoment } = useNativeGroupClock(!practice && Boolean(attachments?.length));
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archivedFiles, setArchivedFiles] = useState<ArchivedTaskFile[] | null>(null);
+  const [archiveCursor, setArchiveCursor] = useState<ArchivedTaskFile | null>(null);
+  const [archiveError, setArchiveError] = useState(false);
+  // Ledger 1215 (#12737): a case file is archived only by a database
+  // with 20261206094920; an older one still deletes it. Until the server shows
+  // the archive (a read of the case's archived files, or a removal that
+  // answered archived), a case file keeps the removal wording, never a promise
+  // that it can be restored. Task files are always archived (#11212).
+  const [caseArchiveShown, setCaseArchiveShown] = useState(false);
+  const archiveWording = target.kind === 'task' || caseArchiveShown || (ownCaseUploadsOnly && canArchive);
   const [busy, setBusy] = useState<'pick' | 'camera' | 'upload' | 'discard' | `check:${string}` | string | null>(null);
   const [runOperation] = useBusinessOperation<string | null>(setBusy, null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const listGeneration = useRef(0);
+  // The sign-in with which the case's list could not be read. Once it is renewed the list is read again (#16929).
+  const [unreadWith, setUnreadWith] = useState<string | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const { onDocuments } = props;
+  useEffect(() => {
+    if (!onDocuments) return;
+    onDocuments(needsRefresh || !attachments ? null : attachments.map(({ id, filename }) => ({ id, filename })));
+    return () => onDocuments(null);
+  }, [attachments, needsRefresh, onDocuments]);
   const acceptedRemovals = useRef(new Set<string>());
   const acceptedSelections = useRef(new WeakSet<StagedSelection>());
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +219,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   // The opposite: a verdict that lapsed. One re-check can recover it, and the
   // attachment it applies to is remembered so exactly one inspection is issued.
   const [staleAttachmentID, setStaleAttachmentID] = useState<string | null>(null);
+  const [openAgainID, setOpenAgainID] = useState<string | null>(null);
   const [cameraCanAskAgain, setCameraCanAskAgain] = useState(true);
   // The staged file, its member-edited name stem, and why that stem cannot be
   // used yet. The ref carries the same selection for the cleanup paths that run
@@ -151,6 +228,12 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   const [stagedStem, setStagedStem] = useState('');
   const [nameProblem, setNameProblem] = useState<string | null>(null);
   const stagedRef = useRef<StagedSelection | null>(null);
+  // The latest owner, typed name and operation, for the cleanup paths below
+  // that hand a staged file to the owner instead of releasing it.
+  const handoffRef = useRef<DocumentPickerHandoff | undefined>(documentHandoff);
+  if (documentHandoff) handoffRef.current = documentHandoff;
+  const stemRef = useRef('');
+  stemRef.current = stagedStem;
   // A selection belongs to the record it was chosen for. Deriving it keeps a
   // target change from ever rendering a name whose bytes are already released.
   const activeStaged = canWrite && staged && staged.targetKey === targetKey ? staged : null;
@@ -166,16 +249,25 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     setChecking(false);
     setRejected(false);
     setStaleAttachmentID(null);
+    setOpenAgainID(null);
   }
 
+  // `attachmentID`: it was about that file on the list, not about the one waiting to be sent.
   function reportFailure(nextError: unknown, fallback: string, attachmentID?: string) {
-    clearIfAuthorizationChanged(nextError);
-    const message = safeAttachmentMessage(nextError, fallback);
+    // The case page renews a sign-in that ran out, so the file, its name and the list wait for the next press (#16929).
+    const ranOut = target.kind === 'case' && nextError instanceof AttachmentError && 'signInRanOut' in nextError;
+    if (!ranOut) clearIfAuthorizationChanged(nextError, attachmentID === undefined);
+    const errorMessage = ranOut ? 'Your session expired. Try again.' : safeAttachmentMessage(nextError, fallback);
+    const registrationFailure = nextError instanceof AttachmentError && !ranOut ? nextError.registrationFailure : undefined;
+    const message = registrationFailure && registrationFailure !== errorMessage
+      ? `${catalogLabel(registrationFailure)} ${catalogLabel(errorMessage)}`
+      : catalogLabel(errorMessage);
     if (mounted.current) {
       setError(message);
       if (nextError instanceof AttachmentError) {
         setRejected(nextError.rejected);
         setStaleAttachmentID(nextError.recheckable && attachmentID ? attachmentID : null);
+        setOpenAgainID(nextError.openAgain && attachmentID ? attachmentID : null);
       }
     }
     // Announcements stay generic: no filename, no object name, no scanner
@@ -228,6 +320,18 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     setNameProblem(null);
   }
 
+  // Hands a staged file to the route-level owner (#13716) rather than
+  // releasing it. Never during an upload (its own outcome settles the bytes),
+  // never one already accepted, never another record's.
+  function holdStagedSelection(selection: StagedSelection): boolean {
+    const owner = handoffRef.current;
+    if (!owner?.holdStaged || busyRef.current === 'upload' || acceptedSelections.current.has(selection) || selection.targetKey !== targetKey) return false;
+    return owner.holdStaged({ selection, stem: stemRef.current });
+  }
+  // Read through a ref by the effects below, so they keep their dependencies.
+  const holdRef = useRef(holdStagedSelection);
+  holdRef.current = holdStagedSelection;
+
   // A SAF selection that ends back on the empty-list copy leaves no trace of
   // where it stopped: a remount, a discarded disposition, or a cancelled
   // picker all look identical in a hierarchy dump. Record the lifecycle so the
@@ -246,6 +350,42 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     };
   }, []);
 
+  // One quiet read per case shows whether the server keeps removed files. It
+  // reads the session through a ref, so a refreshed session object does not
+  // restart it. A failed read is tried again after the next successful list
+  // read (ledger 1228), so a moment offline does not hide Archived files
+  // until the panel is reopened.
+  const archiveProbeSession = useRef(session);
+  archiveProbeSession.current = session;
+  const caseArchiveProbe = useRef<{ key: string; state: 'reading' | 'shown' | 'failed' } | null>(null);
+  const [archiveProbeRetry, setArchiveProbeRetry] = useState(0);
+  useEffect(() => {
+    const key = `${target.kind}:${target.id}:${canWrite}`;
+    if (caseArchiveProbe.current?.key !== key) {
+      caseArchiveProbe.current = null;
+      setCaseArchiveShown(false);
+    }
+    if (target.kind !== 'case' || !canWrite || ownCaseUploadsOnly) return;
+    if (caseArchiveProbe.current && caseArchiveProbe.current.state !== 'failed') return;
+    // A read already in flight for this key is kept, and its answer still
+    // counts after an effect re-run (React's development replay included); a
+    // read for a key that has since changed is ignored.
+    const probe: { key: string; state: 'reading' | 'shown' | 'failed' } = { key, state: 'reading' };
+    caseArchiveProbe.current = probe;
+    void (async () => {
+      try {
+        await loadCaseFileArchive(captureSessionWriter(archiveProbeSession.current), target.id, null);
+        if (caseArchiveProbe.current !== probe || !mounted.current) return;
+        probe.state = 'shown';
+        setCaseArchiveShown(true);
+      } catch {
+        // Not shown yet: the removal wording stays until a later read succeeds.
+        // A removal that answered archived meanwhile has already shown it.
+        if (probe.state === 'reading') probe.state = 'failed';
+      }
+    })();
+  }, [target.kind, target.id, canWrite, ownCaseUploadsOnly, archiveProbeRetry]);
+
   // Unmount and a target change end the same way: the staged bytes belong to
   // the record they were chosen for, so the private cache is cleaned before the
   // panel can show a different record. A late picker result is already covered
@@ -260,6 +400,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
       const selection = stagedRef.current;
       stagedRef.current = null;
       if (!selection) return;
+      if (holdRef.current(selection)) return;
       recordLifecycleEvent({
         scope: 'attachment-selection',
         step: 'consume',
@@ -281,7 +422,8 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     if (canWrite) return;
     selectionLifecycle.invalidate();
     const selection = stagedRef.current;
-    if (selection) void releaseStagedSelection(selection);
+    if (selection && holdRef.current(selection)) stagedRef.current = null;
+    else if (selection) void releaseStagedSelection(selection);
     forgetStagedSelection();
     setProgress(null);
     setChecking(false);
@@ -290,6 +432,8 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   const loadAttachments = useCallback(async (writer: ReturnType<typeof captureSessionWriter>) => {
     const generation = ++listGeneration.current;
     const current = () => mounted.current && generation === listGeneration.current;
+    const readWith = writeSession.current?.access_token ?? null;
+    setUnreadWith(null);
     try {
       if (await writer.check() !== 'current') throw new AttachmentError('load', 'Attachments could not be refreshed.');
       if (!current()) return;
@@ -300,14 +444,18 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
       setAttachments(rows.filter(row => !acceptedRemovals.current.has(row.id)));
       setNeedsRefresh(false);
       setError(null);
+      if (caseArchiveProbe.current?.state === 'failed') setArchiveProbeRetry(turn => turn + 1);
     } catch (nextError) {
       if (current()) {
         documentHandoff?.discard();
         setNeedsRefresh(true);
+        setUnreadWith(target.kind === 'case' ? readWith : null);
         setError(safeAttachmentMessage(nextError, 'Attachments could not be refreshed.'));
       }
     }
   }, [target.id, target.kind]);
+  // An empty list proves nothing: it is also what a person sees who may no longer open the record.
+  const refreshAsked = () => { accessDoubted(); void refresh(); };
   const refresh = useCallback(async () => {
     await runOperation('refresh', async () => loadAttachments(captureSessionWriter(session)));
   }, [loadAttachments, runOperation, session]);
@@ -315,6 +463,11 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     void refresh();
     return () => { listGeneration.current += 1; };
   }, [target.id, target.kind]);
+
+  const signedInWith = session?.access_token;
+  useEffect(() => {
+    if (unreadWith && signedInWith && signedInWith !== unreadWith && !busy) void refresh();
+  }, [unreadWith, signedInWith, busy, refresh]);
 
   // A task picker is owned above the protected subtree. Its result is offered
   // only after fresh staff scope, and is claimed only after this exact target's
@@ -349,6 +502,18 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     });
   }, [returnedDocument, canWrite, attachments, busy, activeStaged, documentHandoff, selectionLifecycle]);
 
+  // #13716: a file the owner kept through a session check comes back,
+  // with the name typed for it, once this record is writable again.
+  const heldHere = documentHandoff?.heldStaged === true;
+  useEffect(() => {
+    if (!heldHere || !canWrite || !documentHandoff?.restoreStaged || stagedRef.current || busy) return;
+    const held = documentHandoff.restoreStaged();
+    if (!held) return;
+    if (held.selection.targetKey !== targetKey) { void releaseStagedSelection(held.selection); return; }
+    applyStagedSelection(held.selection);
+    setStagedStem(held.stem);
+  }, [heldHere, canWrite, busy, documentHandoff, targetKey]);
+
   const handoffFailure = documentHandoff?.failure;
   useEffect(() => {
     if (!handoffFailure) return;
@@ -368,12 +533,13 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   const handoffPicking = documentHandoff?.picking === true;
   useEffect(() => { if (handoffPicking) { beginAction(); setCameraCanAskAgain(true); } }, [handoffPicking]);
 
-  function clearIfAuthorizationChanged(nextError: unknown) {
+  function clearIfAuthorizationChanged(nextError: unknown, forStaged: boolean) {
     if (nextError instanceof AttachmentError && nextError.code === 'authorization') {
-      // Authorization for this record is gone, so a staged file can never be
-      // uploaded to it. Release the bytes rather than holding them for a retry
-      // that cannot succeed.
-      const selection = stagedRef.current;
+      // A file of the list may be gone while the record is still theirs: the page
+      // asks, and a picked file waits. A refused upload can never succeed later,
+      // so its bytes are released.
+      if (!forStaged) accessDoubted();
+      const selection = forStaged ? stagedRef.current : null;
       if (selection) void releaseStagedSelection(selection);
       if (mounted.current) {
         setAttachments([]);
@@ -598,19 +764,34 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   async function uploadStaged() {
     if (!mounted.current) return;
     await runOperation('upload', async () => {
-    const writer = captureSessionWriter(session);
     const selection = activeStaged;
     if (!canWrite || !selection || busy || acceptedSelections.current.has(selection)) return;
     const problem = stagedNameProblem(stagedStem, selection.extension);
     if (problem) {
       setNameProblem(problem);
-      queueAnnouncement(problem);
+      queueAnnouncement(catalogLabel(problem));
       void haptics.warning();
       return;
     }
     const requestGeneration = selectionLifecycle.capture();
 
     beginAction();
+    if (practice) {
+      // The same confirmation takes picked, scanned and handed-off files.
+      // Never create an upload copy, reconcile a remote attempt or change evidence.
+      acceptedSelections.current.add(selection);
+      const released = await releaseStagedSelection(selection);
+      if (!isCurrentRequest(requestGeneration)) return;
+      forgetStagedSelection();
+      const copy = DEMO_ATTACHMENT_PRACTICE[language];
+      if (released) setNotice(copy.complete);
+      else setError(copy.cleanup);
+      queueAnnouncement(released ? copy.complete : copy.cleanup);
+      if (released) void haptics.success();
+      return;
+    }
+
+    const writer = captureSessionWriter(session);
     setProgress(uploadStartingMessage(selection.kind));
     let accepted = false;
     try {
@@ -636,7 +817,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
           setNotice(uploadedMessage(selection.kind));
           if (proof === 'unavailable') { setNeedsRefresh(true); setError(t('Refresh your account when your connection returns.')); return; }
           await loadAttachments(writer);
-          if (!released) setError(STAGED_CLEANUP_PENDING_MESSAGE);
+          if (!released) setError(t(STAGED_CLEANUP_PENDING_MESSAGE));
           return;
         }
         if (!isCurrentRequest(requestGeneration)) return;
@@ -699,7 +880,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
         setNotice(message);
         if (proof === 'unavailable') { setNeedsRefresh(true); setError(t('Refresh your account when your connection returns.')); return; }
         if (disposition.status !== 'discarded') await loadAttachments(writer);
-        if (!released) setError(STAGED_CLEANUP_PENDING_MESSAGE);
+        if (!released) setError(t(STAGED_CLEANUP_PENDING_MESSAGE));
       }
       queueAnnouncement(message);
       if (disposition.status !== 'discarded') void haptics.success();
@@ -743,7 +924,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     beginAction();
     const released = await releaseStagedSelection(selection);
     if (!isCurrentRequest(requestGeneration)) return;
-    const message = released ? releasedMessage(selection.kind) : STAGED_CLEANUP_PENDING_MESSAGE;
+    const message = released ? releasedMessage(selection.kind) : t(STAGED_CLEANUP_PENDING_MESSAGE);
     if (mounted.current) {
       if (released) {
         forgetStagedSelection();
@@ -772,11 +953,10 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     beginAction();
     setCameraCanAskAgain(true);
     try {
-      await openAuthorizedAttachment(target, row.id, writer);
+      await openAuthorizedAttachment(target, row.id, writer, t('Open authorized attachment'), ownCase);
     } catch (nextError) {
       // A lapsed verdict is recoverable, so the list must survive it; only an
-      // authorization change clears the rows.
-      clearIfAuthorizationChanged(nextError);
+      // authorization change clears the rows (reportFailure).
       reportFailure(nextError, 'The attachment could not be opened securely.', row.id);
     }
 
@@ -825,7 +1005,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   }
 
   async function removeFile(row: AuthorizedAttachment) {
-    if (!mounted.current || acceptedRemovals.current.has(row.id)) return;
+    if (!mounted.current || !canRemoveFile(row) || acceptedRemovals.current.has(row.id)) return;
     await runOperation(`remove:${row.id}`, async () => {
     const writer = captureSessionWriter(session);
     if (busy) return;
@@ -833,8 +1013,14 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     beginAction();
     setCameraCanAskAgain(true);
     let accepted = false;
+    let archived = archiveWording;
     try {
-      await removeAuthorizedAttachment(target, row.id, writer);
+      const removal = await removeAuthorizedAttachment(target, row.id, writer);
+      archived = removal.archived;
+      if (archived && target.kind === 'case') {
+        if (caseArchiveProbe.current) caseArchiveProbe.current.state = 'shown';
+        setCaseArchiveShown(true);
+      }
       accepted = true;
       acceptedRemovals.current.add(row.id);
       setAttachments(previous => previous?.filter(item => item.id !== row.id) ?? null);
@@ -843,10 +1029,16 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
       if (!mounted.current || ownership === 'changed') return;
       if (ownership === 'unavailable') {
         setNeedsRefresh(true);
-        reportFailure(new AttachmentError('load', t('The attachment was removed, but its list could not be refreshed. Refresh the record when your connection returns.')), 'Refresh the attachment list.');
+        reportFailure(new AttachmentError('load', t(archived
+          ? 'The file was archived, but its list could not be refreshed. Refresh the record when your connection returns.'
+          : 'The attachment was removed, but its list could not be refreshed. Refresh the record when your connection returns.')), 'Refresh the attachment list.');
         return;
       }
-      const message = 'Attachment removed.';
+      // Task files (#11212) are archived; a case file is archived when the
+      // server says so (#12411), and an older database still deletes it.
+      const message = t(archived ? 'File archived.' : 'Attachment removed.');
+      setArchiveOpen(false);
+      setArchivedFiles(null);
       if (mounted.current) {
         setNotice(message);
         await loadAttachments(writer);
@@ -856,10 +1048,12 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
     } catch (nextError) {
       if (accepted) {
         setNeedsRefresh(true);
-        reportFailure(new AttachmentError('load', t('The attachment was removed, but its list could not be refreshed. Refresh the record when your connection returns.')), 'Refresh the attachment list.');
+        reportFailure(new AttachmentError('load', t(archived
+          ? 'The file was archived, but its list could not be refreshed. Refresh the record when your connection returns.'
+          : 'The attachment was removed, but its list could not be refreshed. Refresh the record when your connection returns.')), 'Refresh the attachment list.');
         return;
       }
-      reportFailure(nextError, 'The attachment could not be removed securely.');
+      reportFailure(nextError, t(archiveWording ? 'Could not confirm the file was archived. Try again.' : 'The attachment could not be removed securely.'), row.id);
     }
 
     });
@@ -867,20 +1061,66 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
 
   function confirmRemoval(row: AuthorizedAttachment) {
     Alert.alert(
-      'Remove attachment?',
-      'This deletes the file from the private record. This action cannot be undone.',
+      t(archiveWording ? 'Archive file?' : 'Remove attachment?'),
+      t(archiveWording ? 'You can restore it from Archived files.' : 'This deletes the file from the private record. This action cannot be undone.'),
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => { void removeFile(row); } },
+        { text: t('Cancel'), style: 'cancel' },
+        { text: t(archiveWording ? 'Archive' : 'Remove'), style: archiveWording ? 'default' : 'destructive', onPress: () => { void removeFile(row); } },
       ],
     );
+  }
+
+  function loadArchivedFiles(cursor: ArchivedTaskFile | null) {
+    void runOperation('archive-read', async () => {
+      const writer = captureSessionWriter(session);
+      setArchiveError(false);
+      try {
+        const page = target.kind === 'case'
+          ? await loadCaseFileArchive(writer, target.id, cursor)
+          : await loadTaskFileArchive(writer, target.id, cursor);
+        if (!mounted.current || !(await writer.isCurrent())) return;
+        setArchivedFiles((previous) => {
+          if (!cursor || !previous) return page.files;
+          const seen = new Set(previous.map((row) => row.id));
+          return [...previous, ...page.files.filter((row) => !seen.has(row.id))];
+        });
+        setArchiveCursor(page.nextCursor);
+      } catch (cause) {
+        if (!mounted.current || !(await writer.isCurrent())) return;
+        if (taskEditFailure(cause) === 'not_allowed') setArchivedFiles(null);
+        setArchiveError(true);
+      }
+    });
+  }
+
+  function restoreArchivedFile(id: string) {
+    void runOperation(`restore:${id}`, async () => {
+      const writer = captureSessionWriter(session);
+      beginAction();
+      try {
+        if (target.kind === 'case') await restoreCaseFile(writer, id);
+        else await restoreTaskFile(writer, target.id, id);
+        if (!mounted.current || !(await writer.isCurrent())) return;
+        acceptedRemovals.current.delete(id);
+        setArchivedFiles((current) => current?.filter((file) => file.id !== id) ?? null);
+        setNotice(t('File restored.'));
+      } catch (cause) {
+        if (!mounted.current || !(await writer.isCurrent())) return;
+        setError(t(taskEditFailure(cause) === 'not_allowed'
+          ? 'You no longer have permission to restore files.'
+          : 'Could not restore the file. It may no longer be available.'));
+        return;
+      }
+      await loadAttachments(writer);
+      await onChanged?.();
+    });
   }
 
   async function openCameraSettings() {
     try {
       await Linking.openSettings();
     } catch {
-      const message = 'System settings could not be opened. Enable camera access from this device’s app settings.';
+      const message = t('System settings could not be opened. Enable camera access from this device’s app settings.');
       if (mounted.current) setError(message);
       queueAnnouncement(message);
     }
@@ -889,83 +1129,101 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
   const visibleProgress = progress ?? (documentHandoff?.picking && documentHandoff.producerPhase
     ? preparePhaseMessage(documentHandoff.kind ?? 'document', documentHandoff.producerPhase) : null);
   const stagedKind = activeStaged ? stagedPreviewKind(activeStaged.candidate.mimeType) : null;
+  const attachmentWait = t('Wait for the current attachment action to finish.');
+  const openAgainRow = attachments?.find((row) => row.id === openAgainID) ?? null;
+  const removalBlocked = needsRefresh ? t('Refresh attachments before removing or archiving a file.') : attachmentWait;
 
   return (
     <Card>
       <View style={styles.header}>
         <View style={styles.headingCopy}>
-          <Heading level={3}>Attachments</Heading>
-          <Body muted>Only people who can open this record can open its files. Camera scans are converted to a standard image before upload.</Body>
+          {/* Tooling ledger 1540: at the largest text size the heading grows only while its one word fits the line, so it never breaks as "Attach / ments". */}
+          <Heading level={3} fitWords>{t('Attachments')}</Heading>
+          <Body muted>{t('Only people who can open this record can open its files. Camera scans are converted to a standard image before upload.')}</Body>
         </View>
         <View style={[styles.lock, { backgroundColor: theme.secondary }]}>
           <Ionicons name="lock-closed" size={16} color={theme.secondaryForeground} accessibilityElementsHidden />
         </View>
       </View>
 
-      {canWrite ? (
+      {needsWriteAccess && writeAccess === 'loading' ? (
+        <Text style={[styles.messageText, { color: theme.mutedForeground }]} accessibilityLiveRegion="polite">{t('Checking who can add issue files…')}</Text>
+      ) : needsWriteAccess && writeAccess === 'failed' ? (
+        <>
+          <Body accessibilityRole="alert">{t('Could not check who can add issue files. Try again.')}</Body>
+          <Button label={t('Try again')} variant="secondary" onPress={() => {
+            setWriteAccess('loading');
+            setWriteAccessRetry((attempt) => attempt + 1);
+          }} />
+        </>
+      ) : canWrite ? (
         <>
           {/* The ceiling and the format list are stated before the picker opens,
               not discovered from a refusal after a file has been chosen. */}
-          <Body muted>{ATTACHMENT_LIMIT_NOTICE}</Body>
+          <Body muted>{t(ATTACHMENT_LIMIT_NOTICE as NativeUiKey)}</Body>
+          {ownCaseUploadsOnly && !practice ? <Body muted>{t('You can add issue files and archive or restore only the files you uploaded.')}</Body> : null}
           {activeStaged ? null : (
-            <View style={styles.actions}>
+            <ButtonRow>
               <Button
-                label="Choose document"
+                label={t('Choose document')}
                 variant="secondary"
                 busy={busy === 'pick' || (documentHandoff?.picking === true && documentHandoff.kind !== 'scan')}
-                disabled={(busy !== null && busy !== 'pick') || (documentHandoff?.picking === true && documentHandoff.kind === 'scan')}
+                disabled={(busy !== null && busy !== 'pick') || (documentHandoff?.picking === true && documentHandoff.kind === 'scan')} disabledReason={attachmentWait}
                 icon={<Ionicons name="document-attach-outline" size={18} color={theme.secondaryForeground} accessibilityElementsHidden />}
                 onPress={() => { if (documentHandoff) documentHandoff.choose(); else void chooseDocument(); }}
               />
               <Button
-                label="Scan document"
+                label={t('Scan document')}
                 variant="secondary"
                 busy={busy === 'camera' || (documentHandoff?.picking === true && documentHandoff.kind === 'scan')}
-                disabled={(busy !== null && busy !== 'camera') || documentHandoff?.picking === true}
+                disabled={(busy !== null && busy !== 'camera') || documentHandoff?.picking === true} disabledReason={attachmentWait}
                 icon={<Ionicons name="camera-outline" size={18} color={theme.secondaryForeground} accessibilityElementsHidden />}
                 onPress={() => { if (documentHandoff?.scan) documentHandoff.scan(); else void scanDocument(); }}
               />
-            </View>
+            </ButtonRow>
           )}
         </>
       ) : (
-        <Body muted>You can open these files, but your current role cannot add or remove them.</Body>
+        <Body muted>{t(archiveWording ? 'You can open these files, but your current role cannot add or archive them.' : 'You can open these files, but your current role cannot add or remove them.')}</Body>
       )}
 
       {visibleProgress ? (
         <Text style={[styles.messageText, { color: theme.primary }]} accessibilityLiveRegion="polite">
-          {visibleProgress}
+          {catalogLabel(visibleProgress)}
         </Text>
       ) : null}
 
       {checking ? (
         <Text style={[styles.messageText, { color: theme.mutedForeground }]} accessibilityLiveRegion="polite">
-          Checking this file for safety…
+          {t('Checking this file for safety…')}
         </Text>
       ) : null}
 
       {error ? (
         <View style={[styles.message, { borderColor: theme.destructive }]} accessibilityLiveRegion="assertive">
-          <Text style={[styles.messageText, { color: theme.destructive }]}>{error}</Text>
-          {!cameraCanAskAgain ? <Button label="Open camera settings" variant="secondary" onPress={() => { void openCameraSettings(); }} /> : null}
+          <Text style={[styles.messageText, { color: theme.destructive }]}>{catalogLabel(error)}</Text>
+          {!cameraCanAskAgain ? <Button label={t('Open camera settings')} variant="secondary" onPress={() => { void openCameraSettings(); }} /> : null}
           {staleAttachmentID ? (
             <Button
-              label="Re-check this file"
+              label={t('Re-check this file')}
               variant="secondary"
               busy={busy === `check:${staleAttachmentID}`}
-              disabled={busy !== null && busy !== `check:${staleAttachmentID}`}
+              disabled={busy !== null && busy !== `check:${staleAttachmentID}`} disabledReason={attachmentWait}
               onPress={() => { void recheckFile(staleAttachmentID); }}
             />
           ) : null}
+          {openAgainRow ? (
+            <Button label={t('Try again')} accessibilityLabel={`${t('Try again')}: ${openAgainRow.filename}`} variant="secondary" disabled={busy !== null} disabledReason={attachmentWait} onPress={() => { void openFile(openAgainRow); }} />
+          ) : null}
         </View>
       ) : null}
-      {notice ? <Text style={[styles.messageText, { color: theme.primary }]} accessibilityLiveRegion="polite">{notice}</Text> : null}
-      <Button label={busy === 'refresh' ? t('Refreshing attachments…') : t('Refresh attachments')} variant="secondary" disabled={busy !== null} onPress={() => { void refresh(); }} />
+      {notice ? <Text style={[styles.messageText, { color: theme.primary }]} accessibilityLiveRegion="polite">{catalogLabel(notice)}</Text> : null}
+      <Button label={busy === 'refresh' ? t('Refreshing attachments…') : t('Refresh attachments')} variant="quiet" busy={busy === 'refresh'} disabled={busy !== null} disabledReason={attachmentWait} onPress={refreshAsked} />
 
       {activeStaged ? (
         <View style={[styles.staged, { borderColor: theme.border, backgroundColor: theme.muted }]}>
-          <Heading level={3}>Ready to upload</Heading>
-          {activeStaged.pendingUploadID ? <Body muted>A previous upload still needs confirmation. Checking its status sends no new copy. Discard removes only this device's selection; it does not cancel that upload.</Body> : null}
+          <Heading level={3}>{t('Ready to upload')}</Heading>
+          {activeStaged.pendingUploadID ? <Body muted>{t("A previous upload still needs confirmation. Checking its status sends no new copy. Discard removes only this device's selection; it does not cancel that upload.")}</Body> : null}
           {/* The preview reads the app-private cache copy on this device. No
               remote URL, no preview service, and no upload has happened yet. */}
           {stagedKind === 'image' ? (
@@ -974,7 +1232,7 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
               style={[styles.preview, { borderColor: theme.border, backgroundColor: theme.card }]}
               resizeMode="contain"
               accessible
-              accessibilityLabel="Preview of the file you selected"
+              accessibilityLabel={t('Preview of the file you selected')}
               accessibilityIgnoresInvertColors
             />
           ) : null}
@@ -983,28 +1241,28 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
               <View style={[styles.textPreview, { borderColor: theme.border, backgroundColor: theme.card }]}>
                 <Text
                   style={[styles.textPreviewBody, { color: theme.foreground }]}
-                  accessibilityLabel="Beginning of the file you selected"
+                  accessibilityLabel={t('Beginning of the file you selected')}
                 >
                   {activeStaged.preview.text}
                 </Text>
                 {activeStaged.preview.truncated ? (
-                  <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{STAGED_TEXT_PREVIEW_TRUNCATED_NOTE}</Text>
+                  <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{t(STAGED_TEXT_PREVIEW_TRUNCATED_NOTE)}</Text>
                 ) : null}
               </View>
-            ) : <Body muted>{STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE}</Body>
+            ) : <Body muted>{t(STAGED_TEXT_PREVIEW_UNAVAILABLE_NOTE)}</Body>
           ) : null}
-          {stagedKind === 'document' ? <Body muted>{STAGED_DOCUMENT_PREVIEW_NOTE}</Body> : null}
+          {stagedKind === 'document' ? <Body muted>{t(STAGED_DOCUMENT_PREVIEW_NOTE)}</Body> : null}
           <Text style={[styles.metadata, { color: theme.mutedForeground }]}>
-            {stagedSummary(activeStaged.candidate.mimeType, activeStaged.candidate.sizeBytes)}
+            {stagedSummary(activeStaged.candidate.mimeType, activeStaged.candidate.sizeBytes, language)}
           </Text>
           {activeStaged.converted ? (
-            <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{STAGED_CONVERTED_NOTE}</Text>
+            <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{t(STAGED_CONVERTED_NOTE)}</Text>
           ) : null}
 
-          <Text style={[styles.fieldLabel, { color: theme.foreground }]}>File name</Text>
+          <Text style={[styles.fieldLabel, { color: theme.foreground }]}>{t('File name')}</Text>
           <View style={styles.nameRow}>
             <TextInput
-              accessibilityLabel="File name, without its extension"
+              accessibilityLabel={t('File name, without its extension')}
               keyboardAppearance={theme.appearance}
               maxLength={ATTACHMENT_FILENAME_LIMIT}
               value={stagedStem}
@@ -1018,27 +1276,29 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
                 so a rename can never change what kind of file this is. */}
             <Text
               style={[styles.extension, { color: theme.mutedForeground }]}
-              accessibilityLabel="File extension, kept as it is"
+              accessibilityLabel={t('File extension, kept as it is')}
             >
               {extensionLabel(activeStaged.extension)}
             </Text>
           </View>
           {nameProblem ? (
-            <Text style={[styles.messageText, { color: theme.destructive }]} accessibilityLiveRegion="polite">{nameProblem}</Text>
+            <Text style={[styles.messageText, { color: theme.destructive }]} accessibilityLiveRegion="polite">{catalogLabel(nameProblem)}</Text>
           ) : null}
 
           <View style={styles.actions}>
             <Button
-              label={activeStaged.pendingUploadID ? 'Check upload status' : 'Upload attachment'}
+              label={t(activeStaged.pendingUploadID ? 'Check upload status' : 'Upload attachment')}
               busy={busy === 'upload'}
               disabled={nameProblem !== null || (busy !== null && busy !== 'upload')}
+              disabledReason={nameProblem !== null ? t('Fix the file name above to upload it.') : attachmentWait}
               onPress={() => { void uploadStaged(); }}
             />
             <Button
-              label="Discard selection"
-              variant="secondary"
+              label={t('Discard selection')}
+              variant="destructive"
               busy={busy === 'discard'}
               disabled={busy !== null && busy !== 'discard'}
+              disabledReason={attachmentWait}
               onPress={() => { void discardStaged(); }}
             />
           </View>
@@ -1046,56 +1306,94 @@ function OwnedAttachmentPanel({ target, canWrite, documentHandoff, onChanged }: 
       ) : null}
 
       {attachments === null && !error ? (
-        <StateMessage title="Loading attachments" body="Rechecking this record and its private file list." />
+        <StateMessage title={t('Loading attachments')} body={t('Rechecking this record and its private file list.')} />
       ) : attachments?.length === 0 ? (
         // While a resolved selection is uploading, the empty-list copy would
         // read as "nothing happened" — the exact silent failure this panel must
         // not reproduce — so only the progress line renders.
-        visibleProgress || checking ? null : <Body muted>No attachments yet.</Body>
-      ) : attachments?.map((row) => (
-        <View key={row.id} style={[styles.file, { borderColor: theme.border, backgroundColor: theme.muted }]}>
-          <View style={styles.fileCopy}>
-            <Text style={[styles.filename, { color: theme.foreground }]}>{row.filename}</Text>
-            <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{formatAttachmentBytes(row.sizeBytes)} · {formatDate(row.createdAt)}</Text>
-          </View>
-          <View style={styles.actions}>
-            <Button
-              label="Open securely"
-              accessibilityLabel={`Open securely: ${row.filename}`}
-              variant="secondary"
-              busy={busy === `open:${row.id}`}
-              disabled={needsRefresh || busy !== null && busy !== `open:${row.id}`}
-              onPress={() => { void openFile(row); }}
-            />
-            {canWrite ? (
+        visibleProgress || checking ? null : <Body muted>{t('No attachments yet.')}</Body>
+      ) : attachments?.map((row) => {
+        const mayRemove = canRemoveFile(row);
+        const removing = busy === `remove:${row.id}`;
+        const removalDisabled = needsRefresh || (busy !== null && !removing);
+        return (
+          <View key={row.id} style={[styles.file, { borderColor: theme.border, backgroundColor: theme.muted }]}>
+            <View style={styles.fileCopy}>
+              <Text style={[styles.filename, { color: theme.foreground }]}>{row.filename}</Text>
+              <Text style={[styles.metadata, { color: theme.mutedForeground }]}>{formatAttachmentBytes(row.sizeBytes)} · {formatMoment(row.createdAt) ?? t('Time unavailable')}</Text>
+            </View>
+            <View style={styles.actions}>
               <Button
-                label="Remove file"
-                accessibilityLabel={`Remove file: ${row.filename}`}
-                variant="danger"
-                busy={busy === `remove:${row.id}`}
-                disabled={needsRefresh || busy !== null && busy !== `remove:${row.id}`}
-                onPress={() => confirmRemoval(row)}
+                label={t('Open securely')}
+                accessibilityLabel={t('Open securely: {filename}', { filename: row.filename })}
+                variant="secondary"
+                busy={busy === `open:${row.id}`}
+                disabled={needsRefresh || busy !== null && busy !== `open:${row.id}`}
+                disabledReason={needsRefresh ? t('Refresh attachments before opening a file.') : attachmentWait}
+                onPress={() => { void openFile(row); }}
               />
-            ) : null}
+              {mayRemove ? (
+                <Button
+                  label={t(archiveWording ? 'Archive file' : 'Remove file')}
+                  accessibilityLabel={t(archiveWording ? 'Archive file: {filename}' : 'Remove file: {filename}', { filename: row.filename })}
+                  variant={archiveWording ? 'secondary' : 'danger'}
+                  busy={removing}
+                  disabled={removalDisabled}
+                  disabledReason={removalBlocked}
+                  disabledReasonInline={false}
+                  onPress={() => confirmRemoval(row)}
+                />
+              ) : null}
+            </View>
+            {mayRemove && removalDisabled && !removing ? <Body muted>{removalBlocked}</Body> : null}
           </View>
-        </View>
-      ))}
+        );
+      })}
+      {canArchive && archiveWording ? (
+        <>
+          <Button label={t(archiveOpen ? 'Close archive' : 'Archived files')} variant="secondary" disabled={busy !== null}
+            disabledReason={attachmentWait}
+            onPress={() => {
+              setArchiveOpen(!archiveOpen);
+              if (!archiveOpen) {
+                setArchivedFiles(null);
+                setArchiveCursor(null);
+                loadArchivedFiles(null);
+              }
+            }} />
+          {archiveOpen ? (
+            <>
+              <Heading level={3}>{t('Archived files')}</Heading>
+              {busy === 'archive-read' ? <Body>{t('Loading archived files…')}</Body> : null}
+              {archiveError ? <Body>{t('Could not load archived files. Try again.')}</Body> : null}
+              {!archiveError && archivedFiles?.length === 0 ? <Body>{t('No archived files.')}</Body> : null}
+              {archivedFiles?.map((file) => (
+                <View key={file.id} style={styles.actions}>
+                  <Body>{file.label}</Body>
+                  <Button label={t('Restore')} accessibilityLabel={t('Restore {title}', { title: file.label })}
+                    variant="secondary" busy={busy === `restore:${file.id}`} disabled={busy !== null} disabledReason={attachmentWait}
+                    onPress={() => restoreArchivedFile(file.id)} />
+                </View>
+              ))}
+              {archiveError || archiveCursor ? <Button label={t(archiveError ? 'Try again' : 'Load more archived files')}
+                variant="secondary" disabled={busy !== null} disabledReason={attachmentWait}
+                onPress={() => loadArchivedFiles(archiveCursor)} /> : null}
+            </>
+          ) : null}
+        </>
+      ) : null}
     </Card>
   );
 }
 
 function safeAttachmentMessage(error: unknown, fallback: string): string {
-  return error instanceof AttachmentError ? error.message : fallback;
+  return error instanceof AttachmentError && error.code !== 'remove' ? error.message : fallback;
 }
 
 function extensionLabel(extension: string): string {
   return extension ? stagedFilename('', extension) : '';
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Uploaded' : date.toLocaleDateString();
-}
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },

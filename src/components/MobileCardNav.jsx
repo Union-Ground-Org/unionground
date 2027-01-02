@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { staffItemHref } from "../lib/staffNavigation.js";
@@ -12,14 +12,14 @@ import { GuidedNavToggle, SpotlightMarker } from "./OnboardingHud.jsx";
 import { guidedNavItems, hiddenGuidedNavCount, isSpotlit, spotlightNavItem } from "../lib/onboardingGuide.js";
 import { personalizeNavGroups } from "../features/memberHome/navUsage.js";
 import { SHORTCUT_CATALOG } from "../lib/navigationPreferences.js";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
 
-// The phone home space as three swipeable cards (owner voice spec,
-// 2026-08-05; chrome-free revision 2026-08-07): All Features on the left,
+// The phone home space as three swipeable cards (2026-08-05; chrome-free revision 2026-08-07): All Features on the left,
 // the Home feed in the center, Work on the right. The rail is a native
 // scroll-snap carousel — the browser owns the gesture, so swipes, flicks,
 // drag-scrolling and screen-reader panning all behave like every other
 // horizontal list on the platform. The labeled pills and the menu orb are
-// gone (owner annotation, 2026-08-07): edge swipes are the way between
+// gone: edge swipes are the way between
 // cards, and the persistent Home orb — mounted here on the side cards and
 // by the shell on every inner view — is the guaranteed non-gesture way
 // back to the feed.
@@ -30,13 +30,9 @@ import { SHORTCUT_CATALOG } from "../lib/navigationPreferences.js";
 const PANELS = ["features", "home", "work"];
 const HOME_INDEX = 1;
 
-function reducedMotion() {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+const reducedMotion = () => prefersReducedMotion();
 
-// The one persistent, non-gesture way home (owner spec, 2026-08-07: a Home
+// The one persistent, non-gesture way home (a Home
 // button on every card so nobody swipes in circles). The card layer renders
 // it on the side cards; App renders the same orb on every inner phone view,
 // where it also carries the job the retired shortcut bubble used to do.
@@ -64,8 +60,7 @@ function NavRow({ item, onNavigate, onAsk, onNotifications, onProfile, notifDot 
     </span>
   );
   // Dialog-opening rows (Compass, notifications, profile) are actions, not
-  // routes: with the bell and avatar gone from the chrome (owner feedback,
-  // 2026-08-05, hat pill only), the drawer is where those dialogs live.
+  // routes: with the bell and avatar gone from the chrome (2026-08-05, hat pill only), the drawer is where those dialogs live.
   // A row whose opener is not wired renders nothing rather than a dead button.
   const dialogActions = { assistant: onAsk, notifications: onNotifications, profile: onProfile };
   if (item.action) {
@@ -128,6 +123,8 @@ export function MobileCardNav({
   children, // the Home feed (TodayView) — the center card
   initialPanel = "home", // an inner page may request Features for this mount only
   onInitialPanelConsumed = null,
+  onFeaturesChange = null,
+  showHomeCardRef = null,
   onNavigate, // (viewKey, path, sectionId, focus) — route-aware, staff views included
   onAsk, // Compass overlay
   workItems = [], // a worn staff hat's work map (the member mode renders widgets)
@@ -162,7 +159,7 @@ export function MobileCardNav({
   const initialIndex = initialPanel === "features" ? 0 : HOME_INDEX;
   const [active, setActive] = useState(initialIndex);
   const activeRef = useRef(active);
-  // The hat pill is ephemeral (owner spec, 2026-08-07): full presence at the
+  // The hat pill is ephemeral: full presence at the
   // top of the feed, receding once the member scrolls into content. Opacity
   // only — it stays interactive, and focus or a tap brings it back.
   const [chromeFaded, setChromeFaded] = useState(false);
@@ -248,9 +245,10 @@ export function MobileCardNav({
     return () => observer.disconnect();
   }, []);
 
-  // The request belongs to this mount, not browser history or a later Home
-  // visit. Reset the shell's request without changing this card's active state.
+  // The initial instruction belongs to this mount. The shell restores it
+  // separately when history returns to an entry where Features was left open.
   useLayoutEffect(() => { onInitialPanelConsumed?.(); }, [onInitialPanelConsumed]);
+  useLayoutEffect(() => { onFeaturesChange?.(active === 0); }, [active, onFeaturesChange]);
 
   // Track which card owns the viewport so the peek styling and inert flags
   // stay honest while the member swipes. Snap guarantees rest positions are
@@ -339,18 +337,23 @@ export function MobileCardNav({
     };
   }, []);
 
-  const goTo = (index) => {
+  const goTo = (index, behavior = reducedMotion() ? "auto" : "smooth") => {
     settle(index);
     const rail = railRef.current;
     if (!rail) return;
     pendingRef.current = index;
     const left = (panelTargets() ?? [])[index] ?? 0;
     if (typeof rail.scrollTo === "function") {
-      rail.scrollTo({ left, behavior: reducedMotion() ? "auto" : "smooth" });
+      rail.scrollTo({ left, behavior });
     } else {
       rail.scrollLeft = left;
     }
   };
+
+  useImperativeHandle(showHomeCardRef, () => () => {
+    setPeek(null);
+    goTo(HOME_INDEX, "instant");
+  });
 
   const panelLabels = {
     features: t("cardnav.features"),
@@ -360,8 +363,8 @@ export function MobileCardNav({
 
   return (
     <div className={`card-nav card-nav--at-${PANELS[active]}${peek ? ` card-nav--peek-${peek}` : ""}${topChrome?.demoMarker ? " card-nav--demo-chrome" : ""}`}>
-      {/* The home chrome is the ephemeral glass hat pill and nothing else
-          (owner spec, 2026-08-07): as high as the notch allows, fading once
+      {/* The home chrome is the ephemeral glass hat pill and nothing else:
+          as high as the notch allows, fading once
           the feed scrolls, removed entirely for single-hat accounts. The
           menu orb is gone — the drawer card is one edge swipe away, and the
           Home orb below is the non-gesture path back. */}
@@ -532,15 +535,17 @@ export function MobileCardNav({
           card's rest position (sol MED + MED on 7f558d177). */}
       {onProfile && active === 0 && (
         <div className={`card-nav__foot${footAtRest ? " card-nav__foot--shown" : ""}`}>
-          <button
-            type="button"
-            className="card-nav__avatar"
-            aria-haspopup="dialog"
-            aria-label={[initialsOf(memberName), t("topbar.profile")].filter(Boolean).join(" ")}
-            onClick={onProfile}
-          >
-            {initialsOf(memberName) || <NavGlyph name="profile" />}
-          </button>
+          
+            <button
+              type="button"
+              className="card-nav__avatar"
+              aria-haspopup="dialog"
+              aria-label={[initialsOf(memberName), t("topbar.profile")].filter(Boolean).join(" ")}
+              onClick={onProfile}
+            >
+              {initialsOf(memberName) || <NavGlyph name="profile" />}
+            </button>
+          
           {memberFeaturesAvailable && (
             <button
               type="button"

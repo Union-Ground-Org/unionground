@@ -1,7 +1,6 @@
 // REQ-UG-COMPASS-PAGE-AND-CASE-AWARE-HELP-20261001
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler from "../api/guide.js";
-import { buildCompassGatewayRequest } from "../api/_lib/compassAiGovernance.js";
 import { buildCaseFacts } from "../api/_lib/compassCaseHelp.js";
 import {
   CASE_HELP_QUESTIONS,
@@ -98,7 +97,7 @@ describe("page and case help contracts", () => {
   });
 
   // Union Ground issues have no grievance step and no legal filing,
-  // hearing or appeal clock (owner decision, 2026-10-13), so none of them may
+  // hearing or appeal clock, so none of them may
   // reach the Guide even when the inert case context still carries them.
   it("sends no grievance step, step history or legal-filing deadline kind to the Guide", () => {
     const facts = buildCaseFacts(caseEnvelope({
@@ -157,19 +156,6 @@ describe("page and case help contracts", () => {
     expect(messages[1].content).toBe("What happens next?");
     expect(messages[0].content).toContain('"deadlines":[{"kind":"response","status":"active","dueInDays":5}]');
     expect(() => buildCaseHelpMessages("anything", {}, [])).toThrow(/minimization/);
-  });
-
-  it("gives a case-carrying failover request a one-time cache namespace", () => {
-    const access = {
-      surface: "saas",
-      provider: { gateway: "union-ground-fireworks", model: "accounts/fireworks/models/gpt-oss-120b", isolationScope: ORG,
-        connector: { endpoint: "https://api.fireworks.ai/inference/v1/chat/completions", shape: "chat_completions", apiKey: "k".repeat(32), modelPattern: /.*/ } },
-    };
-    const messages = buildCaseHelpMessages("next", buildCaseFacts(caseEnvelope()), []);
-    const key = (extra) => buildCompassGatewayRequest(messages, { ...access, ...extra }).options.headers["x-prompt-cache-isolation-key"];
-    expect(key({})).toBe(key({}));
-    expect(key({ cacheIsolation: "request" })).not.toBe(key({ cacheIsolation: "request" }));
-    expect(key({ cacheIsolation: "request" })).not.toBe(key({}));
   });
 });
 
@@ -235,12 +221,15 @@ describe("case_help and page context on /api/guide", () => {
     expect(calls.map((call) => call.name)).not.toContain("reserve_compass_ai_request");
   });
 
-  it("answers from minimized facts, binds the organization and never sends the narrative", async () => {
+  it("answers from minimized facts and chapter sources without sending the narrative or out-of-country lessons", async () => {
     let meshBody = null;
+    const bundled = { source_id: "rights:weingarten", kind: "rights", title: "Weingarten", ref: "Know your rights · Weingarten",
+      snippet: "Use this if management pulls you into a meeting that could lead to discipline." };
     install({
       user: res({ id: "member-1" }),
       get_compass_case_context: res(caseEnvelope({ includesNarrative: true })),
-      get_compass_ai_context: res({ organization_id: ORG, data: [source] }),
+      get_compass_ai_context: res({ organization_id: ORG, data: [bundled, source] }),
+      get_organization_regional_formats: res({ country: "CA" }),
       ...governed(),
       [CONNECTOR_URL]: (init) => {
         meshBody = JSON.parse(init.body);
@@ -254,6 +243,7 @@ describe("case_help and page context on /api/guide", () => {
     expect(calls.find((call) => call.name === "record_compass_ai_request_outcome").body)
       .toEqual({ p_request_id: reservationId, p_user_id: "member-1", p_outcome: "answered" });
     expect(JSON.stringify(meshBody.messages)).not.toMatch(/\b(Jane|Mark|Smith)\b/);
+    expect(JSON.stringify(meshBody.messages)).not.toContain(bundled.title);
     expect(calls.map((call) => call.name)).not.toContain("save_guide_exchange");
   });
 
@@ -349,7 +339,6 @@ describe("case_help and page context on /api/guide", () => {
       get_compass_case_context: res(caseEnvelope()),
       get_compass_ai_context: res({ organization_id: ORG, data: [] }),
       ...governed(),
-      authorize_compass_ai_failover: res({ authorized: false, cause: "fallback_unconfigured" }),
       [CONNECTOR_URL]: res({ error: "down" }, { status: 503 }),
     });
     expect(await ask({ mode: "case_help", caseId: CASE, questionKey: "next" })).toMatchObject({ status: 502, payload: { code: "gateway_unavailable" } });

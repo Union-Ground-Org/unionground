@@ -6,7 +6,7 @@ import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-
 // Inside a tab scene the safe-area hook also counts the tab bar the modal
 // covers, a SafeAreaView inside the modal measures nothing, and the startup
 // snapshot (initialWindowMetrics) can be missing or 0 and never updates
-// (round 1 on PR #9638: r1s1, r2s1, r2g2). The root layout publishes the
+// (#9638). The root layout publishes the
 // window's current inset here from the app's one root SafeAreaProvider, whose
 // view is the whole window; until it has, the startup
 // snapshot is the first fallback.

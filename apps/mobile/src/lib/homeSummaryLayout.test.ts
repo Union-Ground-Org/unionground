@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SUMMARY_COLUMN_WIDTH, SUMMARY_LABEL_FONT_SIZE, longestWordLength, summaryColumns } from './homeSummaryLayout';
 
 // BUG-UG-NATIVE-HOME-SUMMARY-LABELS-BREAK-MID-WORD-20261103.
-const LABELS = ['Open issues', 'Activity', 'Unread messages', 'This week'];
+const LABELS = ['Open issues', 'Activity', 'Unread threads', 'This week'];
 // The live row: 16 pt screen inset and 8 pt row padding on each side, 8 pt
 // column padding on each side.
 const row = (windowWidth: number) => windowWidth - 16 * 2 - 8 * 2;

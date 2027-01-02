@@ -1,7 +1,9 @@
 import { useEffect, useId, useState } from "react";
 import { Lightbulb } from "lucide-react";
+import { BusyButton } from "../../components/BusyControls.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { isFeatureEnabled } from "../../lib/featureSwitches.js";
+import { withLoadDeadline } from "../../lib/loadDeadline.js";
 import {
   learningScopeFrom, learningScopeKey, learningScopeReady, learningScopeTenant, learningTransportReady, useLearningApi, useLearningTick,
 } from "../learningContent/hooks.js";
@@ -40,18 +42,39 @@ function StewardAmbientHintSession({ scope, transport }) {
   const titleId = useId();
   const api = useLearningApi(scope, transport);
   const [items, setItems] = useState([]);
+  const [attempt, setAttempt] = useState(0);
+  const [failedAttempt, setFailedAttempt] = useState(null);
   useEffect(() => {
     let active = true;
-    Promise.resolve(api.listContent({ chapterId: scope.chapterId, locale: scope.locale, limit: 20 }))
-      .then((page) => { if (active) setItems(Array.isArray(page?.items) ? page.items : []); })
-      .catch(() => { if (active) setItems([]); });
+    withLoadDeadline(Promise.resolve().then(() => api.listContent({ chapterId: scope.chapterId, locale: scope.locale, limit: 20 })))
+      .then((page) => {
+        if (!active) return;
+        setItems(Array.isArray(page?.items) ? page.items : []);
+        setFailedAttempt(null);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setItems([]);
+        setFailedAttempt(error?.code === "42501" ? null : attempt);
+      });
     return () => { active = false; };
-  }, [api, scope.chapterId, scope.locale]);
+  }, [api, scope.chapterId, scope.locale, attempt]);
   // The server filters publication time at read time. Retain the bounded batch
   // so a boundary can retire the current hint and select another without a read.
   useLearningTick(items);
   const now = Date.now();
   const item = pickStewardHint(items.filter((candidate) => isLearningItemLive(candidate, now)));
+  if (failedAttempt !== null) {
+    const retrying = failedAttempt !== attempt;
+    return <aside className="steward-hint" aria-labelledby={titleId}>
+      <div className="steward-hint__copy">
+        <p id={titleId} role="alert">{t("stewardHint.loadFailed")}</p>
+        <BusyButton type="button" className="xus-btn" aria-describedby={titleId} pending={retrying} onClick={() => setAttempt((value) => value + 1)}>
+          {t(retrying ? "app.tryingAgain" : "app.tryAgain")}
+        </BusyButton>
+      </div>
+    </aside>;
+  }
   if (!item) return null;
   const body = preview(item.body);
   return (

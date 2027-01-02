@@ -14,7 +14,7 @@ function clientFor(response) {
 }
 
 describe("member issue banner", () => {
-  it("reads the member projection and shows the member-safe banner with guidance", async () => {
+  it("reads the worker projection and shows the worker-safe banner with guidance", async () => {
     const client = clientFor({ data: { enabled: true, viewer: "member", signals: [contract] }, error: null });
     const onNavigate = vi.fn();
     render(<IssueSignalBanner issueSignals={{ client, scopeKey: "u:o:c", onNavigate }} surface="today" />);
@@ -37,7 +37,7 @@ describe("member issue banner", () => {
     expect(onNavigate).not.toHaveBeenCalledWith("clauses");
   });
 
-  it("renders nothing when the feature is off, empty, or the read fails", async () => {
+  it("renders nothing when the feature is off, empty, or access is denied", async () => {
     for (const response of [
       { data: { enabled: false, viewer: "member", signals: [] }, error: null },
       { data: { enabled: true, viewer: "member", signals: [] }, error: null },
@@ -52,7 +52,27 @@ describe("member issue banner", () => {
     }
   });
 
-  it("shows two boosted guidance links on Know your rights in Spanish", async () => {
+  it.each([
+    ["en", "Issue patterns could not be loaded.", "Try again"],
+    ["es", "No se pudieron cargar los patrones.", "Intentar de nuevo"],
+  ])("announces a failed member read and retries in %s", async (lang, message, retry) => {
+    let answer;
+    const client = { rpc: vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "503" } })
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; })) };
+    render(<LanguageProvider lang={lang}><IssueSignalBanner issueSignals={{ client, scopeKey: "k" }} /></LanguageProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    const button = screen.getByRole("button", { name: retry });
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    answer({ data: { enabled: true, viewer: "member", signals: [contract] }, error: null });
+    expect(await screen.findByTestId("issue-thread-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(client.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows two boosted guidance links on Organizing rights in Spanish", async () => {
     const client = clientFor({ data: { enabled: true, viewer: "member", signals: [retaliation] }, error: null });
     render(<LanguageProvider lang="es"><IssueSignalBanner issueSignals={{ client, scopeKey: "k" }} surface="rights" variant="boost" /></LanguageProvider>);
     expect(await screen.findByText("Podrías estar enfrentando presión por una actividad protegida.")).toBeInTheDocument();
@@ -66,11 +86,26 @@ describe("member issue banner", () => {
 });
 
 describe("staff issue panel", () => {
+  it("shows only family labels to members and a Spanish draft to Stewards", async () => {
+    const signals = [{ family: "repeated_wage_practice", notes: "private", trend: "rising", rate: 5421 }];
+    const source = (viewer) => ({ client: clientFor({ data: { enabled: true, viewer, signals } }) });
+    const start = vi.fn(() => true);
+    const { rerender } = render(<LanguageProvider lang="es"><IssueSignalBanner issueSignals={source("member")} /></LanguageProvider>);
+    expect(await screen.findByText(/Diferencias de pago repetidas/)).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<LanguageProvider lang="es"><IssueSignalsStaffPanel issueSignals={source("staff")} hat="steward" onStartIntake={start} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar un asunto colectivo" }));
+    expect(start).toHaveBeenCalledWith({ title: "Asunto colectivo: diferencias de pago repetidas", description: expect.stringMatching(/^Revisar/) });
+    expect(screen.queryByText(/private|5421|Tendencia/)).toBeNull();
+  });
+
   it("shows confidence, evidence, trend, follow-up and poll drafts for a strong signal", async () => {
     const client = clientFor({ data: { enabled: true, viewer: "staff", signals: [{ ...contract, confidence: "strong", trend: "rising", evidenceFamilies: ["qa", "messages", "cases", "polls"] }] }, error: null });
     const onNavigate = vi.fn();
     render(<IssueSignalsStaffPanel issueSignals={{ client, scopeKey: "k", onNavigate }} hat="steward" />);
     expect(await screen.findByText("Seen across 4 channels.")).toBeInTheDocument();
+    // Record 12880 (U02-R2-3): a quiet meta line under the bold title.
+    expect(screen.getByText("Seen across 4 channels.")).toHaveClass("issue-muted");
     // The title and the confidence tag are not repeated in the line under them.
     expect(screen.getAllByText(/Contract and rights confusion/)).toHaveLength(1);
     expect(screen.getAllByText(/Strong/)).toHaveLength(1);

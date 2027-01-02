@@ -55,6 +55,7 @@ describe('REQ-UG-HOME-NUDGES-20261001 native', () => {
     expect(await loadHomeNudges(session(), client({ ...zeroSteps, memberOnly: false }))).toMatchObject({ starterList: false });
     expect(await loadHomeNudges(session(), client({ ...zeroSteps, programConfigured: true }))).toMatchObject({ starterList: false });
     expect(await loadHomeNudges(session(), client(null, { code: '42501' }))).toMatchObject({ starterList: false });
+    expect(await loadHomeNudges(session(), client(null, { code: '503' }))).toMatchObject({ starterList: false, starterFailed: true });
     const base = { welcomeTourActive: false, passkeySupported: false, hasPasskey: null, signedInAt: null, history: {}, now: NOW };
     const server = await loadHomeNudges(session(), client(zeroSteps));
     expect(chooseHomeNudge({ ...base, server })).toEqual({ kind: 'starter' });
@@ -95,14 +96,13 @@ describe('REQ-UG-HOME-NUDGES-20261001 native', () => {
     expect(nudgeIndex).toBeLessThan(learningIndex);
     const nudge = readFileSync(join(__dirname, '../features/home/HomeNudge.tsx'), 'utf8');
     expect(nudge).toContain("'/feature/member-support?source=onboarding'");
-    expect(nudge).toContain("'/account'");
-    expect(nudge).toContain('label="Not now"');
+    expect(nudge).toContain("label={t('Not now')}");
     expect(nudge).toContain("'New here? Start with these 4 steps'");
     expect(nudge).toContain("'Your campaign has not added its own onboarding checklist yet, so here is where most new workers start.'");
     expect(nudge).not.toContain('meet the committee and read the worker guide');
     const support = readFileSync(join(__dirname, '../features/MemberSupportScreen.tsx'), 'utf8');
     expect(support).toContain("useBusinessDraftState<TabID>(initialTab ?? 'rights')");
-    const feature = readFileSync(join(__dirname, '../features/FeatureScreen.tsx'), 'utf8');
+    const feature = (readFileSync(join(__dirname, '../features/PreviewFeatureScreen.tsx'), 'utf8') + readFileSync(join(__dirname, '../features/FeatureScreen.tsx'), 'utf8'));
     expect(feature).toContain(`sourceID === 'onboarding' ? <MemberSupportScreen initialTab="onboarding" /> : <MemberSupportScreen />`);
   });
 
@@ -127,7 +127,7 @@ describe('REQ-UG-HOME-NUDGES-20261001 native', () => {
     const card = readFileSync(join(__dirname, '../features/home/ChoosePasswordNudge.tsx'), 'utf8');
     expect(card).toContain('union_ground_password_issued_at');
     expect(card).toContain("router.push('/account'");
-    expect(card).toContain('label="Not now"');
+    expect(card).toContain("label={t('Not now')}");
     expect(card).toContain('if (dismissed === null) return null');
   });
 });

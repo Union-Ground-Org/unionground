@@ -103,7 +103,8 @@ opens the foreground app, which maps it through the same strict route
 allowlist native links use and then the normal sign-in, MFA, biometric
 re-lock, hat, and PREVIEW gates. Android publishes the same four static
 launcher shortcuts through `MainActivity`, carrying only
-`unionground://os-quick-action/<home|compass|messages|work>`. No label,
+`<scheme>://os-quick-action/<home|compass|messages|work>` (the scheme is `unionground` in an official
+build and comes from `BRAND_NAME` in any other). No label,
 phrase, identifier, or route ever names a worker, issue, task, campaign,
 role, unread count, or other protected value.
 

@@ -2,20 +2,16 @@ import { Text } from './Text';
 import { useNativeUi } from '../lib/useNativeUi';
 import { useTheme } from '../theme/ThemeProvider';
 
-// #9467 M1-15: a long text box near its limit says so, the way the connected
-// message composer counts (ConnectedRecordActions). React Native's maxLength
-// stops typing and trims a paste at the limit without a word, so the counter
-// shows from LENGTH_COUNTER_NEAR of the limit and says when the limit is
-// reached. It never says text was cut: maxLength drops the extra before the
-// app sees it, so the app cannot know whether anything was lost. Renders
-// nothing before LENGTH_COUNTER_NEAR.
+// React Native's maxLength discards overflow before the app sees it.
+// Say when the limit is reached. Composers can count from the empty field
+// or show the counter only near the cap.
 export const LENGTH_COUNTER_NEAR = 0.8;
 
-export function LengthCounter({ value, max }: { value: string; max: number }) {
+export function LengthCounter({ value, max, showFromStart = false, codePoints = false }: { value: string; max: number; showFromStart?: boolean; codePoints?: boolean }) {
   const { t } = useNativeUi();
   const theme = useTheme();
-  const count = value.length;
-  if (count < Math.ceil(max * LENGTH_COUNTER_NEAR)) return null;
+  const count = codePoints ? [...value].length : value.length;
+  if (!showFromStart && count < Math.ceil(max * LENGTH_COUNTER_NEAR)) return null;
   const atLimit = count >= max;
   return (
     <Text

@@ -1,0 +1,309 @@
+/* The workspace layout uses the same inbox and thread components in both shells. The list
+   and reading pane are separate cards, with the workflow filters above them. */
+.fern-inbox .fern-inbox__filters {
+  grid-column: 1 / -1;
+  margin-block-end: 14px;
+}
+.fern-inbox .inbox-filters {
+  gap: 6px;
+  margin: 0;
+}
+.fern-inbox .fern-inbox__filters .inbox-filters {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.fern-inbox .inbox-filters button {
+  min-height: 48px;
+  max-inline-size: 100%;
+  border-color: var(--sg-color-border);
+  padding: 6px 12px;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font-size: 13px;
+  line-height: 1.2;
+}
+.fern-inbox .inbox-filters button:hover {
+  background: var(--sg-light-fill);
+}
+.fern-inbox .inbox-filters button[aria-pressed="true"] {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--fern-primary);
+  color: var(--sg-light-on-primary);
+}
+.fern-inbox .inbox-filters button[aria-pressed="true"] b {
+  border: 0;
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+.fern-inbox .inbox-head__row { flex-wrap: wrap; align-items: center; }
+.fern-inbox .inbox-title { font-size: clamp(22px, 3vw, 30px); }
+.fern-inbox .fern-inbox__lede { margin: 4px 0 0; color: var(--sg-light-ink-2); font-size: 14px; }
+.fern-inbox .inbox-head__actions .inbox-head__action,
+.fern-inbox :is(.ug-msg-new, .ug-msg-back, .ug-msg-info-btn, .ug-msg-info-x) {
+  min-block-size: 48px;
+  min-inline-size: 48px;
+}
+.fern-inbox .inbox-head__actions .inbox-head__action { border-radius: 999px; }
+.fern-inbox .inbox-head__actions .inbox-head__action--primary {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--fern-primary);
+  color: var(--sg-light-on-primary);
+}
+.fern-inbox .inbox-head__actions .inbox-head__action--primary:hover { background: var(--fern-primary-hover); }
+
+.fern-inbox.inbox-screen--split {
+  grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+  align-content: start;
+  /* The list and the reading pane end together (the pane
+     ended about 20px above the list). */
+  align-items: stretch;
+  gap: 14px;
+}
+.fern-inbox.inbox-screen--split .fern-inbox__filters { margin-block-end: 0; }
+@media (min-height: 760px) {
+  .fern-inbox.inbox-screen--split :is(.inbox-panel, .inbox-detail) {
+    max-block-size: clamp(540px, calc(100dvh - 340px), 720px);
+  }
+}
+.fern-inbox :is(.inbox-panel, .inbox-detail, .ug-msg-list, .ug-msg-thread) {
+  min-inline-size: 0;
+  border: 1px solid var(--sg-color-border);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-inbox .inbox-head { padding: 12px; }
+.fern-inbox .inbox-head .inbox-filters { margin-block-start: 10px; }
+.fern-inbox :is(.inbox-search, .ug-msg-find) {
+  min-height: 48px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: 999px;
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink-2);
+}
+.fern-inbox .inbox-head .inbox-search:focus-within,
+.fern-inbox .ug-msg-list-top .ug-msg-find:focus-within {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.fern-inbox :is(.inbox-scroll, .ug-msg-groups) { padding-inline: 8px; }
+.fern-inbox .inbox-row-cluster { border: 0; }
+.fern-inbox :is(.inbox-row, button.ug-msg-item) {
+  min-height: 66px;
+  padding: 10px;
+  border-radius: 16px;
+}
+.fern-inbox .inbox-row {
+  /* The selection tint eases in instead of snapping. */
+  transition: background-color var(--sg-motion-duration-default) var(--sg-motion-ease-standard), box-shadow var(--sg-motion-duration-default) var(--sg-motion-ease-standard);
+}
+.fern-inbox :is(.inbox-row, button.ug-msg-item):hover {
+  background: var(--sg-light-fill);
+}
+.fern-inbox :is(.inbox-row--selected, button.ug-msg-item[aria-current="true"]) {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-ink);
+  box-shadow: inset 3px 0 var(--sg-light-brand);
+}
+.fern-inbox :is(.inbox-row__top, .ug-mi-top) { flex-wrap: wrap; gap: 2px 6px; }
+.fern-inbox :is(.inbox-row__name, .ug-mi-top b) {
+  /* The title keeps a 12rem basis, so a long date moves to
+     its own line instead of cutting the title. */
+  flex: 1 1 12rem;
+  color: var(--sg-light-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.fern-inbox :is(.inbox-row--unread .inbox-row__name, .ug-unread .ug-mi-top b) { font-weight: 800; }
+.fern-inbox :is(.inbox-row__time, .ug-mi-top time) {
+  margin-inline-start: auto;
+  color: var(--sg-light-ink-2);
+  font-size: 11px;
+}
+.fern-inbox :is(.inbox-row__preview, .ug-mi-prev, .fern-inbox__kind) {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.fern-inbox .fern-inbox__kind { color: var(--sg-light-ink-2); }
+.fern-inbox .ug-mi-prev {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.fern-inbox :is(.inbox-chip, .ug-msg-item .ug-person, .ug-msg-head .ug-person, .ug-msg-item .ug-ch-tile) {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.fern-inbox :is(.inbox-count, .ug-mi-n) {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+.fern-inbox .ug-mi-dot { min-width: 10px; height: 10px; }
+
+.fern-inbox .ug-msg-app {
+  grid-template-columns: minmax(240px, 360px) minmax(0, 1fr);
+  gap: 14px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.fern-inbox .ug-msg-info {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 0 auto;
+  width: min(320px, 100%);
+  overflow-y: auto;
+  background: var(--sg-light-card);
+  border: 1px solid var(--sg-color-border);
+  border-radius: var(--sg-radius-card);
+  visibility: hidden;
+  transform: none;
+  transition: none;
+}
+.fern-inbox .ug-info-open .ug-msg-info {
+  visibility: visible;
+  transition: none;
+}
+.fern-inbox .ug-msg-info-x,
+.fern-inbox .ug-msg-info-btn { display: inline-flex; justify-content: center; }
+.fern-inbox .ug-msg-info-btn { width: auto; padding-inline: 10px; white-space: normal; }
+.fern-inbox :is(.inbox-detail__head, .ug-msg-head) { border-color: var(--sg-color-border); }
+.fern-inbox :is(.inbox-detail__head-name, .ug-msg-who h2) { font-size: 17px; font-weight: 750; }
+.fern-inbox .inbox-quick {
+  flex: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  mask-image: none;
+}
+
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg {
+  max-inline-size: min(36rem, 88%);
+  border-radius: 20px;
+  font-size: 14px;
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--in {
+  border-end-start-radius: 6px;
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink);
+  box-shadow: none;
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out {
+  border-end-end-radius: 6px;
+  background: var(--fern-primary);
+  color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--pending { opacity: 1; }
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg > .inbox-msg__copy {
+  color: inherit;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out > :is(time, small) {
+  color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out > .case-files__error[role="alert"] {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 8px;
+  color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions {
+  border-color: var(--sg-light-brand-tint-2);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions
+  :is(.inbox-msg-actions > button, .inbox-msg-actions > select, .message-reaction-picker > button, .connected-actions__trigger) {
+  color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions
+  :is(.inbox-msg-actions > button, .inbox-msg-actions > select, .message-reaction-picker > button, .connected-actions__trigger):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  outline-color: var(--sg-light-on-primary);
+}
+/* A part that did not load (lazyPanel.jsx) says so on the dark bubble too: Try
+   again keeps its own light fill, the link takes the bubble's words' colour. */
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions .panel-load-failed button {
+  background: var(--sg-light-card);
+  color: var(--sg-button-secondary-label);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions .panel-load-failed a { color: inherit; }
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-msg--out .inbox-msg-actions .panel-load-failed :is(button, a):focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-send {
+  min-block-size: 48px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fern-primary);
+  color: var(--sg-light-on-primary);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-send:disabled {
+  opacity: 1;
+  background: var(--sg-light-fill-2);
+  color: var(--sg-light-ink-2);
+}
+:is(.fern-inbox, .sg-app[data-fern-layout] .app-dialog) .inbox-send:not(:disabled):hover {
+  background: var(--fern-primary-hover);
+}
+.fern-inbox button:is(.inbox-head__action, .inbox-row, .inbox-filters button, .ug-msg-item, .ug-msg-back, .ug-msg-info-btn, .ug-msg-info-x, .inbox-send):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: -3px;
+}
+.fern-inbox button:is(.inbox-head__action--primary, .inbox-filters button[aria-pressed="true"], .inbox-send):focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+@container (max-width: 680px) {
+  .fern-inbox .ug-msg-app { grid-template-columns: minmax(0, 1fr); }
+  .fern-inbox .ug-msg-app[data-view="thread"] { height: auto; min-height: 540px; }
+  .fern-inbox--reading .fern-inbox__filters { display: none; }
+}
+@media (max-width: 520px) {
+  .fern-inbox .inbox-head__actions { justify-content: flex-start; }
+  .fern-inbox .ug-msg-head { gap: 6px; }
+  .fern-inbox .ug-msg-head .ug-person { width: 32px; height: 32px; }
+  .fern-inbox .ug-msg-head .ug-msg-who :is(h2, p) { white-space: normal; overflow-wrap: anywhere; }
+  .fern-inbox .ug-msg-head .ug-msg-info-btn svg { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fern-inbox :is(.inbox-panel, .ug-msg-list) { animation: fern-inbox-rise 480ms cubic-bezier(.22, 1, .36, 1) both; }
+  .fern-inbox :is(.inbox-detail, .ug-msg-thread) { animation: fern-inbox-rise 480ms 50ms cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes fern-inbox-rise {
+    from { transform: translateY(12px); }
+    to { transform: none; }
+  }
+}
+/* Another item opening in the reading pane fades in (MessagesView
+   flips data-pane-swap between a and b, which restarts the fade; the pane is
+   not remounted). In both looks; nothing moves under Reduce Motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .inbox-detail[data-pane-swap] > :is(.inbox-detail__head, .inbox-detail__body, .inbox-detail__broadcast) { animation: var(--sg-motion-duration-base) var(--sg-motion-ease-standard) both; }
+  .inbox-detail[data-pane-swap="a"] > :is(.inbox-detail__head, .inbox-detail__body, .inbox-detail__broadcast) { animation-name: inbox-pane-swap-a; }
+  .inbox-detail[data-pane-swap="b"] > :is(.inbox-detail__head, .inbox-detail__body, .inbox-detail__broadcast) { animation-name: inbox-pane-swap-b; }
+}
+@keyframes inbox-pane-swap-a { from { opacity: 0; } }
+@keyframes inbox-pane-swap-b { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .fern-inbox :is(button.ug-msg-item, label.ug-msg-find, .inbox-filters button, button.inbox-head__action, button.inbox-row) { transition: none; }
+}
+
+/* The
+   Compass briefing row names its action (Show or Hide, with a chevron) and carries
+   the Compass mark beside its title, in both looks. */
+.compass-briefing__toggle > span > strong { display: inline-flex; align-items: center; gap: 6px; }
+.compass-briefing__toggle .compass-briefing__icon { flex: none; color: var(--primary); }
+.compass-briefing__toggle > span.compass-briefing__action { display: inline-flex; flex: none; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--ink); font-size: 13px; font-weight: 700; line-height: 1; }
+.compass-briefing__chevron--open { transform: rotate(180deg); }
+
+/* In this theme the inbox
+   panels take the theme's light card line and the filter buttons the strong
+   control line. */
+.sg-app[data-workspace-theme="union-ground"] .fern-inbox :is(.inbox-panel, .inbox-detail, .ug-msg-list, .ug-msg-thread, .ug-msg-info, .inbox-detail__head, .ug-msg-head) {
+  border-color: var(--sg-light-line);
+}
+
+.sg-app[data-workspace-theme="union-ground"] .fern-inbox .inbox-filters button:not([aria-pressed="true"]) {
+  border-color: var(--sg-light-line-strong);
+}

@@ -101,8 +101,8 @@ it("shows no earlier control while the window holds the whole thread", async () 
 
 // End to end: a chapter with more posts than one API answer carries (1,000
 // rows, supabase/config.toml max_rows) loads through a client that answers
-// like PostgREST, and the thread dialog offers its earlier posts (#8144, Grok
-// G7: a 1,001-row probe was cut to 1,000 and the control never showed).
+// like PostgREST, and the thread dialog offers its earlier posts (#8144:
+// a 1,001-row probe was cut to 1,000 and the control never showed).
 it("offers earlier posts for a chapter with more posts than one API answer carries", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const posts = Array.from({ length: 1_500 }, (_unused, index) => post(1_500 - index));

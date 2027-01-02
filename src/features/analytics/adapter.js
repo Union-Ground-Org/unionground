@@ -8,11 +8,31 @@ function readFailure(error, failed) {
   return error?.name === "TimeoutError" ? "timed_out" : failed;
 }
 
+// The server's refusals for a layout archive or restore, by SQLSTATE
+// and exact message, so the panel can say why in place.
+const LAYOUT_REFUSALS = Object.freeze([
+  ["54000", /50 per person per organization/, "layout_limit_person"],
+  ["54000", /500 per organization/, "layout_limit_organization"],
+  ["42501", /^organization sharing requires leadership role$/, "layout_sharing_role"],
+  ["42501", /^chapter is outside selected organization$/, "layout_chapter_unavailable"],
+  ["22023", /^(?:analytics dataset is unavailable|chapter layout dataset does not match chapter)$/, "layout_dataset_unavailable"],
+  ["22023", /^invalid analytics layout$/, "layout_invalid"],
+  ["42501", /^not authorized$/, "layout_not_authorized"],
+]);
+
+export function analyticsLayoutRefusal(error, fallback) {
+  const message = typeof error?.message === "string" ? error.message : "";
+  const match = LAYOUT_REFUSALS.find(([code, pattern]) => error?.code === code && pattern.test(message));
+  return match ? match[2] : fallback;
+}
+
 export function createAnalyticsCoreAdapter({
   fetchSnapshot = null,
   fetchWorkspace = null,
   saveLayout = null,
   deleteLayout = null,
+  listArchivedLayouts = null,
+  restoreLayout = null,
   requestExport = null,
 } = {}) {
   return {
@@ -54,8 +74,26 @@ export function createAnalyticsCoreAdapter({
       if (!deleteLayout) return { ok: false, reason: "layout_unwired" };
       try {
         return { ok: true, layout: await deleteLayout(input) };
-      } catch {
-        return { ok: false, reason: "layout_delete_failed" };
+      } catch (error) {
+        return { ok: false, reason: analyticsLayoutRefusal(error, "layout_delete_failed") };
+      }
+    },
+    // The archive list and restore. A failed list is reported as a
+    // failure, never as an empty archive.
+    async listArchivedLayouts(input) {
+      if (!listArchivedLayouts) return { ok: false, reason: "layout_unwired" };
+      try {
+        return { ok: true, page: await listArchivedLayouts(input) };
+      } catch (error) {
+        return { ok: false, reason: analyticsLayoutRefusal(error, "layout_archive_list_failed") };
+      }
+    },
+    async restoreLayout(input) {
+      if (!restoreLayout) return { ok: false, reason: "layout_unwired" };
+      try {
+        return { ok: true, layout: await restoreLayout(input) };
+      } catch (error) {
+        return { ok: false, reason: analyticsLayoutRefusal(error, "layout_restore_failed") };
       }
     },
     async exportDesk(model, viewer, options) {

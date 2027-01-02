@@ -4,6 +4,7 @@
 // Merged migrations are applied after the web deploy, so each call tolerates
 // the routines not existing yet: callers show an "available soon" state.
 import { MemberApiError } from "../../lib/memberApiError.js";
+import { callPeerMessageRpc } from "../messaging/peerMessageRpc.js";
 export { easternDay } from "../../lib/easternCalendar.js";
 
 const MISSING_ROUTINE = new Set(["PGRST202", "42883"]);
@@ -21,13 +22,21 @@ export function noteDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(value ?? "")) ? String(value) : null;
 }
 
-export async function addStewardCaseNote(client, caseId, body, occurredOn) {
-  const { data, error } = await client.rpc("steward_add_case_note", {
+// `requestKey` names this one note: sent again under it after a lost
+// answer, the note is stored once. A database that does not know the key yet
+// says so before it writes, and gets the call without one; an error of that
+// call carries `keyless`, because sending it again can store the note twice.
+export async function addStewardCaseNote(client, caseId, body, occurredOn, requestKey) {
+  let keyless = !requestKey;
+  const { data, error } = await callPeerMessageRpc((args) => {
+    keyless = !args.p_operation_id;
+    return client.rpc("steward_add_case_note", args);
+  }, "steward_add_case_note", {
     p_case_id: caseId,
     p_body: String(body ?? "").trim(),
     p_occurred_on: noteDate(occurredOn),
-  });
-  if (error) throw new MemberApiError("Add case note", error);
+  }, requestKey);
+  if (error) throw Object.assign(new MemberApiError("Add case note", error), { keyless });
   return data;
 }
 

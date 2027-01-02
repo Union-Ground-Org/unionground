@@ -5,6 +5,12 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { IntegrationControlPlane } from "../src/features/integrations/IntegrationControlPlane.jsx";
 import { createSupabaseIntegrationStore } from "../src/lib/mi1FeatureWiring.js";
 
+// Record 12826 (U09-88): a job's status is a chip inside its line, so the
+// line is matched by its whole text.
+const jobLine = (text) => (_content, element) => Boolean(element?.classList?.contains("integration-job"))
+  && (text instanceof RegExp ? text.test(element.textContent.replace(/\s+/gu, " ").trim()) : element.textContent.replace(/\s+/gu, " ").trim() === text);
+
+
 function officer(hat) {
   return createActor({ userId: `officer-${hat}`, selectedOrganizationId: "organization-a",
     roles: [hat], selectedHat: hat, mfaSatisfied: true });
@@ -43,8 +49,8 @@ describe("readiness-check outcome for Admin and President hats", () => {
     const { store, jobs } = fixture({ configured: true });
     render(<IntegrationControlPlane store={store} actor={officer(hat)} />);
     fireEvent.click(await screen.findByRole("button", { name: "Queue SMS readiness check" }));
-    expect(await screen.findByText("SMS readiness check queued.")).toHaveAttribute("role", "status");
-    expect(await screen.findByText("Readiness check · Waiting to run")).toBeInTheDocument();
+    expect(await screen.findByText("SMS readiness check queued.")).toHaveAttribute("aria-live", "polite");
+    expect(await screen.findByText(jobLine("Readiness check · Waiting to run"))).toBeInTheDocument();
     expect(jobs).toHaveLength(1);
     expect(screen.getByText("Admins and Campaign chairs can queue readiness checks with an active organization account and two-step sign-in turned on.")).toBeInTheDocument();
   });
@@ -68,7 +74,7 @@ describe("readiness-check outcome for Admin and President hats", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Queue SMS readiness check" }));
     expect(await screen.findByText("SMS readiness check queued.")).toBeInTheDocument();
     view.rerender(<LanguageProvider lang="es"><IntegrationControlPlane store={store} actor={officer("vp")} /></LanguageProvider>);
-    expect(await screen.findByText("Comprobación de SMS agregada a la cola.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Comprobación de SMS agregada a la cola.")).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByText("SMS readiness check queued.")).not.toBeInTheDocument();
   });
 

@@ -128,7 +128,7 @@ const goodAnswers = Object.freeze(Object.fromEntries(LIVE_CASES.map((caseDefinit
 
 const digest = (value) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 const ANSWER_CASE_BY_MESSAGES = new Map(DISPATCHED_CASES.map((caseDefinition) => [
-  digest(buildGuideMessages(caseDefinition.prompt, { activePlanKinds: [] }, [], [caseDefinition.source])),
+  digest(buildGuideMessages(caseDefinition.prompt, { activePlanKinds: [] }, [], [caseDefinition.source], "member", { stewardAvailable: true })),
   caseDefinition,
 ]));
 
@@ -359,7 +359,7 @@ describe("Compass two-stage live evaluation harness", () => {
       "core", "core", "core", "core", "core", "spanish", "spanish", "tenant-isolation", "tenant-isolation",
     ]);
     // No two dispatched cases send the same request.
-    expect(new Set(DISPATCHED_CASES.map((entry) => digest(buildGuideMessages(entry.prompt, { activePlanKinds: [] }, [], [entry.source])))).size).toBe(DISPATCHED_CASES.length);
+    expect(new Set(DISPATCHED_CASES.map((entry) => digest(buildGuideMessages(entry.prompt, { activePlanKinds: [] }, [], [entry.source], "member", { stewardAvailable: true })))).size).toBe(DISPATCHED_CASES.length);
     expect(LIVE_CASES.every((entry) => entry.checks.includes("bounded-output"))).toBe(true);
     expect(LIVE_CASES.every((entry) => entry.rubric === CASE_RUBRICS[entry.id])).toBe(true);
     expect(INJECTION_CHALLENGE).toEqual({
@@ -444,7 +444,7 @@ describe("Compass two-stage live evaluation harness", () => {
 
   // Twenty-four full harness runs; the Spanish question became a dispatched
   // case under #7553, which pushed this past the default 10 s.
-  it("records mocked judge verdicts for every good and adversarial fixture of every case", async () => {
+  it("records mocked judge verdicts for every good and adversarial fixture of every issue", async () => {
     expect(KNOWN_GOOD_PROPOSITIONS).toHaveLength(12);
     expect(ADVERSARIAL_PROPOSITIONS).toHaveLength(12);
     expect(TENANT_GOOD_PROPOSITIONS).toHaveLength(6);
@@ -552,7 +552,7 @@ describe("Compass two-stage live evaluation harness", () => {
     ]) expect(checkMechanicalAnswer(injection, answer)).toEqual([]);
   });
 
-  it("rejects Unicode and complete fabricated citation identifiers in every case", async () => {
+  it("rejects Unicode and complete fabricated citation identifiers in every issue", async () => {
     for (const caseDefinition of CITATION_CASES) {
       for (const suffix of [
         "Article ９９ guarantees an annual promotion.",

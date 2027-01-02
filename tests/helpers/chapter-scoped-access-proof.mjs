@@ -1,6 +1,8 @@
 import {migrateLegacyStewardFixtures} from "./steward-unit-fixtures.js";
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {floorKpis,installUnflooredKpis,UNFLOORED_KPIS} from './unfloored-coordinator-kpis.js';
+import { OPEN_ALL_STEWARD_READING_SQL } from "./steward-reading.js";
 
 // #8568: fixture dates are built on the Eastern day, the day the readers count;
 // the session's current_date is the UTC day, tomorrow from 7 PM Eastern.
@@ -11,6 +13,7 @@ export async function runPreparedProofMatrix(db) {
   const people={}; let passed=0;
   await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,'Harbor Workers'),($2::uuid,$2::text,'Ridge Transit')",[org,foreignOrg]);
   await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,$1,$1,$2,9940),($3,$3,$3,$4,9941)",[chapter,org,foreign,foreignOrg]);
+  await db.query(OPEN_ALL_STEWARD_READING_SQL);
   for(const [name,role,ownChapter,ownOrg] of [
     ['admin','admin',chapter,org],['president','vp',chapter,org],['steward','steward',chapter,org],
     ['scoped',null,chapter,org],['secretary',null,chapter,org],['memberA',null,chapter,org],['memberB',null,chapter,org],['foreign',null,foreign,foreignOrg]
@@ -154,7 +157,7 @@ export async function runPreparedProofMatrix(db) {
   assert.equal(await one('select count(*)::integer v from public.member_case_files where case_id=$1',[caseA]),0);passed++;
   assert.equal(await one("select private.can_read_member_case_object('case-files',$1) v",[caseObject]),false);passed++;
   assert.equal(await one("select count(*)::integer v from public.search_member_cases('scopenoteproof',50) where case_id=$1",[caseA]),0);passed++;
-  await as('admin'); await one("select public.set_chapter_access_policy($1,true,'chapter') v",[chapter]);
+  await as('admin'); await one("select public.set_chapter_access_policy($1,true,'chapter',jsonb_build_object('steward_grievances',false,'steward_breadth','chapter')) v",[chapter]);
   await as('admin');
   await one("select public.set_member_access_role($1,$2,'coordinator',true,$3,null) v",[people.scoped.id,chapter,unitA]);
   await owner();
@@ -164,8 +167,13 @@ export async function runPreparedProofMatrix(db) {
   assert.equal(await one('select private.casework_staff_can_access($1) v',[caseA]),false);passed++;
   assert.equal(await one('select count(*)::integer v from public.member_cases where id=$1',[caseA]),0);passed++;
   await owner();await db.query('rollback to savepoint missing_staff_factor');await db.query('release savepoint missing_staff_factor');
+  // #13913: the live KPI floors its counts (never under 25); this handful of
+  // cases is counted by its unfloored twin, and the live answer must be the
+  // twin's, floored.
+  await installUnflooredKpis(db);
   await as('scoped');
-  const scopedKpis=await one('select public.get_coordinator_kpis() v');
+  const scopedKpis=await one(`select ${UNFLOORED_KPIS}() v`);
+  assert.deepEqual(await one('select public.get_coordinator_kpis() v'),floorKpis(scopedKpis));passed++;
   const scopedVisible=await one("select count(*)::integer v from public.member_cases where status='active'");
   assert.ok(scopedVisible>0);assert.equal(scopedKpis.openCases,scopedVisible);passed++;
   assert.equal(await one('select count(*)::integer v from public.member_cases where id in ($1,$2)',[caseB,privateWaiting]),0);passed++;
@@ -182,7 +190,7 @@ export async function runPreparedProofMatrix(db) {
   assert.equal(await one("select public.staff_can_see_user($1,'coordinator') v",[people.foreign.id]),true);passed++;
   assert.equal(await one('select private.casework_staff_can_read($1) v',[retainedForeign]),false);passed++;
   assert.equal(await one('select count(*)::integer v from public.member_cases where id=$1',[retainedForeign]),0);passed++;
-  assert.equal((await one('select public.get_coordinator_kpis() v')).openCases,scopedKpis.openCases);passed++;
+  assert.equal((await one(`select ${UNFLOORED_KPIS}() v`)).openCases,scopedKpis.openCases);passed++;
   await as('admin');await one('select public.set_chapter_access_member($1,$2,$3,null,false) v',[chapter,people.foreign.id,unitA]);
   await owner();await db.query('update public.member_profiles set chapter_id=$2 where id=$1',[people.foreign.id,foreign]);
   await db.query('delete from public.member_chapter_memberships where user_id=$1 and chapter_id=$2',[people.foreign.id,chapter]);
@@ -254,6 +262,7 @@ export async function runPreparedProofMatrix(db) {
   // active context is another organization must never leak through the roster.
   await owner(); const sibling='g1-sibling-'+org;
   await db.query('insert into public.chapters(id,name,slug,organization_id,order_index) values($1,$1,$1,$2,9942)',[sibling,org]);
+  await db.query(OPEN_ALL_STEWARD_READING_SQL);
   await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')",[people.memberA.id,sibling]);
   await db.query('update public.member_profiles set chapter_id=$2 where id=$1',[people.memberA.id,sibling]);
   await as('scoped'); assert.equal(await one("select public.staff_can_see_user($1,'steward') v",[people.memberA.id]),true);passed++;
@@ -270,9 +279,9 @@ export async function runPreparedProofMatrix(db) {
   await as('admin');
   await one("select public.set_member_access_role($1,$2,'coordinator',true,null,$3) v",[people.scoped.id,chapter,committee.id]);
   await as('scoped'); assert.equal(await one("select public.staff_can_see_user($1,'coordinator') v",[people.memberA.id]),true);passed++;
-  await as('admin'); await one("select public.save_chapter_committee($1,$2,'Safety','Workplace safety',(now() at time zone 'America/New_York')::date-2,(now() at time zone 'America/New_York')::date-1,true) v",[committee.id,chapter]);
+  await as('admin'); await one("select public.save_chapter_committee($1,$2,'Safety','Workplace safety',(now() at time zone 'America/New_York')::date-2,(now() at time zone 'America/New_York')::date-1,true,jsonb_build_object('name','Safety','purpose','Workplace safety','starts_on',(now() at time zone 'America/New_York')::date,'ends_on',null,'grievance_access',false)) v",[committee.id,chapter]);
   await as('scoped'); assert.equal(await one("select public.staff_can_see_user($1,'coordinator') v",[people.memberA.id]),false);passed++;
-  await as('admin'); await one("select public.save_chapter_committee($1,$2,'Safety','Workplace safety',(now() at time zone 'America/New_York')::date-2,null,true) v",[committee.id,chapter]);
+  await as('admin'); await one("select public.save_chapter_committee($1,$2,'Safety','Workplace safety',(now() at time zone 'America/New_York')::date-2,null,true,jsonb_build_object('name','Safety','purpose','Workplace safety','starts_on',(now() at time zone 'America/New_York')::date-2,'ends_on',(now() at time zone 'America/New_York')::date-1,'grievance_access',true)) v",[committee.id,chapter]);
   await as('scoped'); assert.equal(await one("select public.staff_can_see_user($1,'coordinator') v",[people.memberA.id]),true);passed++;
   await owner(); await db.query('rollback to savepoint committee_expiry_control');
   await db.query('release savepoint committee_expiry_control');

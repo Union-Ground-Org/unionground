@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RequestInviteView } from "../src/views/RequestInviteView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { afterRenderingUpdate, enableFocusFixup } from "./helpers/focusFixup.js";
+import { requestInviteCatalogue } from "../src/lib/i18n/requestInvite.js";
 
 function reply(payload, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: vi.fn().mockResolvedValue(payload) };
@@ -35,6 +36,20 @@ describe("Request an invite page", () => {
     expect(intro.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("sends one request while the first is still pending", async () => {
+    let finish;
+    const fetcher = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const { container } = renderPage({ fetcher });
+    fill();
+    const form = container.querySelector("form");
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sending…" })).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.submit(form);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    finish(reply({ accepted: true }, 202));
+    await screen.findByRole("heading", { level: 2, name: "Request sent" });
+  });
+
   it("posts the request without credentials and confirms it", async () => {
     const fetcher = vi.fn().mockResolvedValue(reply({ accepted: true }, 202));
     renderPage({ fetcher });
@@ -59,6 +74,8 @@ describe("Request an invite page", () => {
     [400, "Check your name, email address and organization, then try again."],
     [503, "Requests can't be sent from this site right now. Email us instead:"],
     [404, "Requests can't be sent from this site right now. Email us instead:"],
+    // #9538: the server's limit answer offers the support address too.
+    [429, "Requests can't be sent from this site right now. Email us instead:"],
     [502, "Your request couldn't be sent. Check your connection and try again."],
   ])("shows fixed copy for a %s answer and keeps the form", async (status, copy) => {
     renderPage({ fetcher: vi.fn().mockResolvedValue(reply({ error: "x" }, status)) });
@@ -69,11 +86,35 @@ describe("Request an invite page", () => {
     await waitFor(() => expect(alert).toHaveFocus());
     expect(screen.getByLabelText("Full name")).toHaveValue("Alex Rivera");
     // Union Ground publishes no support mailbox, so the copy names no address and offers no mailto link.
-    if (status === 503) expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+    if (status === 503 || status === 429) expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  // REQ-UG-INVITE-REQUEST-ACKNOWLEDGEMENT-20261006: owner decision
-  // October 8, 2026 (11:28 AM ET), the acknowledgement is on screen with the
+  it.each([
+    ["en", "Full name", "Email address", "Campaign or workplace", "Anything we should know? (optional)", "Send request", "We couldn’t confirm that your request reached the team."],
+    ["es", "Nombre completo", "Correo electrónico", "Campaña o centro de trabajo", "¿Algo que debamos saber? (opcional)", "Enviar solicitud", "No pudimos confirmar que tu solicitud llegara al equipo."],
+  ])("retains the invite draft and gives a support fallback for an unconfirmed response (%s)", async (lang, name, email, organization, note, send, copy) => {
+    expect(requestInviteCatalogue[lang]["requestInvite.unconfirmed"]).toContain(copy);
+    renderPage({ fetcher: vi.fn().mockResolvedValue(reply({ outcome: "unconfirmed" }, 202)), lang });
+    fireEvent.change(screen.getByLabelText(name), { target: { value: "Alex Rivera" } });
+    fireEvent.change(screen.getByLabelText(email), { target: { value: "alex@example.org" } });
+    fireEvent.change(screen.getByLabelText(organization), { target: { value: "Example Local 12" } });
+    fireEvent.change(screen.getByLabelText(note), { target: { value: "Steward" } });
+    fireEvent.click(screen.getByRole("button", { name: send }));
+
+    await waitFor(() => {
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent(copy);
+      expect(status).toHaveFocus();
+    });
+    // This edition publishes no support mailbox, so no address is offered.
+    expect(within(screen.getByRole("status")).queryByRole("link")).toBeNull();
+    expect(screen.getByLabelText(name)).toHaveValue("Alex Rivera");
+    expect(screen.getByLabelText(email)).toHaveValue("alex@example.org");
+    expect(screen.getByLabelText(organization)).toHaveValue("Example Local 12");
+    expect(screen.getByLabelText(note)).toHaveValue("Steward");
+  });
+
+  // REQ-UG-INVITE-REQUEST-ACKNOWLEDGEMENT-20261006: the acknowledgement is on screen with the
   // response window; no email goes to the typed address and nothing is stored.
   it("acknowledges on screen with the response window and the reply address, and makes one request", async () => {
     const fetcher = vi.fn().mockResolvedValue(reply({ accepted: true }, 202));
@@ -158,6 +199,17 @@ describe("Request an invite page", () => {
     fill();
     fireEvent.click(screen.getByRole("button", { name: "Send request" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("couldn't be sent");
+  });
+
+  it("disables the button while sending", async () => {
+    let resolve;
+    const fetcher = vi.fn(() => new Promise((done) => { resolve = done; }));
+    renderPage({ fetcher });
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    expect(screen.getByRole("button", { name: "Sending…" })).toHaveAttribute("aria-disabled", "true");
+    resolve(reply({ accepted: true }, 202));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Request sent" })).toBeInTheDocument());
   });
 
   it("keeps submit focused and blocks same-turn duplicates while sending", async () => {

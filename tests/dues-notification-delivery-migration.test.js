@@ -5,7 +5,7 @@ import { fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpe
 const sql = readFileSync("supabase/migrations/20260831205804_mi1_dues_notification_delivery.sql", "utf8");
 
 describe("Dues notification delivery migration", () => {
-  it("uses the canonical delivery trigger and the member preference key", () => {
+  it("uses the canonical delivery trigger and the worker preference key", () => {
     expect(sql).toContain("create or replace function private.enqueue_notification_deliveries()");
     expect(sql).toContain("'appointments', 'workload', 'dues'");
     expect(sql).toContain("pref_value := prefs -> new.kind");
@@ -60,13 +60,13 @@ describe("Dues reminder notification copy", () => {
     // Both rows are the catalogue's shoulder-test shape: no amount, no due
     // date, no chapter, and the Spanish row is a translation rather than a
     // copy of the English one.
-    for (const forbidden of [/\{amount\}/, /\{due/i, /\$/, /chapter/i]) {
+    for (const forbidden of [/\{amount\}/, /\{due/i, /\$/, /Campaign/i]) {
       expect(copy.slice(copy.indexOf("('dues.reminder'"), copy.indexOf("on conflict (key, lang)")))
         .not.toMatch(forbidden);
     }
   });
 
-  it("renders the member's own language instead of hard-coded English", () => {
+  it("renders the worker's own language instead of hard-coded English", () => {
     // The regression itself: the literals the member used to read are gone
     // from the executable body.
     expect(dispatcherBody).not.toContain("'Account update'");
@@ -102,11 +102,26 @@ describe("Dues reminder notification copy", () => {
   });
 
   it("is the newest definition of the dispatcher, so the pins above describe what applies", () => {
-    // 20261106220000 re-declares it verbatim with its stale-lease refusal on
-    // PT409 instead of 40001 (PostgREST 14 retries 40001 without limit).
-    expect(dispatcher.name).toBe("20261106220000_conflict_refusals_not_retried.sql");
-    const installed = fnBody(copyMigration, "public.dispatch_dues_reminder_attempt");
-    expect(fnBody(dispatcher.sql, "public.dispatch_dues_reminder_attempt"))
-      .toBe(installed.replace(/^create\s+function/i, "create or replace function").replace("errcode = '40001'", "errcode = 'PT409'"));
+    expect(dispatcher.name).toMatch(/_event_poll_and_minutes_notices_in_portions\.sql$/);
+    expect(dispatcherBody).toMatch(/returns jsonb\s+language plpgsql\s+security definer\s+set search_path to ''/i);
+    const executableBody = (definition) => stripComments(definition.split("$function$")[1])
+      .split("\n").filter((line) => line.trim()).join("\n");
+    // PT409 stops stale-lease retries. The currency migration also blocks a
+    // send if dues were switched off after planning; the copy stays identical.
+    // #16077 names the attempt's union around the insert, for the email and push limits.
+    const expected = executableBody(fnBody(copyMigration, "public.dispatch_dues_reminder_attempt"))
+      .replace("errcode = '40001'", "errcode = 'PT409'")
+      .replace("  select subject.user_id into recipient", [
+        "  if p_outcome = 'sent'",
+        "     and not private.organization_feature_enabled(attempt.organization_id, 'features.dues.enabled') then",
+        "    delivery_state := 'blocked';",
+        "  end if;",
+        "  select subject.user_id into recipient",
+      ].join("\n"))
+      .replace("if p_outcome = 'sent' and recipient", "if delivery_state = 'sent' and recipient")
+      .replace("elsif p_outcome = 'sent' then", "elsif delivery_state = 'sent' then")
+      .replace("      insert into public.member_notifications (user_id,", "      perform pg_catalog.set_config('private.notice_organization', attempt.organization_id::text, true);\n      insert into public.member_notifications (user_id,")
+      .replace(") returning id into notification;", ") returning id into notification;\n      perform pg_catalog.set_config('private.notice_organization', '', true);");
+    expect(executableBody(dispatcherBody)).toBe(expected);
   });
 });

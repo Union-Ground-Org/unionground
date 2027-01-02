@@ -1,0 +1,12 @@
+{
+  "note": "#8359 PIN member (the maintainers 3, Dec 7, 2026): the one call only a member without a verified second factor reaches, run by the pinMember persona alone, with the organization's PIN sign-in switch released for the call.",
+  "functions": {
+    "set_my_member_pin(p_pin text)": {
+      "reason": "A member with no verified second factor, signed in with a password within the day, sets a sign-in PIN.",
+      "arguments": {
+        "p_pin": "4829163"
+      },
+      "release": "features.security.member_pin_signin"
+    }
+  }
+}

@@ -2,17 +2,40 @@
 // dispatch it: replay its SDK method chain only after the shared writer has
 // checked the composing person and produced a captured client. All transport,
 // headers, serialization, filters and deadlines remain the real SDK's.
-export function createSessionBoundDataClient(writer, sharedClient, { verifySession } = {}) {
+import { PRIVATE_UPLOAD_EXPIRY_CLIENT } from "./privateUploadRegistration.js";
+import { sameAuthSessionLineage } from "./exactSessionStorage.js";
+import { refusedForRestriction } from "./sessionRestriction.js";
+import { readerLifetimeOf } from "./readerLifetime.js";
+
+export function createSessionBoundDataClient(writer, sharedClient, { verifySession, formUploadExpiryNotices = false, onRestricted = null } = {}) {
+  // One place for every query: a PIN session refused in the ordinary sign-in
+  // words gets the step-up refusal the screens already know how to answer.
+  async function answered(client, reply) {
+    if (reply?.error?.code !== "42501") return reply;
+    try {
+      const session = writer.sessionOf(client);
+      // The answer is about the sign-in that sent the query. After a sign-out
+      // or another sign-in, the same person's included, it is not asked for,
+      // and one still on its way is dropped.
+      const signedIn = async () => sameAuthSessionLineage(session, await writer.session());
+      if (!await signedIn() || !await refusedForRestriction(reply.error, client, session) || !await signedIn()) return reply;
+      onRestricted?.(session);
+      return { ...reply, error: { ...reply.error, message: "step-up required" } };
+    } catch {
+      return reply;
+    }
+  }
   async function run(steps) {
     if (!writer) throw new Error("The account changed before this was sent.");
-    let result = await writer.client();
+    const client = await writer.client();
+    let result = client;
     for (const [method, args] of steps) {
       // Older adapters may pin an earlier preflight token on their builder.
       // The checked client's current bearer owns this dispatch.
       if (method === "setHeader" && String(args[0]).toLowerCase() === "authorization") continue;
       result = result[method](...args);
     }
-    return result;
+    return answered(client, await result);
   }
   function query(steps) {
     let dispatched;
@@ -32,7 +55,11 @@ export function createSessionBoundDataClient(writer, sharedClient, { verifySessi
     return writer.session();
   };
   return {
-    rpc: (...args) => query([["rpc", args]]),
+    // A new composing person gets a new facade; the app's reader stays the same.
+    readerLifetime: sharedClient ? readerLifetimeOf(sharedClient) : undefined,
+    rpc: (...args) => query(formUploadExpiryNotices && args[0] === "register_member_form_file"
+      ? [["rpc", args], ["setHeader", ["x-client-info", PRIVATE_UPLOAD_EXPIRY_CLIENT]]]
+      : [["rpc", args]]),
     from: (...args) => query([["from", args]]),
     storage: {
       from: (...args) => new Proxy({}, {

@@ -3,6 +3,7 @@ import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 import {
   classifyTwilioConsent,
   parseTwilioParams,
+  persistTwilioResult,
   phoneDigest,
   providerReferenceDigest,
   requestHeader,
@@ -46,7 +47,10 @@ export default async function handler(request, response) {
   }
   const consent = classifyTwilioConsent(params.Body, params.OptOutType);
   try {
-    await supabaseRpc(
+    // By default Twilio does not deliver a text again after an error answer, so
+    // one busy moment of the database would lose a stop. Repeating is safe: the
+    // write is bound to the message number. Only the database's own true counts.
+    await persistTwilioResult(() => supabaseRpc(
       backend.url,
       backend.serviceRoleKey,
       backend.serviceRoleKey,
@@ -59,7 +63,7 @@ export default async function handler(request, response) {
         p_event_type: consent.eventType,
         p_keyword: consent.keyword,
       },
-    );
+    ));
   } catch {
     json(response, 503, { error: "record_failed" });
     return;

@@ -17,7 +17,7 @@
 // state is an explicit `{status: "clean"}` from the server for the file that
 // was asked about; everything else throws.
 
-export const PRIVATE_FILE_KINDS = ["case", "task", "form", "knowledge"];
+export const PRIVATE_FILE_KINDS = ["case", "evidence_log", "task", "form", "knowledge"];
 const KINDS = new Set(PRIVATE_FILE_KINDS);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ENDPOINT = "/api/private-files";
@@ -28,6 +28,11 @@ const ENDPOINT = "/api/private-files";
 // actor; repeating either only spends the hourly allowance.
 const RETRYABLE = new Set(["busy", "unavailable"]);
 export const PRIVATE_FILE_BACKOFF_MS = [1000, 3000];
+// The database's limit for one account, all kinds of files together
+// (authorize_private_upload_inspection). It gives the same refusal for both
+// numbers. tests/file-check-limit-wording.test.js keeps them and the words equal.
+export const PRIVATE_FILE_CHECKS_PER_HOUR = 20;
+export const PRIVATE_FILE_CHECKS_PER_DAY = 100;
 
 // `busy` and `unavailable` are both retryable and they are not the same wait.
 //
@@ -58,11 +63,9 @@ export const PRIVATE_FILE_REQUEST_TIMEOUT_MS = 45000;
 // One code per server response class. Anything unrecognised — including a
 // transport failure, an unreadable body, or a 200 that does not say `clean` —
 // lands on `unavailable`, never on success.
-// 401 and 403 are deliberately NOT the same code. 401 is the endpoint saying
-// "your MFA session is stale" — a fact about this caller's session, decided
-// before the server looks at the file at all. 403 is the merged, deliberately
-// indistinguishable answer for unknown, foreign, removed and unauthorized
-// rows, so the endpoint cannot be used to enumerate file ids.
+// Keep the status-based codes that existing callers use. The endpoint also
+// distinguishes origin and session step-up refusals from its uniform 403 for
+// unknown, foreign, removed and unauthorized rows.
 const CODE_BY_STATUS = {
   400: "invalid",
   401: "reauth-required",
@@ -83,6 +86,7 @@ const MESSAGE_BY_CODE = {
   "not-authorized": "You are not able to check this file.",
   "reauth-required": "Verify it is you before this file can be checked.",
   rejected: "This file was rejected by the safety check.",
+  expired: "This upload expired; upload the file again.",
   busy: "This file is already being checked.",
   "rate-limited": "Too many file checks. Try again later.",
   unavailable: "The file check could not be completed. Try again.",
@@ -95,6 +99,7 @@ export class PrivateFileError extends Error {
     this.code = code;
     this.retryable = RETRYABLE.has(code);
     this.retryAfterMs = details.retryAfterMs ?? null;
+    this.refusalCode = details.refusalCode;
     // Set by the download path: the bytes exist and the caller is authorized,
     // but the clean verdict aged out. The recovery is one re-inspection, not a
     // blind retry of the download.
@@ -174,8 +179,15 @@ async function inspectResponse(client, kind, fileId, signal, fetchImpl) {
     }
     throw new PrivateFileError("unavailable");
   }
-  throw new PrivateFileError(CODE_BY_STATUS[response.status] || "unavailable",
-    { retryAfterMs: retryAfterMs(response) });
+  const refusal = payload?.error;
+  if (response.status === 410 && refusal === "private-upload-expired") throw new PrivateFileError("expired");
+  const refusalCode = response.status === 403 && ["step-up-required", "untrusted-origin", "not-authorized"].includes(refusal)
+    ? refusal
+    : undefined;
+  throw new PrivateFileError(CODE_BY_STATUS[response.status] || "unavailable", {
+    retryAfterMs: retryAfterMs(response),
+    refusalCode,
+  });
 }
 
 async function inspectOnce(client, kind, fileId, signal, fetchImpl) {
@@ -213,12 +225,12 @@ async function inspectOnce(client, kind, fileId, signal, fetchImpl) {
  * @param {"case"|"task"|"form"|"knowledge"} kind
  * @param {string} fileId Feature row id — never a bucket or object name.
  * @param {{signal?: AbortSignal, attempts?: number, backoffMs?: number[],
- *   busyDeadlineMs?: number, fetchImpl?: Function}} [options]
+ *   busyDeadlineMs?: number, fetchImpl?: Function, retryUnavailable?: boolean}} [options]
  */
 export async function requestPrivateFileInspection(client, kind, fileId, options = {}) {
   const {
     signal, attempts = 3, backoffMs = PRIVATE_FILE_BACKOFF_MS,
-    busyDeadlineMs = PRIVATE_FILE_BUSY_DEADLINE_MS, fetchImpl = fetch,
+    busyDeadlineMs = PRIVATE_FILE_BUSY_DEADLINE_MS, fetchImpl = fetch, retryUnavailable = true,
   } = options;
   if (!KINDS.has(kind) || typeof fileId !== "string" || !UUID.test(fileId)) {
     throw new PrivateFileError("invalid");
@@ -255,7 +267,9 @@ export async function requestPrivateFileInspection(client, kind, fileId, options
       continue;
     }
     spent += 1;
-    if (spent >= total) throw lastError;
+    // An unavailable reply may already have cost quota. A manual re-check
+    // can poll a free busy reply, but must return this error to the caller.
+    if (!retryUnavailable || spent >= total) throw lastError;
     const wait = backoffMs[spent - 1] ?? backoffMs[backoffMs.length - 1] ?? 0;
     await sleep(Math.max(wait, lastError.retryAfterMs ?? 0), signal);
   }

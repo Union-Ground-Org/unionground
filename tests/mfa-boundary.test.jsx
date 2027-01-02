@@ -175,7 +175,7 @@ describe("client and server agree on which factor types count", () => {
   // The LAST migration that defines private.mfa_satisfied(), not a hardcoded
   // filename.
   //
-  // This is the finding two independent adversarial reviewers reached first, and
+  // This is the finding two independent reviews reached first, and
   // they were right. Applied migrations cannot be edited in place — the repo's
   // own migration-history guard forbids it — so a real server-side change never
   // arrives by editing 20260724034000. It arrives as a NEW migration doing
@@ -329,7 +329,7 @@ describe("client and server agree on which factor types count", () => {
   it("keeps the two original terms as a CONJUNCTION, not two loose substrings", () => {
     const app = stripJs(read("src/App.jsx"));
     // Pinning `nextLevel === "aal2"` and `currentLevel !== "aal2"` separately is
-    // not the same assertion: an adversarial review rewrote the pair as `||`,
+    // not the same assertion: a review rewrote the pair as `||`,
     // which re-challenges every TOTP member forever even at aal2, and both
     // separate pins still passed. Pin the conjunction.
     expect(app).toContain('assurance.nextLevel === "aal2" && assurance.currentLevel !== "aal2"');
@@ -377,8 +377,8 @@ describe("client and server agree on which factor types count", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Everything above reads source text. Text pins see SPELLING, not meaning: an
-// adversarial review appended `|| true` to the old inline expression and every
+// Everything above reads source text. Text pins see SPELLING, not meaning: a
+// review appended `|| true` to the old inline expression and every
 // pin in this file still passed. So the decision is now a pure exported
 // function, and this is the truth table nothing in the repo had.
 // ---------------------------------------------------------------------------
@@ -482,8 +482,8 @@ describe("admin reset revokes live sessions", () => {
 
 // The /reset recovery screen — takeAuthFragment's history scrub, the
 // PASSWORD_RECOVERY-only unlock, its language resolution and RESET_KEYS
-// coverage — was removed with the member-facing password path (owner ruling
-// 2026-07-31): no resetPasswordForEmail call remains to mint a recovery link.
+// coverage — was removed with the member-facing password path:
+// no resetPasswordForEmail call remains to mint a recovery link.
 
 describe("mfa and admin-reset i18n coverage", () => {
   it("covers the MFA and admin-reset keys in both locales", () => {
@@ -551,8 +551,8 @@ describe("MfaChallenge with more than one verified factor", () => {
   it("refuses a factor type it cannot verify instead of trying to", async () => {
     // The set-equality guard unions matches across the whole file, and
     // MfaSettings has three factor_type sites — so widening THIS filter alone
-    // leaves the file's set at {totp} and every text assertion passes. An
-    // adversarial review demonstrated exactly that escape. This is the
+    // leaves the file's set at {totp} and every text assertion passes. A
+    // review demonstrated exactly that escape. This is the
     // behavioural pin that closes it.
     //
     // It also documents the contract the shell gate now depends on: if

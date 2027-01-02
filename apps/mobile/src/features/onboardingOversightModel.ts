@@ -2,6 +2,15 @@
 // the shapes of the staff onboarding oversight payload, normalized by the
 // shared web adapter, and the one rule the native roster applies to it.
 
+export function onboardingStatusLabel(status: string) {
+  switch (status) {
+    case 'not_started': return 'Not started';
+    case 'in_progress': return 'In progress';
+    case 'completed': return 'Completed';
+    default: return 'Status unavailable';
+  }
+}
+
 export type NativeOversightMember = {
   planId: string;
   memberUserId: string;
@@ -48,7 +57,7 @@ export function nativeSkipReason(value: string): string | null {
 export type NativeSkipDraft = { stepId: string; text: string };
 
 /**
- * #7022 gate r2s1: the skip form belongs to the step it was opened for. When
+ * #7022: the skip form belongs to the step it was opened for. When
  * the member's next open step changes (another device finished it, or a
  * reload moved on), the form closes and its reason is dropped, so a reason
  * typed for one step is never sent with the next.

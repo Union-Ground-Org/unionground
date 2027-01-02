@@ -1,23 +1,31 @@
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { Animated, BackHandler, Easing, Keyboard, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { Animated, BackHandler, Easing, Keyboard, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { contentStartInset, quickActionsGestureBandTop } from '../lib/chrome';
+import { contentStartInset, quickActionsGestureBandTop, readHomeDrawerReveal, setCompassDrawerEngaged, useHomeDrawerShown } from '../lib/chrome';
+import { pinnedRowContentInset } from '../lib/chromeGeometry';
+import { compassPageForPath } from '../lib/compassPages';
+import { forgetCompassVisits } from '../lib/compassVisit';
+import { DRAWER_DRAG_IDLE_MS, DRAWER_SNAP_DEADLINE_MS, DRAWER_SNAP_MS, sideDrawerTarget, useDrawerRecoveryTimer } from '../lib/drawerRecovery';
 import { nativeTabPath, quickActionsPathEligible, quickCaptureScope } from '../lib/quickActions';
+import { overlayEdges, useReadingRegions, useSideTabs } from '../lib/readingRegions';
 import { useReduceMotion } from '../lib/reduceMotion';
+import { useTabRootExitBand } from '../lib/tabRootExitBand';
 import { useHeldScreenScope } from '../lib/heldScreenScope';
 import { haptics } from '../services/haptics';
 import { useApp } from '../state/AppProvider';
-import { elevation } from '../theme/elevation';
+import { useNativeUi } from '../lib/useNativeUi';
+import { elevation, overlayDim } from '../theme/elevation';
 import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { CompassPanel } from './CompassPanel';
 
 const DRAWER_WIDTH_RATIO = 0.86;
 const DRAWER_CARD_RADIUS = 28;
-// p1-wave2a P2: this panel was the last shared surface still declaring a shadow
+// This panel was the last shared surface still declaring a shadow
 // by hand — `0 -8px 24px 18%` beside `shadowColor: theme.foreground` — which is
 // the level-3 pass at three wrong numbers and a hue the ladder does not use.
 // It takes the token instead, with the same rotation the Home carousel applies
@@ -25,14 +33,22 @@ const DRAWER_CARD_RADIUS = 28;
 const L3_EDGE_OFFSET = elevation.level3.shadowOffset?.height ?? 0;
 // Android gesture navigation consumes horizontal drags that begin inside its
 // ~28px system back band, so an arm zone of exactly that band left the drawer
-// unreachable on the Pixel 10a. Android widens the zone past the system strip;
-// iOS keeps the tight edge so content swipes stay unclaimed. Where the wider
-// band crosses a native horizontal scroller (the Work case board, the
-// Messages quick row), the scroller's native interception wins the race and
-// the drawer simply stays edge-armed elsewhere on that screen — the same
-// reach it had before, never less.
-const EDGE_PAN_WIDTH = Platform.select({ android: 64, default: 28 });
-const DIRECTION_LOCK = 10;
+// unreachable on the Pixel 10a. Android widens the zone past the system strip.
+// The band is measured from the content's edge, not the window's: an iPhone
+// Duo and an open Android foldable keep their tabs on that edge, and a band
+// under them was almost out of reach.
+const EDGE_PAN_WIDTH = Platform.select({ android: 64, default: 40 });
+// The drag is a native pan (react-native-gesture-handler, as BottomSheet's).
+// As a JavaScript responder it lost the finger to any list or tab bar that
+// began to scroll: the panel never came, or came part of the way and went
+// back. It claims sooner than a sideways scroller (about 10 pt) and gives up
+// at once when the finger goes up or down, so lists scroll as before.
+const SNAP_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+const EDGE_CLAIM = 8;
+// The library takes a width with an edge and another edge together; its type
+// names only one of the two.
+type EdgeBand = { right: number; width: number };
+const VERTICAL_GIVE_UP = 14;
 
 export function QuickActionsDrawer({ children }: PropsWithChildren) {
   const theme = useTheme();
@@ -40,14 +56,26 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
   const pathname = usePathname();
   const { width, height } = useWindowDimensions();
   const { mode, previewHat, locked, privacyCovered, session, chapterMemberships, organizationID } = useApp();
+  const { t } = useNativeUi();
   const active = (mode === 'preview' || mode === 'authenticated')
     && !locked
     && !privacyCovered
     && quickActionsPathEligible(pathname);
-  const drawerWidth = Math.min(width * DRAWER_WIDTH_RATIO, 400);
+  const regions = useReadingRegions(width, height);
+  const sideTabs = useSideTabs();
+  // Compass opens from the right. Keep it on that surface of a book fold,
+  // or above a horizontal fold, without moving the full-window scrim.
+  const safe = overlayEdges({ width, height }, insets, regions,
+    { x: width - insets.right, y: 0, width: 0, height: 0 });
+  const drawerBottom = safe.bottom - insets.bottom;
+  const drawerWidth = Math.min(width * DRAWER_WIDTH_RATIO, 400, width - safe.left - safe.right + insets.right);
   // The one content start line, like every other surface: the drawer no longer
   // reserves a band for the hat pill, which floats free of it now.
-  const topPad = contentStartInset(insets.top);
+  // Under the store demo's labelled Exit demo the panel starts below that
+  // control's 48pt tap band, as Screen and Home's drawers do, so Close Compass
+  // never sits where a tap ends the demo (#11061; #11072).
+  const exitBand = useTabRootExitBand();
+  const topPad = exitBand ? pinnedRowContentInset(insets.top, spacing.xs, 0) : contentStartInset(insets.top);
   const captureScope = quickCaptureScope(
       mode,
       previewHat,
@@ -58,18 +86,23 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
 
   // 0 = closed, 1 = fully open; the panel and scrim interpolate from this.
   const openAmount = useRef(new Animated.Value(0)).current;
-  const amountValue = useRef(0);
+  // How far the panel is out, kept by this file: the last drag position or the
+  // side it rests on. The animated value runs on the native driver, and once it
+  // has, a listener on it is not told of a drag's positions: on an iPhone Duo it
+  // read 0 after a full drag, so every slow drag was sent back on release and
+  // only a flick opened Compass.
+  const known = useRef(0);
   const gestureStart = useRef(0);
+  // The snap under way, to know where a finger catches the panel.
+  const snapRun = useRef({ from: 0, to: 0, at: 0 });
+  const dragging = useRef(false);
+  const { clearRecovery, recoverAfter } = useDrawerRecoveryTimer();
   const [engaged, setEngaged] = useState(false);
   const [open, setOpen] = useState(false);
   const returnAfterCheck = useRef(false);
   const activeRef = useRef(active);
   const openRef = useRef(open);
   const drawerWidthRef = useRef(drawerWidth);
-  const widthRef = useRef(width);
-  // Bottom band reserved for the real platform tab bar, so an edge swipe never
-  // steals native tab presses or keeps the removed capsule's dead zone alive.
-  const tabBandTopRef = useRef(0);
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   // The Android back handler and the pan responder both capture a `snapTo`
   // from the render that registered them, so the setting has to be read
@@ -81,23 +114,36 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
   activeRef.current = active;
   openRef.current = open;
   drawerWidthRef.current = drawerWidth;
-  widthRef.current = width;
   reduceMotionRef.current = reduceMotion;
   const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'other';
-  tabBandTopRef.current = quickActionsGestureBandTop(height, insets.bottom, platform, nativeTabPath(pathname));
+  // Bottom band reserved for the real platform tab bar, so an edge swipe never
+  // steals native tab presses or keeps the removed capsule's dead zone alive.
+  const tabBand = Math.max(0, height - quickActionsGestureBandTop(height, insets.bottom, platform, nativeTabPath(pathname) && !sideTabs));
+  const edgeWidth = EDGE_PAN_WIDTH + safe.right;
+  // Home's All features drawer owns the edge while it shows (#14101).
+  const homeDrawerShown = useHomeDrawerShown();
+  const page = useMemo(() => compassPageForPath(pathname), [pathname]);
+
+  const stopSnap = useCallback(() => {
+    clearRecovery();
+    const previous = animation.current;
+    // Invalidate the old snap before stop() can deliver its completion.
+    animation.current = null;
+    previous?.stop();
+  }, [clearRecovery]);
 
   useEffect(() => {
-    const listener = openAmount.addListener(({ value }) => {
-      amountValue.current = value;
-    });
-    return () => openAmount.removeListener(listener);
-  }, [openAmount]);
+    return () => {
+      dragging.current = false;
+      stopSnap();
+    };
+  }, [stopSnap]);
 
   useEffect(() => {
     if (active) {
       if (returnAfterCheck.current) {
         returnAfterCheck.current = false;
-        openAmount.setValue(1); setEngaged(true); setOpen(true);
+        openAmount.setValue(1); known.current = 1; setEngaged(true); setOpen(true);
       }
       return;
     }
@@ -108,11 +154,78 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
     returnAfterCheck.current = !locked && (mode === 'booting' || (mode === 'authenticated' && privacyCovered)) && quickActionsPathEligible(pathname);
     // The route or session left drawer territory (lock cover, sign-out,
     // navigation to Home): dismiss immediately rather than animating.
-    animation.current?.stop();
+    dragging.current = false;
+    stopSnap();
     openAmount.setValue(0);
+    known.current = 0;
     setEngaged(false);
     setOpen(false);
-  }, [active, engaged, locked, mode, openAmount, pathname, privacyCovered]);
+  }, [active, engaged, locked, mode, openAmount, pathname, privacyCovered, stopSnap]);
+
+  // What a demo visitor asked is held in memory only and ends with the visit.
+  const signedOut = mode === 'signedOut';
+  useEffect(() => { if (signedOut) forgetCompassVisits(); }, [signedOut]);
+
+  // The DEMO pill's tip hides while the panel is up (lib/chrome.ts).
+  useEffect(() => {
+    setCompassDrawerEngaged(active && engaged);
+    return () => { setCompassDrawerEngaged(false); };
+  }, [active, engaged]);
+
+  // The resting state every snap path lands on, animated or not.
+  const settle = useCallback((target: 0 | 1) => {
+    known.current = target;
+    if (target === 0) {
+      setEngaged(false);
+      setOpen(false);
+    } else {
+      setOpen(true);
+    }
+  }, []);
+
+  // Stops a snap under way where it is. The native driver does not tell where
+  // that is, so the snap's own curve says.
+  const holdStill = useCallback(() => {
+    if (animation.current) {
+      const { from, to, at } = snapRun.current;
+      known.current = from + (to - from) * SNAP_EASING(Math.min(1, (Date.now() - at) / DRAWER_SNAP_MS));
+    }
+    stopSnap();
+  }, [stopSnap]);
+
+  const snapTo = useCallback((target: 0 | 1) => {
+    dragging.current = false;
+    holdStill();
+    // An opening snap mounts the panel it moves.
+    if (target === 1) setEngaged(true);
+    if (reduceMotionRef.current) {
+      // Reduce Motion: the panel and scrim go straight to the resting value
+      // instead of travelling for 360ms, and the same completion work runs so
+      // gesture release, hardware back and programmatic open or close settle
+      // exactly where the animated path leaves them.
+      openAmount.setValue(target);
+      settle(target);
+      return;
+    }
+    snapRun.current = { from: known.current, to: target, at: Date.now() };
+    const snap = Animated.timing(openAmount, {
+      toValue: target,
+      duration: DRAWER_SNAP_MS,
+      easing: SNAP_EASING,
+      useNativeDriver: true,
+    });
+    animation.current = snap;
+    function finishSnap(finished: boolean) {
+      if (animation.current !== snap) return;
+      animation.current = null;
+      clearRecovery();
+      // Even an almost transparent scrim intercepts touches until it unmounts.
+      if (!finished) openAmount.setValue(target);
+      settle(target);
+    }
+    recoverAfter(DRAWER_SNAP_DEADLINE_MS, () => finishSnap(false));
+    snap.start(({ finished }) => finishSnap(finished));
+  }, [clearRecovery, holdStill, openAmount, recoverAfter, settle]);
 
   useEffect(() => {
     if (!engaged) return;
@@ -121,87 +234,72 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
       return true;
     });
     return () => subscription.remove();
-  }, [engaged]);
+  }, [engaged, snapTo]);
 
-  // The resting state every snap path lands on, animated or not.
-  function settle(target: 0 | 1) {
-    if (target === 0) {
-      setEngaged(false);
-      setOpen(false);
-    } else {
-      setOpen(true);
-    }
-  }
-
-  function snapTo(target: 0 | 1) {
-    animation.current?.stop();
-    if (reduceMotionRef.current) {
-      // Reduce Motion: the panel and scrim go straight to the resting value
-      // instead of travelling for 360ms, and the same completion work runs so
-      // gesture release, hardware back and programmatic open or close settle
-      // exactly where the animated path leaves them.
-      animation.current = null;
-      openAmount.setValue(target);
-      settle(target);
-      return;
-    }
-    animation.current = Animated.timing(openAmount, {
-      toValue: target,
-      duration: 360,
-      easing: Easing.bezier(0.32, 0.72, 0, 1),
-      useNativeDriver: true,
-    });
-    animation.current.start(({ finished }) => {
-      if (!finished) return;
-      settle(target);
-    });
-  }
+  const cancelDrag = useCallback(() => {
+    if (!dragging.current) return;
+    snapTo(known.current > 0.5 ? 1 : 0);
+  }, [snapTo]);
 
   function close() {
     void haptics.select();
     snapTo(0);
   }
 
-  const pan = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (event, gesture) => {
-      if (!activeRef.current) return false;
-      if (Math.abs(gesture.dx) <= DIRECTION_LOCK) return false;
-      if (Math.abs(gesture.dx) <= Math.abs(gesture.dy) * 1.15) return false;
-      if (openRef.current) return true;
-      const startX = event.nativeEvent.pageX - gesture.dx;
-      const startY = event.nativeEvent.pageY - gesture.dy;
-      if (startY >= tabBandTopRef.current) return false;
-      return startX >= widthRef.current - EDGE_PAN_WIDTH && gesture.dx < 0;
-    },
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
-      animation.current?.stop();
-      gestureStart.current = amountValue.current;
-      setEngaged(true);
-      Keyboard.dismiss();
-    },
-    onPanResponderMove: (_, gesture) => {
-      const next = gestureStart.current - gesture.dx / drawerWidthRef.current;
-      openAmount.setValue(Math.max(0, Math.min(1, next)));
-    },
-    onPanResponderRelease: (_, gesture) => {
-      const current = amountValue.current;
-      const projected = current - (gesture.vx * 220) / drawerWidthRef.current;
-      const target = projected > 0.35 || current > 0.5 ? 1 : 0;
-      snapTo(target);
-      if (target === 1 && !openRef.current) void haptics.select();
-    },
-    onPanResponderTerminate: () => {
-      snapTo(amountValue.current > 0.5 ? 1 : 0);
-    },
-  }), [openAmount]);
+  const beginDrag = useCallback(() => {
+    if (!activeRef.current) return;
+    // A finger that catches a moving panel takes it from where it is.
+    holdStill();
+    dragging.current = true;
+    gestureStart.current = known.current;
+    setEngaged(true);
+    Keyboard.dismiss();
+    recoverAfter(DRAWER_DRAG_IDLE_MS, cancelDrag);
+  }, [cancelDrag, holdStill, recoverAfter]);
+
+  const drag = useCallback((translationX: number) => {
+    if (!dragging.current) return;
+    recoverAfter(DRAWER_DRAG_IDLE_MS, cancelDrag);
+    known.current = Math.max(0, Math.min(1, gestureStart.current - translationX / drawerWidthRef.current));
+    openAmount.setValue(known.current);
+  }, [cancelDrag, openAmount, recoverAfter]);
+
+  const endDrag = useCallback((velocityX: number) => {
+    if (!dragging.current) return;
+    const target = sideDrawerTarget(known.current, -velocityX, openRef.current);
+    if (target === 1 && !openRef.current) void haptics.select();
+    snapTo(target);
+  }, [snapTo]);
+
+  // Two pans on one set of callbacks: from the edge band while the panel is
+  // closed, and from anywhere on the panel or the dimmed page while it is up.
+  // Neither changes as a drag mounts the panel, which would end that drag.
+  // A pan that never started, or lost to the other one, ends nothing.
+  const sidePan = useMemo(() => () => {
+    let started = false;
+    return Gesture.Pan()
+      .runOnJS(true)
+      .failOffsetY([-VERTICAL_GIVE_UP, VERTICAL_GIVE_UP])
+      .onStart(() => { started = true; beginDrag(); })
+      .onUpdate((event) => { drag(event.translationX); })
+      // A drag the system takes away also ends here, without success: Android's
+      // back swipe starts in this strip, and its speed must not open Compass.
+      .onEnd((event, success) => { if (success) endDrag(event.velocityX); else cancelDrag(); })
+      .onFinalize((_event, success) => { if (started && !success) cancelDrag(); started = false; });
+  }, [beginDrag, cancelDrag, drag, endDrag]);
+  const edgePan = useMemo(() => sidePan()
+    .activeOffsetX(-EDGE_CLAIM)
+    .hitSlop({ right: 0, width: edgeWidth, bottom: -tabBand } as EdgeBand)
+    .enabled(active && !open && !homeDrawerShown), [active, edgeWidth, homeDrawerShown, open, sidePan, tabBand]);
+  // Both ways, so a finger can also catch the panel while it closes.
+  const panelPan = useMemo(() => sidePan().activeOffsetX([-EDGE_CLAIM, EDGE_CLAIM]), [sidePan]);
 
   const translateX = openAmount.interpolate({ inputRange: [0, 1], outputRange: [drawerWidth, 0] });
   const scrimOpacity = openAmount.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
 
   return (
-    <View style={styles.fill} {...pan.panHandlers}>
+    <GestureDetector gesture={edgePan}>
+    <View collapsable={false} style={styles.fill}>
       <View
         style={styles.fill}
         accessibilityElementsHidden={engaged}
@@ -209,6 +307,8 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
         accessibilityActions={active ? [{ name: 'magicTap', label: 'Open the Guide' }] : undefined}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName !== 'magicTap' || !activeRef.current) return;
+          // As the edge gesture: never over Home's open All features (#14101).
+          if (readHomeDrawerReveal() > 0) return;
           setEngaged(true);
           snapTo(1);
         }}
@@ -216,11 +316,12 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
         {children}
       </View>
       {engaged || returnAfterCheck.current ? (
-        <View style={[StyleSheet.absoluteFill, !active || !engaged ? { display: 'none' } : null]} pointerEvents="box-none" accessibilityElementsHidden={!active || !engaged} importantForAccessibility={!active || !engaged ? 'no-hide-descendants' : 'auto'}>
+        <GestureDetector gesture={panelPan}>
+        <View collapsable={false} style={[StyleSheet.absoluteFill, !active || !engaged ? { display: 'none' } : null]} pointerEvents="box-none" accessibilityElementsHidden={!active || !engaged} importantForAccessibility={!active || !engaged ? 'no-hide-descendants' : 'auto'}>
           <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, { opacity: scrimOpacity }]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close the Guide"
+              accessibilityLabel={t('Close the Guide')}
               onPress={close}
               style={styles.fill}
             />
@@ -231,6 +332,10 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
               styles.panel,
               {
                 width: drawerWidth,
+                right: safe.right - insets.right,
+                top: safe.top - insets.top,
+                bottom: drawerBottom,
+                paddingRight: insets.right,
                 backgroundColor: theme.background,
                 borderColor: theme.border,
                 transform: [{ translateX }],
@@ -238,13 +343,16 @@ export function QuickActionsDrawer({ children }: PropsWithChildren) {
             ]}
           >
             <View style={styles.fill}>
-              <PanelClose label="Close the Guide" topPad={topPad} onPress={close} />
-              <CompassPanel key={scope} bottomSafeArea={insets.bottom} onRouteOut={close} />
+              <PanelClose label={t('Close the Guide')} topPad={topPad} onPress={close} />
+              <CompassPanel key={scope} inDrawer drawerBottom={Platform.OS === 'ios' || regions?.divisions.length ? drawerBottom : undefined}
+                bottomSafeArea={insets.bottom} onRouteOut={close} origin={page?.origin ?? null} />
             </View>
           </Animated.View>
         </View>
+        </GestureDetector>
       ) : null}
     </View>
+    </GestureDetector>
   );
 }
 
@@ -266,7 +374,7 @@ function PanelClose({ label, topPad, onPress }: { label: string; topPad: number;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  scrim: { backgroundColor: 'rgba(20,17,22,0.4)' },
+  scrim: { backgroundColor: overlayDim },
   panel: {
     position: 'absolute',
     top: 0,

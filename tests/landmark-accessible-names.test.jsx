@@ -48,6 +48,7 @@ function collisions(container) {
 
 afterEach(() => {
   window.history.replaceState({}, "", "/");
+  vi.unstubAllGlobals();
 });
 
 describe("concurrent landmarks never share a role and a name", () => {
@@ -77,6 +78,8 @@ describe("concurrent landmarks never share a role and a name", () => {
     }
 
     it(`names the legal on-page index once in ${lang}`, () => {
+      // Exercise the open side index rather than the phone's folded contents.
+      vi.stubGlobal("innerWidth", 800);
       const { container } = render(<LanguageProvider lang={lang}><LegalView page="privacy" /></LanguageProvider>);
       const index = container.querySelector(".public-document-index");
       const indexName = index.querySelector("strong").textContent.trim();

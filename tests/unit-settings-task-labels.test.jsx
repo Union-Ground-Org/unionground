@@ -84,8 +84,10 @@ describe("unit labels on task lists", () => {
     }
     render(<WithLang><Harness tasks={TASKS} chapterId="wor" onOpenTask={vi.fn()} onUpdate={vi.fn(async () => ({}))} onCreateDate={vi.fn(async () => ({ id: "task-date" }))} liveAnnounce={vi.fn()} /></WithLang>);
     const chips = [...document.querySelectorAll(".kan-chip")].map((chip) => chip.getAttribute("aria-label"));
-    // The title leads and the key follows it (#9529 B-48): "Unit task, WOR-1, Team A, …".
-    expect(chips.some((label) => /^Unit task, \S+, Team A,/.test(label))).toBe(true);
+    // The title leads and the key follows it (#9529 B-48), then the status and
+    // the unit as the chip draws them (BUG-UG-CALENDAR-TASK-LABEL-IN-NAME-20261213):
+    // "Unit task, WOR-1, To do, Team A, …".
+    expect(chips.some((label) => /^Unit task, WOR-\d+, [^,]+, Team A,/.test(label))).toBe(true);
     expect(chips.some((label) => label.includes("Chapter task,") && !label.includes(CHAPTER_SETTINGS))).toBe(true);
     expect(chips.some((label) => label.includes("Older task") && label.includes(CHAPTER_SETTINGS))).toBe(false);
   });

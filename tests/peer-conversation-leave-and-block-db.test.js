@@ -263,7 +263,7 @@ live("two-person conversations close when a person leaves, and either person can
       }
 
       // An organization administrator is in scope of every chapter conversation
-      // of the organization, a code-route one too (ruling Q2).
+      // of the organization, a code-route one too.
       await db.query("insert into public.organization_role_grants(organization_id,user_id,role) values($1,$2,'admin')", [f.org, ben.id]);
       expect(await stateOf(ann, conversation)).toBe("open");
       await db.query("delete from public.organization_role_grants where organization_id=$1 and user_id=$2", [f.org, ben.id]);
@@ -341,7 +341,7 @@ live("two-person conversations close when a person leaves, and either person can
       const conversation = await codeConversation(f, ann, ben);
       expect((await send(ben, conversation, "Hello")).ok).toBe(true);
 
-      expect(await block(ann, conversation)).toEqual({ ok: true, value: { id: conversation, state: "blocked_by_viewer" } });
+      expect(await block(ann, conversation)).toEqual({ ok: true, value: { id: conversation, state: "blocked_by_viewer", blockedId: ben.id, chapterId: f.main } });
       // Blocking twice is harmless; a non-participant gets one flat refusal and writes nothing.
       expect((await block(ann, conversation)).value.state).toBe("blocked_by_viewer");
       expect(await block(cal, conversation)).toEqual({ ok: false, code: "22023", message: "message unavailable", detail: "peer_conversation_unavailable" });
@@ -482,7 +482,7 @@ live("two-person conversations close when a person leaves, and either person can
     } finally { await db.query("rollback"); }
   }, 120_000);
 
-  //  round 1 (r1s2/r2s1, r1s3/r2s3): renewing contact by code refuses a
+  // Renewing contact by code refuses a
   // target who is suspended or left exactly as it refuses a blocked pair, and
   // accepting the renewal returns the conversation's kept history.
   it("refuses a renewal to a person who left or is suspended exactly as to a blocked pair, and an accepted renewal keeps the history", async () => {

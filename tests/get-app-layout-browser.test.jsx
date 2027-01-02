@@ -17,7 +17,7 @@ describe.each(["en", "es"])("get-app first screen (%s)", (lang) => {
     it.each([1440, 390, 320])(`fits the device choices with ${theme} at %i CSS px`, async (width) => {
       localStorage.setItem("sg-lang", lang);
       const { container } = render(<StandaloneLanguageShell languageSwitch>
-        <GetAppView origin="https://unionground.net" userAgent="" />
+        <GetAppView origin="https://unionground.org" userAgent="" />
       </StandaloneLanguageShell>);
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       try {

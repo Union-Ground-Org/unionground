@@ -1,7 +1,7 @@
 // Union Ground's public union catalog (Phase 3a) routed /orgs/<slug> to a
 // public organization landing page and /unions/claim/confirm to a claim
 // confirmation. Union Ground leaves the public chapter directory and the
-// public union catalog out (owner decision), so App sends every one of those
+// public union catalog out, so App sends every one of those
 // addresses to the not-found page, never into the worker shell, and never
 // asks a server about them.
 import { render, screen } from "@testing-library/react";
@@ -18,6 +18,12 @@ afterEach(() => {
 });
 
 describe("retired public organization routes in App", () => {
+  it("sends a malformed slug to the not-found page", async () => {
+    window.history.replaceState({}, "", "/orgs/Not_A_Slug");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+  });
+
   it.each([
     "/orgs/example-workers-local-1",
     "/orgs/example-workers-local-1/",

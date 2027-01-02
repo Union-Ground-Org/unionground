@@ -1,0 +1,64 @@
+/* Signed-out pages in the zoomed-phone tier; see shared.css. */
+@media (max-width: 319px) {
+  /* Home: cards give their side space to the words. */
+  :root .site-home-reading { grid-template-columns: minmax(0, 1fr); }
+  :root .site-home-reading__link { padding-inline: 14px; }
+  :root .site-home-group { padding-inline: 14px; }
+  :root .site-home-group__head { flex-wrap: wrap; }
+  :root .site-home-group__title { min-width: 0; }
+  :root .site-home-rows__item { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  :root .site-home-practice .site-home-practice-inside { padding-inline: 10px; }
+  :root .site-home-practice .site-home-practice-steps button { flex-wrap: wrap; padding: 10px; }
+  :root .site-home-practice .site-home-practice-steps button > :not(.site-home-practice-number) { flex: 1 1 100%; order: 1; }
+  :root .site-home-seats__tabs { padding: 8px; }
+  :root .site-home-seats__tab { padding-inline: 8px; }
+  :root .land-interest { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
+  :root .site-home-close .land-interest { padding: 12px 8px; }
+  :root .land-interest .land-interest-unavailable { padding: 12px 8px; }
+  :root .site-home-seats__panel { padding-inline: 12px; }
+  :root .site-home-seats__demo .site-demo-roles a { padding-inline: 0; }
+  :root .site-home-seats__demo .site-demo-roles a > .site-icon { display: none; }
+  :root .site-home-explore { flex-wrap: wrap; }
+  :root .site-demo-label { flex-wrap: wrap; justify-content: flex-start; }
+
+  /* The information pages: less space around the text, and a tile's text at
+     its full width instead of beside an icon. */
+  :root .legal-page { padding-inline: 12px; }
+  :root .legal-page .contact-routes > section.contact-route { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
+  :root .legal-page .contact-routes > section.contact-route > :not(.contact-route__icon) { grid-column: 1; }
+  :root .legal-page .contact-routes > section.contact-route > .contact-route__icon { grid-row: auto; }
+  :root .legal-page :is(.legal-status, .legal-table__cell) { white-space: normal; }
+  :root .pricing-free__figure { font-size: 2.5rem; }
+  :root .press-boilerplates article,
+  :root .press-marks figure,
+  :root .press-gallery figure,
+  :root .press-video { padding-inline: 10px; }
+  :root .press-boilerplates article,
+  :root .press-video,
+  :root .press-film { grid-template-columns: minmax(0, 1fr); }
+  :root .press-film__play { padding-inline: 10px; }
+  :root .press-social.press-social--grid { grid-template-columns: minmax(0, 1fr); }
+  :root .press-look-type,
+  :root .press-look { grid-template-columns: minmax(0, 1fr); }
+  :root .legal-page .union-network-nav > div { grid-template-columns: minmax(0, 1fr); }
+
+  /* Cards of the request, sign-in and get-the-app pages. */
+  :root .site-join__title { font-size: 1.75rem; }
+  :root .site-join__step { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  :root :is(.auth-card, .sgauth-card, .gapp-card) { padding-inline: 14px; }
+  :root .gapp-item { padding-inline: 10px; }
+  :root .store-badges-list li { flex: 1 1 100%; }
+  :root .store-badge img { max-width: 100%; height: auto; }
+  :root .gapp-after > summary { padding-block: 8px; }
+  /* A field gives the picture beside it away before its own words. */
+  :root .auth-card label > div { padding-inline: 8px; }
+  :root .auth-card label > div > svg { display: none; }
+
+  @media (max-width: 240px) {
+    :root .site-home-seats__tab { grid-template-columns: minmax(0, 1fr) 12px; row-gap: 4px; }
+    :root .site-home-seats__tab > .site-home-seats__avatar { grid-area: 1 / 1; }
+    :root .site-home-seats__tab > .site-home-seats__tab-role { grid-area: 2 / 1; }
+    :root .site-home-seats__tab > .site-home-seats__tab-title { grid-area: 3 / 1; margin-top: 0; }
+    :root .follow-us .follow-us__list { grid-template-columns: minmax(0, 1fr); }
+  }
+}

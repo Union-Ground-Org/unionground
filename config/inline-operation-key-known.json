@@ -4,7 +4,7 @@
     "apps/mobile/src/features/guideLayers/staffGuidesData.ts": 1,
     "src/features/engagement/api.js": 1,
     "src/features/knowledge/knowledgeApi.js": 6,
-    "src/lib/caseworkApi.js": 5,
+    "src/lib/caseworkApi.js": 4,
     "src/lib/memberApi.js": 2,
     "src/lib/siteGuide.js": 1
   }

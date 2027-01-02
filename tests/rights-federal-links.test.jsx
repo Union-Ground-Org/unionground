@@ -72,7 +72,7 @@ describe("the federal law section", () => {
     expect(loadRegulations).toHaveBeenCalledTimes(1);
   });
 
-  // G7 review of #8085 (P2): an act is never listed with an empty part list
+  // #8085: an act is never listed with an empty part list
   // while the regulations index is loading or after it failed.
   it("stays on the loading line until the regulations index is in, then lists everything", async () => {
     let resolveRegulations;

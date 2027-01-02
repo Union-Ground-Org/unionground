@@ -1,0 +1,19 @@
+{
+  "note": "#15509: requests to take a catalog form down are platform rows about public-record forms, independent of tenant state.",
+  "functions": {
+    "get_operator_catalog_form_takedown_requests(p_reviewed boolean)": {
+      "reason": "#15509: the stepped-up platform operator reads the waiting requests, one fictional request in each world; every other persona is refused without data.",
+      "arguments": {
+        "p_reviewed": false
+      }
+    },
+    "review_catalog_form_takedown_request(p_id uuid, p_outcome text, p_note text)": {
+      "reason": "#15509: the stepped-up platform operator decides the same fictional request in each world and its form is taken down; every other persona is refused without changing either.",
+      "arguments": {
+        "p_id": "@b8359o__takedownRequest",
+        "p_outcome": "taken_down",
+        "p_note": "Fictional non-interference proof"
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "note": "#13177: chapter and workspace reads stay scoped. Profile recovery lists only the caller's own organizations, including former ones, then verifies the chosen organization on every page.",
+  "functions": {
+    "get_chapter_release_time(p_period_start date)": {
+      "reason": "#13177: the stewards' release time in the caller's own chapter for the current pay period; another chapter's or organization's sessions must not appear.",
+      "arguments": {}
+    },
+    "get_my_release_time()": {
+      "reason": "#13177: the caller's own running session and totals in their selected chapter.",
+      "arguments": {}
+    },
+    "get_my_release_time_recovery(p_organization_id uuid, p_before timestamp with time zone)": {
+      "reason": "#13177: another person's sessions must never appear in the caller's private recovery chooser.",
+      "arguments": {}
+    },
+    "get_release_time_policy()": {
+      "reason": "#13177: the caller's own organization's pay period and cap.",
+      "arguments": {}
+    },
+    "list_my_release_time(p_before timestamp with time zone, p_limit integer)": {
+      "reason": "#13177: the caller's own sessions, newest first; another organization's, chapter's or person's sessions must never appear.",
+      "arguments": {
+        "p_limit": 20
+      }
+    }
+  }
+}

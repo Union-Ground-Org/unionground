@@ -29,7 +29,7 @@ const HELPERS = [
   "private.intake_topic_send_settle",
 ];
 
-// Gate round 1, r1s1/r2s3: one read of the recipient set per list send.
+// One read of the recipient set per list send.
 function functionBody(name) {
   const start = SQL.indexOf(`create function ${name}(`);
   return SQL.slice(start, SQL.indexOf("\n$$;", start));
@@ -164,7 +164,7 @@ describe("topic update email migration", () => {
     expect(text).toContain("if p_outcome in ('failed', 'retry') then");
   });
 
-  // The final, r3s1/r4s1: one release call per lease for the untried tail.
+  // One release call per lease for the untried tail.
   it("releases a lease's untried deliveries in one statement, giving each attempt back", () => {
     const text = functionBody("public.release_intake_topic_send_deliveries");
     expect(text).toMatch(/security definer\s+set search_path = ''/);
@@ -174,7 +174,7 @@ describe("topic update email migration", () => {
     expect(SQL).toContain("grant execute on function public.release_intake_topic_send_deliveries(uuid, bigint[]) to service_role;");
   });
 
-  // The final, r3s2: the send row is locked in its own statement before counting.
+  // The send row is locked in its own statement before counting.
   it("locks the send row before it counts the send's deliveries", () => {
     const text = SQL.slice(SQL.indexOf("create function private.intake_topic_send_settle("));
     const lock = text.indexOf("perform 1 from private.intake_topic_sends as locked where locked.id = p_send_id for update;");

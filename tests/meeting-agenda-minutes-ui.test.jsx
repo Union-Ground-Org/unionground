@@ -1,6 +1,6 @@
 // REQ-UG-OFFICER-BUDGET-AND-MEETING-AGENDA-20261006 (partial delivery)
 //
-// Owner decision, October 8, 2026 (question 8, option A): staff keep a meeting
+// Staff keep a meeting
 // agenda on the events desk and attach minutes to the meeting from the
 // chapter record. The officer budget is held.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventAuthoringCard } from "../src/components/EventAuthoringCard.jsx";
 import { InstitutionalRecordsPanel } from "../src/features/institutionalRecords/InstitutionalRecordsPanel.jsx";
 import { act } from "react";
-import { applyDeviceParityState, clearDeviceParityState } from "../src/lib/deviceParity.js";
+import { applyDeviceParityState, clearDeviceParityState, deviceParityValue } from "../src/lib/deviceParity.js";
 import { t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
@@ -26,11 +26,11 @@ const meeting = {
 
 afterEach(() => clearDeviceParityState());
 
-function renderCard(events, api) {
+function renderCard(events, api, lang = "en") {
   const onNotice = vi.fn();
   const reload = vi.fn();
   render(
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <EventAuthoringCard events={events} api={api} onNotice={onNotice} reload={reload} chapterName="Harbor Local" />
     </LanguageProvider>,
   );
@@ -40,10 +40,10 @@ function renderCard(events, api) {
 
 describe("meeting agenda on the events desk", () => {
   it("shows the agenda with its line breaks and the titles of the minutes attached to the meeting", () => {
-    renderCard([{ ...meeting, agenda: "1. Call to order\n2. Grievance report", minutes: [{ id: "m1", title: "October minutes" }] }], { setEventAgenda: vi.fn() });
+    renderCard([{ ...meeting, agenda: "1. Call to order\n2. Workplace issue report", minutes: [{ id: "m1", title: "October minutes" }] }], { setEventAgenda: vi.fn() });
     expect(screen.getByText("Agenda")).toBeInTheDocument();
     const text = screen.getByText(/1\. Call to order/);
-    expect(text.textContent).toBe("1. Call to order\n2. Grievance report");
+    expect(text.textContent).toBe("1. Call to order\n2. Workplace issue report");
     expect(text).toHaveClass("xus-event-agenda__text");
     expect(screen.getByText("Minutes: October minutes")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit agenda" })).toBeInTheDocument();
@@ -54,31 +54,95 @@ describe("meeting agenda on the events desk", () => {
     const { onNotice, reload } = renderCard([meeting], api);
     expect(screen.queryByText("Agenda")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add agenda" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Agenda" }), { target: { value: "1. Elections" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
+    const field = screen.getByRole("textbox", { name: "Agenda" });
+    const form = field.closest("form");
+    const save = within(form).getByRole("button", { name: "Save agenda" });
+    fireEvent.change(field, { target: { value: "1. Elections" } });
+    save.focus();
+    fireEvent.click(save);
     await waitFor(() => expect(api.setEventAgenda).toHaveBeenCalledWith("october-meeting", "1. Elections", 1));
     expect(api.updateEvent).not.toHaveBeenCalled();
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Agenda saved"));
-    expect(reload).toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Agenda" })).not.toBeInTheDocument());
+    expect(await within(form).findByText("Agenda saved")).toHaveAttribute("role", "status");
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(field).not.toBeInTheDocument();
+    expect(deviceParityValue("admin.agendaEventId")).toBeNull();
+    expect(deviceParityValue("admin.eventAgendaDraft")).toBe("");
+    expect(deviceParityValue("admin.eventAgendaVersion")).toBeNull();
+    expect(within(form).getByRole("button", { name: "Close" })).toBe(save);
+    expect(save).toHaveFocus();
+    fireEvent.submit(form);
+    fireEvent.click(save);
+    expect(form).not.toBeInTheDocument();
+    expect(api.setEventAgenda).toHaveBeenCalledOnce();
   });
 
-  it("prefills the current agenda and reports a removal when it is emptied", async () => {
+  it.each(["en", "es"])("reports removal beside the agenda action in %s", async (lang) => {
     const api = { setEventAgenda: vi.fn().mockResolvedValue({ updated: true, agenda: null }) };
-    const { onNotice } = renderCard([{ ...meeting, agenda: "Old agenda" }], api);
-    fireEvent.click(screen.getByRole("button", { name: "Edit agenda" }));
-    const field = screen.getByRole("textbox", { name: "Agenda" });
+    const { onNotice } = renderCard([{ ...meeting, agenda: "Old agenda" }], api, lang);
+    const label = (key) => t(lang, `admin.${key}`);
+    fireEvent.click(screen.getByRole("button", { name: label("editEventAgenda") }));
+    const field = screen.getByRole("textbox", { name: label("eventAgenda") });
+    const form = within(field.closest("form"));
     expect(field).toHaveValue("Old agenda");
     expect(field).toHaveAttribute("maxLength", "4000");
     fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(form.getByRole("button", { name: label("eventAgendaSubmit") }));
+    expect(await form.findByText(label("eventAgendaCleared"))).toHaveAttribute("role", "status");
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("reports a late success once without dismissing a reopened editor", async () => {
+    const pendingSave = Promise.withResolvers();
+    const api = { setEventAgenda: vi.fn().mockReturnValue(pendingSave.promise) };
+    const { onNotice, reload } = renderCard([meeting], api);
+    const open = screen.getByRole("button", { name: "Add agenda" });
+    fireEvent.click(open);
+    fireEvent.change(screen.getByRole("textbox", { name: "Agenda" }), { target: { value: "1. Elections" } });
     fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Agenda removed"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(open);
+    const freshField = screen.getByRole("textbox", { name: "Agenda" });
+    fireEvent.change(freshField, { target: { value: "2. Reports" } });
+
+    await act(async () => pendingSave.resolve({ updated: true, agenda: "1. Elections", version: 2 }));
+
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith("Agenda saved");
+    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.getByRole("textbox", { name: "Agenda" })).toBe(freshField);
+    expect(freshField).toHaveValue("2. Reports");
+    expect(screen.queryByText("Agenda saved")).not.toBeInTheDocument();
+  });
+
+  it("keeps a receipt on a past meeting until it is closed", async () => {
+    const pastMeeting = { ...meeting, startsAt: "2000-10-14T22:00:00Z" };
+    const api = { setEventAgenda: vi.fn().mockResolvedValue({ updated: true, agenda: "1. Elections" }) };
+    renderCard([pastMeeting], api);
+    fireEvent.click(screen.getByRole("button", { name: "Add agenda" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide past meetings" }));
+    const field = screen.getByRole("textbox", { name: "Agenda" });
+    fireEvent.change(field, { target: { value: "1. Elections" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
+    expect(await screen.findByText("Agenda saved")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText(pastMeeting.title)).not.toBeInTheDocument();
+  });
+
+  // REQ-UG-LEARNING-PERIOD-EVENTS-20261103 (#7029):
+  // the agenda editor sends the version it opened, so a stale save is refused.
+  it("sends the version the agenda editor opened", async () => {
+    const api = { setEventAgenda: vi.fn().mockResolvedValue({ updated: true, agenda: "1. Elections", version: 8 }) };
+    renderCard([{ ...meeting, version: 7 }], api);
+    fireEvent.click(screen.getByRole("button", { name: "Add agenda" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Agenda" }), { target: { value: "1. Elections" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
+    await waitFor(() => expect(api.setEventAgenda).toHaveBeenCalledWith("october-meeting", "1. Elections", 7));
   });
 
   // REQ-UG-LEARNING-PERIOD-EVENTS-20261103:
   // the agenda editor sends the version it opened, so a stale save is refused.
 
-  // Gate finding r4g1 on #7029: the agenda id and draft reach the paired
+  // #7029: the agenda id and draft reach the paired
   // phone, so the version the desktop opened has to travel with them.
   it("saves an agenda opened on the paired device with the version that device opened", async () => {
     const api = { setEventAgenda: vi.fn().mockResolvedValue({ updated: true, agenda: "1. Elections", version: 8 }) };
@@ -90,6 +154,64 @@ describe("meeting agenda on the events desk", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
     await waitFor(() => expect(api.setEventAgenda).toHaveBeenCalledWith("october-meeting", "1. Elections", 7));
+  });
+
+  it.each(["en", "es"])("keeps a refused agenda save beside Save agenda in %s", async (lang) => {
+    const api = { setEventAgenda: vi.fn().mockRejectedValue({ code: "PT409", details: "event_changed" }) };
+    const { onNotice, reload } = renderCard([meeting], api, lang);
+    const label = (key) => t(lang, `admin.${key}`);
+    fireEvent.click(screen.getByRole("button", { name: label("addEventAgenda") }));
+    const field = screen.getByRole("textbox", { name: label("eventAgenda") });
+    const form = field.closest("form");
+    const save = within(form).getByRole("button", { name: label("eventAgendaSubmit") });
+    fireEvent.change(field, { target: { value: "1. Elections" } });
+    fireEvent.click(save);
+
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(t(lang, "rpcError.event_changed"));
+    expect(alert.previousElementSibling).toContainElement(save);
+    expect(field).toHaveValue("1. Elections");
+    expect(api.setEventAgenda).toHaveBeenCalledExactlyOnceWith(meeting.id, "1. Elections", 1);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    fireEvent.click(within(form).getByRole("button", { name: label("eventAgendaDismiss") }));
+    fireEvent.click(screen.getByRole("button", { name: label("addEventAgenda") }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reports a refused agenda save once if the editor closes while saving", async () => {
+    const pendingSave = Promise.withResolvers();
+    const api = { setEventAgenda: vi.fn().mockReturnValue(pendingSave.promise) };
+    const { onNotice, reload } = renderCard([meeting], api);
+    fireEvent.click(screen.getByRole("button", { name: "Add agenda" }));
+    const field = screen.getByRole("textbox", { name: "Agenda" });
+    const form = within(field.closest("form"));
+    fireEvent.change(field, { target: { value: "1. Elections" } });
+    fireEvent.click(form.getByRole("button", { name: "Save agenda" }));
+    expect(api.setEventAgenda).toHaveBeenCalledExactlyOnceWith(meeting.id, "1. Elections", 1);
+    fireEvent.click(form.getByRole("button", { name: "Close" }));
+    expect(field).not.toBeInTheDocument();
+
+    await act(async () => {
+      pendingSave.reject({ code: "PT409", details: "event_changed" });
+    });
+
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(t("en", "rpcError.event_changed"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("refuses to save an agenda whose form has no version, and sends nothing", async () => {
+    const api = { setEventAgenda: vi.fn().mockResolvedValue({ updated: true, agenda: "1. Elections" }) };
+    const { onNotice } = renderCard([{ ...meeting, version: undefined }], api);
+    fireEvent.click(screen.getByRole("button", { name: "Add agenda" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Agenda" }), { target: { value: "1. Elections" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save agenda" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(t("en", "admin.eventAgendaReopen"));
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(api.setEventAgenda).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Agenda" })).toHaveValue("1. Elections");
   });
 
 
@@ -127,19 +249,19 @@ const minutesRecord = {
   body: "Members approved the agenda.", occurred_at: "2026-10-14T23:00:00.000Z", version: 1, attendance: [], event_id: null,
 };
 
-function renderPanel({ record = minutesRecord, meetings = [meeting, { ...meeting, id: "cancelled", title: "Cancelled meeting", cancelledAt: "2026-10-01T00:00:00Z" }], deskFails = false, lang = "en" } = {}) {
+function renderPanel({ record = minutesRecord, meetings = [meeting, { ...meeting, id: "cancelled", title: "Cancelled meeting", cancelledAt: "2026-10-01T00:00:00Z" }], deskFails = false, attachError = null, lang = "en" } = {}) {
   const onNotice = vi.fn();
   const client = {
     rpc: vi.fn(async (name) => {
       if (name === "get_institutional_records_workspace") return { data: { canManage: true, canExport: false, records: [record], contacts: [], roster: [], exportRuns: [] }, error: null };
       if (name === "get_admin_events") return deskFails ? { data: null, error: { message: "staff role required", code: "42501" } } : { data: meetings, error: null };
-      if (name === "attach_minutes_to_meeting") return { data: { updated: true }, error: null };
+      if (name === "attach_minutes_to_meeting") return { data: attachError ? null : { updated: true }, error: attachError };
       throw new Error(`Unexpected RPC: ${name}`);
     }),
   };
   render(
     <LanguageProvider lang={lang}>
-      <InstitutionalRecordsPanel client={client} canStaff onNotice={onNotice} />
+      <InstitutionalRecordsPanel timeZone="America/New_York" client={client} canStaff onNotice={onNotice} />
     </LanguageProvider>,
   );
   return { client, onNotice };

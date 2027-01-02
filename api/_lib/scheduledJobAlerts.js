@@ -32,7 +32,27 @@ export const SCHEDULED_JOB_ALERT_KINDS = Object.freeze(["failed", "overdue", "re
 export const MONITOR_FAILURE_WINDOW_MS = 30 * 60_000;
 const POST_TIMEOUT_MS = 5_000;
 const MINUTES_PER_WEEK = 7 * 24 * 60;
-const JOB_NAMES = new Set(PRODUCT_JOBS.map((job) => job.jobName));
+const INTAKE_JOB = "intake-topic-send-dispatch-tick";
+const INTAKE_CADENCE = "*/2 * * * *";
+const CALENDAR_JOB = "calendar-sync-tick";
+const GOOGLE_PUSH_JOB = "google-activations-tick";
+const CONSTANT_CONTACT_JOB = "constant-contact-sync-tick";
+const ENGAGEMENT_JOB = "engagement-delivery-tick";
+const EXPORTS_JOB = "organization-exports-tick";
+const ANNOUNCEMENTS_JOB = "platform-announcements-dispatch-tick";
+const SIGNATURE_OBSERVER_JOB = "private-upload-signature-observer-tick";
+// Operator-only Vercel crons. Each must match its vercel.json schedule.
+const OPT_IN_CADENCES = Object.freeze({
+  [INTAKE_JOB]: INTAKE_CADENCE,
+  [CONSTANT_CONTACT_JOB]: "0 14 * * *",
+  [CALENDAR_JOB]: "45 12 * * *",
+  [GOOGLE_PUSH_JOB]: "*/15 * * * *",
+  [ENGAGEMENT_JOB]: "*/15 * * * *",
+  [EXPORTS_JOB]: "15 * * * *",
+  [ANNOUNCEMENTS_JOB]: "*/5 * * * *",
+  [SIGNATURE_OBSERVER_JOB]: "*/5 * * * *",
+});
+const JOB_NAMES = new Set([...PRODUCT_JOBS.map((job) => job.jobName), ...Object.keys(OPT_IN_CADENCES)]);
 
 function cronField(field, min, max) {
   const values = new Set();
@@ -87,8 +107,48 @@ export function staleAfterSeconds(cadence) {
 export const SCHEDULED_JOB_STALE_AFTER_SECONDS = Object.freeze(Object.fromEntries(
   PRODUCT_JOBS.map((job) => [job.jobName, staleAfterSeconds(job.cadence)]),
 ));
+const INTAKE_THRESHOLDS = Object.freeze({
+  ...SCHEDULED_JOB_STALE_AFTER_SECONDS,
+  [INTAKE_JOB]: staleAfterSeconds(INTAKE_CADENCE),
+});
+// Migration 20261203135612 accepts the Constant Contact threshold; a database
+// without it refuses the key and the tick falls back to the intake profile.
+const CONSTANT_CONTACT_THRESHOLDS = Object.freeze({
+  ...INTAKE_THRESHOLDS,
+  [CONSTANT_CONTACT_JOB]: staleAfterSeconds(OPT_IN_CADENCES[CONSTANT_CONTACT_JOB]),
+});
+const withOptIn = (thresholds, jobNames) => Object.freeze({
+  ...thresholds,
+  ...Object.fromEntries(jobNames.map((jobName) => [jobName, staleAfterSeconds(OPT_IN_CADENCES[jobName])])),
+});
+// Migration 20261206040000 accepts the calendar, Google push, engagement and
+// export thresholds together; an older database refuses them and the tick
+// falls back to the Constant Contact profile.
+const OPERATOR_CRON_THRESHOLDS = withOptIn(CONSTANT_CONTACT_THRESHOLDS,
+  [CALENDAR_JOB, GOOGLE_PUSH_JOB, ENGAGEMENT_JOB, EXPORTS_JOB]);
+// The platform-announcements and signature-observer recorder migration (#12637)
+// accepts these two; an older database refuses them and the tick falls back to
+// the operator cron profile.
+const PRODUCTION_THRESHOLDS = withOptIn(OPERATOR_CRON_THRESHOLDS, [ANNOUNCEMENTS_JOB, SIGNATURE_OBSERVER_JOB]);
+// The organizing archive job joins the claim only with migration
+// 20261211153000 (#13238), which requires the #12637 claim. The website can
+// deploy first, and a database without it refuses the key, so every profile
+// has a copy without it, tried before the next older profile. The weekly
+// photo cleanup (#15632) joined later still, in the same way.
+const ORGANIZING_ARCHIVE_JOB = "coordinator-people-timeline-archive";
+const PHOTO_CLEANUP_JOB = "civic-photo-cleanup-weekly";
+const withoutJobs = (thresholds, jobNames) => Object.freeze(Object.fromEntries(
+  Object.entries(thresholds).filter(([jobName]) => !jobNames.includes(jobName)),
+));
+// The weekly check-in job joins it last, with the weekly_checkin_client
+// migration (#13762), so only the first profile names it.
+const WEEKLY_CHECKIN_JOB = "weekly-checkin-tick";
+const withoutWeeklyCheckIn = (thresholds) => withoutJobs(thresholds, [WEEKLY_CHECKIN_JOB]);
+const withoutPhotoCleanup = (thresholds) => withoutJobs(thresholds, [WEEKLY_CHECKIN_JOB, PHOTO_CLEANUP_JOB]);
+const withoutOrganizingArchive = (thresholds) => withoutJobs(thresholds, [WEEKLY_CHECKIN_JOB, PHOTO_CLEANUP_JOB, ORGANIZING_ARCHIVE_JOB]);
 
 function cadenceOf(jobName) {
+  if (Object.hasOwn(OPT_IN_CADENCES, jobName)) return OPT_IN_CADENCES[jobName];
   return PRODUCT_JOBS.find((job) => job.jobName === jobName)?.cadence;
 }
 
@@ -130,11 +190,23 @@ export function buildScheduledJobAlertText(alert, environment) {
       `last failure: ${easternTime(instant(alert.lastFailureAt))}`,
     );
   } else if (kind === "overdue") {
+    // With no run that did the work, the database sends watchedSince: when
+    // monitoring began (opt-in job) or its first deferred run (any other job).
+    // Runs that keep starting without finishing send unfinishedSince: the first
+    // start after the job last finished a run (#14225).
+    const noWorkingRun = alert.lastStartedAt === null;
+    const unfinished = !noWorkingRun && alert.unfinishedSince != null;
+    const firstRun = Object.hasOwn(OPT_IN_CADENCES, jobName) && noWorkingRun;
+    const timeLabel = firstRun
+      ? "no run recorded; monitoring began"
+      : noWorkingRun ? "every run deferred (database busy with an update) since"
+        : unfinished ? "runs keep starting but none has finished since" : "newest run started";
+    const observedAt = noWorkingRun ? alert.watchedSince : unfinished ? alert.unfinishedSince : alert.lastStartedAt;
     lines.push(
       `Union Ground scheduled job — OVERDUE (${environmentLabel(environment)})`,
       `job: ${jobName}`,
-      `newest run started: ${easternTime(instant(alert.lastStartedAt))}`,
-      `expected a run within: ${duration(SCHEDULED_JOB_STALE_AFTER_SECONDS[jobName])} (schedule ${cadenceOf(jobName)} UTC)`,
+      `${timeLabel}: ${easternTime(instant(observedAt))}`,
+      `expected a run within: ${duration(PRODUCTION_THRESHOLDS[jobName])} (schedule ${cadenceOf(jobName)} UTC)`,
     );
   } else {
     lines.push(
@@ -220,7 +292,37 @@ export async function runScheduledJobAlerts({ callRpc, env = process.env, fetchI
   if (!webhook) return { outcome: "disabled", alerts: [] };
   let claimed;
   try {
-    claimed = await callRpc("claim_scheduled_job_alerts", { p_stale_after_seconds: SCHEDULED_JOB_STALE_AFTER_SECONDS });
+    // Newest first. A database without the #13762 migration refuses the weekly
+    // check-in job, one without the #15632 migration also the photo cleanup
+    // job, and one without 20261211153000 also the organizing archive job;
+    // every older profile omits all three, because each older schema also
+    // predates those migrations.
+    const baseline = [withoutOrganizingArchive(SCHEDULED_JOB_STALE_AFTER_SECONDS), null];
+    const profiles = env.VERCEL_ENV === "production" ? [
+      [PRODUCTION_THRESHOLDS, "weekly_checkin_threshold_unavailable"],
+      [withoutWeeklyCheckIn(PRODUCTION_THRESHOLDS), "photo_cleanup_threshold_unavailable"],
+      [withoutPhotoCleanup(PRODUCTION_THRESHOLDS), "organizing_archive_threshold_unavailable"],
+      [withoutOrganizingArchive(PRODUCTION_THRESHOLDS), "platform_cron_thresholds_unavailable"],
+      [withoutOrganizingArchive(OPERATOR_CRON_THRESHOLDS), "operator_cron_thresholds_unavailable"],
+      [withoutOrganizingArchive(CONSTANT_CONTACT_THRESHOLDS), "constant_contact_threshold_unavailable"],
+      [withoutOrganizingArchive(INTAKE_THRESHOLDS), "intake_threshold_unavailable"],
+      baseline,
+    ] : [
+      [SCHEDULED_JOB_STALE_AFTER_SECONDS, "weekly_checkin_threshold_unavailable"],
+      [withoutWeeklyCheckIn(SCHEDULED_JOB_STALE_AFTER_SECONDS), "photo_cleanup_threshold_unavailable"],
+      [withoutPhotoCleanup(SCHEDULED_JOB_STALE_AFTER_SECONDS), "organizing_archive_threshold_unavailable"],
+      baseline,
+    ];
+    for (const [thresholds, fallback] of profiles) {
+      try {
+        claimed = await callRpc("claim_scheduled_job_alerts", { p_stale_after_seconds: thresholds });
+        break;
+      } catch (error) {
+        // An older schema rejects unsupported keys before making any claims.
+        if (!fallback || error?.knownRefusal !== true) throw error;
+        note("scheduled-job-alerts", { outcome: fallback });
+      }
+    }
     if (!Array.isArray(claimed)) throw new Error("unreadable claim");
   } catch {
     const monitor = await reportMonitorFailure(webhook, { env, fetchImpl, now, reason: "claim" });

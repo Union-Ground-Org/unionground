@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SHELL_STORAGE_KEY } from "../src/alt/altShell.js";
 
 // Balanced-paren extraction, because one of the arguments is a ternary of two
 // tr() calls: a `[^;]*` regex either truncates it or swallows the next
@@ -27,6 +28,7 @@ function setDataErrorArguments(source) {
 const stubs = vi.hoisted(() => ({
   loadShell: vi.fn(),
   loadRoute: vi.fn(),
+  stateForRoute: vi.fn(() => ({ status: "loaded", error: "" })),
   pendingCount: vi.fn(),
   replayQueue: vi.fn(),
   saveRightsProgress: vi.fn(),
@@ -87,7 +89,7 @@ vi.mock("../src/lib/memberSessionLoader.js", async (importOriginal) => {
       failuresForResources: () => [],
       retryFailedResources: vi.fn(),
       subscribe: () => () => {},
-      stateForRoute: () => ({ status: "loaded", error: "" }),
+      stateForRoute: stubs.stateForRoute,
       noteLive: () => false,
       inspect: () => new Map(),
       dispose: vi.fn(),
@@ -130,18 +132,102 @@ const [{ App }, { fallbackData }] = await Promise.all([
 // Fake retry clocks below must not expire the unrelated lazy-chunk deadline.
 await import("../src/views/RightsView.jsx");
 
-// "/" is the public Learn page for everyone in Union Ground; the signed-in
-// workspace opens at /m.
-beforeEach(() => {
-  window.history.replaceState({}, "", "/m");
+describe("offline replay refusals in the worker shell", () => {
+  it.each([
+    ["en", "classic", "Your RSVP could not be saved.", "This meeting is not collecting RSVPs.", "Dismiss message"],
+    ["es", "alt", "No se pudo guardar tu confirmación de asistencia.", "Esta reunión no recibe confirmaciones de asistencia.", "Cerrar mensaje"],
+  ])("keeps the change and its refusal visible until dismissed in %s (%s shell)", async (lang, shell, change, reason, dismiss) => {
+    const { createMemoryStore, enqueueWrite, pendingCount, replayQueue } = await vi.importActual("../src/lib/outbox.js");
+    const store = createMemoryStore();
+    await enqueueWrite(store, session.user.id, { kind: "rsvp", key: "meeting", args: { eventId: "meeting", status: "going" } });
+    const driver = "private driver text";
+    const refuse = vi.fn().mockRejectedValue(Object.assign(new Error(driver), { code: "22023", details: "rsvp_closed" }));
+    stubs.outboxStore = store;
+    stubs.pendingCount.mockImplementation(pendingCount);
+    stubs.replayQueue.mockImplementation((queued, userId, _executors, options) => replayQueue(queued, userId, { rsvp: refuse }, options));
+    const memberData = { ...fallbackData, member: { ...fallbackData.member, id: session.user.id, language: lang } };
+    stubs.loadShell.mockResolvedValue(memberData);
+    stubs.loadRoute.mockResolvedValue(memberData);
+    window.history.replaceState({}, "", `/m?shell=${shell}`);
+
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const storedPreferences = [SHELL_STORAGE_KEY, "sg-lang-account"].map((key) => [key, localStorage.getItem(key)]);
+    const { unmount } = render(<App />);
+    try {
+      await waitFor(() => expect(document.getElementById("main-content")).toBeInTheDocument());
+      expect(refuse).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      online.mockReturnValue(true);
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      expect(refuse).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(change, { exact: false })).toBeInTheDocument();
+      const alert = screen.getByText(reason, { exact: false }).closest('[role="alert"]');
+      expect(alert).toHaveTextContent(change);
+      expect(alert).not.toHaveTextContent(driver);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(alert).toBeInTheDocument();
+      await act(async () => { screen.getByRole("button", { name: dismiss }).click(); });
+      expect(alert).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      online.mockRestore();
+      stubs.pendingCount.mockReset();
+      stubs.replayQueue.mockReset();
+      for (const [key, value] of storedPreferences) {
+        if (value == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      }
+    }
+  });
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  stubs.stateForRoute.mockReset().mockReturnValue({ status: "loaded", error: "" });
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
   stubs.outboxStore = null;
+});
+
+describe("App route recovery controls", () => {
+  it.each(["refresh error", "staff roles pending"])("shows when a retry is working in the %s view", async (entry) => {
+    const rolesPending = entry === "staff roles pending";
+    window.history.replaceState({}, "", rolesPending ? "/m/steward" : "/m/rights");
+    const member = { ...fallbackData, member: { ...fallbackData.member, id: session.user.id },
+      ...(rolesPending ? { roles: [], rolesUnknown: true } : {}) };
+    let refreshError = rolesPending ? "" : "temporarily unavailable";
+    stubs.stateForRoute.mockImplementation(() => ({ status: "loaded", error: "", refreshError }));
+    stubs.loadShell.mockResolvedValue(member);
+    stubs.loadRoute.mockResolvedValue(member);
+    stubs.pendingCount.mockResolvedValue(0);
+    render(<App />);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    // The retry can be visible before the initial route projection starts.
+    await waitFor(() => expect(stubs.loadRoute).toHaveBeenCalledWith(rolesPending ? "steward" : "rights"));
+    const control = retry.parentElement;
+    let finish;
+    stubs.loadRoute.mockImplementation(() => new Promise((resolve) => {
+      refreshError = "";
+      finish = () => {
+        refreshError = rolesPending ? "" : "temporarily unavailable again";
+        resolve(member);
+      };
+    }));
+    const calls = stubs.loadRoute.mock.calls.length;
+    try {
+      await act(async () => { fireEvent.click(retry); });
+      expect(within(control).getByRole("button", { name: "Trying again…" })).toBe(retry);
+      expect(retry).toHaveAttribute("aria-busy", "true");
+      await act(async () => { fireEvent.click(retry); });
+      expect(stubs.loadRoute).toHaveBeenCalledTimes(calls + 1);
+    } finally {
+      await act(async () => { finish?.(); });
+    }
+    expect(screen.getByRole("button", { name: "Try again" })).toBe(retry);
+    expect(retry).not.toHaveAttribute("aria-busy");
+  });
 });
 
 describe("App boot recovery without a saved copy", () => {
@@ -366,7 +452,7 @@ describe("App boot recovery without a saved copy", () => {
     expect(JSON.stringify(stubs.captureSanitizedDiagnostic.mock.calls)).not.toContain("permission denied");
   });
 
-  it("never hands a raw driver message to the member-facing data error", () => {
+  it("never hands a raw driver message to the worker-facing data error", () => {
     // The behavioural case above cannot see this repair: the data-error card
     // renders only under `dataError && !data` (src/App.jsx) or on the SAMPLE
     // no-session path, and after a successful write `data` is present — so with
@@ -384,7 +470,9 @@ describe("App boot recovery without a saved copy", () => {
     // …and the mutate() refresh catch specifically renders the translated copy
     // and routes the failure to the sanitized channel.
     const afterRefresh = source.slice(source.indexOf("await memberOperation.wait(refresh(actingSession, affectedResources));"));
-    const refreshCatch = afterRefresh.slice(0, afterRefresh.indexOf('setNotice(tr("toast.refreshHint"'));
+    const refreshNoticeIndex = afterRefresh.indexOf('publishNotice(tr("toast.refreshHint"');
+    expect(refreshNoticeIndex).toBeGreaterThan(0);
+    const refreshCatch = afterRefresh.slice(0, refreshNoticeIndex);
     expect(refreshCatch).toContain('captureSanitizedDiagnostic({ kind: "member_mutation_refresh_failure"');
     expect(refreshCatch).toContain('tr("error.requestTimedOut")');
     expect(refreshCatch).toContain('tr("toast.reloadFailed")');

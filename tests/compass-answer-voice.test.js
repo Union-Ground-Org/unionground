@@ -11,7 +11,7 @@ import { COMPASS_ANSWER_VOICE, buildGuideMessages } from "../api/_lib/compassPro
 const source = { kind: "contract", source_id: "kb:article-12", title: "Article 12 — Weingarten rights", ref: "Contract · Article 12", snippet: "Record what happened, preserve evidence, and reach a steward without escalating risk." };
 const system = (role) => buildGuideMessages("Do I have the right to a steward?", { activePlanKinds: [] }, [], [source], role)[0].content;
 
-describe("Compass answers speak to the person, not about the prompt", () => {
+describe("The Guide answers speak to the person, not about the prompt", () => {
   it.each(["member", "steward", "coordinator", undefined])("carries the voice instruction for a %s reader", (role) => {
     const prompt = system(role);
     expect(prompt.split("\n")).toContain(COMPASS_ANSWER_VOICE);

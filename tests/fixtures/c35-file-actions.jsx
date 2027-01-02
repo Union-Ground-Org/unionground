@@ -25,9 +25,13 @@ const seed = structuredClone(fallbackData.coordinatorDesk);
 seed.cases = [{ ...seed.cases[0], ...row, memberName: "Alex Rivera" }];
 const api = { loadDesk: async () => seed, loadCases: async () => ({ cases: seed.cases, nextCursor: null }), openCaseFile: stale, removeCaseFile: async () => {}, recheckCaseFile: async () => {} };
 const library = [...files.map((file) => ({ id: file.id, title: "Tamarack", fileName: file.filename, category: "forms", reviewStatus: "pending", indexStatus: "unset" })), ...files.map((file) => ({ id: `approved-${file.id}`, title: "Tamarack", fileName: `approved-${file.filename}`, category: "forms", reviewStatus: "approved", indexStatus: "unset", publishedToCatalog: false }))];
+const memberCatalog = [
+  { ...library[0], title: "Chapter meeting agenda", summary: "Topics for the next chapter meeting.", needsRecheck: true },
+  { ...library[1], title: "Previous meeting minutes", summary: "Notes from the last chapter meeting.", needsRecheck: false },
+];
 const client = { rpc: async (name) => {
   if (name.startsWith("download_")) return { data: null, error: { code: "42501", message: "file inspection required" } };
-  const data = name === "list_resource_catalog_page" ? library.slice(0, 2) : name === "list_steward_library_files_page" ? library : name === "get_google_drive_activation" ? { status: "unset", connected: false } : [];
+  const data = name === "list_resource_catalog_recovery_page" ? memberCatalog : name === "list_steward_library_files_page" ? library : name === "get_google_drive_activation" ? { status: "unset", connected: false } : [];
   return { data, error: null };
 } };
 let content;
@@ -36,6 +40,7 @@ switch (params.get("surface")) {
   case "coordinator": content = <CoordinatorView data={{ member: { id: "tamarack-author", initials: "AR" } }} api={api} />; break;
   case "task": content = <TaskModal task={task} chapterId="tamarack" files={files} lang={lang} t={t} onClose={() => {}} onUpdate={() => {}} onOpenFile={stale} onRecheckFile={async () => {}} onRemoveFile={async () => {}} />; break;
   case "knowledge": content = <KnowledgeWorkspacePanel client={client} canStaff canAdmin articles={[]} />; break;
+  case "knowledge-member": content = <KnowledgeWorkspacePanel client={client} canStaff={false} />; break;
   default: content = <FormFilingControls files={files} editable t={(key, vars) => t(`forms.filing.${key}`, vars)} onOpenFile={stale} onRemoveFile={async () => {}} onRecheckFile={async () => {}} />;
 }
 createRoot(document.getElementById("root")).render(<LanguageProvider lang={lang}><main className={innerWidth >= 1000 ? "sg-app sg-app--desktop" : "sg-app"} data-workspace-theme="union-ground" style={{ display: "block", colorScheme: "light", padding: 16, width: "100%", boxSizing: "border-box" }}><h1>Tamarack</h1>{content}</main></LanguageProvider>);

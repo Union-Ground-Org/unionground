@@ -1,0 +1,285 @@
+.qa-forum {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: var(--sg-light-ink);
+  font-family: var(--sg-font-family-body);
+  overflow-wrap: anywhere;
+}
+
+.qa-title,
+.qa-forum .qa-compose h2,
+.qa-result__open strong {
+  margin: 0;
+  color: var(--sg-light-ink);
+  font-family: var(--sg-font-family-display);
+  font-weight: var(--sg-font-weight-extrabold);
+  line-height: 1.2;
+}
+
+.qa-title { font-size: clamp(22px, 3vw, 28px); }
+.qa-forum .qa-compose h2 { font-size: 20px; }
+.qa-result__open strong { font-size: 17px; }
+
+.qa-subtitle {
+  margin: 4px 0 0;
+  color: var(--sg-light-ink-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.qa-posted-at {
+  display: block;
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* The shell hero names the feature, so let it hide the list heading only.
+   A question has its own title and the forum moves focus to it on open. */
+.ugalt .ug-with-hero:not(.ug-keep-h1) .ug-legacy .qa-detail__title {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+  font: var(--sg-font-weight-extrabold) clamp(22px, 3vw, 28px)/1.2 var(--sg-font-family-display);
+  letter-spacing: normal;
+}
+
+.qa-search,
+.qa-compose,
+.qa-detail__question,
+.qa-detail__reply,
+.qa-result__open,
+.qa-state {
+  min-width: 0;
+  margin: 0;
+  padding: var(--sg-space-s16);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-tonal);
+}
+
+.qa-search {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.qa-search__search,
+.qa-search__sort,
+.qa-compose {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qa-search label,
+.qa-compose label {
+  color: var(--sg-light-ink-2);
+  font-weight: var(--sg-font-weight-bold);
+  font-size: 14px;
+}
+
+.qa-search__statuses,
+.qa-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qa-search__statuses { grid-column: 1 / -1; }
+
+.qa-forum .qa-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: 16px/1.4 var(--sg-font-family-body);
+}
+
+.qa-forum textarea { resize: vertical; }
+.qa-field::placeholder { color: var(--sg-light-ink-2); opacity: 1; }
+.qa-forum .qa-field[aria-invalid="true"] { border-color: var(--sg-light-danger); }
+.qa-field__hint { display: none; }
+
+.qa-control {
+  justify-self: start;
+  min-width: 48px;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font: inherit;
+  font-weight: var(--sg-font-weight-bold);
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.qa-search__statuses .qa-control { border-radius: var(--sg-radius-pill); }
+.qa-control:hover { background: var(--sg-light-brand-tint-2); }
+.qa-control--primary,
+.qa-control[aria-pressed="true"] {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+
+.qa-control--primary:hover,
+.qa-control[aria-pressed="true"]:hover {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.qa-control:active:not(:disabled, [aria-disabled="true"]),
+.qa-result__open:active { box-shadow: inset 0 0 0 2px var(--sg-light-focus); }
+
+.qa-control:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
+  border-color: var(--sg-light-line);
+  background: var(--sg-light-fill-2);
+  color: var(--sg-light-ink-2);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.qa-forum :is(.qa-control, .qa-field, .qa-result__open, .qa-detail__title):focus-visible,
+.qa-state .qa-control:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+}
+
+.qa-results,
+.qa-detail__question {
+  display: grid;
+  gap: 12px;
+}
+
+.qa-results { margin: 0; }
+.qa-detail > ol.qa-results { padding-inline-start: 1.5rem; }
+.qa-results:empty,
+.qa-actions:empty { display: none; }
+
+.qa-result__open {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  width: 100%;
+  min-height: 48px;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.qa-result__open:hover { background: var(--sg-light-card-2); }
+
+.qa-result__preview,
+.qa-result small,
+.qa-detail__reply small,
+.qa-forum .bevoice-composer__note,
+.qa-state {
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.qa-result small,
+.qa-detail__reply small { display: block; }
+.qa-detail__reply { margin: 0; }
+.qa-removal-notice { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.qa-removal-notice p { margin: 0; }
+.qa-removal-notice time { color: var(--sg-light-ink-2); font-size: 13px; }
+.qa-removal-control { width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.qa-removal-control .qa-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: inherit;
+  resize: vertical;
+}
+.qa-removal-control .qa-field:focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: 2px; }
+.qa-detail__reply :is(p, div:where([data-spoken])),
+.qa-detail__body { margin: 0; white-space: pre-wrap; }
+.qa-detail__reply small { margin-block: 6px; }
+.qa-heading .qa-status { margin-block-start: 8px; }
+
+.qa-status {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font: var(--sg-font-weight-bold) 11px/1.4 var(--sg-font-family-mono);
+  text-transform: uppercase;
+  white-space: normal;
+}
+
+.qa-status[data-qa-status="open"] {
+  background: var(--sg-light-due-soft);
+  color: var(--sg-light-due);
+}
+
+.qa-status[data-qa-status="accepted"] {
+  background: var(--sg-light-ok-soft);
+  color: var(--sg-light-ok);
+}
+
+.qa-forum :is(p, div:where([data-spoken]))[role="alert"],
+.qa-state :is(p, div:where([data-spoken]))[role="alert"] {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.qa-state > .qa-control { margin-block-start: 12px; }
+
+/* The tablet shell applies its own 44px floor to native controls. */
+.sg-app--tablet [data-mi1-surface="member-qa"] :is(.qa-control, .qa-field, .qa-result__open) {
+  min-height: 48px;
+}
+
+@media (max-width: 600px) {
+  .qa-search { grid-template-columns: minmax(0, 1fr); }
+
+  /* A native input cannot wrap its placeholder. Keep the same hint visible
+     beside the labelled field on narrow screens, where it can wrap. */
+  .qa-field__hint {
+    display: block;
+    color: var(--sg-light-ink-2);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  :is(#qa-search, #qa-title)::placeholder { opacity: 0; }
+}
+
+/* In the officer reply
+   form (a flex column) the length hint's 200px flex-basis became a 200px
+   tall empty block above Post reply; there it takes its own height. */
+[data-qa-surface="officer-queue"] .cwk-form > .bevoice-composer__note { flex: none; }

@@ -68,7 +68,7 @@ describe('home greeting', () => {
     await expect(readHomeGreeting('not a key!')).resolves.toBe('welcome-back');
   });
 
-  it('removes a marker that persisted through a failed write and decides again on the next attempt (gate, Grok r2g2)', async () => {
+  it('removes a marker that persisted through a failed write and decides again on the next attempt', async () => {
     store.failWriteAfterPersist = true;
     await expect(readHomeGreeting('member-1')).resolves.toBe('welcome-back');
     expect(store.items.has(homeGreetingKey('member-1')!)).toBe(false);
@@ -94,7 +94,7 @@ describe('home greeting', () => {
   it('writes no first-view marker on a cold start under the biometric lock modal, and greets once the worker unlocks', async () => {
     // Cold start with the lock on: the session resumes, the dashboard loads
     // and the long-absence decision resolves to seen while the Unlock / Sign
-    // out modal still covers Home (gate round 4 on #5056, Grok r4g1).
+    // out modal still covers Home (#5056).
     await expect(homeEffect({ ...visibleHome, locked: true })).resolves.toBeNull();
     expect(store.items.size).toBe(0);
     // Killed there, the next launch still owes the one Welcome.
@@ -106,7 +106,7 @@ describe('home greeting', () => {
     expect(store.items.get(homeGreetingKey('member-1')!)).toBe('1');
   });
 
-  it('writes nothing while another screen has focus (the Messages tab or Account over a retained Home; gate round 5 on #5056, Grok r5g1)', async () => {
+  it('writes nothing while another screen has focus (the Messages tab or Account over a retained Home; #5056)', async () => {
     // Home stays mounted behind the other native tabs and behind Account, so
     // the long-absence RPC can resolve while Home is not on screen.
     await expect(homeEffect({ ...visibleHome, focused: false })).resolves.toBeNull();
@@ -157,7 +157,7 @@ describe('home greeting', () => {
     expect(store.items.get(homeGreetingKey('member-1')!)).toBe('1');
   });
 
-  it('removes only the marker an abandoned attempt itself wrote when eligibility flips during the write (Grok r5g3)', async () => {
+  it('removes only the marker an abandoned attempt itself wrote when eligibility flips during the write', async () => {
     const hold = deferred();
     store.holdWrite = hold.promise;
     const seen: Array<HomeGreeting> = [];
@@ -274,17 +274,17 @@ describe('home greeting', () => {
     expect(home).toContain('subscribeHomeGreeting(');
     expect(home).toContain('homeGreetingText(greeting)');
     // The marker is spent only when the intro line is about to be shown
-    // (gate round 1 on #5056): a loaded dashboard and no welcome-back takeover.
-    // ...and only once this run's long-absence decision is known (gate, Grok r2g1),
-    // and never under the biometric lock or privacy cover (gate, Grok r4g1).
+    // (#5056): a loaded dashboard and no welcome-back takeover.
+    // ...and only once this run's long-absence decision is known,
+    // and never under the biometric lock or privacy cover.
     expect(home).toContain("const { chapterMemberships, dashboard, error, refreshing, refresh, session, locked, privacyCovered } = useApp();");
-    // ...and only while Home has navigation focus (gate round 5, Grok r5g1):
+    // ...and only while Home has navigation focus:
     // the native tabs keep every tab mounted, and Account is pushed over Home.
     expect(home).toContain("import { useIsFocused, useRouter } from 'expo-router';");
     expect(home).toContain('const focused = useIsFocused();');
     expect(home).toContain('const greetingShown = homeGreetingShown({ userID: greetingUserID, dashboardLoaded: dashboard !== null, decided: welcome.decided, takeover: welcome.show, locked, privacyCovered, focused });');
     // The subscription withdraws when the gate flips, so an attempt that is
-    // still reading or writing takes back its own marker (Grok r5g3).
+    // still reading or writing takes back its own marker.
     expect(home).toContain('return subscribeHomeGreeting(greetingUserID, setGreeting);');
     expect(home).toContain("if (!greetingShown || !greetingUserID) { setGreeting(null); return undefined; }");
   });

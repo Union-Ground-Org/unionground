@@ -11,10 +11,10 @@ import { validateScanTarget } from "./lib/database-assurance-policy.mjs";
 // SEC-UG-FMLA-FORM-ANSWERS-ENCRYPTION-PARITY-20261022 (#5747): seals the
 // FMLA rows written before the sealed-answers migration, rewraps them on key
 // rotation, and verifies that none is left in plaintext. It runs only in the
-// closed maintenance window (owner default D5), one locked row per
+// closed maintenance window, one locked row per
 // transaction, through the audited app.sensitive_maintenance channel. A row
 // already submitted keeps its frozen content digest ("legacyDigest"), so its
-// signatures and approved artifact digest stay valid (owner default D2).
+// signatures and approved artifact digest stay valid.
 const TEMPLATES = [...SEALED_FORM_TEMPLATES];
 const FROZEN_STATUSES = new Set(["submitted", "in_review", "approved"]);
 const ZERO = "00000000-0000-0000-0000-000000000000";
@@ -58,7 +58,7 @@ export async function maintainSealedForms(client, { ring, mode = "backfill", old
       after = row.id;
       if (row.encrypted_content?.answers && row.answers?.sealed !== true) throw new Error("sensitive-form-envelope-marker-required");
       // A row is sealed only with its envelope; a legacy plaintext answer
-      // named "sealed" still needs the backfill (#6363 round 1).
+      // named "sealed" still needs the backfill (#6363).
       if (row.answers?.sealed === true && row.encrypted_content?.answers) {
         // Authenticates the stored envelope; the opened answers are discarded.
         revealFormAnswers(row, readRing);
@@ -70,7 +70,7 @@ export async function maintainSealedForms(client, { ring, mode = "backfill", old
         }
       } else if (contentless(row.answers)) {
         // An empty or seed-only draft still needs its organization, or
-        // prepare_sealed_form refuses to resume it (#5827 r1s3).
+        // prepare_sealed_form refuses to resume it (#5827).
         if (!row.organization_id) {
           if (mode !== "backfill") throw new Error("sensitive-data-backfill-required");
           const organization = await formOrganization(client, row);
@@ -155,7 +155,7 @@ export async function maintainSealedFormFiles(client, storage, { ring, oldRing =
   if (mode === "verify") await assertNoRetiredFormObjects(client);
   if (mode === "backfill") {
     // Retire the replaced plaintext objects, only once each pointer swap is
-    // committed; a pending row blocks reopening the window (#5827 r1s2).
+    // committed; a pending row blocks reopening the window (#5827).
     for (;;) {
       const pending = await client.query("select object_name from private.sensitive_retired_form_objects order by object_name limit 100");
       if (!pending.rows.length) break;
@@ -242,7 +242,7 @@ async function main() {
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {
-    // Attachments are part of every mode (#5827 r1g1, r1s4): a run that cannot
+    // Attachments are part of every mode (#5827): a run that cannot
     // reach the disposable Storage target refuses instead of reporting success.
     const storage = createSensitiveStorage(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { bucket: "member-form-files" });
     const result = await runSealedFormMaintenance(client, storage, { ring, oldRing, mode });

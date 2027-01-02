@@ -9,11 +9,15 @@ import "./trackerStageGroup.css";
 export function TrackerStageGroup({ id, name, count, rows, collapsed, onToggle, headerAction, renderRow, footer, showAllLabel, showFewerLabel, dataGroup, onRevealRows, revealRowsLabel, revealRowsPage = 1 }) {
   const { t } = useLang();
   const [expanded, setExpanded] = useState(false);
+  // The
+  // rows fold open and shut (trackerStageGroup.css) once the person has folded
+  // this group, so the list's first draw stays still.
+  const [folded, setFolded] = useState(false);
   const paged = usePagedList(rows, 25);
   const visible = expanded ? paged.rows : rows.slice(0, 5);
-  return <section className="kan-list__group sg-tracker-stage" aria-labelledby={`${id}-title`} data-group={dataGroup}>
+  return <section className="kan-list__group sg-tracker-stage" aria-labelledby={`${id}-title`} data-group={dataGroup} data-fold-motion={folded || undefined}>
     <header>
-      <button type="button" className="kan-list__collapse sg-tracker-stage__toggle" aria-expanded={!collapsed} aria-controls={id} aria-label={`${name}, ${count}`} onClick={onToggle}>
+      <button type="button" className="kan-list__collapse sg-tracker-stage__toggle" aria-expanded={!collapsed} aria-controls={id} aria-label={`${name}, ${count}`} onClick={() => { setFolded(true); onToggle(); }}>
         {collapsed ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         <strong id={`${id}-title`}>{name}</strong>{" "}<span>{count}</span>
       </button>

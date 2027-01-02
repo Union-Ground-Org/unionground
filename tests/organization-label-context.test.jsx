@@ -58,11 +58,11 @@ describe("organization label translation boundary", () => {
     expect(es("nav.myCases")).not.toBe("My grievances");
     expect(es("nav.knowRights")).not.toBe("Contract & rights");
 
-    // The organization's own category names and its word for "chapter" are
-    // its names in either language, so they still apply in Spanish.
-    expect(es("workload.cat.priority")).toBe("Hot files");
+    // Organization wording is saved in English, like menu labels. Spanish
+    // keeps the product's own translated labels and terms.
+    expect(es("workload.cat.priority")).toBe(translate("es", "workload.cat.priority"));
     expect(es("term.chapter")).toBe(translate("es", "term.chapter"));
-    expect(es("nav.myChapter")).toMatch(/shop/i);
+    expect(es("nav.myChapter")).not.toMatch(/shop/i);
   });
 
   it("renders the Spanish menu label through the provider when an English override exists", () => {

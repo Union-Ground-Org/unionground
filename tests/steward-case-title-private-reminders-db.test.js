@@ -3,8 +3,8 @@
 // REQ-UG-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006.
 //
 // 20261009000500_steward_case_title_and_private_reminders adds
-// public.casework_rename_case and the steward's private reminders (owner
-// answer 11=A). Only a live apply shows who may rename a case, that each real
+// public.casework_rename_case and the steward's private reminders.
+// Only a live apply shows who may rename a case, that each real
 // rename leaves one closed-vocabulary audit row, and that a private reminder is
 // read, attached and deleted by its own steward and nobody else.
 //
@@ -195,22 +195,91 @@ live("steward case title and private reminders", () => {
     expect(await list()).toEqual([]);
     // The export carries the reminder to its steward only.
     const exported = await asOwner("select private.account_lifecycle_export_additional_domains($1) value", [ids.steward]);
-    expect(exported[0].value.steward_private_reminders).toEqual([expect.objectContaining({ id, owner_id: ids.steward, title: "Grievance filing window closes", case_id: ids.caseOne })]);
+    // The two boundary reminders removed above are archived, and exported too (#12411).
+    expect(exported[0].value.steward_private_reminders).toEqual(expect.arrayContaining([expect.objectContaining({ id, owner_id: ids.steward, title: "Grievance filing window closes", case_id: ids.caseOne, archived_at: null })]));
+    expect(exported[0].value.steward_private_reminders.every((row) => row.owner_id === ids.steward)).toBe(true);
     const others = await asOwner("select private.account_lifecycle_export_additional_domains($1) value", [ids.coordinator]);
     expect(others[0].value.steward_private_reminders).toEqual([]);
+  });
+
+  // REQ-UG-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411):
+  // removing a reminder archives it; its steward alone lists and restores it,
+  // and restore checks staff, ownership and the 200 active cap again.
+  it("archives instead of deleting, lists the archive to its steward only, and restores after checking again", async () => {
+    const setArchived = async (reminderId, archived) =>
+      (await client.query("select public.steward_set_private_reminder_archived($1,$2) value", [reminderId, archived])).rows[0].value;
+    const archivedPage = async (before = null) => (await client.query("select public.steward_list_archived_private_reminders($1) value", [before])).rows[0].value;
+    const archivedList = async () => (await archivedPage()).items;
+    await as(ids.steward);
+    const [{ id }] = await list();
+    // The two boundary reminders removed above were archived, not deleted.
+    expect((await archivedList()).map((row) => row.title)).toEqual(["Boundary date", "Boundary date"]);
+    const archived = await setArchived(id, true);
+    expect(archived.reminders).toEqual([]);
+    // Removals in one transaction share an archive time, so find the row by id.
+    expect(archived.archived.more).toBe(false);
+    expect(archived.archived.items.find((row) => row.id === id)).toEqual(expect.objectContaining({
+      id, title: "Grievance filing window closes", caseId: ids.caseOne,
+      caseReference: `TITLEREF-${ids.caseOne.slice(0, 8)}`, archivedAt: expect.any(String),
+    }));
+    await refused("select public.steward_attach_private_reminder($1,$2)", [id, ids.caseOne], "P0002");
+    await refused("select public.steward_delete_private_reminder($1)", [id], "P0002");
+    await refused("select public.steward_set_private_reminder_archived($1,true)", [id], "P0002");
+    await refused("select public.steward_set_private_reminder_archived($1,null)", [id], "22023");
+    for (const user of [ids.otherSteward, ids.coordinator, ids.outsider]) {
+      await as(user);
+      expect(await archivedList()).toEqual([]);
+      await refused("select public.steward_set_private_reminder_archived($1,false)", [id], "P0002");
+    }
+    // Paging: 50 at a time, after one of the caller's own archived reminders only.
+    await asOwner("savepoint paging");
+    await asOwner(`insert into private.steward_private_reminders(owner_id,organization_id,title,remind_on,archived_at)
+      select $1,$2,'Archived '||n,date '2026-12-31',now() - n * interval '1 minute' from generate_series(1,60) n`, [ids.steward, ids.orgA]);
+    await as(ids.steward);
+    const first = await archivedPage();
+    expect(first.items).toHaveLength(50);
+    expect(first.more).toBe(true);
+    const rest = await archivedPage(first.items.at(-1).id);
+    expect(rest.more).toBe(false);
+    expect(new Set([...first.items, ...rest.items].map((row) => row.id)).size).toBe(63);
+    await as(ids.otherSteward);
+    await refused("select public.steward_list_archived_private_reminders($1)", [first.items.at(-1).id], "P0002");
+    await asOwner("rollback to savepoint paging");
+    await as(ids.member);
+    await refused("select public.steward_list_archived_private_reminders()", [], "42501");
+    await refused("select public.steward_set_private_reminder_archived($1,false)", [id], "42501");
+    // The steward's export carries the archive time.
+    const exported = await asOwner("select private.account_lifecycle_export_additional_domains($1) value", [ids.steward]);
+    expect(exported[0].value.steward_private_reminders.find((row) => row.id === id).archived_at).toEqual(expect.any(String));
+    // Restore keeps the 200 active reminder cap; the refusal leaves it archived.
+    await asOwner("savepoint at_cap");
+    await asOwner(`insert into private.steward_private_reminders(owner_id,organization_id,title,remind_on)
+      select $1,$2,'Filler '||n,date '2026-12-31' from generate_series(1,200) n`, [ids.steward, ids.orgA]);
+    await as(ids.steward);
+    await refused("select public.steward_set_private_reminder_archived($1,false)", [id], "54000");
+    expect((await archivedList()).some((row) => row.id === id)).toBe(true);
+    await asOwner("rollback to savepoint at_cap");
+    await as(ids.steward);
+    const restored = await setArchived(id, false);
+    expect(restored.reminders).toEqual([expect.objectContaining({ id, title: "Grievance filing window closes", remindOn: "2026-10-16", caseId: ids.caseOne })]);
+    expect(restored.archived.items.some((row) => row.id === id)).toBe(false);
+    await refused("select public.steward_set_private_reminder_archived($1,false)", [id], "P0002");
   });
 
   it("detaches when the case is deleted and leaves with its steward", async () => {
     await asOwner("savepoint detach");
     await asOwner("delete from public.member_cases where id=$1", [ids.caseOne]);
-    expect(await asOwner("select case_id from private.steward_private_reminders where owner_id=$1", [ids.steward])).toEqual([{ case_id: null }]);
+    expect(await asOwner("select case_id from private.steward_private_reminders where owner_id=$1 and archived_at is null", [ids.steward])).toEqual([{ case_id: null }]);
     await asOwner("rollback to savepoint detach");
     await as(ids.steward);
     const [{ id }] = await list();
     expect((await client.query("select public.steward_delete_private_reminder($1) value", [id])).rows[0].value).toEqual([]);
     await save("Second reminder", "2026-11-01");
     await asOwner("select set_config('request.jwt.claims','',true)");
-    expect((await asOwner("select count(*)::int n from private.steward_private_reminders where owner_id=$1", [ids.steward]))[0].n).toBe(1);
+    // Removing archived the first reminder (#12411): one is active, and the
+    // three archived rows stay until the account itself is removed.
+    expect((await asOwner("select count(*)::int n from private.steward_private_reminders where owner_id=$1 and archived_at is null", [ids.steward]))[0].n).toBe(1);
+    expect((await asOwner("select count(*)::int n from private.steward_private_reminders where owner_id=$1", [ids.steward]))[0].n).toBe(4);
     await asOwner("delete from auth.users where id=$1", [ids.steward]);
     expect((await asOwner("select count(*)::int n from private.steward_private_reminders where owner_id=$1", [ids.steward]))[0].n).toBe(0);
   });

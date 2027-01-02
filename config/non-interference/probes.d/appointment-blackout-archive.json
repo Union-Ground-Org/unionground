@@ -1,0 +1,17 @@
+{
+  "note": "#11120: steward-owned availability archive; another steward's dates do not affect the caller's archive.",
+  "functions": {
+    "archive_appointment_blackout(p_id uuid)": {
+      "reason": "Archive the caller's real blocked range. Foreign range IDs and missing ranges both return blackout unavailable.",
+      "arguments": { "p_id": "@member_appointment_blackouts__owned" }
+    },
+    "list_archived_appointment_blackouts(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "List the current steward's archived ranges without a target steward parameter.",
+      "arguments": { "p_before": null, "p_before_id": null }
+    },
+    "restore_appointment_blackout(p_id uuid)": {
+      "reason": "Restore the caller's archived range with no existing booking. Foreign and missing rows are refused alike.",
+      "arguments": { "p_id": "@member_appointment_blackouts__archived" }
+    }
+  }
+}

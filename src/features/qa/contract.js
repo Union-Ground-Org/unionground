@@ -28,9 +28,15 @@ export const QA_RPC = Object.freeze({
   toggleVote: "toggle_member_qa_vote",
   accept: "accept_member_qa_answer",
   editQuestion: "edit_member_qa_question",
+  listArchivedQuestions: "list_my_archived_member_qa_questions",
+  setQuestionArchived: "set_member_qa_question_archived",
   deleteQuestion: "delete_member_qa_question",
+  removeQuestion: "remove_member_qa_question",
   editReply: "edit_member_qa_reply",
   deleteReply: "delete_member_qa_reply",
+  removeReply: "remove_member_qa_reply",
+  listArchivedReplies: "list_my_archived_member_qa_replies",
+  setReplyArchived: "set_member_qa_reply_archived",
   officerQueue: "list_member_qa_officer_queue",
 });
 
@@ -54,6 +60,7 @@ export const QA_AUDIT_METADATA_KEYS = Object.freeze([
   "voted",
   "status",
   "kind",
+  "reason",
 ]);
 
 export const QA_DONOR_BASELINE = "donor-baseline-20260721";

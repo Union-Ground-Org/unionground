@@ -209,7 +209,7 @@ describe("collective actions", () => {
       actionTitle: "Staffing, now",
       rows: [{ participationKind: "signature", memberName: "Rivera, Alex", email: "alex@example.test", chapterName: "Central", joinedAt: "2026-08-28T12:00:00Z" }],
     });
-    expect(csv).toContain('"Staffing, now",signature,"Rivera, Alex",alex@example.test,Central,2026-08-28T12:00:00Z');
+    expect(csv).toContain('"Staffing, now",signature,"Rivera, Alex",alex@example.test,Central,"Aug 28, 2026, 8:00 AM EDT"');
     expect(buildDigitalActionParticipantCsv({
       actionTitle: "Safe staffing",
       rows: [{ participationKind: "signature", memberName: "=HYPERLINK(\"https://invalid\")", email: "+cmd@example.test", chapterName: "\t=CMD()" }],

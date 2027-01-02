@@ -62,7 +62,7 @@
         "p_conversion_id": "@b34__conversion"
       }
     },
-    "save_welcome_campaign_step(p_campaign_id uuid, p_step_id uuid, p_position integer, p_delay_days integer, p_locale text, p_subject text, p_body text, p_active boolean, p_idempotency_key uuid)": {
+    "save_welcome_campaign_step(p_campaign_id uuid, p_step_id uuid, p_position integer, p_delay_days integer, p_locale text, p_subject text, p_body text, p_active boolean, p_idempotency_key uuid, p_expected jsonb)": {
       "reason": "#8359 batch34: Explicit existing-step update in a real active own campaign, valid position/delay/locale/text. Replay preserves later edits; fresh receipt inserts must actually change the exact step and store own results. Compare full outputs with/without neighbour including foreign receipt key against OWN step; separately isolate foreign campaign and step joins. Null-id random step creation remains outside this deterministic probe.",
       "arguments": {
         "p_campaign_id": "@b34__campaign",
@@ -73,7 +73,8 @@
         "p_subject": "Fictional B34 changed subject",
         "p_body": "Fictional B34 changed body",
         "p_active": true,
-        "p_idempotency_key": "@b34__key"
+        "p_idempotency_key": "@b34__key",
+        "p_expected": null
       }
     },
     "staff_update_member_onboarding_plan(p_plan_id uuid, p_action text, p_step_id uuid, p_idempotency_key uuid, p_reason text)": {
@@ -87,12 +88,13 @@
       },
       "release": "features.guidance_onboarding.staff_step_overrides"
     },
-    "transition_member_welcome_enrollment(p_enrollment_id uuid, p_state text, p_idempotency_key uuid)": {
+    "transition_member_welcome_enrollment(p_enrollment_id uuid, p_state text, p_idempotency_key uuid, p_expected jsonb)": {
       "reason": "#8359 batch34: Pause an actual active enrollment in an active organization campaign. Replay preserves later reactivation; fresh keys mutate to paused and store an exact own receipt. Independent full-output insert comparisons include foreign scoped receipt keys against OWN enrollment and matched foreign/missing targets.",
       "arguments": {
         "p_enrollment_id": "@b34__enrollment",
         "p_state": "paused",
-        "p_idempotency_key": "@b34__key"
+        "p_idempotency_key": "@b34__key",
+        "p_expected": null
       }
     }
   }

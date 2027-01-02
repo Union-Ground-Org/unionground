@@ -1,0 +1,12 @@
+{
+  "note": "#14556 (Regional rep delegation). The candidate search needs a name of at least three characters, so the generic text never gets past its checks; this probe names the fresh organization's own people.",
+  "functions": {
+    "search_regional_rep_candidates(p_organization_id uuid, p_name text)": {
+      "reason": "An organization administrator searches the caller's own organization for people named Fresh who do not yet hold the Regional rep role; neighbour organizations, chapters and units add no one named Fresh, and another organization's id is refused.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_name": "Fresh"
+      }
+    }
+  }
+}

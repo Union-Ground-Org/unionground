@@ -7,10 +7,11 @@ import { t } from "../src/lib/i18n.js";
 import { AnnouncementReaderSession } from "../src/features/platformAnnouncements/PlatformAnnouncements.jsx";
 import { announcementCopy } from "../src/features/platformAnnouncements/copy.js";
 import { useAnnouncementFeedWith } from "../src/features/platformAnnouncements/useAnnouncementFeed.js";
+import { searchMemberCases } from "../src/features/cases/caseSearchApi.js";
 import { CommandPalette, REMOTE_DEBOUNCE_MS } from "../src/components/CommandPalette.jsx";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
-const wrap = (node) => render(<LanguageProvider lang="en">{node}</LanguageProvider>);
+const wrap = (node, lang = "en") => render(<LanguageProvider lang={lang}>{node}</LanguageProvider>);
 const err = (message, code = "") => Object.assign(new Error(message), { code });
 const wait = { timeout: REMOTE_DEBOUNCE_MS + 1000 };
 const deferred = () => { let resolve, reject; const promise = new Promise((ok, no) => { resolve = ok; reject = no; }); return { promise, resolve, reject }; };
@@ -102,8 +103,8 @@ describe("W7-26 Union Ground updates", () => {
 
 describe("W3a-25 search palette", () => {
   keepKeyboardShortcutsOn();
-  const open = (resolveRemoteResults) => {
-    wrap(<CommandPalette commands={[{ id: "today", label: "Home", onSelect: vi.fn() }]} searchResults={[]} resolveRemoteResults={resolveRemoteResults} />);
+  const open = (resolveRemoteResults, lang = "en") => {
+    wrap(<CommandPalette commands={[{ id: "today", label: "Home", onSelect: vi.fn() }]} searchResults={[]} resolveRemoteResults={resolveRemoteResults} />, lang);
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "overtime" } });
   };
@@ -120,17 +121,53 @@ describe("W3a-25 search palette", () => {
     expect(t("es", "command.caseSearchFailed")).not.toBe(t("en", "command.caseSearchFailed"));
   });
 
+  it.each([
+    ["en", "Issue search could not be reached. Commands still work.", "Try again", "No results."],
+    ["es", "No se pudo conectar con la búsqueda de asuntos. Los comandos siguen funcionando.", "Reintentar", "No hay resultados."],
+  ])("offers %s recovery when case search hits an undefined database function", async (lang, message, retry, empty) => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "42883", message: "function does not exist" } })
+      .mockResolvedValueOnce({ data: [], error: null });
+    open((query, options) => searchMemberCases({ rpc }, query, options), lang);
+
+    expect(await screen.findByRole("alert", {}, wait)).toHaveTextContent(message);
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: retry }));
+    expect(screen.getByRole("combobox")).toHaveFocus();
+    expect(await screen.findByText(empty, {}, wait)).toBeInTheDocument();
+    expect(rpc.mock.calls).toEqual([
+      ["search_member_cases", { p_query: "overtime", p_limit: 20 }],
+      ["search_member_cases", { p_query: "overtime", p_limit: 20 }],
+    ]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it.each(["failure", "answer"])("a late %s of an older search does not replace a newer answer", async (late) => {
     const older = deferred();
-    const search = vi.fn().mockReturnValueOnce(older.promise).mockResolvedValueOnce([{ id: "result:b", label: "Beta case", onSelect: vi.fn() }]);
+    const search = vi.fn().mockReturnValueOnce(older.promise).mockResolvedValueOnce([{ id: "result:b", label: "Beta issue", onSelect: vi.fn() }]);
     open(search);
     await waitFor(() => expect(search).toHaveBeenCalledTimes(1), wait);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "beta" } });
-    expect(await screen.findByRole("option", { name: /Beta case/ }, wait)).toBeInTheDocument();
-    await act(async () => { if (late === "failure") older.reject(err("Failed to fetch")); else older.resolve([{ id: "result:a", label: "Alpha case", onSelect: vi.fn() }]); });
+    expect(await screen.findByRole("option", { name: /Beta issue/ }, wait)).toBeInTheDocument();
+    await act(async () => { if (late === "failure") older.reject(err("Failed to fetch")); else older.resolve([{ id: "result:a", label: "Alpha issue", onSelect: vi.fn() }]); });
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("option", { name: /Alpha case/ })).toBeNull();
-    expect(screen.getByRole("option", { name: /Beta case/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Alpha issue/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Beta issue/ })).toBeInTheDocument();
+  });
+
+  // Tooling ledger 713: local commands that match the typed text do not hide
+  // a failed case search, so the list is never read as complete.
+  it("says a failed case search beside local matches, with Try again", async () => {
+    const search = vi.fn().mockRejectedValueOnce(err("Failed to fetch")).mockResolvedValue([{ id: "result:o", label: "Overtime grievance", onSelect: vi.fn() }]);
+    wrap(<CommandPalette commands={[{ id: "overtime-report", label: "Overtime report", onSelect: vi.fn() }]} searchResults={[]} resolveRemoteResults={search} />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "overtime" } });
+    expect(await screen.findByRole("alert", {}, wait)).toHaveTextContent("Issue search could not be reached. Commands still work.");
+    expect(screen.getByRole("option", { name: /Overtime report/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("combobox")).toHaveFocus();
+    expect(await screen.findByRole("option", { name: /Overtime grievance/ }, wait)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("a refusal keeps No results", async () => {

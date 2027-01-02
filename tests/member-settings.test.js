@@ -60,7 +60,7 @@ describe("member settings migration invariants", () => {
 });
 
 describe("updateMemberSettings client", () => {
-  // #7026 round 2: the account the form was opened for travels with the save,
+  // #7026: the account the form was opened for travels with the save,
   // so a session switched under an open form is refused server-side.
   it("names the account the form was opened for", async () => {
     const rpc = vi.fn(async () => ({ data: null, error: null }));
@@ -145,29 +145,21 @@ describe("updateMemberSettings client", () => {
     expect(written[key]).toBe(false);
   });
 
-  it("covers every kind the enqueue trigger can produce an outbound delivery for", () => {
-    // The trigger enqueues for exactly these kinds; 'general' never enqueues,
-    // so it is deliberately not a member-facing toggle. 'tasks' is the sixth
-    // topic (20260727 tasks_notification_topic migration in this same PR
-    // widens the kind CHECK and the trigger's list to match); 'appointments'
-    // is the eighth kind (20260801120000 steward appointments), same shape.
+  it("covers every preference topic used by the outbound enqueue gate", () => {
+    // Eligible general notices resolve to an existing topic; general itself
+    // is not a preference. Keep the gate tied to the settings the client saves.
     const definition = latestEnqueueNotificationDeliveries();
     expect(definition, "no migration declares private.enqueue_notification_deliveries()").not.toBeNull();
     expect(definition.body, `${definition.name}: ${definition.reason}`).toBeTruthy();
-    // The first `new.kind not in (...)` is the early-return gate. A later
-    // predicate repeats a subset for the weekly rate limit; if the gate is
-    // renamed or removed, this match is missing or is that subset, and the
-    // comparison below fails instead of passing against an empty extract.
-    const gate = definition.body.match(/new\.kind\s+not\s+in\s*\(([^)]*)\)/i);
-    expect(gate, `${definition.name}: enqueue gate \`new.kind not in (...)\` was not found`).not.toBeNull();
-    const enqueueableKinds = [...gate[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
-    expect(enqueueableKinds, `${definition.name}: extracted enqueue kind list is empty`).not.toEqual([]);
+    const gate = definition.body.match(
+      /if\s+(?:delivery_kind\s+is\s+null\s+or\s+delivery_kind|new\.kind)\s+not\s+in\s*\(([^)]*)\)\s*then\s+return\s+new\s*;/i,
+    );
+    expect(gate, `${definition.name}: outbound enqueue topic gate was not found`).not.toBeNull();
     // Dues are left out of Union Ground: the shared schema may still name
     // the kind (inert, nothing in the web app produces it), but no member
     // toggle is offered for it. Every other enqueueable kind is a topic.
-    const LEFT_OUT_KINDS = ["dues"];
+    const topics = [...gate[1].matchAll(/'([^']+)'/g)].map((match) => match[1]).filter((kind) => kind !== "dues");
     expect(NOTIFICATION_TOPIC_KEYS).not.toContain("dues");
-    expect([...NOTIFICATION_TOPIC_KEYS].sort(), definition.name)
-      .toEqual(enqueueableKinds.filter((kind) => !LEFT_OUT_KINDS.includes(kind)).sort());
+    expect(topics.sort(), definition.name).toEqual([...NOTIFICATION_TOPIC_KEYS].sort());
   });
 });

@@ -106,7 +106,7 @@ describe("Directory sync (SCIM) on the Integrations page follows its release hol
   });
 });
 
-// Round 1 of #9064 (r1s1, r2s1): a hold that lands while an admin has the
+// Round 1 of #9064: a hold that lands while an admin has the
 // setup open answers the next write with only released false. The setup then
 // shows nothing; it never reads a setup field from that answer.
 describe("SCIM setup when the hold lands while it is open", () => {
@@ -166,7 +166,7 @@ describe("SCIM setup when the hold lands while it is open", () => {
   });
 });
 
-// a review note and 503 (#9064 final, r3s1 and r4s1): the page follows a
+// a review note and 503 (#9064): the page follows a
 // held answer from the setup, and Try again reads the release again.
 describe("the Integrations page keeps the SCIM release current", () => {
   const HELD = { ok: true, data: { organizationId: "organization-a", released: false } };

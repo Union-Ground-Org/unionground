@@ -5,16 +5,21 @@ import { createConnectionAdapter } from "./adapter.js";
 import { createConnectionPreview } from "./preview.js";
 import { connectionCopy } from "../../lib/i18n/connectionSuggestions.js";
 import { t } from "../../lib/i18n.js";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import "../../lib/i18n/features/connectionProfilePublishStrings.js";
 import { ReviewedIssueSignals } from "./ReviewedIssueSignals.jsx";
+import { useStickySideLayout } from "../../lib/stickySideLayout.js";
 import { ConnectionHandshakeDialog } from "./ConnectionHandshakeDialog.jsx";
 import { PartnerOffices } from "./PartnerOffices.jsx";
 import { UnionNetworkNav } from "../unionCatalog/UnionNetworkNav.jsx";
 import { unionNetworkCopy } from "../unionCatalog/unionNetworkCopy.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { KeptClashes } from "../../components/KeptClashes.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { useKeptAgain, useKeptEdit, useKeptNames } from "../../lib/keptDrafts.jsx";
 import "./connections.css";
 import "../organizationIntelligence/organization-intelligence.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const presets = {
   balanced: { location: 20, sector: 20, issues: 25, expertise: 20, local: 10, union: 5 },
@@ -31,7 +36,8 @@ function Checklist({ title, values, selected, onChange, tr, max = Infinity }) {
   </label>)}</fieldset>;
 }
 
-function ProfileEditor({ workspace, onSave, busy, lang, tr }) {
+function ProfileEditor({ workspace, onSave, busy: saving, lang, tr }) {
+  const translate = useOrganizationTranslator(lang);
   const current = workspace.draft || workspace.profile || {};
   const [form, setForm] = useState(() => ({
     location: { country: current.location?.country || "", state: current.location?.state || "", metro: current.location?.metro || "" },
@@ -41,6 +47,9 @@ function ProfileEditor({ workspace, onSave, busy, lang, tr }) {
     declaredLocalKey: current.declaredLocalKey || null, declaredUnionFamilyKey: current.declaredUnionFamilyKey || null,
   }));
   const [consent, setConsent] = useState(false);
+  // The profile outlives this page; the consent under it is given again.
+  const kept = useKeptEdit(`connection-profile:${workspace.chapterId}`, form, setForm, () => translate("leave.connectionProfile"), { groups: [["location.country", "location.state", "location.metro"]] });
+  const busy = saving || kept.saving;
   const publishButton = useRef(null);
   const locationHint = useId();
   const regionRequired = Boolean(form.location.metro.trim());
@@ -60,24 +69,32 @@ function ProfileEditor({ workspace, onSave, busy, lang, tr }) {
       publishButton.current?.click();
       return;
     }
-    onSave(form, true);
+    kept.save(() => onSave(form, true, kept.forget));
   }
+  const profileLabel = (name) => {
+    if (name === "sectorKeys") return tr("sectorsLabel");
+    if (name === "declaredIssueKeys") return translate("connectionSuggestions.prioritiesLabel");
+    if (name === "expertiseOffered") return translate("connectionSuggestions.expertiseLabel");
+    const key = { "location.country": "countryLabel", "location.state": "stateLabel", "location.metro": "metroLabel", kind: "unitKind", shareAnalyzedIssues: "shareAnalyzed" }[name];
+    return key ? tr(key) : "";
+  };
   return <form className="cs-profile oi-card" onSubmit={submit}>
-    <h3>{tr("profile")}</h3><p>{tr("publicNotice")}</p>
-    <label className="oi-field">{tr("unitKind")}<select value={form.kind} onChange={(event) => field("kind", event.target.value)}><option value="chapter">{tr("chapter")}</option><option value="local">{tr("localUnit")}</option></select></label>
+    <h3>{translate("connectionSuggestions.profile")}</h3><p>{tr("publicNotice")}</p>
+    <label className="oi-field">{tr("unitKind")}<select value={form.kind} onChange={(event) => field("kind", event.target.value)}><option value="chapter">{translate("connectionSuggestions.chapter")}</option><option value="local">{tr("localUnit")}</option></select></label>
     <div className="oi-form__grid">
       {[["country", "countryLabel", 2], ["state", "stateLabel", 3], ["metro", "metroLabel", 80]].map(([key, label, maxLength]) => <label className="oi-field" key={key}>{tr(label)}<input required={key === "country" || (key === "state" && regionRequired)} aria-invalid={invalidLocation[key] || undefined} aria-describedby={locationHint} value={form.location[key]} maxLength={maxLength} onChange={(event) => location(key, key !== "metro" ? event.target.value.trim().toUpperCase() : event.target.value)} /></label>)}
     </div>
     <p className="cs-note" id={locationHint}>{tr("locationFormat")}</p>
     <Checklist title={tr("sectorsLabel")} max={5} values={keysOf(CONNECTION_SECTORS)} selected={form.sectorKeys} onChange={(value) => field("sectorKeys", value)} tr={tr} />
     <p className="cs-note">{tr("sectorLimit")}</p>
-    <Checklist title={tr("prioritiesLabel")} values={keysOf(CONNECTION_ISSUE_TOPICS)} selected={form.declaredIssueKeys} onChange={(value) => field("declaredIssueKeys", value)} tr={tr} />
+    <Checklist title={translate("connectionSuggestions.prioritiesLabel")} values={keysOf(CONNECTION_ISSUE_TOPICS)} selected={form.declaredIssueKeys} onChange={(value) => field("declaredIssueKeys", value)} tr={tr} />
     <p className="cs-note">{tr("declared")}</p>
-    <Checklist title={tr("expertiseLabel")} values={keysOf(CONNECTION_ISSUE_TOPICS)} selected={form.expertiseOffered} onChange={(value) => field("expertiseOffered", value)} tr={tr} />
+    <Checklist title={translate("connectionSuggestions.expertiseLabel")} values={keysOf(CONNECTION_ISSUE_TOPICS)} selected={form.expertiseOffered} onChange={(value) => field("expertiseOffered", value)} tr={tr} />
     <label className="cs-consent"><input type="checkbox" checked={form.shareAnalyzedIssues} onChange={(event) => field("shareAnalyzedIssues", event.target.checked)} />{tr("shareAnalyzed")}</label>
     <label className="cs-consent"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />{tr("consent")}</label>
+    <KeptClashes className="composer-not-sent" kept={kept} label={profileLabel} show={(name, value) => (Array.isArray(value) ? value.map((key) => tr(key)).join(", ") : name === "kind" ? (value === "chapter" ? translate("connectionSuggestions.chapter") : tr("localUnit")) : value)} />
     <div className="oi-actions"><BusyButton ref={publishButton} type="submit" className="oi-button" pending={busy} disabled={Boolean(problem)} disabledReason={problem ? t(lang, problem) : null}>{tr(busy ? "saving" : "save")}</BusyButton>
-      {workspace.profile && <BusyButton type="button" className="oi-button oi-button--secondary" pending={busy} onClick={() => onSave({}, false)}>{tr("withdraw")}</BusyButton>}
+      {workspace.profile && <BusyButton type="button" className="oi-button oi-button--secondary oi-button--destructive" pending={busy} onClick={() => onSave({}, false, kept.gone)}>{tr("withdraw")}</BusyButton>}
     </div>
   </form>;
 }
@@ -91,7 +108,10 @@ export function ConnectionSuggestions(props) {
 }
 
 function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "en", adapter: override, organizationConfiguration = null }) {
-  const tr = connectionCopy(lang);
+  const organizationTranslate = useOrganizationTranslator(lang);
+  // The tuning column stays in view.
+  const stickySideRef = useStickySideLayout(".cs-controls");
+  const tr = connectionCopy(lang, organizationTranslate);
   const network = unionNetworkCopy(lang);
   const adapter = useMemo(() => override || createConnectionAdapter(client, actor?.selectedHat), [override, client, actor?.selectedHat]);
   const fixtures = useRef(null);
@@ -101,7 +121,7 @@ function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "
   const [data, setData] = useState(null);
   const [loadState, setLoadState] = useState("loading");
   const [retry, setRetry] = useState(0);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(useKeptNames("connection-profile:").length > 0);
   const [busy, setBusy] = useState(false);
   // Synchronous write lock (record 8435), keyed by the record the write changes.
   const busyWriteRef = useRef(new Set());
@@ -132,43 +152,58 @@ function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "
     })();
     return () => controller.abort();
   }, [adapter, preview, retry, actor?.organizationId, actor?.chapterId]);
+  useKeptAgain("connection", ({ name, done }) => {
+    if (!done) return;
+    if (name.startsWith("connection-profile:")) setEditing(false);
+    setRetry((value) => value + 1);
+  });
   const ranked = useMemo(() => data?.workspace.profile ? rankConnections({ source: data.workspace.profile, candidates: data.profiles || [], settings, now: Date.now(), limit: Math.min(100, displayLimit + 1) }) : null, [data, settings, displayLimit]);
   const change = (key, value) => { setDisplayLimit(12); setSettings((prior) => ({ ...prior, [key]: value })); };
-  const save = (form, publish) => runBusyWrite(busyWriteRef, `profile:${data?.workspace?.chapterId ?? ""}`, () => saveNow(form, publish));
-  const saveNow = async (form, publish) => {
+  const save = (form, publish, forget) => runBusyWrite(busyWriteRef, `profile:${data?.workspace?.chapterId ?? ""}`, () => saveNow(form, publish, forget));
+  const saveNow = async (form, publish, forget) => {
     setBusy(true); setNotice("");
     try {
       if (preview) {
         const old = fixtures.current.workspace;
         fixtures.current = { ...fixtures.current, workspace: { ...old, draft: form, profile: publish ? { ...old.profile, id: old.chapterId, displayName: old.chapters[0].name, kind: "chapter", discoverable: true, ...form, issuePriorities: form.declaredIssueKeys.map((key) => ({ key, strength: 1 })), assistanceNeeds: form.declaredIssueKeys.map((key) => ({ key, strength: 1 })), publishedAt: new Date().toISOString() } : null } };
       } else await adapter.save(data.workspace.chapterId, form, publish);
+      forget();
       if (!mounted.current) return;
       setEditing(false); setNotice(publish ? "saved" : "withdrawn"); setRetry((value) => value + 1);
     } catch { if (mounted.current) setNotice("saveError"); }
     finally { if (mounted.current) setBusy(false); }
   };
   const workspace = data?.workspace;
+  // The workspace reports the Admin grant the person holds; the request itself
+  // admits only the admin hat, so the offer follows the worn hat too.
+  const canRequest = Boolean(workspace?.canRequestHandshake) && actor?.selectedHat === "admin";
   return <section className="cs-shell" aria-label={tr("results")}>
     <UnionNetworkNav current="connections" staff admin={actor?.selectedHat === "admin"} />
     <header className="cs-heading"><div><h2>{tr("title")}</h2><p>{tr("intro")}</p></div>{preview && <span className="oi-badge">{tr("preview")}</span>}</header>
-    {handshakeNotice && <p role="status" className="oi-notice">{network(handshakeNotice)}</p>}
+    {handshakeNotice && <SpokenMessage className="oi-notice">{network(handshakeNotice)}</SpokenMessage>}
     {handshakeTarget && <ConnectionHandshakeDialog key={handshakeTarget.id} target={handshakeTarget} chapterId={data?.workspace.chapterId} adapter={adapter} preview={preview} lang={lang}
       onClose={() => setHandshakeTarget(null)} onSaved={(message) => { if (mounted.current) { setHandshakeTarget(null); setHandshakeNotice(message); } }} />}
-    {notice && <p role="status" className="oi-notice">{tr(notice)}</p>}
-    {loadState !== "ready" ? <div className="oi-state" role="status"><p>{tr(loadState)}</p>{loadState !== "loading" && <button className="oi-button oi-button--secondary" onClick={() => setRetry((value) => value + 1)}>{tr("retry")}</button>}</div> : <>
+    {notice && <SpokenMessage className="oi-notice">{tr(notice)}</SpokenMessage>}
+    {loadState === "loading" ? <div className="oi-state" role="status"><p>{tr("loading")}</p></div> : loadState !== "ready" ? <SpokenMessage as="div" className="oi-state"><p>{tr(loadState)}</p><button className="oi-button oi-button--secondary" onClick={() => setRetry((value) => value + 1)}>{tr("retry")}</button></SpokenMessage> : <>
       <div className="cs-source oi-card"><div><strong>{workspace.profile?.displayName || workspace.chapters?.find((row) => row.id === workspace.chapterId)?.name || tr("ownChapter")}</strong><p>{tr("protected")}</p></div>
         {workspace.canPublish && workspace.chapterId ? <button className="oi-button oi-button--secondary" onClick={() => setEditing((value) => !value)}>{tr(editing ? "close" : workspace.profile ? "edit" : "setup")}</button> : <p>{tr(workspace.chapterId ? "noPermission" : "noChapter")}</p>}
       </div>
       {editing && <ProfileEditor workspace={workspace} onSave={save} busy={busy} lang={lang} tr={tr} />}
       {workspace.canPublish && workspace.chapterId && <ReviewedIssueSignals key={workspace.chapterId} workspace={workspace} adapter={adapter} preview={preview} lang={lang} onRefresh={() => setRetry((value) => value + 1)} />}
-      <div className="cs-layout"><aside className="cs-controls oi-card" aria-label={tr("tuning")}>
+      <div className="cs-layout" ref={stickySideRef} data-sticky-side-layout=""><aside className="cs-controls oi-card" aria-label={tr("tuning")}>
         <h3>{tr("tuning")}</h3><p className="cs-note">{tr("preferences")}</p>
         <div className="cs-presets">{Object.entries(presets).map(([key, weights]) => <button className="oi-button oi-button--secondary" key={key} onClick={() => change("weights", { ...weights })}>{tr(key)}</button>)}</div>
-        {CONNECTION_WEIGHT_KEYS.map((key) => <label className="cs-dial" key={key}><span><strong>{tr(key)}</strong><output>{settings.weights[key]}</output></span><small>{tr(`${key}Help`)}</small><input type="range" min="0" max="100" step="1" aria-label={tr(key)} value={settings.weights[key]} onChange={(event) => change("weights", { ...settings.weights, [key]: Number(event.target.value) })} /></label>)}
         <label className="oi-field">{tr("reach")}<select value={settings.reach} onChange={(event) => change("reach", event.target.value)}>{["anywhere", "same-country", "same-state"].map((key) => <option value={key} key={key}>{tr(key)}</option>)}</select></label>
         <label className="oi-field">{tr("scale")}<select value={settings.locationScale} onChange={(event) => change("locationScale", event.target.value)}>{["metro", "state", "country"].map((key) => <option value={key} key={key}>{tr(key)}</option>)}</select></label>
         <label className="oi-field">{tr("freshness")}<select value={settings.freshnessDays ?? ""} onChange={(event) => change("freshnessDays", event.target.value === "" ? null : Number(event.target.value))}><option value="">{tr("allAges")}</option>{[30, 90, 180].map((days) => <option value={days} key={days}>{tr(`days${days}`)}</option>)}</select></label>
-        <label className="cs-dial"><span><strong>{tr("variety")}</strong><output>{Math.round(settings.diversity * 1000)}</output></span><small>{tr("varietyHelp")}</small><input type="range" min="0" max="100" step="1" aria-label={tr("variety")} value={Math.round(settings.diversity * 1000)} onChange={(event) => change("diversity", Number(event.target.value) / 1000)} /></label>
+        {/* The presets and the three choices stay in view; the
+            six weight dials and the variety dial, each with a number and a
+            caption, fold under one "Advanced tuning" control instead of
+            filling the column. */}
+        <details className="cs-advanced"><summary>{tr("advancedTuning")}</summary><div className="cs-advanced__dials">
+          {CONNECTION_WEIGHT_KEYS.map((key) => <label className="cs-dial" key={key}><span><strong>{tr(key)}</strong><output>{settings.weights[key]}</output></span><small>{tr(`${key}Help`)}</small><input type="range" min="0" max="100" step="1" aria-label={tr(key)} value={settings.weights[key]} onChange={(event) => change("weights", { ...settings.weights, [key]: Number(event.target.value) })} /></label>)}
+          <label className="cs-dial"><span><strong>{tr("variety")}</strong><output>{Math.round(settings.diversity * 1000)}</output></span><small>{tr("varietyHelp")}</small><input type="range" min="0" max="100" step="1" aria-label={tr("variety")} value={Math.round(settings.diversity * 1000)} onChange={(event) => change("diversity", Number(event.target.value) / 1000)} /></label>
+        </div></details>
       </aside><div className="cs-results" aria-label={tr("results")} aria-live="polite" aria-atomic="false">
         <div><h3>{tr("results")}</h3><p className="cs-note">{ranked ? `${ranked.scannedCount} ${tr("examined")}. ` : ""}{tr("scoreHelp")}</p></div>
         {ranked?.disabledDimensions?.length > 0 && <p className="cs-note">{tr("inactive")}: {ranked.disabledDimensions.map((item) => tr(typeof item === "string" ? item : item.dimension)).join(", ")}</p>}
@@ -178,9 +213,9 @@ function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "
           <p className="cs-note">{tr("coverage")}: {percent(result.coverage)}{result.diversityPenalty > 0 ? ` · ${tr("diversityApplied")}` : ""}</p>
           <details><summary>{tr("why")}</summary><dl className="cs-contributions">{result.contributions.map((item) => <div key={item.dimension}><dt>{tr(item.dimension)}</dt><dd>{item.available ? `+${(item.contribution * 100).toFixed(1)}` : tr("missing")}</dd></div>)}</dl></details>
           <div className="oi-actions">
-            {workspace.canRequestHandshake && result.handshake?.eligible && <button className="oi-button" onClick={() => { setHandshakeNotice(""); setHandshakeTarget(result); }}>{network("request")}</button>}
+            {canRequest && result.handshake?.eligible && <button className="oi-button" onClick={() => { setHandshakeNotice(""); setHandshakeTarget(result); }}>{network("request")}</button>}
           </div>
-          {workspace.canRequestHandshake && !result.handshake?.eligible && <p className="cs-note">{network("targetUnavailable")}</p>}
+          {canRequest && !result.handshake?.eligible && <p className="cs-note">{network("targetUnavailable")}</p>}
         </article>)}
         {ranked?.results.length > displayLimit && <button className="oi-button oi-button--secondary" onClick={() => setDisplayLimit((value) => Math.min(100, value + 12))}>{tr("showMore")}</button>}
       </div></div>

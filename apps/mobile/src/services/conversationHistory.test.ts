@@ -18,11 +18,11 @@ import type { MemberMessage } from '../models/member';
 // fictional Tamarack exchanges in one conversation, the first 101 sharing one
 // timestamp, behind a stub that applies the owner filter, the cursor filter,
 // the (created_at, id) order and the page limit the way the server does.
-type Row = { id: string; user_id: string; conversation_id: string; sender_kind: string; sender_name: string; body: string; read_at: null; created_at: string; redacted_at: string | null; redaction_reason: string | null; edited_at: null; parent_message_id: null };
+type Row = { id: string; user_id: string; conversation_id: string; sender_kind: string; sender_name: string; body: string; read_at: null; created_at: string; redacted_at: string | null; redaction_reason: string | null; edited_at: null; parent_message_id: null; sender_id?: string };
 const SAME = '2026-11-02T14:00:00.000Z';
 let messages: Row[];
 let failHistory = false;
-const queries: { table: string; filters: string[]; limit: number | null }[] = [];
+const queries: { table: string; filters: string[]; limit: number | null; columns: string }[] = [];
 
 function message(number: number, overrides: Partial<Row> = {}): Row {
   const label = String(number).padStart(3, '0');
@@ -60,10 +60,10 @@ beforeEach(() => {
     let cursor: { at: string; id: string } | null = null;
     let limit: number | null = null;
     let single = false;
-    const record = { table, filters, limit: null as number | null };
+    const record = { table, filters, limit: null as number | null, columns: '' };
     queries.push(record);
     const builder = {
-      select: () => builder,
+      select: (columns: string) => { record.columns = columns; return builder; },
       eq: (column: string, value: unknown) => { eq.push([column, value]); filters.push(`${column}=${String(value)}`); return builder; },
       or: (expression: string) => {
         filters.push(`or:${expression}`);
@@ -135,8 +135,19 @@ describe('native private conversation history', () => {
     expect(shown).toHaveLength(201);
     expect(shown[0]!.body).toBe('Exchange 001');
     expect(queries.filter((query) => query.table === 'member_messages').every((query) => !query.filters.includes('user_id=dylan'))).toBe(true);
-    await sendStewardReply(testWriter, 'marcus-thread', 'Following up.');
-    expect(backend.rpc).toHaveBeenLastCalledWith('send_steward_reply', { p_conversation_id: 'marcus-thread', p_body: 'Following up.' });
+    await sendStewardReply(testWriter, 'marcus-thread', 'Following up.', 'op-1');
+    expect(backend.rpc).toHaveBeenLastCalledWith('send_steward_reply', { p_conversation_id: 'marcus-thread', p_body: 'Following up.', p_operation_id: 'op-1' });
+  });
+
+  it('reads which account wrote each message for staff only', async () => {
+    messages[1] = { ...message(2), sender_id: 'dylan' };
+    const shown = await readEverything('dylan', true);
+    expect(shown[1]).toMatchObject({ senderKind: 'steward', senderID: 'dylan' });
+    const asked = () => queries.filter((query) => query.table === 'member_messages').map((query) => query.columns.split(',').includes('sender_id'));
+    expect(asked()).toEqual([true, true]);
+    queries.length = 0;
+    await readEverything('marcus', false);
+    expect(asked()).toEqual([false, false]);
   });
 
   it('keeps the worker owner filter on earlier pages, so another reader gets nothing', async () => {

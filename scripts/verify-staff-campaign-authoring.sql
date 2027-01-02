@@ -65,8 +65,8 @@ set first_name = fixture.first_name, full_name = fixture.full_name,
     initials = fixture.initials, role_line = fixture.role_line,
     chapter_id = fixture.chapter_id
 from (values
-  ('a901cb01-1111-4111-8111-111111111111'::uuid, 'Staff', 'Worcester staff', 'WS', 'Staff', 'wor'),
-  ('a902cb02-2222-4222-8222-222222222222'::uuid, 'Member', 'Worcester member', 'WM', 'Member', 'wor'),
+  ('a901cb01-1111-4111-8111-111111111111'::uuid, 'Staff', 'Harborview staff', 'WS', 'Staff', 'wor'),
+  ('a902cb02-2222-4222-8222-222222222222'::uuid, 'Member', 'Harborview member', 'WM', 'Member', 'wor'),
   ('a903cb03-3333-4333-8333-333333333333'::uuid, 'Member', 'Boston member', 'BM', 'Member', 'bos'),
   ('a904cb04-4444-4444-8444-444444444444'::uuid, 'Admin', 'Union admin', 'UA', 'Admin', 'wor'),
   ('a905cb05-5555-4555-8555-555555555555'::uuid, 'Staff', 'Wrong-scope staff', 'XS', 'Staff', 'wor'),
@@ -150,7 +150,7 @@ end
 $$;
 reset role;
 
--- A stepped-up Worcester steward can create and revise only a draft.
+-- A stepped-up Harborview steward can create and revise only a draft.
 set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"a901cb01-1111-4111-8111-111111111111","role":"authenticated","aal":"aal2"}', true);

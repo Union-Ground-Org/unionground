@@ -34,6 +34,9 @@ export function nativeDirectAudience(input: {
   return roles.length === 1 && roles[0] === 'steward' ? 'steward' : 'member';
 }
 
+/** The title of a conversation whose member has no name on record. */
+export const UNNAMED_MEMBER = 'Worker';
+
 export type StewardDirectRow = {
   id?: unknown;
   user_id?: unknown;
@@ -49,7 +52,7 @@ export type StewardDirectRow = {
 export function mapStewardDirectConversation(row: StewardDirectRow): MemberConversation | null {
   if (typeof row.id !== 'string' || !row.id || typeof row.updated_at !== 'string' || !row.updated_at) return null;
   const name = typeof row.member_name === 'string' ? row.member_name.trim() : '';
-  const title = name || 'Worker';
+  const title = name || UNNAMED_MEMBER;
   const provided = typeof row.member_initials === 'string' ? row.member_initials.trim() : '';
   const latest = typeof row.last_body === 'string' && row.last_body.trim() ? row.last_body : null;
   return {
@@ -59,8 +62,13 @@ export function mapStewardDirectConversation(row: StewardDirectRow): MemberConve
     initials: provided || initialsForName(title) || 'M',
     createdAt: row.updated_at,
     updatedAt: row.updated_at,
-    unreadCount: row.last_sender_kind === 'member' ? 1 : 0,
+    // Steward rows are awaiting-reply work, not unread member messages. The
+    // web desk uses the same status and keeps these rows out of Messages badges.
+    unreadCount: 0,
+    awaitingReply: row.last_sender_kind === 'member',
     latestMessage: latest,
+    // Steward Direct's existing RPC uses null for no row and '' for a tombstone.
+    ...(row.last_body === '' ? { latestMessageRemoved: true } : {}),
   };
 }
 

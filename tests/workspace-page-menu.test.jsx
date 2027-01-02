@@ -31,7 +31,7 @@ describe("workspace page menu", () => {
     expect(trigger).toHaveAccessibleName("Current page Overview");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     const pages = STAFF_ROLE_NAVIGATION[view].filter((item) => item.sectionId).map((item) => item.path);
-    expect(pageMenuPaths(trigger)).toEqual([`/m/${view}`, ...pages]);
+    expect(pageMenuPaths(trigger)).toEqual([STAFF_ROLE_NAVIGATION[view][0].path, ...pages]);
     // Closed, the list is out of the accessibility tree.
     expect(within(menu).queryAllByRole("link").map((link) => link.textContent)).toEqual([t("en", STAFF_PLANES.find((plane) => plane.view === view).labelKey)]);
   });

@@ -10,6 +10,7 @@ import { useNativeUi } from '../../lib/useNativeUi';
 // on the server, so a guide finished on the web is finished here. Inline, never
 // a modal; nothing moves focus.
 
+import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
@@ -23,7 +24,8 @@ import { haptics } from '../../services/haptics';
 import { useApp } from '../../state/AppProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../../theme/tokens';
-import { guideText, type GuideCopy } from './guideLayersData';
+import { guideTextFor, type GuideCopy } from './guideLayersData';
+import { NativeGuidePractice } from './NativeGuidePractice';
 import { NATIVE_STAFF_FEATURE_NAMES, completeStaffOnboardingStep, liveStaffGuideHat, loadStaffOnboardingGuide, markStaffOnboardingStep } from './staffGuidesData';
 
 import { typeface } from '../../theme/typeface';
@@ -55,6 +57,8 @@ export function useStaffGuidePayload(active: boolean) {
   const [undone, setUndone] = useState(0);
   // A Try again read in flight: the card stays, with a loading line.
   const [retrying, setRetrying] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const pendingWrites = useRef(0);
   const scope = useRef({ session, chapterId });
   scope.current = { session, chapterId };
   useLearningUndone([...CHAPTER_SETUP_UNDO_KINDS], () => setUndone((count) => count + 1));
@@ -72,6 +76,8 @@ export function useStaffGuidePayload(active: boolean) {
   const run = useCallback(async (write: () => Promise<unknown>) => {
     const started = scope.current;
     const isCurrent = () => scope.current.session === started.session && scope.current.chapterId === started.chapterId;
+    pendingWrites.current += 1;
+    setWriting(true);
     try {
       const payload = await write();
       setState((current) => (isCurrent() ? { ...started, payload, failed: false } : current));
@@ -79,6 +85,9 @@ export function useStaffGuidePayload(active: boolean) {
     } catch {
       // swallow-ok: Got it shows this refusal. Background guide marks keep the last payload.
       return isCurrent() ? 'failed' : 'superseded';
+    } finally {
+      pendingWrites.current -= 1;
+      if (pendingWrites.current === 0) setWriting(false);
     }
   }, []);
   const current = active && state.session === session && state.chapterId === chapterId;
@@ -88,7 +97,8 @@ export function useStaffGuidePayload(active: boolean) {
     setState((previous) => ({ ...previous, failed: false }));
     setUndone((count) => count + 1);
   }, []);
-  return { payload: current ? state.payload : null, failed: current && state.failed, retrying: current && retrying, chapterId, focused, run, retry };
+  return { payload: current ? state.payload : null, failed: current && state.failed, retrying: current && retrying, chapterId, focused, run, retry,
+    hasPendingWrite: () => writing || pendingWrites.current > 0 };
 }
 
 function Group({ heading, lines }: { heading: string; lines: string[] }) {
@@ -107,6 +117,26 @@ function Chip({ label }: { label: string }) {
   return <View style={[styles.chip, { backgroundColor: theme.secondary }]}><Text style={[styles.chipText, { color: theme.secondaryForeground }]}>{label}</Text></View>;
 }
 
+/** The disclosure row that shows or hides the finished guides (#12816). */
+export function FinishedGuidesToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  const theme = useTheme();
+  const { t } = useNativeUi();
+  return (
+    <Pressable
+      testID="staff-guides-done-toggle"
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      onPress={onToggle}
+      style={({ pressed }) => [styles.doneToggle, { backgroundColor: pressed ? theme.muted : theme.card, borderColor: theme.border }]}
+    >
+      <Text style={[styles.doneToggleLabel, { color: theme.cardForeground }]}>
+        {t(open ? 'Hide finished ({count})' : 'Show finished ({count})', { count })}
+      </Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.mutedForeground} accessibilityElementsHidden importantForAccessibility="no" />
+    </Pressable>
+  );
+}
+
 /**
  * "Your feature guides" for the staff hat worn. Shows nothing in PREVIEW,
  * without a staff hat, or when the organization turned feature guides off.
@@ -117,8 +147,10 @@ export function NativeStaffGuides() {
   const router = useRouter();
   const app = useApp();
   const hat = liveStaffGuideHat(app);
-  const { payload, failed, retrying, chapterId, focused, run, retry } = useStaffGuidePayload(hat !== null);
-  const { t } = useNativeUi();
+  const demo = app.liveSampleBackend && hat !== null && app.sampleHat === hat;
+  const { payload, failed, retrying, chapterId, focused, run, retry, hasPendingWrite } = useStaffGuidePayload(hat !== null);
+  const { catalogLabel, language, t } = useNativeUi();
+  const guideText = guideTextFor(language);
   const [open, setOpen] = useState<string | null>(null);
   const requests = useBusinessRequests(writer, JSON.stringify([hat, chapterId, open, focused]));
   const [saving, setSaving] = useBusinessState(false);
@@ -126,7 +158,7 @@ export function NativeStaffGuides() {
   const [saveFailures, setSaveFailures] = useBusinessDraftState(0, open);
   const [showDone, setShowDone] = useState(false);
   const view = staffFeatureGuides({ payload, hat, chapterId }).view as StaffGuidesView | null;
-  const firstSwitchRole = view?.firstSwitch ? view.role : null;
+  const firstSwitchRole = !demo && view?.firstSwitch ? view.role : null;
   useEffect(() => {
     if (!firstSwitchRole) return;
     void run(() => markStaffOnboardingStep(writer, roleSwitchStepId(firstSwitchRole), 'seen'));
@@ -153,7 +185,7 @@ export function NativeStaffGuides() {
     if (open === item.stepId) { setOpen(null); return; }
     setOpen(item.stepId);
     // Opening a guide here is reaching it: the first time is "seen", later ones reopen it.
-    void run(() => markStaffOnboardingStep(writer, item.stepId, item.done ? 'reopen' : 'seen'));
+    if (!demo) void run(() => markStaffOnboardingStep(writer, item.stepId, item.done ? 'reopen' : 'seen'));
   };
   const gotIt = (item: StaffGuideItem) => {
     void operateSave(true, async () => {
@@ -178,13 +210,17 @@ export function NativeStaffGuides() {
   const percent = view.total ? Math.round((view.doneCount / view.total) * 100) : 0;
 
   const row = (item: StaffGuideItem, index: number) => {
-    const name = NATIVE_STAFF_FEATURE_NAMES[item.feature] ?? guideText(item.title);
+    const featureName = NATIVE_STAFF_FEATURE_NAMES[item.feature];
+    const name = featureName ? catalogLabel(featureName) : guideText(item.title);
     const expanded = open === item.stepId;
+    const demoLine = demo && focused ? item.lines.find((line) => line.role === hat) : undefined;
     const state = item.done
       ? guideText({ key: item.doneBeforeOpened ? 'guideEngine.fg.doneBeforeOpened' : 'guideEngine.row.done' })
       : guideText({ key: index === 0 ? 'guideEngine.sf.nextWord' : 'guideEngine.fg.notYet' });
     return (
-      <View key={item.stepId} style={[styles.guide, { borderColor: theme.border }]}>
+      // A plain row on the card with a line above it (#12884, standards 2.12): a
+      // long list keeps lines between rows and no row is a box of its own.
+      <View key={item.stepId} testID="staff-guide-row" style={[styles.guide, { borderTopColor: theme.border }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
@@ -221,8 +257,14 @@ export function NativeStaffGuides() {
             ) : null}
             <Group heading={guideText({ key: 'guideEngine.fg.askHeading' })} lines={[guideText({ key: 'guideEngine.fg.askLine', params: { who: item.askWho } })]} />
             <View style={styles.actions}>
-              {!item.done && item.nativeHref ? <Button variant="secondary" label={guideText(item.firstLabel)} onPress={() => primary(item)} /> : null}
-              <Button variant="secondary" busy={saving} label={t('Got it')} onPress={() => gotIt(item)} />
+              {demoLine?.canDo[0] && demoLine.neverDo[0] ? <NativeGuidePractice
+                key={JSON.stringify([item.stepId, chapterId, app.session?.user.id])}
+                kind="staff"
+                allowed={demoLine.canDo[0].key}
+                disallowed={demoLine.neverDo[0].key}
+              /> : null}
+              {!demo && !item.done && item.nativeHref ? <Button variant="secondary" label={guideText(item.firstLabel)} onPress={() => primary(item)} /> : null}
+              <Button variant="secondary" busy={saving} label={t('Got it')} onPress={() => { if (demo) setOpen(null); else gotIt(item); }} />
               {focused && !saving && saveFailures > 0 ? <Notice key={saveFailures}>{t('That did not save. Try again.')}</Notice> : null}
             </View>
           </View>
@@ -247,12 +289,12 @@ export function NativeStaffGuides() {
       <Text style={[styles.strong, { color: theme.cardForeground }]}>{guideText(view.ring)}</Text>
       {view.items.length === 0 ? <Body muted>{guideText({ key: 'guideEngine.sf.cardAllDone' })}</Body> : null}
       {view.items.map(row)}
+      {/* #12816 (ios-coordinator-216): "Done (N)" showed and hid the finished
+          guides but never said which, drew nothing that turned, and told a screen
+          reader nothing about being open. It is a disclosure row now: its words
+          say show or hide, its chevron turns, and its expanded state is announced. */}
       {view.done.length > 0 ? (
-        <Button
-          variant="secondary"
-          label={guideText({ key: 'guideEngine.fg.doneGroup', params: { n: view.done.length } })}
-          onPress={() => { void haptics.select(); setShowDone((value) => !value); }}
-        />
+        <FinishedGuidesToggle count={view.done.length} open={showDone} onToggle={() => { void haptics.select(); setShowDone((value) => !value); }} />
       ) : null}
       {showDone ? view.done.map((item) => row(item, all.length)) : null}
     </Card>
@@ -267,10 +309,15 @@ const styles = StyleSheet.create({
   groupHeading: { fontSize: 16, lineHeight: 22, ...typeface.heading },
   actions: { gap: spacing.sm },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },
+  doneToggle: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: minimumTouchTarget,
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.md, paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+  },
+  doneToggleLabel: { flex: 1, fontSize: 15, lineHeight: 20, ...typeface.controlStrong },
   fill: { height: '100%' },
   strong: { fontSize: 16, lineHeight: 22, ...typeface.controlStrong },
   state: { fontSize: 15, lineHeight: 21, ...typeface.controlStrong },
-  guide: { borderWidth: 1, borderRadius: radii.md },
-  guideRow: { minHeight: minimumTouchTarget, padding: spacing.md, gap: 2 },
-  guideBody: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  guide: { borderTopWidth: StyleSheet.hairlineWidth },
+  guideRow: { minHeight: minimumTouchTarget, paddingVertical: spacing.md, gap: 2 },
+  guideBody: { gap: spacing.sm, paddingBottom: spacing.md },
 });

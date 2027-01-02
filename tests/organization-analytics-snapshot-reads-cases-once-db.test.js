@@ -28,6 +28,7 @@ import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs"
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
 import { loadScaledBudget, pairedFastest, reportPaired } from "./helpers/db-load-budget.mjs";
 import { fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const MIGRATION = loadMigrationSql("organization_analytics_snapshot_reads_cases_once");
 const PREDECESSOR_FILE = readFileSync(new URL("../supabase/migrations/20261102005607_unit_committee_scoped_access.sql", import.meta.url), "utf8");
@@ -36,6 +37,14 @@ const admission = JSON.parse(readFileSync(new URL("../scripts/lifecycle-read-adm
 const squash = (text) => text.replace(/\s+/g, " ").trim();
 const HELPER = "private.organization_analytics_readable_cases";
 const PER_CASE = ["chapter_case_staff_readable", "casework_staff_can_read", "casework_staff_can_access"];
+
+// #15809 added the membership key later; its own proof covers it.
+function withoutStewardCounts({ membership: _membership, ...value }) {
+  return {
+    ...value,
+    chapters: (value.chapters || []).map(({ stewardCount: _count, stewardCountSuppressed: _suppressed, ...chapter }) => chapter),
+  };
+}
 
 function predecessorSnapshot() {
   const matches = PREDECESSOR_FILE.match(/^CREATE OR REPLACE FUNCTION [\s\S]*?\n\$function\$\n/gm) || [];
@@ -75,8 +84,9 @@ describe("organization analytics snapshot reads its cases once (#9556)", () => {
     expect(entry.bodyForbids).toEqual(expect.arrayContaining(["private.chapter_case_staff_readable("]));
     const helperEntry = contract.functions.find((row) => row.sig.startsWith(`${HELPER}(`));
     expect(helperEntry).toMatchObject({ secdef: true, exec: "" });
-    expect(admission["public.get_organization_analytics_snapshot"].source_sha256)
-      .toBe("ec4b980014f64a3418341d755a372ca16dc0756145b266a4a4a93d00bff7e61a");
+    // #10095 (20261125110500) re-emits the body with the steward count
+    // changed; its own proof pins the new source.
+    expect(admission["public.get_organization_analytics_snapshot"].reason).toContain("#9556 (20261123061000)");
   });
 });
 
@@ -196,6 +206,7 @@ live("the readable-case helper and the snapshot keep their predecessor's answers
     await db.query(`insert into public.chapters(id, name, region, is_default, order_index, organization_id, slug) values
       ($1, 'Fixture A1', 'east', false, 9561, $5, $1), ($2, 'Fixture A2', 'east', false, 9562, $5, $2),
       ($3, 'Fixture A3', 'east', false, 9563, $5, $3), ($4, 'Fixture B1', 'east', false, 9564, $6, $4)`, [a1, a2, a3, b1, orgA, orgB]);
+    await openStewardReadingLikeBefore(db, [orgA, orgB]);
 
     // Members 1-60 in A1, 61-80 in A2, 81-90 in A3, 91-95 in B1. Member 89's
     // organization membership and member 88's chapter membership are revoked.
@@ -344,7 +355,10 @@ live("the readable-case helper and the snapshot keep their predecessor's answers
         expect(installed.code, name).toBe(previous.code);
         continue;
       }
-      expect(installed.value, name).toEqual(previous.value);
+      // #10095 changes only each chapter's stewardCount and its suppressed
+      // flag (tests/analytics-steward-count-without-member-floor-db.test.js);
+      // every other key must still match the predecessor exactly.
+      expect(withoutStewardCounts(installed.value), name).toEqual(withoutStewardCounts(previous.value));
       expect(installed.calls, `${name} per-case wrapper calls`).toBe(0);
       expect(previous.calls, `${name} predecessor per-case wrapper calls`).toBeGreaterThan(0);
     }
@@ -389,6 +403,7 @@ live("the snapshot at demo scale (#9556)", () => {
     await db.query("insert into public.organizations(id, slug, name, status, kind) values ($1, 'c9556-scale', 'Fixture scale', 'active', 'union')", [org]);
     await db.query(`insert into public.chapters(id, name, region, is_default, order_index, organization_id, slug)
       select 'c9556s-ch-'||n, 'Scale chapter '||n, 'scale', false, 9580+n, $1, 'c9556s-ch-'||n from generate_series(1, 6) n`, [org]);
+    await openStewardReadingLikeBefore(db, [org]);
     await db.query(`insert into auth.users(id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, is_sso_user, is_anonymous)
       select ${user("n")}, 'authenticated', 'authenticated', '${scale}-'||n||chr(64)||'example.invalid', '{"provider":"email","providers":["email"]}', '{}', now(), now(), false, false
       from generate_series(1, 1002) n`);

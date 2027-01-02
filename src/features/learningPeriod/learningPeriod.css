@@ -10,7 +10,7 @@
    px). Scoped under the containers so they outrank .xus-btn's 44 px height. */
 .lp-banner .lp-button, .lp-card .lp-button, .lp-history .lp-button { min-width: 48px; min-height: 48px; }
 .lp-card { display: grid; gap: 10px; margin: 0 0 14px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--card-foreground); }
-.lp-card p, .lp-history p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.lp-card p, .lp-history :is(p, div:where([data-spoken])) { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .lp-card__title { margin: 0; font-size: 16px; font-weight: 800; }
 .lp-muted { color: var(--muted-foreground); font-size: 12.5px; }
 .lp-error { color: var(--destructive); }

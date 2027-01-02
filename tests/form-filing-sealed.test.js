@@ -16,7 +16,7 @@ const template = { label_en: "FMLA", label_es: "FMLA", field_schema: { steps: [{
 const marker = { sealed: true, filled: ["reason"], dataVersion: "00000000-0000-4000-8000-000000000000" };
 const payload = {
   form: { id: FORM_ID, template_key: "fmla_self", template_version: 1, status: "approved", answers: marker },
-  template, filer: { id: "u1", name: "Member" },
+  template, filer: { id: "u1", name: "Worker" },
   filerSignature: { signedAt: "2026-08-12T12:00:00Z", signatureDigest: "sig", strokes: [[{ x: 10, y: 10 }, { x: 900, y: 900 }]] },
   cosigners: [], attachments: [],
   approval: { approvedBy: "s1", approvedAt: "2026-08-12T13:00:00Z", reviewerName: "Steward", note: null, artifactDigest: "artifact" },
@@ -81,7 +81,7 @@ it("refuses a filing when the sealed row lookup fails, without printing the mark
   expect(String(out.body)).not.toMatch(/dataVersion|filled|Sealed leave reason/);
 });
 
-// #6329 (#6289 round 2 P2): only a sealed template's marker routes the filing
+// #6329 (#6289): only a sealed template's marker routes the filing
 // through decryption; an ordinary template's checkbox named "sealed" prints as
 // a plain answer.
 it("prints an ordinary template's field named sealed without reading the sealed row", async () => {

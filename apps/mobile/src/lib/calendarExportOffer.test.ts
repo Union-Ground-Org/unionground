@@ -72,10 +72,11 @@ describe('the screens and the session assertion use the gate', () => {
     for (const source of [appointments, events]) {
       expect(source).toContain('mode, sampleHat, liveSampleBackend, calendarReady,');
       expect(source).toContain(', mode, sampleHat, liveSampleBackend } = useApp();');
-      expect(source.match(/label="Add to calendar"/g)).toHaveLength(1);
     }
-    expect(appointments).toContain('{offersAppointmentCalendarExport(calendarOffer, item, Date.now()) ? <View style={styles.workChipRow}><Button label="Add to calendar"');
-    expect(events).toContain('{offersEventCalendarExport(calendarOffer, event, Date.now()) ? <View style={styles.actions}><Button label="Add to calendar"');
+    expect(appointments.match(/label=\{t\('Add to calendar'\)\}/g)).toHaveLength(1);
+    expect(events.match(/label=\{t\('Add to calendar'\)\}/g)).toHaveLength(1);
+    expect(appointments).toContain("{offersAppointmentCalendarExport(calendarOffer, item, Date.now()) ? <View style={styles.workChipRow}><Button label={t('Add to calendar')}");
+    expect(events).toContain("{offersEventCalendarExport(calendarOffer, event, Date.now()) ? <View style={styles.actions}><Button label={t('Add to calendar')}");
   });
 
   it('refuses the press-time preparation on a SAMPLE build before any auth or data read', () => {

@@ -6,8 +6,8 @@ import { endFormDraftSession, memberDraftSaves, replayFormDraft } from "../src/l
 import { OUTBOX_REPLAY_DEFERRED } from "../src/lib/outbox.js";
 
 // BUG-UG-ORDINARY-FORM-SAVE-OVERWRITES-A-NEWER-EDIT-FROM-ANOTHER-SESSION-20261114
-// (#8719), gate round 1 on #8770, rebuilt on the per-write revision (#9092,
-// #8949 option a). An ordinary save names the revision it was based on, and
+// (#8719, #8770), rebuilt on the per-write revision (#9092,
+// #8949). An ordinary save names the revision it was based on, and
 // save_member_form_draft refuses one whose base is not the stored revision.
 // So the base must be the revision this editor's last successful save wrote,
 // or the member's own second edit is refused; and a new form's first save
@@ -66,7 +66,7 @@ describe("the base an ordinary save names", () => {
     return db;
   };
 
-  // Gate final on #8770 (r3s1, r4s1): a refused FIRST save knows no form id.
+  // #8770: a refused FIRST save knows no form id.
   // The draft the other session made is the template's open form in the forms
   // the parent re-read; the editor binds it and shows its answers, and Close
   // then saves against its revision instead of being refused again.
@@ -100,7 +100,32 @@ describe("the base an ordinary save names", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Close form/ })).toBeNull());
   });
 
-  // Gate final on #8770 (r3s2): a save the outbox replayed stored its answers;
+  // Ledger 706 (b): the refusal can arrive before the parent's re-read has
+  // committed. The editor used to look once, find nothing and stay unbound,
+  // so every later save was refused until it was closed and reopened. It now
+  // binds the stored draft when the re-read lands.
+  it("binds the other session's draft when the parent's re-read lands after the refusal", async () => {
+    endFormDraftSession();
+    const theirs = { id: "form-theirs", templateKey: "grievance", status: "draft", step: 0,
+      answers: { summary: "Saved in the other session", narrative: "Told in the other session" }, revision: 4, cosigners: [] };
+    const onSaveDraft = vi.fn();
+    onSaveDraft.mockImplementationOnce(async () => { throw elsewhere(); }).mockResolvedValue({ formId: "form-theirs", revision: 4 });
+    const { rerender } = render(view([], onSaveDraft));
+    fireEvent.click(screen.getAllByRole("button", { name: /Workplace issue report/ })[0]);
+    fireEvent.change(screen.getByLabelText(/Issue summary/), { target: { value: "Typed in this session" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/changed somewhere else/));
+    // Only now does the parent's re-read bring the other session's draft.
+    rerender(view([theirs], onSaveDraft));
+    await waitFor(() => expect(screen.getByLabelText(/What happened/)).toHaveValue("Told in the other session"));
+    // Bound, the next save goes to that draft at its stored revision.
+    fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Added after the draft was bound" } });
+    fireEvent.click(screen.getByRole("button", { name: /Close form/ }));
+    await waitFor(() => expect(onSaveDraft.mock.calls.length).toBeGreaterThan(1));
+    expect(onSaveDraft.mock.calls.at(-1)[0]).toMatchObject({ formId: "form-theirs", baseRevision: 4, answers: { narrative: "Added after the draft was bound" } });
+  });
+
+  // #8770: a save the outbox replayed stored its answers;
   // the editor's next save names the revision it wrote, not the older one.
   it("names as base the revision an outbox replay wrote", async () => {
     endFormDraftSession();
@@ -125,7 +150,7 @@ describe("the base an ordinary save names", () => {
     expect(sentC.baseRevision).toBe(2);
   });
 
-  // #8938 (r5s2): the outbox replay and the editor's saves share one lane, so a
+  // #8938: the outbox replay and the editor's saves share one lane, so a
   // save made while a replay is on its way waits for it. This editor was open
   // on A before the replay made the lane and never showed B, so its save names
   // its own load, revision 1, and the server refuses it against B (read
@@ -151,7 +176,7 @@ describe("the base an ordinary save names", () => {
     expect(onSaveDraft.mock.calls[0][0]).toMatchObject({ answers: { summary: "C" }, baseRevision: 1 });
   });
 
-  // #8949 round 1 (r1s2), as the reviewers ran it: the replay's save is
+  // #8949: the replay's save is
   // refused as saved elsewhere and its lost-reply read is delayed. Meanwhile
   // another session saves C and the editor opens the form with C at revision
   // 3. The read then returns the older B at revision 2; the next save names 3.
@@ -173,7 +198,7 @@ describe("the base an ordinary save names", () => {
     expect(onSaveDraft.mock.calls[0][0]).toMatchObject({ answers: { summary: "D" }, baseRevision: 3 });
   });
 
-  // #8949 final (r3s1, r4s1): a save of the same answers that finished ahead
+  // #8949 final: a save of the same answers that finished ahead
   // of the replay (a step change) wrote no new revision. The entry was queued
   // before this page (it names no editor of it), so its replay moves nothing
   // (R-9392D): this editor never showed B, and its next save names its own
@@ -203,7 +228,7 @@ describe("the base an ordinary save names", () => {
     expect(onSaveDraft.mock.calls[1][0].baseRevision).toBe(1);
   });
 
-  // #8949 stage 278 and stage 280 (r9s1, r10s1, r11s1, r12s1), through the
+  // #8949 and stage 280, through the
   // editor: B committed at revision 2 but its reply was lost, so the replay is
   // refused and reads the stored draft, and that read is slow. The editor
   // resumes B, leaves, and resumes A; the member types D. Whether A is the

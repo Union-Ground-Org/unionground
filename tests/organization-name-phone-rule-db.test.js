@@ -20,12 +20,16 @@ import { sourceTransactionProblem } from "../scripts/hosted-migration-apply-runn
 import { organizationNameProblem } from "../src/lib/openSignup.js";
 import { holdsPhoneNumber } from "../src/lib/organizationNamePhoneRule.js";
 import { fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { beforePrivateKeyScope, PRIVATE_KEY_MIGRATION } from "./helpers/private-key-predecessor.js";
 import { ACCEPTED, EXAMPLES, PHONE } from "./helpers/organizationNamePhoneExamples.js";
 import {
   account, as, CLAIM_ATTEST, createOrg, expectRefusal, sha256, svc, unverifiedOrg, withClient,
 } from "./helpers/openSignupOrganization.js";
+import { foldLanguageRegistry } from "./helpers/languageRegistryFold.js";
 
 const MIGRATION = "20261118200200_organization_name_phone_rule_dates_and_years";
+const FOUNDER_MAINTENANCE = "20261121152742_invitation_expiry_system_maintenance";
+const CLAIM_COUNTRY = "20261202140515_unlisted_claim_organization_country";
 const sql = loadMigrationSql(MIGRATION);
 
 // The SQL pieces of the rule. `u` spells a regular-expression \u escape, so no
@@ -35,6 +39,10 @@ const SEP_CHARS = `[:space:]().+/_${u("2010")}-${u("2015")}${u("2212")}${u("FF0D
 const SEP = `[${SEP_CHARS}]`;
 const DATE = "(^|[^0-9./-]|[^0-9][./-])((19|20)[0-9]{2}[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12][0-9]|3[01])"
   + "|(0?[1-9]|1[0-2])[-/.](0?[1-9]|[12][0-9]|3[01])[-/.]((19|20)[0-9]{2}|[0-9]{2}))(?![-/.]?[0-9])";
+const DATE_WITH_DAY_FIRST = DATE.replace(
+  "))(?![-/.]?[0-9])",
+  ")|(1[3-9]|2[0-9]|3[01])[-/.](0?[1-9]|1[0-2])[-/.]((19|20)[0-9]{2}|[0-9]{2}))(?![-/.]?[0-9])",
+);
 const YEAR = `(^|[^0-9${SEP_CHARS}])(${SEP}*[0-9]{4,5})([[:space:]]+|[[:space:]]*\\()(19|20)[0-9]{2}(?!${SEP}*[0-9])`;
 const OLD = (name) => `pg_catalog.regexp_replace(${name}, '${SEP}', '', 'g') ~ '[[:digit:]]{7,}'`;
 // The restated check, at any indentation.
@@ -46,6 +54,11 @@ const SITES = [
   { fn: "public.submit_organization_claim", names: ["clean_unlisted_name", "clean_unlisted_city"], from: "20261113123500_bounded_cleanups_pick_rows_once" },
   { fn: "public.set_organization_catalog_placement", names: ["parent_name"], from: "20260930040000_union_catalog_claims_verification" },
 ];
+
+// LEDGER-1620 adds one organization_role_granted event after
+// create_my_organization's admin grant and changes nothing else in it.
+const withoutLedger1620 = (text) => text.replace(
+  /\n[ \t]*\n[ \t]*\n[ \t]*insert into public\.organization_audit_events \(organization_id, event_type, actor_user_id, idempotency_key, metadata\)\n[ \t]*values \(org_id, 'organization_role_granted', caller, extensions\.gen_random_uuid\(\),\n[ \t]*pg_catalog\.jsonb_build_object\('organizationId', org_id::text, 'userId', caller::text, 'role', 'admin'\)\);\n/u, "");
 
 // The examples are the shared table in tests/helpers/organizationNamePhoneExamples.js.
 const body = (definition) => definition.slice(definition.indexOf("$function$") + 10, definition.lastIndexOf("$function$"));
@@ -77,18 +90,28 @@ describe("organization name phone rule migration (static)", () => {
     expect(sql).not.toMatch(/^\s*(?:grant|revoke|alter|drop|comment)\s/imu);
     for (const { fn } of SITES) {
       expect(sql).toContain(`raise exception 'unreviewed predecessor: ${fn}' using errcode = '55000';`);
-      let expected = fnBody(sql, fn);
-      if (fn === "public.create_organization_founder_invitation") {
-        // #9273 moves the unchanged global time-expiry maintenance into its
-        // private system helper. Keep the exact phone-rule definition pinned
-        // apart from that reviewed extraction, including every name guard.
-        const start = expected.indexOf("  for expired_row in\n");
-        const end = expected.indexOf("  end loop;", start) + "  end loop;".length;
-        expect(start).toBeGreaterThan(-1);
-        expected = expected.slice(0, start) + "  perform private.expire_member_invitation_email(clean_email);" + expected.slice(end);
-        expected = expected.replace("  expired_row public.member_invitations%rowtype;\n", "");
+    }
+  });
+
+  it("adds only day-first dates to the latest reviewed bodies, including country-aware claims", () => {
+    const predecessors = {
+      "public.create_organization_founder_invitation": FOUNDER_MAINTENANCE,
+      "public.submit_organization_claim": CLAIM_COUNTRY,
+    };
+    for (const { fn, names } of SITES) {
+      const before = fnBody(stripComments(loadMigrationSql(predecessors[fn] ?? MIGRATION)), fn);
+      expect(before.split(DATE)).toHaveLength(names.length + 1);
+      const dayFirst = before.replaceAll(DATE, DATE_WITH_DAY_FIRST);
+      if (["public.create_my_organization", "public.set_organization_catalog_placement"].includes(fn)) {
+        const scoped = fnBody(loadMigrationSql(PRIVATE_KEY_MIGRATION), fn);
+        const latest = fn === "public.create_my_organization" ? withoutLedger1620(latestFnBody(fn)) : latestFnBody(fn);
+        expect(latest, fn).toBe(stripComments(scoped));
+        expect(stripComments(beforePrivateKeyScope(fn, scoped)), fn).toBe(dayFirst);
+      } else {
+        // #9520 re-emits these two with the language registry in place of the
+        // English/Spanish pair; the fold undoes only that change.
+        expect(foldLanguageRegistry(latestFnBody(fn)), fn).toBe(foldLanguageRegistry(dayFirst));
       }
-      expect(latestFnBody(fn)).toBe(fnBody(stripComments(expected), fn));
     }
   });
 

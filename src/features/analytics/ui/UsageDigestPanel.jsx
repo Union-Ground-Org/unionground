@@ -6,10 +6,12 @@
 // when the organization turned both switches on.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BusyButton } from "../../../components/BusyControls.jsx";
+import { useWorkspace } from "../../../components/WorkspacePages.jsx";
 import { useLang } from "../../../lib/LanguageContext.jsx";
 import { localeFor } from "../../../lib/i18n.js";
 import { useRequestGeneration } from "../../../lib/useRequestGeneration.js";
 import { normalizeUsageDigests } from "../usageDigest.js";
+import SpokenMessage from "../../../components/SpokenMessage.jsx";
 
 function Figure({ label, value, withheld }) {
   return (
@@ -68,13 +70,15 @@ function DigestCard({ digest, copy, onWord, wording, error }) {
           {wording ? copy.wordingBusy : copy.wordingAction}
         </BusyButton>
       )}
-      {error && <p className="mi1-ana__note" role="status">{error}</p>}
+      {error && <SpokenMessage className="mi1-ana__note">{error}</SpokenMessage>}
     </section>
   );
 }
 
-export function UsageDigestPanel({ load = null, onRequestWording = null }) {
+// `admin`: the reader may turn the digest on, so the note says where.
+export function UsageDigestPanel({ load = null, onRequestWording = null, admin = false }) {
   const { lang, t } = useLang();
+  const workspace = useWorkspace();
   const [model, setModel] = useState(null);
   const [state, setState] = useState(load ? "loading" : "idle");
   const [busyId, setBusyId] = useState(null);
@@ -169,13 +173,19 @@ export function UsageDigestPanel({ load = null, onRequestWording = null }) {
   }, [onRequestWording, requests, wordingRequests, t]);
 
   if (state === "idle") return null;
+  const settingHref = "/m/admin/configuration?setting=features.analytics.ai_usage_digest";
   return (
     <section className="mi1-ana__digests" data-usage-digest="">
       <h2 className="ach-card__title">{copy.title}</h2>
       <p className="mi1-ana__note">{copy.sub}</p>
       {state === "loading" && <p className="mi1-ana__loading" role="status" aria-live="polite">{copy.loading}</p>}
-      {state === "error" && <p className="mi1-ana__note" role="status">{copy.unavailable}</p>}
-      {state === "ready" && model && !model.enabled && <p className="mi1-ana__note">{copy.off}</p>}
+      {state === "error" && <SpokenMessage className="mi1-ana__note">{copy.unavailable}</SpokenMessage>}
+      {state === "ready" && model && !model.enabled && <p className="mi1-ana__note">{copy.off}{admin && <>{" "}
+        <a href={settingHref} onClick={(event) => {
+          if (!workspace || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          workspace.open(settingHref, "admin");
+        }}>{t("usageDigest.offLink")}</a></>}</p>}
       {state === "ready" && model?.enabled && model.digests.length === 0 && <p className="mi1-ana__note">{copy.noData}</p>}
       {state === "ready" && model?.enabled && model.digests.map((digest) => (
         <DigestCard

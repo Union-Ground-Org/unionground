@@ -38,8 +38,8 @@ beforeEach(() => {
   chain = {};
   for (const name of ["select", "eq", "gt", "lt", "order", "delete", "in"]) chain[name] = vi.fn(() => chain);
   chain.then = (resolve) => Promise.resolve({ data: [], error: null }).then(resolve);
-  chain.single = vi.fn(async () => ({ data: null, error: { code: "42501" } }));
-  client = { auth: { getUser: vi.fn(async () => ({ data: { user: { id } } })) }, rpc: vi.fn(async () => ({ data: null, error: { code: "42501" } })), from: vi.fn(() => chain) };
+  chain.single = vi.fn(async () => ({ data: null, status: 403, error: { code: "42501" } }));
+  client = { auth: { getUser: vi.fn(async () => ({ data: { user: { id } } })) }, rpc: vi.fn(async () => ({ data: null, status: 403, error: { code: "42501" } })), from: vi.fn(() => chain) };
   vi.mocked(createClient).mockReturnValue(client);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
@@ -80,6 +80,19 @@ it("refuses an unauthorized target, an unsealed or missing read row, oversized c
   expect((await call({ action: "read", fileId: "invalid" })).code).toBe(400);
   expect((await call({ action: "upload", fileId: id, bytes: "x".repeat(4 * 1024 * 1024 + 1) })).code).toBe(413);
   expect((await call({}, { origin: "https://foreign.invalid" })).code).toBe(403);
+});
+
+it("answers a file check that got no verdict as unavailable, never as a refusal", async () => {
+  for (const lost of [{ status: 0, code: "" }, { status: 503, code: "PGRST000" }, { status: 500, code: "57014" }]) {
+    const reply = { data: null, status: lost.status, error: { code: lost.code } };
+    client.rpc.mockResolvedValue(reply);
+    chain.single.mockResolvedValue(reply);
+    for (const [action, error] of [["upload", "sensitive-document-unavailable"], ["read", "sensitive-document-unavailable"],
+      ["remove", "form-file-removal-unavailable"], ["delete-archived", "form-file-deletion-unavailable"]]) {
+      const result = await call({ action, fileId: id, ...(action === "upload" ? { bytes: "dGVzdA==" } : {}) });
+      expect([action, result.code, result.body]).toEqual([action, 503, { error }]);
+    }
+  }
 });
 
 it("requires POST, a bearer and a supported action before querying a file", async () => {
@@ -247,7 +260,7 @@ describe("remove", () => {
     client.rpc.mockImplementation(async (name) => {
       if (name === "request_member_form_file_removal") return requested;
       if (name === "finalize_member_form_file_removal") return finalized;
-      return { data: null, error: { code: "42501" } };
+      return { data: null, status: 403, error: { code: "42501" } };
     });
     const remove = vi.fn(async () => removed);
     service = { storage: { from: vi.fn(() => ({ remove })) }, rpc: vi.fn(), from: vi.fn() };
@@ -271,7 +284,7 @@ describe("remove", () => {
   });
 
   it.each([
-    ["refused by the request", { data: null, error: { code: "22023", message: "file unavailable" } }],
+    ["refused by the request", { data: null, status: 400, error: { code: "22023", message: "file unavailable" } }],
     ["outside the form bucket", { data: { id, bucketId: "case-files", objectName }, error: null }],
     ["without an object", { data: { id, bucketId: "member-form-files" }, error: null }],
   ])("deletes nothing when the removal request is %s", async (_label, requested) => {
@@ -292,7 +305,7 @@ describe("remove", () => {
   });
 
   it("never reports success when finalize still finds the bytes", async () => {
-    serve({ removed: { data: [], error: null }, finalized: { data: null, error: { code: "22023", message: "attachment bytes still exist" } } });
+    serve({ removed: { data: [], error: null }, finalized: { data: null, status: 400, error: { code: "22023", message: "attachment bytes still exist" } } });
     const result = await call({ action: "remove", fileId: id });
     expect(result.code).toBe(503);
     expect(result.body).toEqual({ error: "form-file-removal-unavailable" });
@@ -307,4 +320,203 @@ describe("remove", () => {
     expect(client.rpc).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   });
+});
+
+// REQ-UG-ARCHIVED-FORM-FILE-DELETE-FOR-GOOD-20261208 (#13116): Delete
+// for good, for an archived file of the filer's own draft or returned form.
+describe("delete-archived", () => {
+  const objectName = `form-1/${id}/archived.pdf`;
+  const OTHER_FILE = "00000000-0000-4000-8000-000000000001";
+  let service;
+  function serve({ requested = { data: { id, formId: randomUUID(), bucketId: "member-form-files", objectName, deletionRequestedAt: "2026-12-09T12:00:00Z" }, error: null },
+    removed = { data: [{ name: objectName }], error: null }, finalized = { data: { deleted: true, id }, error: null } } = {}) {
+    client.rpc.mockImplementation(async (name) => {
+      if (name === "request_archived_member_form_file_deletion") return requested;
+      if (name === "finalize_member_form_file_removal") return finalized;
+      return { data: null, status: 403, error: { code: "42501" } };
+    });
+    const remove = vi.fn(async () => removed);
+    service = { storage: { from: vi.fn(() => ({ remove })) }, rpc: vi.fn(), from: vi.fn() };
+    vi.mocked(createClient).mockImplementation((_url, _key, options) => (options?.global?.headers?.Authorization ? client : service));
+    return remove;
+  }
+
+  it("requests with the member's token, deletes only the object that call names, then finalizes as the member", async () => {
+    const remove = serve();
+    const result = await call({ action: "delete-archived", fileId: id, bucketId: "case-files", objectName: "someone-else/file.pdf" });
+    expect(result.code).toBe(200);
+    expect(result.body).toEqual({ fileId: id, status: "deleted", receipt: { id, deleted: true } });
+    expect(client.rpc).toHaveBeenNthCalledWith(1, "request_archived_member_form_file_deletion", { p_file_id: id });
+    expect(client.rpc).not.toHaveBeenCalledWith("request_member_form_file_removal", expect.anything());
+    expect(service.storage.from).toHaveBeenCalledWith("member-form-files");
+    expect(remove).toHaveBeenCalledWith([objectName]);
+    expect(client.rpc).toHaveBeenNthCalledWith(2, "finalize_member_form_file_removal", { p_file_id: id });
+    expect(client.rpc.mock.invocationCallOrder[0]).toBeLessThan(remove.mock.invocationCallOrder[0]);
+    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(client.rpc.mock.invocationCallOrder[1]);
+    expect(service.rpc).not.toHaveBeenCalled();
+  });
+
+  it("finishes a retried deletion whose bytes an earlier attempt already removed", async () => {
+    serve({ removed: { data: null, error: { message: "Object not found" } } });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(200);
+    expect(client.rpc).toHaveBeenCalledWith("finalize_member_form_file_removal", { p_file_id: id });
+  });
+
+  it.each([
+    ["refused by the request", { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } }],
+    ["for another file", { data: { id: OTHER_FILE, bucketId: "member-form-files", objectName }, error: null }],
+    ["outside the form bucket", { data: { id, bucketId: "case-files", objectName }, error: null }],
+    ["without an object", { data: { id, bucketId: "member-form-files" }, error: null }],
+  ])("deletes nothing when the deletion request is %s", async (_label, requested) => {
+    // The file is still on the caller's form, so finalize refuses it too.
+    const remove = serve({ requested, finalized: { data: null, status: 400, error: { code: "22023", message: "file unavailable" } } });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+    expect(result.body).toEqual({ error: "not-authorized" });
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.storage.from).not.toHaveBeenCalled();
+  });
+
+  // Ledger 1475 (a): an earlier attempt finished and only its reply was lost,
+  // so the request now finds no file; finalize, as the member, confirms the
+  // file is gone, and the retry answers the deletion instead of a refusal.
+  it("answers a deletion when a retry finds the file already deleted", async () => {
+    const remove = serve({ requested: { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } } });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(200);
+    expect(result.body).toEqual({ fileId: id, status: "deleted", receipt: { id, deleted: true } });
+    expect(client.rpc).toHaveBeenNthCalledWith(2, "finalize_member_form_file_removal", { p_file_id: id });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("asks finalize with the member's own token, never the service key", async () => {
+    serve({ requested: { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } } });
+    await call({ action: "delete-archived", fileId: id });
+    expect(client.rpc).toHaveBeenCalledWith("finalize_member_form_file_removal", { p_file_id: id });
+    expect(service.rpc).not.toHaveBeenCalled();
+    const memberClient = vi.mocked(createClient).mock.calls.find(([, , options]) => options?.global?.headers?.Authorization);
+    expect(memberClient?.[2]?.global?.headers?.Authorization).toBe("Bearer caller-token");
+  });
+
+  it.each([
+    ["finalize refuses", { data: null, status: 403, error: { code: "42501", message: "authentication required" } }],
+    ["finalize does not confirm the deletion", { data: { id }, error: null }],
+    ["finalize answers nothing", { data: null, error: null }],
+  ])("keeps the refusal on a retry when %s", async (_label, finalized) => {
+    const remove = serve({ requested: { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } }, finalized });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+    expect(result.body).toEqual({ error: "not-authorized" });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the refusal on a retry when finalize throws", async () => {
+    serve({ requested: { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } } });
+    client.rpc.mockImplementation(async (name) => {
+      if (name === "request_archived_member_form_file_deletion") return { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } };
+      throw new Error("network");
+    });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+    expect(result.body).toEqual({ error: "not-authorized" });
+  });
+
+  // The #13745 final: a Supabase rpc() answer is a PostgREST builder that is
+  // only thenable (the locked postgrest-js defines then, not catch), so these
+  // use the real builder over a stubbed HTTP boundary, never an async mock.
+  async function realBuilderRpc(answers) {
+    const { createClient: realCreateClient } = await vi.importActual("@supabase/supabase-js");
+    const fetchStub = vi.fn(async (url) => {
+      const name = String(url).split("/rpc/")[1]?.split("?")[0];
+      const [status, body] = answers[name] ?? [404, { code: "PGRST202", message: "not found" }];
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    });
+    const real = realCreateClient("https://db.invalid", "publishable", { global: { fetch: fetchStub }, auth: { persistSession: false, autoRefreshToken: false } });
+    client.rpc.mockImplementation((name, args) => real.rpc(name, args));
+    return fetchStub;
+  }
+  const thenOnly = (settle) => ({ then: (onFulfilled, onRejected) => Promise.resolve().then(settle).then(onFulfilled, onRejected) });
+
+  it("recovers a lost-reply deletion through the real then-only rpc builder", async () => {
+    const remove = serve();
+    const fetchStub = await realBuilderRpc({
+      request_archived_member_form_file_deletion: [400, { code: "22023", message: "archived file unavailable" }],
+      finalize_member_form_file_removal: [200, { deleted: true, id }],
+    });
+    expect(typeof client.rpc("finalize_member_form_file_removal", { p_file_id: id }).catch).toBe("undefined");
+    fetchStub.mockClear();
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(200);
+    expect(result.body).toEqual({ fileId: id, status: "deleted", receipt: { id, deleted: true } });
+    expect(fetchStub.mock.calls.map(([url]) => String(url).split("/rpc/")[1])).toEqual(["request_archived_member_form_file_deletion", "finalize_member_form_file_removal"]);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the 403 through the real then-only rpc builder when finalize refuses", async () => {
+    const remove = serve();
+    await realBuilderRpc({
+      request_archived_member_form_file_deletion: [400, { code: "22023", message: "archived file unavailable" }],
+      finalize_member_form_file_removal: [400, { code: "22023", message: "file unavailable" }],
+    });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+    expect(result.body).toEqual({ error: "not-authorized" });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the 403 when a then-only finalize builder rejects", async () => {
+    const remove = serve();
+    client.rpc.mockImplementation((name) => (name === "request_archived_member_form_file_deletion"
+      ? thenOnly(() => ({ data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } }))
+      : thenOnly(() => { throw new Error("network"); })));
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+    expect(result.body).toEqual({ error: "not-authorized" });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("still refuses a retry when finalize answers for another file", async () => {
+    serve({ requested: { data: null, status: 400, error: { code: "22023", message: "archived file unavailable" } }, finalized: { data: { deleted: true, id: OTHER_FILE }, error: null } });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(403);
+  });
+
+  // Ledger 1475 (b): once the request step recorded the deletion, a failure
+  // says the deletion is pending, so the clients stop offering Restore.
+  it("leaves the request for a retry, says the deletion is pending and never reports a deletion when Storage refuses", async () => {
+    serve({ removed: { data: null, error: { message: "The service is currently unavailable" } } });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(503);
+    expect(result.body).toEqual({ error: "form-file-deletion-pending" });
+    expect(client.rpc).not.toHaveBeenCalledWith("finalize_member_form_file_removal", expect.anything());
+  });
+
+  it.each([
+    ["finalize still finds the bytes", { data: null, status: 400, error: { code: "22023", message: "attachment bytes still exist" } }],
+    ["finalize answers for another file", { data: { deleted: true, id: OTHER_FILE }, error: null }],
+    ["finalize does not confirm the deletion", { data: { id }, error: null }],
+  ])("never reports a deletion, and says it is pending, when %s", async (_label, finalized) => {
+    serve({ removed: { data: [], error: null }, finalized });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(503);
+    expect(result.body).toEqual({ error: "form-file-deletion-pending" });
+  });
+
+  it("answers unavailable, not a deletion, when the request call throws", async () => {
+    serve();
+    client.rpc.mockImplementation(async () => { throw new Error("network"); });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(503);
+    expect(result.body).toEqual({ error: "form-file-deletion-unavailable" });
+  });
+
+  it("answers pending, not a deletion, when a call throws after the request was recorded", async () => {
+    const remove = serve();
+    remove.mockImplementation(async () => { throw new Error("network"); });
+    const result = await call({ action: "delete-archived", fileId: id });
+    expect(result.code).toBe(503);
+    expect(result.body).toEqual({ error: "form-file-deletion-pending" });
+  });
+
 });

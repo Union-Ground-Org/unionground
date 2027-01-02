@@ -63,7 +63,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     const dialogClose = vi.fn();
     render(
       <LanguageProvider lang="en">
-        <Dialog title="Case detail" onClose={dialogClose}>Detail body</Dialog>
+        <Dialog title="Issue detail" onClose={dialogClose}>Detail body</Dialog>
       </LanguageProvider>,
     );
     const composer = screen.getByLabelText("Ask Union Ground Guide a question");
@@ -101,7 +101,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     const panelClose = renderPanel();
     const dialog = render(
       <LanguageProvider lang="en">
-        <Dialog title="Case detail" onClose={vi.fn()}>Detail body</Dialog>
+        <Dialog title="Issue detail" onClose={vi.fn()}>Detail body</Dialog>
       </LanguageProvider>,
     );
     // App mounts the assistant and dialogs from independent flags: the dialog
@@ -116,7 +116,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     const panelClose = renderPanel();
     render(
       <LanguageProvider lang="en">
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -141,7 +141,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     );
     render(
       <LanguageProvider lang="en">
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -177,7 +177,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     );
     render(
       <LanguageProvider lang="en">
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -254,7 +254,7 @@ describe("Escape arbitration between the Compass panel and layers above it", () 
     // the edit warning alertdialog.
     const resumes = screen.getAllByRole("button", { name: "Resume draft" });
     fireEvent.click(resumes[resumes.length - 1]);
-    expect(screen.getByRole("alertdialog", { name: "Edit a co-signed grievance?" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Edit a co-signed issue?" })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

@@ -1,0 +1,68 @@
+/* Windows, menus and panels that open over a page, in the zoomed-phone tier;
+   see shared.css. */
+@media (max-width: 319px) {
+  /* A window scrolls as one piece, title included, so a long title cannot use
+     up the space its contents need. Close stays in the corner, and a control
+     reached by keyboard stops below it. */
+  :root .dialog-backdrop { padding: 6px; }
+  :root .dialog-backdrop.dialog-backdrop--detail { padding: 6px 0 0; }
+  :root .dialog-backdrop .app-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 12px); overflow-y: auto; scroll-padding-top: 60px; white-space: normal; }
+  :root .app-dialog > header { display: contents; }
+  :root .app-dialog > header > button { position: sticky; z-index: 2; top: 6px; order: -2; align-self: flex-end; margin: 6px 6px 0 0; }
+  :root .app-dialog > header > div { order: -1; min-width: 0; padding: 0 14px 12px; border-bottom: 1px solid var(--track); overflow-wrap: anywhere; }
+  :root .app-dialog > .app-dialog__body { flex: none; max-height: none; padding: 14px; overflow: visible; }
+  :root .app-dialog > .app-dialog__body .inbox-thread { margin-inline: -14px; padding-inline: 14px; }
+
+  /* Compass: its buttons take a row of their own under the title. */
+  :root .assistant > header { grid-template-columns: 46px minmax(0, 1fr); }
+  :root .assistant > header > .assistant__tools { grid-column: 1 / -1; justify-content: flex-end; }
+
+  /* The demo guide, notifications and the account menu. */
+  :root .guide-line { grid-template-columns: 12px minmax(0, 1fr); }
+  :root .guide-line > button { grid-column: 2; justify-self: start; }
+  :root .notification-list article:has(> .dialog-secondary-row) { grid-template-columns: minmax(0, 1fr); }
+  :root .notification-list .dialog-secondary-row { max-inline-size: none; }
+  :root .profile-account-menu .morehub-row { gap: 6px; }
+
+  /* Forms and lists inside windows: one field, one choice or one person to a
+     line. */
+  :root .kan-cal-popover { max-width: calc(100vw - 24px); min-width: 0; }
+  :root .kan-popover { min-width: 0; max-width: calc(100vw - 24px); }
+  :root .kan-cal-add input { min-width: 0; }
+  :root .kan-cal-add__actions { flex-wrap: wrap; justify-content: flex-start; }
+  :root .kan-cal-add__actions > .busy-reason { flex: 1 1 100%; margin: 0; }
+  :root .catch-up__head { flex-wrap: wrap; }
+  :root .catch-up__who { flex: 1 1 100%; min-width: 0; }
+  :root .peer-contact__code-row > div { grid-template-columns: minmax(0, 1fr); }
+  :root .peer-contact__conversation :is(strong, small),
+  :root .peer-contact__request-row :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
+  :root .xus-event-check { flex-wrap: wrap; }
+  :root .xus-event-check > span { flex: 1 1 calc(100% - 36px); min-width: 0; }
+  :root .voice-demo-builder-section > article { grid-template-columns: minmax(0, 1fr); }
+  :root .voice-demo-builder-section > article > :not(.voice-demo-question-number) { grid-column: 1; }
+  :root .sg-app .cam-option { grid-template-columns: minmax(0, 1fr); }
+  :root .sg-app .cam-option > * { grid-column: 1; }
+  :root .detail-facts { grid-template-columns: minmax(0, 1fr); }
+  :root .voting-receipt-strip > .voting-verify-link { flex: 1 1 100%; white-space: normal; }
+  :root .voting-result-row { grid-template-columns: minmax(0, 1fr) auto; }
+  :root .voting-result-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  :root .voting-result-row__count { white-space: normal; text-align: end; }
+  :root .kan-disclosure { flex-wrap: wrap; }
+  :root .hub2-knowledge-dialog-actions { display: flex; flex-wrap: wrap; min-width: 0; }
+  :root .hub2-knowledge-dialog-actions > button { flex: 1 1 100%; min-width: 0; max-width: 100%; white-space: normal; }
+  :root .case-macros { min-width: 0; }
+  :root .case-macros li > label { flex: 1 1 100%; min-width: 0; }
+  :root .case-macros :is(select, textarea, input:not([type="checkbox"])) { width: 100%; min-width: 0; }
+  :root .sg-app .case-history { padding: 10px; }
+  :root .sg-app .case-history__list > li { padding-inline-start: 12px; }
+  :root .app-dialog .message-thread .message-thread__foot { padding-inline: 8px; }
+  :root .app-dialog .message-thread .inbox-composer { display: flex; flex-wrap: wrap; }
+  :root .app-dialog .message-thread .inbox-composer > * { flex: 1 1 100%; min-width: 0; }
+  :root .app-dialog .message-thread .inbox-composer__fields { display: grid; }
+  :root .app-dialog .message-thread .inbox-composer__fields > * { grid-column: 1; grid-row: auto; min-width: 0; }
+  :root .app-dialog .message-thread .inbox-composer input { width: 100%; }
+  :root .kan-status-pill { padding-inline: 8px; }
+  :root .pinned-editor__row { display: flex; flex-wrap: wrap; }
+  :root .pinned-editor__row > :not(button) { flex: 1 1 100%; min-width: 0; }
+  :root .tasks-donetoast { flex-wrap: wrap; }
+}

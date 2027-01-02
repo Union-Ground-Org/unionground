@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Gate round 2 on #7004 (r2g1, r2s1): the way to a new stop-updates link must
+// #7004: the way to a new stop-updates link must
 // not depend on which root page a visitor would see. /stop-updates is a
 // standalone route outside the member app, so a signed-in visitor and one
 // whose tab just signed out both get the request form there.
@@ -54,6 +54,8 @@ describe("stop-updates recovery for every visitor", () => {
     window.history.replaceState({}, "", "/stop-updates");
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Stop Union Ground public updates" })).toBeInTheDocument();
+    // The page sits in the site header's frame, a chunk of its own (#9539
+    // C-2), so the arrival check can still be settling when the heading shows.
     expect(await screen.findByRole("button", { name: "Send me a new link" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email to remove")).toBeInTheDocument();
     expect(document.querySelector('a[href="/#stop-updates"]')).toBeNull();

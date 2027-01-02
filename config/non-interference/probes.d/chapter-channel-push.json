@@ -1,0 +1,12 @@
+{
+  "note": "#8359: cover the recipient-owned push delivery lookup added by #11626.",
+  "functions": {
+    "resolve_chapter_channel_push(p_delivery_id uuid, p_chapter_id text)": {
+      "reason": "The member and unit steward can resolve their own delivery to its exact chapter thread. A delivery owned by someone in the neighbouring organization, chapter, or unit must answer the same as an absent delivery.",
+      "arguments": {
+        "p_delivery_id": "@channel_push__delivery",
+        "p_chapter_id": "@channel_push__chapter"
+      }
+    }
+  }
+}

@@ -66,7 +66,7 @@ describe("sealed FMLA form maintenance", () => {
     expect(revealFormAnswers(draft, ring)).toEqual({ reason: "legacy reason", notes: "" });
     expect(revealFormAnswers(approved, ring)).toEqual({ reason: "approved reason" });
     expect(empty.answers).toEqual({ seedSequence: 4 });
-    // #5827 r1s3: an empty legacy draft still gets its organization.
+    // #5827: an empty legacy draft still gets its organization.
     expect(empty.organization_id).toBe(organization);
     expect(JSON.stringify([draft, approved])).not.toContain("legacy reason");
   });
@@ -83,7 +83,7 @@ describe("sealed FMLA form maintenance", () => {
     expect(revealFormAnswers(legacy, ring)).toEqual(answers);
   });
 
-  // #6363 round 1: a legacy answer named "sealed" is not a marker; without an
+  // #6363: a legacy answer named "sealed" is not a marker; without an
   // envelope the row is plaintext and the backfill seals it.
   it("backfills a legacy form whose answers include a checkbox named sealed", async () => {
     const ring = ringFor("v1");

@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const plist = require('@expo/plist').default;
-const { withDangerousMod, withXcodeProject } = require('expo/config-plugins');
+const { AndroidConfig, withAndroidManifest, withDangerousMod, withXcodeProject } = require('expo/config-plugins');
+const { applyBrandName, applyLinkScheme } = require('../../plugins/babel-brand-name.js');
 
 const TARGET = 'UnionGroundWidgets';
 // The widget extension and its shared app group are derived from the
@@ -11,14 +12,17 @@ const TARGET = 'UnionGroundWidgets';
 // their Info.plist (UGHomeWidgetsAppGroup).
 const extensionBundleIdFor = (applicationId) => `${applicationId}.home-widgets`;
 const appGroupIdFor = (applicationId) => `group.${applicationId}.home-widgets`;
+// The Android widgets read the app's own link scheme back from the manifest.
+const ANDROID_LINK_SCHEME_KEY = 'expo.modules.homewidgets.LINK_SCHEME';
 const APP_GROUP_INFO_KEY = 'UGHomeWidgetsAppGroup';
 
-function writeWidgetFiles(iosRoot, version, buildNumber, GROUP) {
+function writeWidgetFiles(iosRoot, version, buildNumber, GROUP, productName) {
   const root = path.join(iosRoot, TARGET);
   fs.mkdirSync(root, { recursive: true });
-  fs.copyFileSync(path.join(__dirname, 'plugin/UnionGroundWidgets.swift'), path.join(root, 'UnionGroundWidgets.swift'));
+  const source = fs.readFileSync(path.join(__dirname, 'plugin/UnionGroundWidgets.swift'), 'utf8');
+  fs.writeFileSync(path.join(root, 'UnionGroundWidgets.swift'), applyLinkScheme(source, productName));
   fs.writeFileSync(path.join(root, 'Info.plist'), plist.build({
-    CFBundleDisplayName: 'Union Ground widgets',
+    CFBundleDisplayName: applyBrandName('Union Ground widgets', productName),
     CFBundleExecutable: '$(EXECUTABLE_NAME)',
     CFBundleIdentifier: '$(PRODUCT_BUNDLE_IDENTIFIER)',
     CFBundleInfoDictionaryVersion: '6.0',
@@ -94,9 +98,14 @@ function withHomeWidgets(config) {
     { targetName: TARGET, bundleIdentifier: BUNDLE, entitlements: { 'com.apple.security.application-groups': [GROUP] } },
   ];
   config = withDangerousMod(config, ['ios', async (mod) => {
-    writeWidgetFiles(mod.modRequest.platformProjectRoot, mod.version ?? '0.1.0', mod.ios?.buildNumber ?? '1', GROUP);
+    writeWidgetFiles(mod.modRequest.platformProjectRoot, mod.version ?? '0.1.0', mod.ios?.buildNumber ?? '1', GROUP, mod.name);
     return mod;
   }]);
+  config = withAndroidManifest(config, (mod) => {
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(application, ANDROID_LINK_SCHEME_KEY, String([mod.scheme].flat()[0]));
+    return mod;
+  });
   return withXcodeProject(config, (mod) => {
     addWidgetTarget(mod.modResults, mod.version ?? '0.1.0', mod.ios?.buildNumber ?? '1', BUNDLE);
     return mod;

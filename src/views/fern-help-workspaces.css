@@ -1,0 +1,252 @@
+.sg-app[data-fern-layout] .member-support-desk[data-mi1-surface="member-support"],
+.sg-app[data-fern-layout] .fern-help-guide,
+.sg-app[data-fern-layout] .fern-help-forum,
+.sg-app[data-fern-layout] .screen.fern-help-officer {
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  max-width: var(--ug-wrap);
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .member-support-desk[data-mi1-surface="member-support"] {
+  background: transparent;
+}
+
+.sg-app[data-fern-layout] .fern-help-hero {
+  min-width: 0;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .fern-help-hero h1,
+.sg-app[data-fern-layout] .fern-help-hero .qa-detail__title,
+.sg-app[data-fern-layout] .fern-help-officer .fern-help-officer-title {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .fern-help-hero :is(.fern-help-support-description, .ug-lede, .site-guide__intro, .qa-subtitle) {
+  margin: 6px 0 0;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.sg-app[data-fern-layout] .fern-help-hero .site-guide__intro strong {
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] .fern-help-figure,
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-scope {
+  display: inline-block;
+  justify-self: start;
+  max-width: 100%;
+  margin: 8px 0 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] :is(.member-support-eyebrow, .member-support-scope, .member-support-status, .ug-tag),
+.sg-app[data-fern-layout] .fern-help-guide :is(.site-guide__toc-title, .site-guide__field),
+.sg-app[data-fern-layout] .fern-help-forum .qa-status,
+.sg-app[data-fern-layout] .fern-help-officer .cwk-chip {
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-header {
+  flex-wrap: wrap;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-header .member-support-eyebrow {
+  color: var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] :is(.member-support-panel, .member-support-state, .member-support-card, .ug-alt-help-pg),
+.sg-app[data-fern-layout] .fern-help-guide :is(.site-guide__search, .site-guide__toc, .site-guide__section, .site-guide__help, .site-guide__fieldset),
+.sg-app[data-fern-layout] .fern-help-forum :is(.qa-search, .qa-result__open, .qa-detail__question, .qa-detail__reply, .qa-compose, .qa-state),
+.sg-app[data-fern-layout] .fern-help-officer :is(.cwk-card, .cwk-email) {
+  min-width: 0;
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-tabs {
+  justify-content: flex-start;
+  margin-block: 14px;
+  padding: 8px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-tabs > :is(button, a) {
+  flex: 1 0 auto;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--sg-corner-control);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-tab:is([aria-current="page"], [aria-pressed="true"]),
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-chip[aria-pressed="true"] {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-hero {
+  padding-top: 12px;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-help-hero {
+  gap: 16px;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .fern-help-support-intro .ug-crumbs,
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .fern-help-support-intro .ug-crumbs a {
+  color: var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-cta .ug-btn-dark:not(:disabled) {
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-cta .ug-btn-dark:disabled {
+  border: 1px solid var(--sg-light-brand-tint-2);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-brand-tint-2);
+  opacity: 1;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-programs .ug-pg-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: stretch;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-pg .ug-amt {
+  color: var(--sg-light-brand-text);
+  font-variant-numeric: tabular-nums;
+}
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-pg .ug-pg-actions { margin-top: auto; }
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .ug-alt-help-pg {
+  border: 1px solid var(--sg-light-line);
+  background: var(--sg-light-card);
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-notice:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] .member-support-state[data-state="error"] {
+  border-color: var(--sg-light-danger);
+  background: var(--sg-light-danger-soft);
+}
+
+.sg-app[data-fern-layout] .fern-help-guide .site-guide__layout {
+  align-items: start;
+}
+
+.sg-app[data-fern-layout] .fern-help-guide .site-guide__sections,
+.sg-app[data-fern-layout] .fern-help-forum [data-qa-surface="list"] .qa-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: stretch;
+}
+
+.sg-app[data-fern-layout] .fern-help-guide .site-guide__help {
+  grid-column: 1 / -1;
+}
+
+.sg-app[data-fern-layout] .fern-help-forum .qa-result__open {
+  box-sizing: border-box;
+  height: 100%;
+  padding: clamp(16px, 2vw, 24px);
+}
+
+/* Questions in a row share one
+   height, with the status, votes and replies on the bottom edge. */
+.sg-app[data-fern-layout] .fern-help-forum [data-qa-surface="list"] .qa-result__open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.sg-app[data-fern-layout] .fern-help-forum [data-qa-surface="list"] .qa-result__open > small { margin-top: auto; }
+
+.sg-app[data-fern-layout] .fern-help-forum .qa-detail__question {
+  padding: 0 0 16px;
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] .fern-help-forum .qa-detail__body,
+.sg-app[data-fern-layout] .fern-help-forum .qa-detail__question .qa-actions,
+.sg-app[data-fern-layout] .fern-help-forum .qa-detail__question .bevoice-composer__note {
+  margin-inline: clamp(16px, 2vw, 24px);
+}
+
+.sg-app[data-fern-layout] .fern-help-officer .fern-help-officer-title {
+  margin-bottom: 14px;
+}
+
+.sg-app[data-fern-layout] .fern-help-officer .cwk-email {
+  margin-block: 12px;
+  padding: 14px;
+  background: var(--sg-light-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] :is(.ug-btn, .ug-chip, .ug-search-in, .member-support-button, .member-support-check, .member-support-tabs a),
+.sg-app[data-fern-layout] .fern-help-officer :is(button, textarea) {
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-mi1-surface="member-support"] :is(button, a, input, select, textarea, summary):focus-visible,
+.sg-app[data-fern-layout] .fern-help-guide :is(button, input, textarea, h2):focus-visible,
+.sg-app[data-fern-layout] .fern-help-forum :is(.qa-control, .qa-field, .qa-result__open, .qa-detail__title):focus-visible,
+.sg-app[data-fern-layout] .fern-help-officer :is(button, textarea):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .fern-help-hero :is(button, a, .qa-detail__title):focus-visible {
+  outline: 3px solid var(--sg-light-on-primary);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .fern-help-hero {
+    animation: fern-help-rise 220ms ease-out backwards;
+  }
+}
+@keyframes fern-help-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

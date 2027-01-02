@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { catalogue } from "../src/lib/i18n.js";
 
@@ -42,11 +43,43 @@ describe("member engagement web wiring", () => {
     expect(member).toContain("subscribeToLivePolls");
   });
 
-  it("provides staff authoring, distribution, review, reports, projector, roster, and channel controls", () => {
+  it.each(["union-green", "fern"])("keeps Spanish engagement labels in source casing and preserves English styling in %s", (theme) => {
+    const styles = [
+      "src/features/engagement/engagement.css",
+      "src/features/engagement/votingOrganizationSurveys.css",
+      "src/alt/fern-activity.css",
+    ].map(read).join("\n");
+    const { window } = new JSDOM(`<!doctype html><style>${styles}</style>
+      <main class="sg-app" data-workspace-theme="${theme}">
+        <section class="bevoice-screen eng-root">
+          <span class="eng-kicker"></span><span class="eng-kicker"></span><span class="eng-kicker"></span>
+          <div class="eng-metrics"><span></span></div>
+        </section>
+        <span class="voting-org-survey__chip"></span>
+      </main>`);
+    try {
+      const labels = [...window.document.querySelectorAll("main span")];
+      const keys = [
+        "engagement.member.surveyKicker", "engagement.member.pulseKicker", "engagement.member.pollLiveNow",
+        "engagement.responses", "voting.orgSurveyChip",
+      ];
+      for (const lang of ["es", "en"]) {
+        window.document.documentElement.lang = lang;
+        labels.forEach((label, index) => { label.textContent = catalogue[lang][keys[index]]; });
+        expect(labels.map((label) => window.getComputedStyle(label).textTransform)).toEqual(lang === "es"
+          ? ["none", "none", "none", "none", "none"]
+          // Record 12881 (U04-32): metric labels keep their written sentence case in English too.
+          : ["uppercase", "uppercase", "uppercase", "none", "uppercase"]);
+      }
+    } finally {
+      window.close();
+    }
+  });
+
+  it("provides staff authoring, distribution, review, reports, projector, and roster", () => {
     for (const marker of [
       "prepareDistribution", "queueReminders", "updateSurveyReview",
       "loadSurveyReport", "setLivePollRoster",
-      "setChannelControls",
     ]) expect(staff).toContain(marker);
     for (const [key, en, es] of [
       ["engagement.newSurvey", "New survey", "Nueva encuesta"],

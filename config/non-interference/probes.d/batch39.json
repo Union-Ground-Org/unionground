@@ -54,12 +54,13 @@
         "p_enabled": true
       }
     },
-    "set_chapter_access_policy(p_chapter text, p_steward_grievances boolean, p_steward_breadth text)": {
-      "reason": "#8359 batch 39: an organization administrator sets the fresh chapter's access policy; the answer is updated true. The neighbour variant names the neighbour chapter.",
+    "set_chapter_access_policy(p_chapter text, p_steward_grievances boolean, p_steward_breadth text, p_expected jsonb)": {
+      "reason": "#8359 batch 39: an organization administrator sets the fresh chapter's access policy; the answer is updated true. The proof opens steward reading in every chapter first, so p_expected names it open (#15730). The neighbour variant names the neighbour chapter.",
       "arguments": {
         "p_chapter": "$chapterId",
         "p_steward_grievances": true,
-        "p_steward_breadth": "chapter"
+        "p_steward_breadth": "chapter",
+        "p_expected": "{\"steward_grievances\":true,\"steward_breadth\":\"chapter\"}"
       }
     },
     "set_chapter_connection_hidden(p_selected_hat text, p_chapter_id text, p_target_chapter_id text, p_hidden boolean)": {
@@ -112,7 +113,7 @@
         "p_sort_order": 39
       }
     },
-    "upsert_pay_scale_step(p_expected_organization_id uuid, p_grade text, p_effective_on date, p_step_number integer, p_hourly_rate_cents integer)": {
+    "upsert_pay_scale_step(p_expected_organization_id uuid, p_grade text, p_effective_on date, p_step_number integer, p_hourly_rate_cents integer, p_currency text)": {
       "reason": "#8359 batch 39: step 1 of the seeded grade, dated 2026-11-01, written by an administrator; the answer is ok, the organization id and the grade. The neighbour variant names the neighbour organization, whose same-named grade and step must not change.",
       "arguments": {
         "p_expected_organization_id": "$organizationId",
@@ -158,7 +159,7 @@
         "unit": "organization staff and the chapter's president persona only; the unit pair's one persona is the unit steward"
       }
     },
-    "set_chapter_access_policy(p_chapter text, p_steward_grievances boolean, p_steward_breadth text)": {
+    "set_chapter_access_policy(p_chapter text, p_steward_grievances boolean, p_steward_breadth text, p_expected jsonb)": {
       "refusedPairs": {
         "unit": "organization staff and the chapter's president persona only; the unit pair's one persona is the unit steward"
       }
@@ -191,7 +192,7 @@
         "unit": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona"
       }
     },
-    "upsert_pay_scale_step(p_expected_organization_id uuid, p_grade text, p_effective_on date, p_step_number integer, p_hourly_rate_cents integer)": {
+    "upsert_pay_scale_step(p_expected_organization_id uuid, p_grade text, p_effective_on date, p_step_number integer, p_hourly_rate_cents integer, p_currency text)": {
       "refusedPairs": {
         "chapter": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona",
         "unit": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona"

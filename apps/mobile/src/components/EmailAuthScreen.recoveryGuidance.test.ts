@@ -25,6 +25,8 @@ vi.mock('../lib/pendingPasswordReset', () => ({
 }));
 vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+  // The screen measures the window for the signed-out column it takes while the reset is offered (ledger 1471).
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   Linking: { openURL: vi.fn() },
   View: ({ children }: PropsWithChildren) => h('div', null, children),
   Text: ({ children }: PropsWithChildren) => h('p', null, children),
@@ -56,6 +58,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 
 it.each(['en', 'es', null])('shows the manual web enrollment route throughout native recovery (%s)', async (language) => {
   locale.language = language;
+  const spanish = language === 'es';
   const onSignIn = vi.fn();
   await act(async () => root.render(h(EmailAuthScreen, {
     link: { kind: 'passwordReset', token: `t1.${'A'.repeat(16)}.${'B'.repeat(64)}` }, onSignIn,
@@ -65,32 +68,34 @@ it.each(['en', 'es', null])('shows the manual web enrollment route throughout na
     if (!button) throw new Error(`Missing button ${label}`);
     await act(async () => button.click());
   };
-  await click('Lost your authenticator? Use a saved recovery code instead');
+  await click(spanish
+    ? '¿Perdiste tu autenticador? Usa un código de recuperación guardado'
+    : 'Lost your authenticator? Use a saved recovery code instead');
   const expectManualGuidance = () => {
-    expect(container.textContent).toContain('on the website');
+    expect(container.textContent).toContain(spanish ? 'en el sitio web' : 'on the website');
     expect(container.textContent).toContain('Settings > Security');
     expect(container.textContent).toContain('Turn on two-step sign-in');
-    expect(container.textContent).toContain('Configuración > Seguridad');
+    expect(container.textContent).toContain('Ajustes > Seguridad');
     expect(container.textContent).toContain('Activar el inicio de sesión en dos pasos');
-    expect(container.textContent).toContain('in a browser');
-    expect(container.textContent).not.toMatch(/when asked|the next time you sign in/);
+    expect(container.textContent).toContain(spanish ? 'en un navegador' : 'in a browser');
+    expect(container.textContent).not.toMatch(/when asked|the next time you sign in|la próxima vez/i);
   };
   expectManualGuidance();
   for (const [label, value] of [
-    [language === 'es' ? 'Contraseña nueva' : 'New password', 'new-password-long-enough-123'],
-    [language === 'es' ? 'Confirma la contraseña nueva' : 'Confirm new password', 'new-password-long-enough-123'],
-    ['One-time recovery code', 'UG-ABCD-1234-ABCD-1234'],
+    [spanish ? 'Contraseña nueva' : 'New password', 'new-password-long-enough-123'],
+    [spanish ? 'Confirma la contraseña nueva' : 'Confirm new password', 'new-password-long-enough-123'],
+    [spanish ? 'Código de recuperación de un solo uso' : 'One-time recovery code', 'UG-ABCD-1234-ABCD-1234'],
   ] as const) {
     const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
     if (!field) throw new Error(`Missing field ${label}`);
     await act(async () => { field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); });
   }
-  await click(language === 'es' ? 'Cambiar contraseña' : 'Change password');
+  await click(spanish ? 'Cambiar contraseña' : 'Change password');
   expect(api.finishEmailPasswordReset).toHaveBeenCalledWith('sealed-state', 'UG-ABCD-1234-ABCD-1234', 'new-password-long-enough-123');
   expectManualGuidance();
-  expect(container.textContent).toContain('the authenticator you lost is removed');
-  expect(container.textContent).toContain('Recovery codes');
+  expect(container.textContent).toContain(spanish ? 'se quitó el autenticador que perdiste' : 'the authenticator you lost is removed');
+  expect(container.textContent).toContain(spanish ? 'Códigos de recuperación' : 'Recovery codes');
   expect(container.querySelector('input')).toBeNull();
-  await click(language === 'es' ? 'Continuar para entrar' : 'Continue to sign in');
+  await click(spanish ? 'Continuar para entrar' : 'Continue to sign in');
   expect(onSignIn).toHaveBeenCalledOnce();
 });

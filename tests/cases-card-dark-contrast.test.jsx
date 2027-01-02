@@ -52,10 +52,11 @@ const lists = {
 };
 // Which repaired card each list paints at each width. The phone open and
 // closed rows (.mcases-case, .mcases-closed__row) already used var(--card).
+// #12758 area 2: both looks show the Fern case cards at every width.
 const cards = {
   empty: { phone: ".mcases-empty", desktop: ".mcases-empty" },
-  active: { phone: null, desktop: ".mcases-desk" },
-  closed: { phone: null, desktop: ".mcases-panel" },
+  active: { phone: ".fern-case", desktop: ".fern-case" },
+  closed: { phone: ".fern-cases__closed", desktop: ".fern-cases__closed" },
 };
 
 function markup(cases, desktop) {
@@ -75,7 +76,7 @@ async function pageFor(html, width, theme) {
   const page = await context.newPage();
   page.setDefaultTimeout(3000);
   await page.route("**/*", (route) => route.abort());
-  await page.setContent(`<div class="sg-app" data-workspace-theme="union-ground" style="width:${width}px">${html}</div>`);
+  await page.setContent(`<div class="sg-app" data-workspace-theme="union-ground" data-fern-layout style="width:${width}px">${html}</div>`);
   await page.addStyleTag({ content: css });
   await page.evaluate(() => document.fonts.ready);
   return page;

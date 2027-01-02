@@ -134,7 +134,7 @@ describe("pin surfaces", () => {
     expect(screen.getByRole("button", { name: "Pin Messages" })).toBeDisabled();
   });
 
-  // Gate round 1 on #6644: pins are offered only where the rail shows them,
+  // #6644: pins are offered only where the rail shows them,
   // demo pins stay in memory, and a switched-off Site guide is not offered.
   it("offers no pin controls where the rail does not show pins", () => {
     render(<LanguageProvider><NavUsageSettingsCard data={{ member: { id: "m5", organizationId: "org" }, organizationConfiguration: ON }} pinsOffered={false} /></LanguageProvider>);
@@ -159,7 +159,7 @@ describe("pin surfaces", () => {
     expect(screen.getByRole("button", { name: `Pin ${catalogue.en["nav.siteGuide"]}` })).toBeInTheDocument();
   });
 
-  // Gate final on #6644: guided onboarding holds back non-core links, but
+  // #6644: guided onboarding holds back non-core links, but
   // never a destination the member pinned.
   it("keeps pinned places visible while guided onboarding hides other links", () => {
     const guide = { programConfigured: true, enrolled: true, onboardingComplete: false, progressiveDisclosureActive: true, switches: { progressiveDisclosure: true } };
@@ -185,7 +185,7 @@ describe("pin surfaces", () => {
   });
 });
 
-// AGENTS.md (mobile web tier): 48px touch targets. Codex review on #6644.
+// AGENTS.md (mobile web tier): 48px touch targets. #6644.
 describe("pin toggle touch target", () => {
   it("keeps the Pin / Pinned button at least 48px tall", () => {
     const css = readFileSync("src/features/memberHome/navUsageSettings.css", "utf8");

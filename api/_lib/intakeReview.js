@@ -2,8 +2,8 @@
 // INVITE-REQUESTS-AND-OPERATOR-READ-20261118): the people who asked Union
 // Ground for updates, an invite, to join or for their union to join. An
 // invite request can be passed to an organization's administrators as an
-// invitation suggestion (REQ-UNIONGROUND-INTAKE-QUEUE-SEND-INVITATION-FROM-ROW-
-// 20261118, owner option b): the operator never sends an invitation. The
+// invitation suggestion (REQ-UNIONGROUND-INTAKE-QUEUE-SEND-INVITATION-FROM-ROW-20261118)
+// : the operator never sends an invitation. The
 // browser names an action and
 // its filters; this module turns that into exactly one service-only RPC. The
 // database decides whether the caller is an intake_review operator on a live

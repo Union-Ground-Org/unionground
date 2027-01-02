@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171), owner option A: a
+// REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171): a
 // member invites someone into their own home chapter when the organization's
 // switch is on. Two fictional tenants (Harbor Workers Local 7, Ridge Transit
 // Local 9). Every test runs in one transaction that is rolled back.
@@ -26,7 +26,7 @@ describe("member-sent invitations (static)", () => {
     expect(sql).not.toMatch(/open_signup/u);
   });
 
-  // Opus gate round 1, P1-1: the member never chooses the link's secret.
+  // The member never chooses the link's secret.
   it("keeps the creating and delivery functions server-only and the session check member-only", () => {
     expect(sql).toContain("grant execute on function public.create_member_sent_invitation(uuid, text, text, text, text) to service_role;");
     expect(sql).toContain("grant execute on function public.record_member_sent_invitation_delivery(uuid, uuid, integer, text) to service_role;");
@@ -274,19 +274,21 @@ live("member-sent invitations on a disposable database", () => {
     const referral = (await client.query("select referrer_user_id, organization_id, code from private.member_referrals where referred_user_id=$1", [user])).rows;
     const code = (await client.query("select private.member_referral_code($1) as c", [sender])).rows[0].c;
     expect(referral).toEqual([{ referrer_user_id: sender, organization_id: t.org, code }]);
+    const confirm = (typedCode) => as("service_role", "select public.record_member_referral($1,$2) as v", [invitationId, typedCode]);
+    expect(await confirm(code.toLowerCase())).toEqual({ ok: true, value: { recorded: true } });
     // A code typed at acceptance cannot move the credit, forged or not.
     const other = await person(t);
     const otherCode = (await client.query("select private.member_referral_code($1) as c", [other])).rows[0].c;
-    const typed = await as("service_role", "select public.record_member_referral($1,$2) as v", [invitationId, otherCode]);
-    expect(typed).toEqual({ ok: true, value: { recorded: false } });
-    const forged = await as("service_role", "select public.record_member_referral($1,'ZZZZ') as v", [invitationId]);
+    expect(await confirm(otherCode)).toEqual({ ok: true, value: { recorded: false, reason: "different-referral" } });
+    expect(await confirm(code)).toEqual({ ok: true, value: { recorded: true } });
+    const forged = await confirm("ZZZZ");
     expect(forged.value).toMatchObject({ recorded: false, reason: "invalid-code" });
     expect((await client.query("select count(*)::int as n from private.member_referrals where referred_user_id=$1", [user])).rows[0].n).toBe(1);
     // No suggestion row and no other copy of the invitee's address.
     expect((await client.query("select count(*)::int as n from public.member_requests where requester_user_id=$1", [sender])).rows[0].n).toBe(0);
   }));
 
-  // Sol gate round 1, r1s2: the route activates the account before it
+  // The route activates the account before it
   // completes the invitation, so a check-in can land in between; the referral
   // recorded at completion pays for it at once.
 
@@ -360,7 +362,7 @@ live("member-sent invitations on a disposable database", () => {
     expect(claim.value).toMatchObject({ available: false });
   }));
 
-  // Opus gate round 1, P1-1: a member cannot create an invitation with a
+  // A member cannot create an invitation with a
   // secret they chose, record its delivery, or claim with that secret.
   it("refuses a member's direct call with a secret they chose, so no link they hold can ever be claimed", () => inTransaction(async () => {
     const t = await tenant("hwl7");
@@ -400,7 +402,7 @@ live("member-sent invitations on a disposable database", () => {
     expect(await as(other, "select public.member_sent_invitation_session() as v")).toEqual({ ok: true, value: other });
   }));
 
-  // Sol final r3s1: the same input gets the same answer whatever the address
+  // The same input gets the same answer whatever the address
   // holds. A first word over the table's 80-character first_name used to pass
   // for an existing account or live invitation and fail only for an unused one.
   it("refuses a first name over 80 characters identically for an unused address, an existing account and a live invitation", () => inTransaction(async () => {
@@ -424,7 +426,7 @@ live("member-sent invitations on a disposable database", () => {
     expect(boundary.value).toMatchObject({ send: true });
   }));
 
-  // Sol final r5s1: an organization that has not cleared the signup boundary
+  // An organization that has not cleared the signup boundary
   // may hold 20 invitations in 24 hours and 200 in all. At either cap an
   // unused address used to reach the boundary trigger and be refused while an
   // existing account or a live invitation was accepted.

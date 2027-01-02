@@ -16,7 +16,7 @@ describe('resolvePortalApiOrigin', () => {
   it('never sends a token to a sibling product or a manifest-chosen host', () => {
     for (const [supabaseUrl, portalBaseUrl] of <Array<[string, string]>>[
       ['https://unionground-sample.supabase.co', 'https://sibling-product.example'],
-      ['https://productionprojectref.supabase.co', 'https://sibling-saas.example'],
+      ['https://unionground-live.supabase.co', 'https://sibling-saas.example'],
       ['https://example.supabase.co', 'https://evil.example'],
     ]) {
       expect(() => resolvePortalApiOrigin({ backendConfigured: true, supabaseUrl, portalBaseUrl }))

@@ -1,0 +1,216 @@
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-side:empty {
+  display: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-view__index {
+  display: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a) {
+  min-width: 0;
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-card-2);
+  color: var(--sg-light-ink);
+  flex-wrap: wrap;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a):hover {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a):is([aria-pressed="true"], [aria-current="page"]) {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views strong {
+  flex: none;
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+/* Beside the rail a tablet has no room for four views and their counts. */
+@media (max-width: 1023px) {
+  .sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a) > svg { display: none; }
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-cases, .gq-card, .gq-panel, .gq-workspace--timeline, .cwk-panel, .chapter-appts, .cdash) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-cases, .gq-workspace--timeline, .cwk-panel) {
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-cases__title, .gq-card__title) {
+  color: var(--sg-light-ink);
+  font-size: clamp(17px, 2vw, 23px);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-card__head, .gq-cases__head) {
+  flex-wrap: wrap;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-card__chip, .gq-duegroup__title, .case-list__sort, .case-list__heading, .case-list__eyebrow, .case-list__facet label) {
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-card__chip {
+  padding: 6px 10px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-duerow {
+  min-height: 48px;
+  margin-block: 8px;
+  padding: 12px;
+  border-radius: var(--sg-radius-lg);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-duerow:hover {
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bars {
+  display: grid;
+  gap: 8px;
+}
+
+/* Fixed label and count columns, so every track starts and ends on the same
+   line and the labels sit beside their bars. */
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(40px, 1fr) 4ch;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--sg-radius-lg);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-bar__label, .gq-bar__n) {
+  width: auto;
+  color: var(--sg-light-brand-deep);
+  font-size: 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bar__track {
+  height: 10px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bar__fill {
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .case-list__scroll {
+  padding: 6px;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a):focus-visible,
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] :is(.gq-duerow, .gq-row__btn, .case-list__control, .case-list__open, .case-list__sort, .case-board-card__open, .case-board-card__handle, .cwk-btn, .outline-pill):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+@media (max-width: 520px) {
+  .sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bar {
+    grid-template-columns: minmax(0, 1fr) 4ch;
+  }
+
+  .sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-bar__track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-body :is(.gq-cases, .gq-card, .gq-workspace, .cdash) {
+    animation: fern-coordinator-rise 240ms ease-out backwards;
+  }
+}
+
+@keyframes fern-coordinator-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* A docket item's title had one line and an ellipsis, which
+   cut "Moved from days to evenings with three d…" at its most telling part.
+   It takes up to two lines, in both looks. This route sheet loads with the
+   coordinator desk, so the rule adds nothing to the shared stylesheet. */
+.gq-screen .gq-docket__content > strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* "Upcoming" (or "Overdue") heads its deadlines and
+   "Procedural clocks" or "Case dates" labels a group inside it, so the two no
+   longer read as a pair of identical orphan labels. Both themes. */
+.gq-screen .gq-duelist .gq-duegroup__title--bucket {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* The
+   timeline's line joins every marker. Rows were opaque and hid it (only stubs
+   showed at the ends), and it ran 6px right of the dots' centre (18px + 5px). */
+.gq-workspace--timeline .gq-master-timeline::before { left: 22px; }
+.gq-master-timeline > .gq-master-event { background: transparent; }
+.gq-master-timeline > .gq-master-event:is(:hover, [aria-pressed="true"]) { background: var(--card2); }
+
+/* The coordinator
+   tools' view switcher is System B buttons in the workspace layout and in this theme: 10px
+   corners, a 1.5px green edge and white for the other views; the current view
+   keeps its fill, edged in it. */
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a) {
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+}
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a):hover { background: var(--sg-button-secondary-hover); color: var(--sg-button-secondary-label); }
+.sg-app[data-fern-layout] [data-fern-coordinator-tool] .gq-views :is(button, a):is([aria-pressed="true"], [aria-current="page"]) {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}

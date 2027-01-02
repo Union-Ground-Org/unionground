@@ -56,7 +56,7 @@ describe("feature switches save confirmation (#6578 finding 88)", () => {
   it("confirms a reset on its row and clears the line when another row is written", async () => {
     const { container } = renderSurface("en");
     const windowRow = rowFor(container, "security.session_window_days");
-    fireEvent.click(within(windowRow).getByRole("button", { name: /^Use the default for/ }));
+    fireEvent.click(within(windowRow).getByRole("button", { name: /^Use default for/ }));
     const line = await within(windowRow).findByTestId("admin-setting-confirmed");
     expect(line).toHaveTextContent(catalogue.en["admin.config.resetDone"].replace("{label}", label("en", "security.session_window_days")));
     // Editing a different row leaves this row's confirmation alone.

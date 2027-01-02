@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertDisposableProofUrl } from '../scripts/run-required-db-proofs.mjs';
+import { shownTemplateVersion } from '../src/lib/formTemplateScope.js';
 
 const ids = Object.fromEntries(['a','b','outsider','orgA','orgB','sessionA','sessionB'].map(k=>[k,randomUUID()]));
 const prefix = `ft${randomUUID().replaceAll('-','').slice(0,12)}`;
@@ -47,6 +48,47 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)('form-template tenancy on the comp
  afterAll(async()=>{if(db){await db.query('rollback');await db.end();}});
  beforeEach(async()=>{await query('savepoint test_case');});
  afterEach(async()=>{await query('rollback to savepoint test_case');});
+ it('retains absent Spanish through versioned saves, including nested copy and registry mirror rows',async()=>{
+  const key=`${prefix}_optional`;
+  const schema={steps:[{title:{en:'Question',es:''},fields:[{key:'answer',type:'radio',label:{en:'Answer',es:''},required:true,options:[{value:'yes',label:{en:'Yes',es:''}}]}]}]};
+  const numbers=[];
+  for(const [english,shown] of [['First English',1],['Current English',2]]) {
+   await actor('a');
+   const saved=(await query('select public.upsert_form_template($1,$2,null,$3,null,null,0,1::smallint,true,$4) result',[key,english,'English description',schema]))[0].result;
+   const {version}=saved;numbers.push(version);
+   expect(saved).toMatchObject({key,active:true});expect(shownTemplateVersion(version)).toBe(shown);
+   expect((await query('select label_en,label_es,blurb_es,field_schema from public.form_templates where key=$1 and version=$2',[key,version]))[0])
+    .toEqual({label_en:english,label_es:'',blurb_es:null,field_schema:schema});
+  }
+  await query('reset role');
+  expect((await query("select count(*)::int n from private.record_translations where source_table='public.form_templates' and source_id in (select jsonb_build_array(key,version)::text from public.form_templates where key=$1) and language='es'",[key]))[0].n).toBe(0);
+  const labels=(await query("select private.form_template_label_localized($1,'es') current,private.form_template_label_localized($1,$2,'es') pinned",[key,numbers[0]]))[0];
+  expect(labels).toEqual({current:'Current English',pinned:'First English'});
+  await query("insert into private.languages(code,position) values('xx',3)");
+  await query("insert into private.record_translations(source_table,source_id,field,language,value) values('public.form_templates',jsonb_build_array($1::text,$2::int)::text,'label','xx','\"Fixture form\"')",[key,numbers[1]]);
+  expect((await query("select private.form_template_label_localized($1,'xx') current,private.form_template_label_localized($1,$2,'xx') pinned",[key,numbers[0]]))[0])
+   .toEqual({current:'Fixture form',pinned:'First English'});
+  await actor('a');
+  const active=await query('select label_en,label_es from public.form_templates where key=$1 and active',[key]);
+  expect(active).toEqual([{label_en:'Current English',label_es:''}]);
+ });
+ it('keeps authored Spanish and the existing English, type, size and access refusals',async()=>{
+  const key=`${prefix}_copy`;
+  await actor('a');
+  await query("select public.upsert_form_template($1,'No','No',null,null,null,0,1::smallint,true,$2)",[key,fields]);
+  expect((await query('select label_es from public.form_templates where key=$1',[key]))[0].label_es).toBe('No');
+  await refuses("select public.upsert_form_template($1,'   ','',null,null,null,0,1::smallint,true,$2)",[key,fields]);
+  await refuses("select public.upsert_form_template($1,'English',$2,null,null,null,0,1::smallint,true,$3)",[key,'ñ'.repeat(121),fields],'23514');
+  for(const path of ['step','field','option']) {
+   const schema={steps:[{title:{en:'Question',es:''},fields:[{key:'answer',type:'radio',label:{en:'Answer',es:''},required:true,options:[{value:'yes',label:{en:'Yes',es:''}}]}]}]};
+   if(path==='step')schema.steps[0].title.es=null;
+   if(path==='field')schema.steps[0].fields[0].label.es=42;
+   if(path==='option')schema.steps[0].fields[0].options[0].label.es={};
+   await refuses("select public.upsert_form_template($1,'English','',null,null,null,0,1::smallint,true,$2)",[key,schema]);
+  }
+  await actor('outsider');
+  await refuses("select public.upsert_form_template($1,'English','',null,null,null,0,1::smallint,true,$2)",[key,fields],'42501');
+ });
  it('denies another organization reads and activation changes',async()=>{
   const key=`${prefix}_private`; await upsert('a',key,'A private'); await actor('b');
   expect(await query('select key from public.form_templates where key=$1',[key])).toEqual([]);
@@ -62,6 +104,38 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)('form-template tenancy on the comp
    const economy=(await query('select public.get_admin_reward_economy() result'))[0].result;
    expect(economy.formTemplatePoints.find(x=>x.key===key)).toMatchObject({labelEn:label,points:0});
   }
+ });
+ // #9300: an organization's number comes from its own versions, its own id and
+ // the key, so nothing another organization saves or removes can change it.
+ it('numbers an organization\'s templates from its own history alone, and never twice for one key',async()=>{
+  const key=`${prefix}_number`;const numbers=async(name,labels)=>{const out=[];for(const label of labels)out.push((await upsert(name,key,label)).version);return out;};
+  await query('savepoint alone');const alone=await numbers('a',['One','Two','Three']);await query('rollback to savepoint alone');
+  const foreign=await numbers('b',['One','Two','Three','Four','Five']);
+  const beside=await numbers('a',['One','Two','Three']);
+  expect(beside).toEqual(alone);expect(beside.map(shownTemplateVersion)).toEqual([1,2,3]);
+  expect(new Set(beside.map(number=>number%1000000)).size).toBe(1);
+  expect(new Set([...foreign,...beside]).size).toBe(8);
+  // Switching off and on again changes no number.
+  await actor('a');await query('select public.deactivate_form_template($1)',[key]);await query('select public.reactivate_form_template($1)',[key]);
+  expect((await query('select version from public.form_templates where key=$1 order by version',[key])).map(row=>row.version)).toEqual(alone);
+ });
+ it('goes on from an old number, takes the next code when its own is in use, and stops at the last number',async()=>{
+  const key=`${prefix}_old`;await query('reset role');
+  const add=(org,version)=>query('insert into public.form_templates(key,version,label_en,label_es,field_schema,active,organization_id,points) values($1,$2,$1,$1,$3,false,$4,0)',[key,version,fields,org]);
+  const next=async org=>(await query('select private.next_form_template_version($1,$2) version',[org,key]))[0].version;
+  await add(ids.orgA,4);const own=await next(ids.orgA);expect(shownTemplateVersion(own)).toBe(5);
+  await add(ids.orgB,own);const other=await next(ids.orgA);
+  expect(other).not.toBe(own);expect(shownTemplateVersion(other)).toBe(5);expect(await next(ids.orgA)).toBe(other);
+  await add(ids.orgA,2146000007);await expect(next(ids.orgA)).rejects.toMatchObject({code:'54000'});
+ });
+ it('names a form\'s template scope to whoever can read the form, and nothing to anyone else',async()=>{
+  const key=`${prefix}_scope`;const {version}=await upsert('a',key,'A only');
+  await query("select public.save_form_draft($1,'{\"answer\":\"x\"}',0)",[key]);
+  await query('reset role');await query("insert into public.member_forms(user_id,template_key,template_version,answers,step) values($1,'grievance',1,'{}',0)",[ids.a]);
+  const crafted=()=>query("select public.template_scope(jsonb_populate_record(null::public.member_forms,jsonb_build_object('template_key',$1::text,'template_version',$2::int))) scope",[key,version]);
+  await actor('a');
+  expect(await query('select template_key,public.template_scope(f) scope from public.member_forms f where user_id=$1 order by template_key',[ids.a])).toEqual([{template_key:key,scope:ids.orgA},{template_key:'grievance',scope:'platform'}].sort((x,y)=>x.template_key<y.template_key?-1:1));
+  for(const name of ['b','outsider']){await actor(name);expect(await crafted()).toEqual([{scope:null}]);}
  });
  it('refuses forged new draft starts and preserves another tenant active version',async()=>{
   const key=`${prefix}_start`;await upsert('a',key,'A only');await actor('b');

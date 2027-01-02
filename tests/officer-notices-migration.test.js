@@ -67,7 +67,7 @@ describe("officer notices migration", () => {
     expect(body("private.member_notice_read_count")).toContain("private.member_notice_in_audience(r.user_id, b.organization_id, b.chapter_id, b.audience_scope)");
     expect(body("private.member_notice_audience_count")).toContain("private.member_notice_in_audience(om.user_id, p_organization_id, p_chapter_id, p_audience_scope)");
     expect(body("public.list_my_member_notices")).toContain("least(greatest(coalesce(p_limit, 20), 1), 50)");
-    // Sol final on: older notices stay reachable through a cursor.
+    // Older notices stay reachable through a cursor.
     expect(body("public.list_my_member_notices")).toContain("(b.published_at, b.id) < (p_before_published, p_before_id)");
     expect(body("public.list_my_member_notices")).toContain("'hasMore', more");
   });

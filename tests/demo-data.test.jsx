@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { demoData, loadDemoData, primeDemoData } from "../src/data/demoData.js";
+import { templateByKey } from "../src/lib/formTemplates.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 
 // The demo fixtures are ~490 lines of seeded people, cases and staff desks that
@@ -43,7 +44,7 @@ describe("demo fixture loading", () => {
     // A fresh Union Ground preview wears Worker (DEFAULT_SAMPLE_HAT), so the
     // explicit fixture paints the worker's Home and never a staff desk.
     expect(await screen.findByRole("heading", { name: /Good \w+, Darnell/ }, CHUNK_BOOT)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: /Committee desk|Casework desk/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Committee desk|Committee desk/ })).not.toBeInTheDocument();
     // The Home ballot hero renders the fixture's open campaign question, which
     // proves the plan items landed too.
     expect(screen.getByRole("heading", { name: /Should Harborview Care United file the representation petition/ })).toBeInTheDocument();
@@ -51,8 +52,22 @@ describe("demo fixture loading", () => {
     expect(await screen.findByRole("heading", { name: /Committee desk/ }, CHUNK_BOOT)).toBeInTheDocument();
   });
 
-  it("keeps the seeded signature and bilingual schema in a cold-demo filing download", async () => {
+  it.each([false, true])("keeps the signature and correct template in a demo filing download (scoped: %s)", async (scoped) => {
     window.history.replaceState({}, "", "/m/forms?demo=1");
+    if (scoped) {
+      const template = (scope, label) => ({
+        ...templateByKey("alt_work"),
+        key: "alt_work", version: 1, scope, label_en: label,
+        field_schema: { steps: [{ title: { en: "Details" }, fields: [
+          { key: "requested", type: "textarea", label: { en: "Requested arrangement" } },
+        ] }] },
+      });
+      const registry = [template("other-org", "Wrong organization form"), template("filing-org", "Scoped filing")];
+      primeDemoData({ ...fallbackData,
+        forms: fallbackData.forms.map((form) => form.id === "form-demo-2" ? { ...form, templateVersion: 1, templateScope: "filing-org" } : form),
+        formTemplateVersions: registry,
+      });
+    }
     let downloaded = null;
     const originalCreateObjectURL = URL.createObjectURL;
     const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -75,7 +90,8 @@ describe("demo fixture loading", () => {
         reader.readAsArrayBuffer(downloaded);
       });
       const pdf = String.fromCharCode(...bytes);
-      expect(pdf).toContain("Alternative work arrangement");
+      expect(pdf).toContain(scoped ? "Scoped filing" : "Alternative work arrangement");
+      expect(pdf).not.toContain("Wrong organization form");
       expect(pdf).toContain("Requested arrangement: Telework Tue/Thu");
       expect(pdf).toContain("Filer signature - Darnell Foster");
       expect(pdf).not.toContain("Filer signature - unsigned");

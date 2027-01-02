@@ -13,6 +13,7 @@ import { inferForwardTarget } from "./actionOffers.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
 import { createNoticeDraft, noticeKeyReused } from "../../lib/noticePublishKey.js";
+import { sharedDemoPracticeRefusalKey } from "../../lib/rpcErrorText.js";
 
 export function CompassAnswerActions({ message, actions }) {
   const { t } = useLang();
@@ -50,11 +51,12 @@ export function CompassAnswerActions({ message, actions }) {
     setBusy(true);
     setNotice(null);
     try {
-      await work();
+      // false: the person chose to stay on their unsaved plan, so nothing was done.
+      if (await work() === false) return;
       setPanel(null);
       setNotice({ kind: "status", text: t(successKey) });
     } catch (error) {
-      setNotice({ kind: "alert", text: t(failureKeys[error?.code] || "compass.actions.failed") });
+      setNotice({ kind: "alert", text: t(sharedDemoPracticeRefusalKey(error) || failureKeys[error?.code] || "compass.actions.failed") });
     } finally {
       setBusy(false);
     }
@@ -120,7 +122,7 @@ export function CompassAnswerActions({ message, actions }) {
           <label htmlFor={`${formId}-body`}>{t(panel === "task" ? "compass.actions.descriptionField" : "compass.actions.messageField")}</label>
           <textarea id={`${formId}-body`} value={body} maxLength={4000} required={panel === "broadcast"} onChange={(event) => setBody(event.target.value)} />
           <div className="compass-answer-actions__buttons">
-            <BusyButton type="submit" className="dialog-primary" pending={busy} disabled={!title.trim()}>{t(panel === "task" ? "compass.actions.taskConfirm" : "compass.actions.broadcastConfirm")}</BusyButton>
+            <BusyButton type="submit" className="dialog-primary" pending={busy} disabledReason={t("compass.actions.titleNeeded")} disabled={!title.trim()}>{t(panel === "task" ? "compass.actions.taskConfirm" : "compass.actions.broadcastConfirm")}</BusyButton>
             <BusyButton type="button" className="dialog-secondary" pending={busy} onClick={() => setPanel(null)}>{t("compass.actions.cancel")}</BusyButton>
           </div>
         </form>

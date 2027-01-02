@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LegalAcceptancePrompt, LEGAL_ACCEPTANCE_DRAFT_KEY, readAcceptanceDraftState } from "../src/components/LegalAcceptancePrompt.jsx";
 import { ResidenceAgeFields } from "../src/components/ResidenceAgeFields.jsx";
+import { catalogue } from "../src/lib/i18n/allLanguages.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { LEGAL_INSTRUMENTS } from "../src/lib/legalInstruments.js";
 import { InvitationAcceptView } from "../src/views/InvitationAcceptView.jsx";
@@ -208,7 +210,7 @@ describe("the invitation pages", () => {
   it("name the organization, role, campaign, inviter and sign-in address before acceptance", async () => {
     const previewFetcher = vi.fn().mockResolvedValue(reply(PREVIEW));
     renderInvite({ previewFetcher });
-    expect(await screen.findByText("Thornbury Nurses United invited you to join as Committee.")).toBeVisible();
+    expect(await screen.findByText("Thornbury Nurses United invited you to join. Your role: Committee.")).toBeVisible();
     expect(screen.getByText("Campaign: Emergency.")).toBeVisible();
     expect(screen.getByText("Invited by Rosa Diaz.")).toBeVisible();
     expect(paragraph("You'll sign in with nurse@example.com.")).toBeVisible();
@@ -224,7 +226,7 @@ describe("the invitation pages", () => {
     await findParagraph("You'll sign in with nurse@example.com.");
     await acceptInvitation();
     expect(await findParagraph("Sign in with nurse@example.com.")).toBeVisible();
-    expect(screen.getByText("Thornbury Nurses United invited you to join as Committee.")).toBeInTheDocument();
+    expect(screen.getByText("Thornbury Nurses United invited you to join. Your role: Committee.")).toBeInTheDocument();
   });
 
   it("points a spent invitation to the person who sent it", async () => {
@@ -262,10 +264,31 @@ describe("the invitation pages", () => {
     expect(document.querySelector(".iac-preview")).toBeNull();
   });
 
+  // #14930: an invitation that grants a chapter office names that office, not Member.
+  it.each([
+    ["organizer", "en", "Copperline Library Workers invited you to join. Your role: Organizer."],
+    ["organizer", "es", "Copperline Library Workers te invitó a unirte. Tu rol: Organizador."],
+    ["secretary", "en", "Copperline Library Workers invited you to join. Your role: Secretary."],
+    ["records", "en", "Copperline Library Workers invited you to join. Your role: Records only."],
+    ["treasurer", "en", "Copperline Library Workers invited you to join. Your role: Treasurer."],
+    ["secretary", "es", "Copperline Library Workers te invitó a unirte. Tu rol: Secretario/a."],
+    ["records", "es", "Copperline Library Workers te invitó a unirte. Tu rol: Solo registros."],
+    ["treasurer", "es", "Copperline Library Workers te invitó a unirte. Tu rol: Tesorero/a."],
+  ])("names the %s office in %s", async (role, lang, sentence) => {
+    renderInvite({ lang, previewFetcher: vi.fn().mockResolvedValue(reply({ organization: "Copperline Library Workers", email: "a@example.com", role })) });
+    expect(await screen.findByText(sentence)).toBeVisible();
+  });
+
   it("names an unknown role as Worker and leaves out what the server did not give", async () => {
     renderInvite({ previewFetcher: vi.fn().mockResolvedValue(reply({ organization: "Copperline Library Workers", email: "a@example.com", role: "owner" })) });
-    expect(await screen.findByText("Copperline Library Workers invited you to join as Worker.")).toBeVisible();
+    expect(await screen.findByText("Copperline Library Workers invited you to join. Your role: Worker.")).toBeVisible();
     expect(screen.queryByText(/^Campaign:/u)).toBeNull();
     expect(screen.queryByText(/^Invited by/u)).toBeNull();
   });
+});
+
+it("explains every starting access an administrator can choose, in both languages", () => {
+  const roles = JSON.parse(/const INVITABLE_ROLES = (\[[^\]]*\]);/.exec(readFileSync("src/views/AdminView.jsx", "utf8"))[1]);
+  expect(roles).toContain("organizer");
+  for (const lang of ["en", "es"]) for (const role of roles) expect(catalogue[lang][`admin.inviteRoleHelp.${role || "member"}`], `${lang} ${role}`).toMatch(/\S/);
 });

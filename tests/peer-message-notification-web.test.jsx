@@ -19,9 +19,9 @@ function peerContact(conversations) {
 }
 const conversation = (id, peerName, body) => ({ id, peerName, peerInitials: peerName.slice(0, 2).toUpperCase(), updatedAt: "2026-11-18T22:00:00Z", messages: [{ id: `${id}-m`, sentByMe: false, body, createdAt: "2026-11-18T22:00:00Z" }] });
 
-function view(contact, extra = {}) {
+function view(contact, extra = {}, lang = "en") {
   return (
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <MessagesView
         data={{ member: { id: "member-9173" }, conversations: [], broadcasts: [], product: { spaces: [], documents: [] }, peerContact: contact }}
         onSendMessage={vi.fn().mockResolvedValue({})}
@@ -157,19 +157,42 @@ describe("Messages opened from a peer message notice", () => {
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 
-  it("keeps waiting, and says nothing, when a full window of 50 conversations lacks it", async () => {
+  const fullWindow = () => Array.from({ length: 50 }, (_, index) => conversation(`0a1b2c3d-4e5f-4a6b-8c7d-${String(index).padStart(12, "0")}`, `Fictional Peer ${index}`, "Note"));
+  it.each([
+    ["en", "This conversation is not in your recent messages. It may be older.", "Try again"],
+    ["es", "Esta conversación no aparece entre tus mensajes recientes. Puede que sea más antigua.", "Reintentar"],
+  ])("explains a full recent list in %s and stays open to a later match", async (lang, message, retryLabel) => {
     window.history.replaceState({}, "", `/m/messages?peerConversation=${CONVERSATION}`);
-    const fifty = Array.from({ length: 50 }, (_, index) => conversation(`0a1b2c3d-4e5f-4a6b-8c7d-${String(index).padStart(12, "0")}`, `Fictional Peer ${index}`, "Note"));
-    const { rerender } = render(view(peerContact(fifty)));
-    rerender(view(peerContact([...fifty])));
-    await waitFor(() => expect(screen.getAllByText("Fictional Peer 0").length).toBeGreaterThan(0));
+    const fifty = fullWindow();
+    const list = vi.fn().mockResolvedValue(peerContact([...fifty]));
+    const extra = { peerContactApi: { list } };
+    const { rerender } = render(view(peerContact(fifty), extra, lang));
+    expect((await screen.findByText(message)).closest("section")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("alert")).toBeNull();
-    rerender(view(peerContact([conversation(CONVERSATION, "Fictional Marisol", "Older note"), ...fifty.slice(1)])));
+    expect(openThread()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: retryLabel }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    rerender(view(peerContact([conversation(CONVERSATION, "Fictional Marisol", "Older note"), ...fifty.slice(1)]), extra, lang));
     await waitFor(() => expect(openThread()).toBe("Fictional Marisol"));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("allows Dismiss when a refresh finds no recent match and there is no retry handler", async () => {
+    window.history.replaceState({}, "", `/m/messages?peerConversation=${CONVERSATION}`);
+    const { rerender } = render(view(peerContact([])));
+    const fifty = fullWindow();
+    rerender(view(peerContact(fifty)));
+    const message = await screen.findByText("This conversation is not in your recent messages. It may be older.");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(message).not.toBeInTheDocument();
+    rerender(view(peerContact([conversation(CONVERSATION, "Fictional Marisol", "Late note"), ...fifty.slice(1)])));
+    expect(openThread()).toBeNull();
   });
 });
 
-// #9191 round 1 (r1s1 = r2s1, r1s3 = r2s2): a notice opened again reopens its
+// #9191: a notice opened again reopens its
 // conversation over a hand-picked one, and a conversation picked by hand wins
 // over a notice still waiting for the re-read list.
 const PATH = `/m/messages?peerConversation=${CONVERSATION}`;

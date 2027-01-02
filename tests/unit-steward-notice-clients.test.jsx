@@ -37,7 +37,7 @@ it.each([
   fireEvent.change(screen.getByLabelText(title), { target: { value: "Unit meeting" } });
   fireEvent.change(screen.getByLabelText(body), { target: { value: "For Unit A only" } });
   fireEvent.click(screen.getByRole("button", { name: post }));
-  await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Unit meeting", "For Unit A only", lang, unit.value, expect.any(String)));
+  await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Unit meeting", "For Unit A only", lang, expect.objectContaining({ value: unit.value, kind: "unit", unitId: unit.unitId, name: unit.name }), expect.any(String)));
   expect(client.rpc).toHaveBeenLastCalledWith("publish_chapter_office_notice", {
     p_chapter: unit.chapterId, p_unit: unit.unitId, p_committee: null,
     p_title: "Unit meeting", p_body: "For Unit A only", p_locale: lang, p_idempotency_key: expect.any(String),

@@ -22,6 +22,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { PROOF_FILES, assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const MIGRATION = "20261028210000_rls_merge_multiple_permissive_select_policies";
 const migration = readFileSync(new URL(`../supabase/migrations/${MIGRATION}.sql`, import.meta.url), "utf8");
@@ -99,9 +100,10 @@ async function seed(db) {
     await db.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,$2,$3)", [org, `rls-merge-${org}`, owner]);
     await db.query("insert into public.org_security_policy(id,organization_id,require_staff_mfa) values(true,$1,true)", [org]);
     await db.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,'RLS merge chapter',$1,$2,false,9970)", [chapter, org]);
+    await openStewardReadingLikeBefore(db, [org]);
     // Compare policy consolidation under the original assigned-only steward
     // setting. Default-on grievance coverage has its own scoped-access proof.
-    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false)", [chapter]);
+    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [chapter]);
   }
   for (const key of people) {
     const [org, chapter] = key === "outsider" ? [ids.otherOrg, ids.otherChapter] : [ids.org, ids.chapter];
@@ -233,6 +235,9 @@ live("RLS permissive-policy merge on the complete schema", () => {
       await restorePredecessors(db);
       const before = await visibleRows(db, ids, people);
       const beforePlans = await homeReadPlans(db, ids);
+      // #14648: the member's general Chapter
+      // steward thread stays readable by every covering steward, so the
+      // merge's equivalence holds unchanged.
       expect(after).toEqual(before);
       for (const table of HOME_READS) {
         for (const plans of [beforePlans, afterPlans]) {

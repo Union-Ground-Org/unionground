@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { PlaneHeader, PlaneKpi } from "../src/components/PlaneHeader.jsx";
+import { PlaneHeader, PlaneKpi, PlaneKpiGroup } from "../src/components/PlaneHeader.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 describe("staff KPI disclosure controls", () => {
   it("keeps an action reachable without claiming a nonexistent controlled region", () => {
@@ -39,6 +40,21 @@ describe("staff KPI disclosure controls", () => {
 // tile carries the President's "% of quorum" unit beside the number and the
 // quorum note under it, so that desk no longer needs the member StatCard.
 describe("staff KPI tile", () => {
+  it("keeps measured zeroes, Spanish counts and backed actions in Fern", () => {
+    const open = vi.fn();
+    render(<LanguageProvider lang="es"><PlaneKpiGroup label="En el capítulo" scope="Este capítulo" arrivalName="staff-proof">
+      <PlaneKpi label="Casos abiertos" value={0} arrivalIndex={0} />
+      <PlaneKpi label="Miembros" value={1506} arrivalIndex={1} />
+      <PlaneKpi label="Sin datos" value={null} arrivalIndex={2} />
+      <PlaneKpi label="Vencimientos" value={null} arrivalIndex={3} onClick={open} />
+    </PlaneKpiGroup></LanguageProvider>);
+    expect(screen.getByText("0").closest(".pkpi")).toHaveAttribute("data-fern-stat-hero");
+    expect(screen.getByText("1.506")).toBeVisible();
+    expect(screen.queryByText("Sin datos")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Vencimientos —" }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("sets a unit smaller beside the number and a note under it", () => {
     const { container } = render(<PlaneKpi label="Turnout" value={71} suffix="% of quorum" sub="213 of 300 votes needed for quorum" />);
     expect(container.querySelector(".pkpi.pkpi--green")).not.toBeNull();

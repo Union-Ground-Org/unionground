@@ -1,0 +1,43 @@
+/* Button system B on Organize, the "My union" hub (2.17; record 13528 area 8),
+   in every signed-in look, including the workspace layout. It lives in the hub's own sheet,
+   which loads with the hub, so the eager sheet does not grow. The hub's own
+   buttons, its outline pills, and the connection and partner-office buttons
+   take two ranks: green actions are the primary, the rest the green-edged
+   secondary, one 10px shape; a held one has the dashed disabled look. Toggles
+   (aria-pressed), tabs, row buttons and icon buttons keep their looks, and the
+   chapter office's institutional panels are left to the Admin area (9). Red
+   steps on Main and the steps that remove, withdraw or disconnect are the
+   red-edged destructive kind, archiving a space, document or record and
+   removing a private space's member included (the member's
+   button carries only the destructive class, so the workspace layout keeps Main's look).
+   Settings and Account (area 5) draw the same. */
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn, .hub2-btn--destructive, .outline-pill, .oi-button, .xus-btn):where(:not([aria-pressed], .xus-btn--icon)) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn, .hub2-btn--destructive, .outline-pill, .oi-button, .xus-btn):where(:not([aria-pressed], .xus-btn--icon)):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn, .hub2-btn--destructive, .outline-pill, .oi-button, .xus-btn):where(:not([aria-pressed], .xus-btn--icon)):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn.hub2-btn--primary, .oi-button:not(.oi-button--secondary), .xus-btn.xus-btn--go):where(:not([aria-pressed], .hub2-btn--destructive, .oi-button--destructive, .xus-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn.hub2-btn--primary, .oi-button:not(.oi-button--secondary), .xus-btn.xus-btn--go):where(:not([aria-pressed], .hub2-btn--destructive, .oi-button--destructive, .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn.hub2-btn--primary, .oi-button:not(.oi-button--secondary), .xus-btn.xus-btn--go):where(:not([aria-pressed], .hub2-btn--destructive, .oi-button--destructive, .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn.hub2-btn--danger, .hub2-btn--destructive, .outline-pill.outline-pill--destructive, .oi-button.oi-button--destructive, .xus-btn.xus-btn--danger, .xus-btn.xus-btn--destructive) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn.hub2-btn--danger, .hub2-btn--destructive, .outline-pill.outline-pill--destructive, .oi-button.oi-button--destructive, .xus-btn.xus-btn--danger, .xus-btn.xus-btn--destructive):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .hub2 :is(.hub2-btn, .hub2-btn--destructive, .outline-pill, .oi-button, .xus-btn):where(:not([aria-pressed], .xus-btn--icon)):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

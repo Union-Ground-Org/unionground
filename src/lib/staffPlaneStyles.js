@@ -18,14 +18,15 @@ export const ROLE_LABEL_KEYS = {
   secretary: "access.role.secretary",
   records: "access.role.records",
   treasurer: "access.role.treasurer",
+  roster: "access.role.roster",
 };
 
 // BUG-UG-HOME-AND-TOP-BAR-CALL-OFFICERS-MEMBER-20261006: Home and the
 // top bar name the person's highest office beside the hat they wear, so a
 // President is not just "Member" while the leadership list says President.
-const OFFICE_ORDER = ["vp", "admin", "secretary", "treasurer", "records", "coordinator", "advisor", "steward"];
+const OFFICE_ORDER = ["vp", "admin", "secretary", "treasurer", "records", "roster", "coordinator", "advisor", "steward"];
 // `roles` is data.roles: the selected-or-first membership's roles, which still
-// name the office when no membership row is flagged selected (PR #4084 round 1).
+// name the office when no membership row is flagged selected (PR #4084).
 export function highestOfficeKey(member, roles = []) {
   const held = new Set([...(member?.chapterRoles || []), ...(member?.organizationRoles || []), ...(Array.isArray(roles) ? roles : [])]);
   const role = OFFICE_ORDER.find((item) => held.has(item));

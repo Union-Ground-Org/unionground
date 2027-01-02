@@ -30,8 +30,8 @@ async function shellNotFound() {
   const card = heading.closest("[data-app-not-found]");
   expect(card, "the not-found page renders inside the app shell").not.toBeNull();
   expect(card.closest("main"), "inside the shell's main region").not.toBeNull();
-  // The public 404 document (its "On this page" index) is not on screen.
-  expect(screen.queryByRole("heading", { level: 2, name: "Where to go next" })).not.toBeInTheDocument();
+  // The public 404 page (its "Go to the home page" button) is not on screen.
+  expect(screen.queryByRole("link", { name: "Go to the home page" })).not.toBeInTheDocument();
   return card;
 }
 
@@ -73,7 +73,7 @@ describe("an unknown public address", () => {
     window.history.replaceState({}, "", "/not-a-page");
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" }, { timeout: runnerTimeout(8_000) })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Where to go next" })).toBeInTheDocument();
+    expect(screen.getByText("The link may be mistyped or out of date, or the page may have moved.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to the home page" })).toHaveAttribute("href", "/");
     expect(document.querySelector("[data-app-not-found]")).toBeNull();
   });

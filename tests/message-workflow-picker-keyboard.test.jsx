@@ -5,12 +5,12 @@ import { MessageWorkflowPicker } from "../src/components/MessageWorkflowPicker.j
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MESSAGE_WORKFLOW_DEFAULT, MESSAGE_WORKFLOWS } from "../src/lib/messageWorkflow.js";
 
-// The picker declares role="radiogroup" with three role="radio" options, which
-// is a promise about the keyboard: one tab stop, and the arrows plus Home/End
-// move focus and the checked state together. These pins are written against the
-// two surfaces that bind the choice — the Settings picker (compact) and the
-// first-run chooser (full) — because a keyboard contract that only holds in one
-// form is the failure members actually hit.
+// The picker declares role="radiogroup" with two role="radio" options (the
+// Sections and Newest first layouts since #13571), which is a promise about the
+// keyboard: one tab stop, and the arrows plus Home/End move focus and the
+// checked state together. These pins hold for the full picker and the compact
+// one Settings shows, because a keyboard contract that only holds in one form
+// is the failure members actually hit.
 
 const KEYS = MESSAGE_WORKFLOWS.map((workflow) => workflow.key);
 
@@ -58,10 +58,6 @@ describe("MessageWorkflowPicker keyboard contract", () => {
     expect(checkedKey()).toBe(KEYS[1]);
 
     press("ArrowRight");
-    expect(focusedKey()).toBe(KEYS[2]);
-    expect(checkedKey()).toBe(KEYS[2]);
-
-    press("ArrowDown");
     expect(focusedKey()).toBe(KEYS[0]);
     expect(checkedKey()).toBe(KEYS[0]);
   });
@@ -69,12 +65,12 @@ describe("MessageWorkflowPicker keyboard contract", () => {
   it("moves focus and the choice backward with ArrowUp and ArrowLeft, wrapping past the first option", () => {
     start(0);
     press("ArrowUp");
-    expect(focusedKey()).toBe(KEYS[2]);
-    expect(checkedKey()).toBe(KEYS[2]);
-
-    press("ArrowLeft");
     expect(focusedKey()).toBe(KEYS[1]);
     expect(checkedKey()).toBe(KEYS[1]);
+
+    press("ArrowLeft");
+    expect(focusedKey()).toBe(KEYS[0]);
+    expect(checkedKey()).toBe(KEYS[0]);
   });
 
   it("sends Home to the first option and End to the last", () => {
@@ -91,8 +87,12 @@ describe("MessageWorkflowPicker keyboard contract", () => {
   it("keeps the compact Settings picker on the same keyboard contract", () => {
     start(1, { compact: true });
     press("ArrowRight");
-    expect(focusedKey()).toBe(KEYS[2]);
-    expect(checkedKey()).toBe(KEYS[2]);
+    expect(focusedKey()).toBe(KEYS[0]);
+    expect(checkedKey()).toBe(KEYS[0]);
+
+    press("End");
+    expect(focusedKey()).toBe(KEYS[1]);
+    expect(checkedKey()).toBe(KEYS[1]);
 
     press("Home");
     expect(focusedKey()).toBe(KEYS[0]);
@@ -114,23 +114,23 @@ describe("MessageWorkflowPicker keyboard contract", () => {
 
   it("holds the group to a single tab stop on the checked option", () => {
     start(1);
-    expect(options().map((option) => option.tabIndex)).toEqual([-1, 0, -1]);
+    expect(options().map((option) => option.tabIndex)).toEqual([-1, 0]);
 
-    press("End");
-    expect(options().map((option) => option.tabIndex)).toEqual([-1, -1, 0]);
+    press("Home");
+    expect(options().map((option) => option.tabIndex)).toEqual([0, -1]);
   });
 
   it("leaves pointer selection and unrelated keys alone", () => {
     const onSelect = vi.fn();
     render(<Harness onSelect={onSelect} />);
-    fireEvent.click(options()[2]);
-    expect(onSelect).toHaveBeenCalledWith(KEYS[2]);
-    expect(checkedKey()).toBe(KEYS[2]);
+    fireEvent.click(options()[1]);
+    expect(onSelect).toHaveBeenCalledWith(KEYS[1]);
+    expect(checkedKey()).toBe(KEYS[1]);
 
-    options()[2].focus();
+    options()[1].focus();
     const handled = fireEvent.keyDown(document.activeElement, { key: "a" });
     expect(handled).toBe(true);
-    expect(checkedKey()).toBe(KEYS[2]);
+    expect(checkedKey()).toBe(KEYS[1]);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 });

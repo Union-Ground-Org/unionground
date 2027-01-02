@@ -62,16 +62,16 @@ describe("Voice demo parity state helpers", () => {
     expect(
       state.weeklyQuestions.map((question) => voiceText(question.body, "en")),
     ).toEqual([
-      "Which shift needs a steward walk-through next?",
-      "Should the chapter publish a monthly staffing snapshot?",
-      "What training would help new stewards most?",
+      "Which shift needs a committee walk-through next?",
+      "Should the campaign publish a monthly staffing snapshot?",
+      "What training would help new committee members most?",
     ]);
     expect(
       state.weeklyQuestions.map((question) => voiceText(question.body, "es")),
     ).toEqual([
-      "¿Qué turno necesita un recorrido del delegado a continuación?",
-      "¿Debería el capítulo publicar un resumen mensual de dotación?",
-      "¿Qué capacitación ayudaría más a los nuevos delegados?",
+      "¿Qué turno necesita un recorrido del comité a continuación?",
+      "¿Debería la campaña publicar un resumen mensual de dotación?",
+      "¿Qué capacitación ayudaría más a los nuevos integrantes del comité?",
     ]);
     expect(voiceJoinedOptions(state.weeklyQuestions[0].options, "en")).toBe(
       "Day · Evening · Overnight",
@@ -113,7 +113,7 @@ describe("Voice demo parity state helpers", () => {
       "También guardo el horario publicado cuando cambia.",
     );
     expect(voiceText(state.qa[1].replies[0].body, "es")).toBe(
-      "La copia más reciente está en el Hub del capítulo, bajo Registros laborales.",
+      "La copia más reciente está en Mi campaña, bajo Registros laborales.",
     );
   });
 

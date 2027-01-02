@@ -9,13 +9,12 @@
 /* Member destinations in their initial empty state share the same gutter
    and title. A surrounding alternate-shell hero already supplies the
    visual title; keep the inner h1 for the accessibility tree. */
-.member-empty-page, .screen.member-empty-page, .screen.dues-workspace:where([data-member-empty-page]) { width: 100%; max-width: none; min-width: 0; margin: 0; padding: 24px 28px; }
-.member-empty-page > .sg-page-header, .dues-workspace:where([data-member-empty-page]) > .sg-page-header { min-height: 0; padding: 0 0 12px; margin: 0 0 16px; }
-.ugalt .ug-with-hero:not(.ug-keep-h1) .ug-legacy .member-empty-page > .sg-page-header,
-.ugalt .ug-with-hero:not(.ug-keep-h1) .ug-legacy .dues-workspace:where([data-member-empty-page]) > .sg-page-header { padding: 0; border: 0; }
+.member-empty-page, .screen.member-empty-page { width: 100%; max-width: none; min-width: 0; margin: 0; padding: 24px 28px; }
+.member-empty-page > .sg-page-header { min-height: 0; padding: 0 0 12px; margin: 0 0 16px; }
+.ugalt .ug-with-hero:not(.ug-keep-h1) .ug-legacy .member-empty-page > .sg-page-header { padding: 0; border: 0; }
 @media (max-width: 767px) {
-  .member-empty-page, .screen.member-empty-page, .screen.dues-workspace:where([data-member-empty-page]) { padding: 16px var(--sg-space-s16); }
+  .member-empty-page, .screen.member-empty-page { padding: 16px var(--sg-space-s16); }
 }
 
-/* REQ-UG-NAV-LIGHT-IDENTITY-20261102: the steward header is a paper band now. */
-.sg-app[data-workspace-theme="union-ground"] .cwk-screen > .sg-page-header .phead__eyebrow{color:var(--sg-light-ink-2)}
+/* paper-header ink stays on the earlier Steward header, not a pine tool hero (ledger1678). */
+.sg-app[data-workspace-theme="union-ground"] .cwk-screen:where(:not([data-fern-steward-tool], [data-fern-steward-home])) > .sg-page-header .phead__eyebrow{color:var(--sg-light-ink-2)}

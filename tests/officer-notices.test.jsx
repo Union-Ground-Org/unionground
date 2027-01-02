@@ -1,9 +1,10 @@
 // REQ-UG-OFFICER-NOTICES-WITH-READ-RECEIPTS-20261030: officers post a
 // notice members mark as read, from the Announcements tab, and see who read it.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { NOTICE_HATS, OfficerNoticeDesk, OfficerNoticeHint } from "../src/features/notices/OfficerNoticeDesk.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { catalogue } from "../src/lib/i18n.js";
 import { getMemberNoticeReceipts, listMyMemberNotices } from "../src/lib/memberApi.js";
 import { memberMutationResources } from "../src/lib/memberSessionLoader.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
@@ -35,11 +36,49 @@ async function fillComposer(title, body) {
 }
 
 describe("the officer notice desk", () => {
+  it.each([
+    ["en", "Archive “Shift swap rules”", "Archive notice", "Archived", "Restore “Shift swap rules”", "Notice restored without sending it again.", "Active", "Posted notices"],
+    ["es", "Archivar «Shift swap rules»", "Archivar aviso", "Archivados", "Restaurar «Shift swap rules»", "Aviso restaurado sin reenviarlo.", "Activos", "Avisos publicados"],
+  ])("archives and restores another author's sent notice in %s", async (lang, archive, confirm, archiveTab, restore, success, active, heading) => {
+    let archived = false;
+    const rpc = vi.fn(async (name, { p_archived }) => {
+      expect(name).toBe("list_manageable_member_broadcasts");
+      return { data: page(p_archived === archived ? [{
+        ...NOTICE, retractedAt: archived ? "2026-10-31T15:00:00Z" : null, readCount: null, audienceCount: null,
+      }] : []), error: null };
+    });
+    const api = deskApi({
+      listMine: (before, showArchived) => listMyMemberNotices({ rpc }, before, showArchived),
+      archive: vi.fn(async () => { archived = true; }),
+      restore: vi.fn(async () => { archived = false; }),
+    });
+    renderDesk({ api }, lang);
+    fireEvent.click(await screen.findByRole("button", { name: archive }));
+    expect(api.archive).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByTestId("confirm-action")).getByRole("button", { name: confirm }));
+    await waitFor(() => expect(screen.queryByText(NOTICE.title)).toBeNull());
+    expect(api.archive).toHaveBeenCalledWith(NOTICE.id);
+    // The list being read is the filled choice, as on the other desks.
+    const filter = (name) => screen.getByRole("button", { name }).className;
+    expect(filter(active)).toContain("cwk-btn--green"); expect(filter(archiveTab)).toContain("cwk-btn--ghost");
+    fireEvent.click(screen.getByRole("button", { name: archiveTab }));
+    expect(filter(active)).toContain("cwk-btn--ghost"); expect(filter(archiveTab)).toContain("cwk-btn--green");
+    fireEvent.click(await screen.findByRole("button", { name: restore }));
+    expect(await screen.findByText(success)).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(NOTICE.title)).toBeNull());
+    expect(api.restore).toHaveBeenCalledWith(NOTICE.id);
+    fireEvent.click(screen.getByRole("button", { name: active }));
+    expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+    const restored = (await screen.findByText(NOTICE.title)).closest("li");
+    expect(within(restored).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([archive]);
+    expect(api.publish).not.toHaveBeenCalled();
+  });
+
   it("names the selected unit or committee instead of promising chapter-wide delivery", async () => {
     const api = deskApi(); renderDesk({ api, chapterAudienceLabel: "Garage A" });
     expect(await screen.findByLabelText("Garage A")).toBeChecked(); expect(screen.queryByLabelText("My campaign")).not.toBeInTheDocument();
     await fillComposer("Unit meeting", "For the Garage A audience"); fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
-    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Unit meeting", "For the Garage A audience", "en", "chapter", expect.any(String)));
+    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Unit meeting", "For the Garage A audience", "en", expect.objectContaining({ value: "chapter", kind: "chapter" }), expect.any(String)));
   });
   it("posts to the whole organization when the role allows it and refreshes the poster's notices", async () => {
     const api = deskApi();
@@ -48,9 +87,13 @@ describe("the officer notice desk", () => {
     expect(await screen.findByText("Read by 1 of 5")).toBeVisible();
     await fillComposer("Contract vote", "Vote by Tuesday");
     fireEvent.click(screen.getByLabelText("The whole organization"));
-    fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
-    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Contract vote", "Vote by Tuesday", "en", "organization", expect.any(String)));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Notice posted. Workers see it under Announcements."));
+    const post = screen.getByRole("button", { name: "Post notice" });
+    fireEvent.click(post);
+    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Contract vote", "Vote by Tuesday", "en", expect.objectContaining({ value: "organization", kind: "organization" }), expect.any(String)));
+    const receipt = await within(post.closest("form")).findByText("Notice posted. Workers see it under Announcements.");
+    expect(receipt).toHaveAttribute("aria-live", "polite");
+    expect(post.nextElementSibling).toBe(receipt);
+    expect(onNotice).not.toHaveBeenCalled();
     expect(api.listMine).toHaveBeenCalledTimes(2);
   });
 
@@ -62,7 +105,7 @@ describe("the officer notice desk", () => {
     await fillComposer("Shop meeting", "Thursday 6pm");
     fireEvent.change(screen.getByLabelText("Language"), { target: { value: "es" } });
     fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
-    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Shop meeting", "Thursday 6pm", "es", "chapter", expect.any(String)));
+    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Shop meeting", "Thursday 6pm", "es", expect.objectContaining({ value: "chapter", kind: "chapter" }), expect.any(String)));
   });
 
   it("publishes an meeting draft and marks it published", async () => {
@@ -73,17 +116,57 @@ describe("the officer notice desk", () => {
     expect(screen.getByLabelText("Title")).toHaveValue("Upcoming: Committee meeting");
     fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
     await waitFor(() => expect(api.resolveDraft).toHaveBeenCalledWith("draft-1", "published"));
-    expect(api.publish).toHaveBeenCalledWith("Upcoming: Committee meeting", draft.body, "en", "chapter", expect.any(String));
+    expect(api.publish).toHaveBeenCalledWith("Upcoming: Committee meeting", draft.body, "en", expect.objectContaining({ value: "chapter", kind: "chapter" }), expect.any(String), null, "draft-1");
   });
 
   it("says when a notice could not be posted and keeps the text", async () => {
-    const api = deskApi({ publish: vi.fn().mockRejectedValue(new Error("broadcast limit reached: 5 per committee worker per day")) });
+    const api = deskApi({ publish: vi.fn().mockRejectedValue(Object.assign(new Error("broadcast limit reached: 5 per steward per day"), { code: "54000" })) });
     const onNotice = vi.fn();
     renderDesk({ api, onNotice });
     await fillComposer("Too many", "Body");
-    fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("The notice could not be posted. Check it and try again."));
+    const post = screen.getByRole("button", { name: "Post notice" });
+    fireEvent.click(post);
+    const refusal = await within(post.closest("form")).findByText("The notice could not be posted. Check it and try again.");
+    expect(post.nextElementSibling).toBe(refusal);
+    expect(onNotice).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Title")).toHaveValue("Too many");
+    expect(screen.getByLabelText("Notice")).toHaveValue("Body");
+  });
+
+  it("confirms a Spanish post by its button, and clears it on the next edit", async () => {
+    const api = deskApi();
+    const onNotice = vi.fn();
+    renderDesk({ api, onNotice }, "es");
+    const title = screen.getByLabelText("Título");
+    fireEvent.change(title, { target: { value: "Reunión" } });
+    fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Nos vemos el jueves" } });
+    const post = screen.getByRole("button", { name: "Publicar aviso" });
+    await waitFor(() => expect(post).toBeEnabled());
+    post.focus();
+    fireEvent.click(post);
+    const receipt = await within(post.closest("form")).findByText("Aviso publicado. Los trabajadores lo ven en Comunicados.");
+    expect(post.nextElementSibling).toBe(receipt);
+    expect(post).toHaveFocus();
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: "Siguiente aviso" } });
+    expect(receipt).toBeEmptyDOMElement();
+  });
+
+  it.each(["hide", "unmount"])("reports a late result once if the reader leaves the composer (%s)", async (mode) => {
+    const reply = Promise.withResolvers();
+    const api = deskApi({ publish: vi.fn().mockReturnValue(reply.promise) });
+    const onNotice = vi.fn();
+    const component = (hidden) => <div hidden={hidden}><OfficerNoticeDesk api={api} onNotice={onNotice} /></div>;
+    const view = render(component(false));
+    await fillComposer("Notice title", "Notice body");
+    fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
+    await waitFor(() => expect(api.publish).toHaveBeenCalledOnce());
+    if (mode === "hide") view.rerender(component(true));
+    else view.unmount();
+    await act(async () => reply.resolve({ broadcastId: "late" }));
+    if (mode === "hide") view.rerender(component(false));
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith("Notice posted. Workers see it under Announcements.");
+    expect(screen.queryByText("Notice posted. Workers see it under Announcements.")).not.toBeInTheDocument();
   });
 
   it("shows who has read a notice, and hides the list again", async () => {
@@ -91,15 +174,34 @@ describe("the officer notice desk", () => {
     renderDesk({ api });
     const toggle = await screen.findByRole("button", { name: "Who has read it" });
     fireEvent.click(toggle);
-    const list = await screen.findByRole("status");
-    await waitFor(() => expect(within(list).getByText("Rosa Diaz")).toBeVisible());
+    const list = (await screen.findByText("Rosa Diaz")).closest('[role="status"]');
+    expect(list).toBeVisible();
     expect(within(list).getByText("A worker")).toBeVisible();
     expect(api.receipts).toHaveBeenCalledWith("bc-1");
+    // Without markers Safari's VoiceOver calls it a list only with the role written out.
+    for (const list of screen.getAllByRole("list")) expect(list).toHaveAttribute("role", "list");
     fireEvent.click(screen.getByRole("button", { name: "Hide readers" }));
     expect(screen.queryByText("Rosa Diaz")).toBeNull();
   });
 
-  // The count line stayed at the value loaded with the
+  it.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST", "Time unavailable"],
+    ["es", "31 dic 2026, 6:30 p. m. EST", "Hora no disponible"],
+  ])("labels the reader time in the group zone in %s", async (lang, stamp, unavailable) => {
+    const api = deskApi({ receipts: vi.fn().mockResolvedValue({
+      readCount: 2, audienceCount: 5, readers: [
+        { name: "Rosa Diaz", readAt: "2026-12-31T23:30:45Z" },
+        { name: "Avery Chen", readAt: null },
+      ],
+    }) });
+    renderDesk({ api }, lang);
+    fireEvent.click(await screen.findByRole("button", { name: catalogue[lang]["notices.showReaders"] }));
+
+    expect((await screen.findByText("Rosa Diaz")).closest("li")).toHaveTextContent(stamp);
+    expect(screen.getByText("Avery Chen").closest("li")).toHaveTextContent(unavailable);
+  });
+
+  // #6606: the count line stayed at the value loaded with the
   // page while the reader list showed newer reads.
   it("keeps the count in step with the reader list and refreshes on request", async () => {
     const api = deskApi({
@@ -114,6 +216,24 @@ describe("the officer notice desk", () => {
     expect(await screen.findByText("Read by 4 of 6")).toBeVisible();
   });
 
+  // #15717: the list says who may read the names, and when a count failed.
+  it.each([
+    ["en", "Read by 1 of 5", "Who has read it", "The read count could not be loaded."],
+    ["es", "Leído por 1 de 5", "Quién lo leyó", "No se pudo cargar el número de lecturas."],
+  ])("shows somebody who may not read the names the count without the names, and says when it could not be loaded (%s)", async (lang, line, names, failed) => {
+    const counted = { ...NOTICE, retractedAt: null, countsFailed: false, readersAvailable: false };
+    const rpc = vi.fn().mockResolvedValueOnce({ data: page([counted]), error: null })
+      .mockResolvedValueOnce({ data: page([{ ...counted, readCount: null, audienceCount: null, countsFailed: true }]), error: null });
+    renderDesk({ api: deskApi({ listMine: (before, archived) => listMyMemberNotices({ rpc }, before, archived) }) }, lang);
+    expect(await screen.findByText(line)).toBeVisible();
+    expect(screen.queryByRole("button", { name: names })).toBeNull();
+    expect(screen.queryByText(failed)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: catalogue[lang]["notices.refresh"] }));
+    expect(await screen.findByText(failed)).toBeVisible();
+    expect(screen.getByText(NOTICE.title)).toBeVisible();
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
   it("says when nobody has read it yet, or when the readers cannot be loaded", async () => {
     const api = deskApi({ receipts: vi.fn().mockResolvedValueOnce({ readCount: 0, audienceCount: 5, readers: [] }).mockRejectedValueOnce(new Error("offline")) });
     renderDesk({ api });
@@ -124,7 +244,7 @@ describe("the officer notice desk", () => {
     expect(await screen.findByText("The reader list could not be loaded.")).toBeVisible();
   });
 
-  // Sol final on: notices past the first page stayed unreachable.
+  // Notices past the first page stayed unreachable.
   it("pages to older notices from the last one shown", async () => {
     const older = { ...NOTICE, id: "bc-0", title: "Older notice", publishedAt: "2026-10-01T15:00:00Z" };
     const api = deskApi({
@@ -165,7 +285,7 @@ describe("the officer notice desk", () => {
     expect(screen.getByRole("button", { name: "Show older notices" })).toBeEnabled();
   });
 
-  // Sol final on  (P2): a late answer reopened a list the officer closed.
+  // A late answer reopened a list the officer closed.
   it("ignores a reader list that arrives after it was hidden", async () => {
     let resolve;
     const api = deskApi({ receipts: vi.fn(() => new Promise((done) => { resolve = done; })) });
@@ -181,16 +301,15 @@ describe("the officer notice desk", () => {
 
   it("names an empty or unavailable list of the poster's own notices", async () => {
     const empty = renderDesk({ api: deskApi({ listMine: vi.fn().mockResolvedValue(page([])) }) });
-    expect(await screen.findByText("You have not posted a notice yet.")).toBeVisible();
+    expect(await screen.findByText("There are no active notices.")).toBeVisible();
     empty.unmount();
     renderDesk({ api: deskApi({ listMine: vi.fn().mockRejectedValue(new Error("42501")) }) });
-    expect(await screen.findByText("Your notices could not be loaded.")).toBeVisible();
+    expect(await screen.findByText("Posted notices could not be loaded.")).toBeVisible();
   });
 
-  it("shows a count without a total and marks a withdrawn notice", async () => {
-    renderDesk({ api: deskApi({ listMine: vi.fn().mockResolvedValue(page([{ ...NOTICE, audience: "organization", audienceCount: null, readCount: 3, retracted: true }])) }) });
+  it("shows an active notice's count without an audience total", async () => {
+    renderDesk({ api: deskApi({ listMine: vi.fn().mockResolvedValue(page([{ ...NOTICE, audience: "organization", audienceCount: null, readCount: 3 }])) }) });
     expect(await screen.findByText("Read by 3")).toBeVisible();
-    expect(screen.getByText("Withdrawn")).toBeVisible();
     expect(screen.getByText("Organization")).toBeVisible();
   });
 
@@ -227,7 +346,7 @@ describe("the offer to act in a role that posts notices", () => {
   });
 });
 
-// Codex P2 on: a posted notice must reach the Announcements list the
+// A posted notice must reach the Announcements list the
 // poster is reading, so publishing refreshes the shared broadcast reads.
 describe("after a notice is posted", () => {
   it("refreshes the broadcasts and their receipts", () => {
@@ -238,19 +357,19 @@ describe("after a notice is posted", () => {
 describe("the notice reads", () => {
   it("maps the poster's notices and drops malformed rows", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { notices: [
-      { id: "bc-1", title: "A", body: "B", locale: "es", audience: "organization", publishedAt: "2026-10-30T15:00:00Z", retractedAt: null, readCount: 2, audienceCount: 9 },
+      { id: "bc-1", title: "A", body: "B", locale: "es", audience: "organization", audienceName: " East County ", publishedAt: "2026-10-30T15:00:00Z", retractedAt: null, readCount: 2, audienceCount: 9 },
       { id: "bc-2", title: "C", body: null, locale: "fr", audience: "chapter", retractedAt: "2026-10-30T16:00:00Z", readCount: -1, audienceCount: "x" },
       { id: 3, title: "bad" },
       null,
     ] }, error: null });
     expect(await listMyMemberNotices({ rpc })).toEqual({ hasMore: false, notices: [
-      { id: "bc-1", title: "A", body: "B", locale: "es", audience: "organization", publishedAt: "2026-10-30T15:00:00Z", retracted: false, readCount: 2, audienceCount: 9 },
-      { id: "bc-2", title: "C", body: "", locale: "en", audience: "chapter", publishedAt: null, retracted: true, readCount: null, audienceCount: null },
+      { id: "bc-1", title: "A", body: "B", locale: "es", audience: "organization", audienceName: "East County", publishedAt: "2026-10-30T15:00:00Z", retracted: false, readCount: 2, audienceCount: 9, countsFailed: false, readersAvailable: true },
+      { id: "bc-2", title: "C", body: "", locale: "en", audience: "chapter", audienceName: null, publishedAt: null, retracted: true, readCount: null, audienceCount: null, countsFailed: false, readersAvailable: true },
     ] });
-    expect(rpc).toHaveBeenCalledWith("list_my_member_notices", { p_limit: 20, p_before_published: null, p_before_id: null });
+    expect(rpc).toHaveBeenCalledWith("list_manageable_member_broadcasts", { p_archived: false, p_limit: 20, p_before_published: null, p_before_id: null });
     rpc.mockResolvedValueOnce({ data: { notices: [], hasMore: true }, error: null });
     expect(await listMyMemberNotices({ rpc }, { publishedAt: "2026-10-30T15:00:00Z", id: "bc-1" })).toEqual({ notices: [], hasMore: true });
-    expect(rpc).toHaveBeenLastCalledWith("list_my_member_notices", { p_limit: 20, p_before_published: "2026-10-30T15:00:00Z", p_before_id: "bc-1" });
+    expect(rpc).toHaveBeenLastCalledWith("list_manageable_member_broadcasts", { p_archived: false, p_limit: 20, p_before_published: "2026-10-30T15:00:00Z", p_before_id: "bc-1" });
   });
 
   it("maps receipts and surfaces a refusal", async () => {

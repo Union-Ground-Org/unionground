@@ -91,7 +91,7 @@ describe("steward review RPCs: localization + chapter scope", () => {
     for (const fn of ["approve_form", "return_form", "open_form_as_case", "steward_start_review"]) {
       const def = body(fn);
       expect(def, `${fn} must keep the steward role gate`).toContain("member_has_role(array['steward'])");
-      expect(def, `${fn} must scope to the steward's chapter`).toContain("staff_can_see_user(");
+      expect(def, `${fn} must scope to the steward's campaign`).toContain("staff_can_see_user(");
     }
     const approve = body("approve_form");
     const approveGuard = approve.slice(approve.indexOf("if not found"), approve.indexOf("end if;", approve.indexOf("if not found")));
@@ -111,7 +111,7 @@ describe("steward review RPCs: localization + chapter scope", () => {
 });
 
 describe("client version threading", () => {
-  it("selects template_version on both the member and steward form reads", () => {
+  it("selects template_version on both the worker and steward form reads", () => {
     expect(memberApi).toContain('"id,user_id,template_key,template_version,status,answers,revision,step,review_note,submitted_at,updated_at,filer_signed_at,filer_signature_digest,content_digest,artifact_digest,artifact_approved_at,artifact_approved_by"');
     // UB-DESK-01: the steward inbox reads through the list_steward_forms
     // pager whose SQL returns template_version — the flat capped select is
@@ -129,19 +129,27 @@ describe("client version threading", () => {
     expect(
       memberApi,
       "member read must fetch EVERY version (incl. inactive) so pinned drafts can render",
-    ).toContain('fetchAllFormTemplates(client, "key,version,label_en,label_es,blurb_en,blurb_es,icon,points,active,sort,field_schema")');
-    expect(memberApi).toContain('fetchAllFormTemplates(client, "key,version,label_en,field_schema")');
+    ).toContain('fetchAllFormTemplates(client, "key,version,label_en,label_es,blurb_en,blurb_es,icon,points,active,sort,field_schema,organization_id,is_platform_seed")');
+    // The steward read carries each row's organization so a form that names
+    // its template scope (#9300) finds that exact row.
+    expect(memberApi).toContain('fetchAllFormTemplates(client, "key,version,label_en,label_es,field_schema,organization_id")');
     expect(memberApi, "the walk is deterministic — (sort, key, version) totally orders the registry").toContain('.order("sort").order("key").order("version")');
     expect(memberApi).toContain(".range(from, from + TEMPLATE_PAGE - 1)");
     expect(memberApi, "a failed page surfaces the error with no rows").toContain("if (error) return { data: null, error };");
     expect(memberApi, "no raw capped registry read may remain").not.toMatch(/form_templates"\)\.select\([^)]*\)\.limit\(/);
-    expect(memberApi, "start tiles use only active rows").toContain("resolveFormTemplates(currentFormTemplateRows(templateRows).filter((row) => row.active), lang, { loaded: !requests[28].error })");
-    expect(memberApi, "every version resolves for pinned rendering").toContain("templateRows.map((row) => templateFromDbRow(row, lang))");
+    // #11607: both lists are built in both languages (withBothLanguages), so
+    // each resolves with `language` and the member's `lang` picks the first.
+    expect(memberApi, "start tiles use only active rows").toContain("resolveFormTemplates(currentFormTemplateRows(templateRows).filter((row) => row.active), language, { loaded: !requests[28].error }), lang)");
+    expect(memberApi, "every version resolves for pinned rendering").toContain("templateRows.map((row) => templateFromDbRow(row, language)), lang)");
     expect(memberApi).toContain("formTemplateVersions");
   });
 
   it("renders existing member forms under their PINNED version, not the current one", () => {
-    expect(formsView).toContain("template.key === form.templateKey && template.version === form.templateVersion");
+    // The exact key, version and, when the form names it, scope (#9300). Since
+    // ledger 1477 the lookup lives in pinnedFormTemplate, which its own test
+    // (form-template-scope.test.js) checks row by row.
+    expect(formsView).toContain("const pinnedTemplate = (form) => pinnedFormTemplate(form, data.formTemplateVersions, allTemplates, templateByKey);");
+    expect(readFileSync(new URL("../src/lib/formTemplateScope.js", import.meta.url), "utf8")).toContain("(versions || []).find((template) => templateMatchesForm(template, form))");
     expect(formsView, "in-progress cards resolve by pinned version").toContain("template={pinnedTemplate(form)}");
     expect(formsView, "resumed editors render the pinned schema; fresh starts the active one").toContain(
       "template={editor.form ? pinnedTemplate(editor.form) : byKey(editor.templateKey)}",

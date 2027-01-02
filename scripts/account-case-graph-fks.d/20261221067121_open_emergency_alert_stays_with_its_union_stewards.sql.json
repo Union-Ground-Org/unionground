@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "migration": "20261221067121_open_emergency_alert_stays_with_its_union_stewards.sql",
+  "migration_sha256": "19e3c6b577a6967ad1990fc47c2a935e30bb0afcb82a0e07442c235ab40b026d",
+  "add": [
+    {
+      "child": "private.member_emergency_alert_recipients",
+      "parent": "public.member_emergency_checklists",
+      "name": "member_emergency_alert_recipients_checklist_id_fkey",
+      "columns": "{checklist_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_emergency_alert_recipients",
+      "parent": "public.organizations",
+      "name": "member_emergency_alert_recipients_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.member_emergency_alert_recipients",
+      "parent": "auth.users",
+      "name": "member_emergency_alert_recipients_steward_user_id_fkey",
+      "columns": "{steward_user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_emergency_checklists",
+      "parent": "public.chapters",
+      "name": "member_emergency_checklists_alert_chapter_id_fkey",
+      "columns": "{alert_chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

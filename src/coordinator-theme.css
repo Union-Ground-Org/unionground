@@ -1,8 +1,9 @@
 /* Casefile Control — coordinator-specific design system.
-   The palette follows the owner-selected Lovable Aubergine Ledger reference:
-   porcelain contract canvas, deep plum, aubergine, and copper urgency.
    Components consume only --casework-* roles so the coordinator workspace can
-   evolve without repointing member or other staff planes. */
+   evolve without repointing member or other staff planes. Each look (the workspace layout,
+   this theme) restates the colour roles from its own identity tokens. The copper
+   accent is retired: casework pages take the look's own primary button, rule
+   and chips. */
 :root {
   --casework-canvas: var(--casework-porcelain);
   --casework-canvas-foreground: var(--casework-plum);
@@ -14,10 +15,6 @@
   --casework-primary-foreground: var(--sg-color-card);
   --casework-secondary: var(--sg-color-purple-soft);
   --casework-secondary-foreground: var(--casework-aubergine);
-  --casework-accent: var(--casework-copper);
-  --casework-accent-foreground: var(--sg-color-card);
-  --casework-critical: var(--casework-copper);
-  --casework-critical-foreground: var(--sg-color-card);
   --casework-critical-soft: var(--sg-color-danger-soft);
   --casework-critical-soft-foreground: var(--learn-terra-ink);
   --casework-control-border: var(--sg-color-border-strong);
@@ -58,11 +55,12 @@
   font-family: var(--casework-body);
 }
 
-/* Command header: one decisive plane rather than another white toolbar. */
+/* Command header: one decisive plane rather than another white toolbar,
+   ruled in the look's own rule colour. */
 .gq-screen[data-casework-theme="casefile-control"] > .phead {
   min-height: 92px;
   align-items: center;
-  border-bottom: 4px solid var(--casework-accent);
+  border-bottom: 4px solid var(--casework-rule);
   padding: 14px 28px;
   background: var(--casework-primary);
   color: var(--casework-primary-foreground);
@@ -123,23 +121,14 @@
   outline-offset: 3px;
 }
 
-.gq-screen .gq-action {
-  border-radius: var(--casework-radius-control);
-  background: var(--casework-accent);
-  color: var(--casework-accent-foreground);
-}
-
-.gq-screen .gq-hbtn {
+/* The header's Work action, its buttons and the avatar are the look's own
+   button on the primary slab: the surface with primary ink, edged in the
+   header stroke. */
+.gq-screen :is(.gq-action, .gq-hbtn) {
   border-color: var(--casework-header-stroke);
   border-radius: var(--casework-radius-control);
   background: var(--casework-surface);
   color: var(--casework-primary);
-}
-
-.gq-screen .gq-hbtn--avatar {
-  border-color: var(--casework-accent);
-  background: var(--casework-accent);
-  color: var(--casework-accent-foreground);
 }
 
 /* The body keeps the shared desk column's 22 px top and 18 px gap from
@@ -210,7 +199,7 @@
 /* Shared primitives from CaseworkSystem.jsx. */
 .casework-section-head {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: 48px minmax(11rem, 1fr) auto;
   align-items: stretch;
   gap: var(--casework-space-control);
   border: 1px solid var(--casework-control-border);
@@ -252,8 +241,6 @@
   line-height: var(--sg-font-line-height-compact);
 }
 
-.casework-tag--accent { border-color: var(--casework-accent); background: var(--casework-accent); color: var(--casework-accent-foreground); }
-
 /* Signature docket: the dark contract spine ties the screen together. */
 .gq-screen .gq-docket {
   border: 1px solid var(--casework-primary);
@@ -265,7 +252,7 @@
 }
 
 .gq-screen .gq-docket__head {
-  border-bottom: 4px solid var(--casework-accent);
+  border-bottom: 4px solid var(--casework-rule);
   background: var(--casework-primary);
   color: var(--casework-primary-foreground);
 }
@@ -283,8 +270,7 @@
 .gq-screen .gq-cases,
 .gq-screen .gq-card,
 .gq-screen .gq-outreach-card,
-.gq-screen .gq-selected-case,
-.gq-screen .gq-loading {
+.gq-screen .gq-selected-case {
   border-color: var(--casework-control-border);
   border-radius: var(--casework-radius-panel);
   background: var(--casework-surface);
@@ -295,7 +281,8 @@
 .gq-screen .gq-cases,
 .gq-screen .gq-card,
 .gq-screen .gq-outreach-card { border-left: 4px solid var(--casework-primary); }
-.gq-screen .gq-card--due { border-top-color: var(--casework-critical); border-left-color: var(--casework-critical); }
+/* A due card reads as the other cards; its rows say what is due. */
+.gq-screen .gq-card--due { border-top: 1px solid var(--casework-control-border); }
 .gq-screen :is(#coordinator-deadlines, .gq-duerow) {
   /* Keep linked and keyboard-focused deadlines below the wrapped toolbar. */
   scroll-margin-top: max(76px, var(--gq-kpi-scroll-margin, 0px));
@@ -314,6 +301,30 @@
   font-weight: var(--sg-font-weight-bold);
 }
 .gq-screen .gq-count { margin-left: auto; border: 1px solid var(--casework-primary); border-radius: var(--casework-radius-control); background: var(--casework-secondary); color: var(--casework-secondary-foreground); font-family: var(--casework-data); }
+
+.gq-screen .gq-triage {
+  padding: var(--sg-space-s6) var(--sg-space-s12);
+  border-bottom: 1px solid var(--casework-control-border);
+}
+.gq-screen .gq-triage .gq-empty-note { margin: var(--sg-space-s4) 0; }
+.gq-screen .gq-triage__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sg-space-s6);
+}
+.gq-screen .gq-triage__filters .outline-pill {
+  min-height: 44px;
+  border: 1px solid var(--casework-control-border);
+  border-radius: var(--casework-radius-control);
+  background: var(--casework-surface);
+  color: var(--casework-primary);
+}
+.gq-screen .gq-triage__filters .outline-pill[aria-pressed="true"] {
+  border-color: var(--casework-primary);
+  background: var(--casework-primary);
+  color: var(--casework-primary-foreground);
+}
 .gq-screen .gq-row { border-bottom-color: var(--casework-control-border); }
 .gq-screen .gq-row__btn { background: var(--casework-surface); color: var(--casework-surface-foreground); }
 .gq-screen .gq-row__btn:hover,
@@ -321,7 +332,6 @@
 .gq-screen .gq-av { border-radius: var(--casework-radius-control); background: var(--casework-primary); color: var(--casework-primary-foreground); }
 .gq-screen .gq-ref,
 .gq-screen .gq-due,
-.gq-screen .gq-duechip,
 .gq-screen .gq-master-event__date { font-family: var(--casework-data); }
 .gq-screen .gq-reason--purple { background: var(--casework-secondary); color: var(--casework-secondary-foreground); }
 .gq-screen .gq-detail { border-top-color: var(--casework-control-border); background: var(--casework-muted-surface); }
@@ -373,3 +383,31 @@
   .gq-screen .gq-views :is(button, a) { gap: 6px; padding-inline: 9px; }
   .gq-screen .gq-view__index { display: none; }
 }
+
+/* The note picker is a disclosure in the form flow, so its labels can wrap
+   even on a narrow case panel without covering the draft or its controls. */
+.case-note-templates { min-inline-size: 0; }
+.case-note-templates__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--casework-space-tight);
+}
+.case-note-templates__bar > span,
+.case-note-templates__feedback {
+  color: var(--casework-muted-foreground);
+  font-size: var(--sg-font-size-caption);
+}
+.case-note-templates .sg-button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.case-note-templates__options {
+  list-style: none;
+  padding: 0;
+  margin: var(--casework-space-tight) 0 0;
+}
+.case-note-templates__options:not([hidden]) { display: grid; gap: var(--casework-space-tight); justify-items: start; }
+.case-note-templates__options li { min-inline-size: 0; max-inline-size: 100%; }
+.case-note-templates__feedback { margin: var(--casework-space-tight) 0 0; }

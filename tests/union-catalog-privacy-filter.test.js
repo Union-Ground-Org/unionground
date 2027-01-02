@@ -75,8 +75,8 @@ function prefill(mutate = () => {}, overrides = {}) {
 const local = (fixture) => fixture.enriched[LOCAL_ID];
 
 // SEC-UG-CATALOG-PRIVACY-FILTER-POSSESSIVE-AND-APOSTROPHE-NAME-LEAK-20261113:
-// every apostrophe-like character a name may be written with (the C128 probe
-// of November 13, 2026), and the three ways each one may stand in a name.
+// every apostrophe-like character a name may be written with (a probe of November 13,
+// 2026), and the three ways each one may stand in a name.
 const APOSTROPHE_LIKE = Object.freeze({
   "U+0027": "'", "U+2019": "\u2019", "U+2018": "\u2018", "U+02BC": "\u02BC", "U+00B4": "\u00B4", "U+2032": "\u2032",
   "U+0060": "`", "U+FF07": "\uFF07", "U+05F3": "\u05F3", "U+02B9": "\u02B9", "U+201B": "\u201B", "U+02BB": "\u02BB",
@@ -1454,8 +1454,8 @@ describe("F9: digits, a capital I and mixed palochkas read as letters", () => {
     ["three middle dots inside a name", "Robin Fixtureperson", "Robin Fixture\u00B7\u00B7\u00B7person"],
   ];
 
-  // The review of, P1-1: names Main holds back that the first head let
-  // out, because a separator pair made the next letter a contraction ending.
+  // Names that must stay held back, and once slipped
+  // out because a separator pair made the next letter a contraction ending.
   const STILL_HELD_BACK = [
     ["a pair and a single middle dot around an apostrophe name", "Pat O'Quill", "Pat\u00B7\u00B7O\u00B7Quill"],
     ["doubled left quotes before an apostrophe name", "Pat D'Fixture", "Pat\u2018\u2018D\u2019Fixture"],
@@ -1479,7 +1479,7 @@ describe("F9: digits, a capital I and mixed palochkas read as letters", () => {
     });
   });
 
-  // The review of, P1-2: the mixed I-or-l readings are built only near
+  // The mixed I-or-l readings are built only near
   // the varied word, so the work grows with the value's length, not its square.
   it("keeps the readings of a long value linear in its length", () => {
     const letter = (n) => String.fromCharCode(97 + (n % 26));
@@ -1495,7 +1495,7 @@ describe("F9: digits, a capital I and mixed palochkas read as letters", () => {
     expect(large).toBeLessThan(400 * 16 * 9 * 14 + 4 * 400 * 14);
   });
 
-  // The review of, P2-1: no reading is given
+  // No reading is given
   // to a word longer than a name word can be, so one very long word costs
   // what it costs on Main, which reads none of them.
   describe("a word over READING_WORD_MAX characters", () => {
@@ -1536,7 +1536,7 @@ describe("F9: digits, a capital I and mixed palochkas read as letters", () => {
       expect([...exclusionReadings(word)].length).toBeLessThanOrEqual(4);
     });
 
-    // The review of, P2-1: the limit is on a letters-and-digits run,
+    // The limit is on a letters-and-digits run,
     // not on a space-separated token, so a URL, e-mail address or hyphenated
     // string over 64 characters keeps the mixed I-or-l reading of a name in it.
     it.each([

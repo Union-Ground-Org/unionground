@@ -7,7 +7,7 @@ import "./pager.css";
  *  `busy`: a fresh first page is loading. The pager stays mounted, its polite
  *  count says it is loading (no stale total) and then announces the new count,
  *  and its controls stay focusable but unavailable (aria-disabled), so a
- *  keyboard user's focus is never dropped (G9-8033 r2 finding). */
+ *  keyboard user's focus is never dropped (#8033). */
 export function Pager({ total = 0, shown, page = 1, pageSize = 25, onPageChange, onShowMore, loading = false, busy = false, moreError = false, error = false, onRetry, labels = {}, className = "", onFocusWithinChange }) {
   const { t } = useLang();
   const focusNext = useRef(false);
@@ -77,8 +77,10 @@ export function Pager({ total = 0, shown, page = 1, pageSize = 25, onPageChange,
       <span ref={countRef} tabIndex={-1} className="sg-pager__count" aria-live="polite">{busy ? labels.busy || t("pager.loading") : labels.showing ? labels.showing({ first, last, total, shown: count }) : t("pager.showing", { first, last, total })}</span>
       {moreError && !busy && <span role="alert" className="sg-pager__error">{labels.error || t("pager.loadMoreFailed")}</span>}
       {onShowMore ? (count < total && <Button ref={moreRef} variant="secondary" size="small" pending={loading && !busy} {...busyControl} onClick={(event) => { focusNext.current = { control: "more", initiator: event.currentTarget }; onShowMore(); }}>{loading ? labels.loading || t("steward.loadingMore") : moreError ? labels.retry || t("app.tryAgain") : labels.more || t("pager.showMore")}</Button>) : onPageChange && pages > 1 && <div className="sg-pager__controls">
+        {/* blocked-control: the count and the current page number beside it show this is the first page. */}
         <Button ref={previousRef} variant="secondary" size="small" disabled={page <= 1} onClick={(event) => change(page - 1, "previous", event)}>{labels.previous || t("workspace.previous")}</Button>
         <span className="sg-pager__numbers" aria-label={labels.pages || t("workspace.pages")}>{pageNumbers.map((number) => <button key={number} type="button" className="sg-pager__number" aria-label={labels.pageNumber ? labels.pageNumber(number) : t("pager.page", { number })} aria-current={number === page ? "page" : undefined} onClick={(event) => change(number, "number", event)}>{number}</button>)}</span>
+        {/* blocked-control: the count and the current page number beside it show this is the last page. */}
         <Button ref={nextRef} variant="secondary" size="small" disabled={page >= pages} onClick={(event) => change(page + 1, "next", event)}>{labels.next || t("workspace.next")}</Button>
       </div>}
       {!onShowMore && !onPageChange && count < total && onRetry && <Button variant="secondary" size="small" {...busyControl} onClick={() => { if (!busy) onRetry(); }}>{labels.refresh || labels.retry || t("app.tryAgain")}</Button>}

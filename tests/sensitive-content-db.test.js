@@ -10,6 +10,7 @@ import { scanSensitivePatterns } from "../api/_lib/sensitivePatterns.js";
 import { sensitiveKeyring } from "../api/_lib/sensitiveDataCrypto.js";
 import { encryptCaseDocument } from "../api/_lib/sensitiveCaseDocuments.js";
 import { maintainSealedForms } from "../scripts/sensitive-form-maintenance.mjs";
+import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 
 const databaseIt = process.env.RUN_SENSITIVE_CONTENT_DB_TESTS === "1" ? it : it.skip;
 databaseIt("rejects an overlapping stale no-op under the form lock and lets a fresh retry restore the requested answers", async () => {
@@ -170,7 +171,7 @@ databaseIt("refuses a dispatched retry whose baseline version moved under the fo
   }
 }, 30000);
 // SEC-UG-FORM-DRAFT-LANE-RETIRE-ELSEWHERE-AND-LEGACY-SEALED-SAVE-20261028
-// (#6329, #6289 round 2 P1): the legacy plaintext save refuses sealed
+// (#6329, #6289): the legacy plaintext save refuses sealed
 // templates, so an empty save from a cached bundle can neither create an
 // organizationless FMLA draft nor clear a sealed one. #6320: the marker guard
 // accepts the template contract's 360 answers and refuses 361.
@@ -238,7 +239,7 @@ databaseIt("refuses legacy saves of sealed templates and bounds sealed answers b
     await Promise.all([tab.end(), admin.end()]);
   }
 }, 30000);
-// #6363 round 1: answers.sealed, filled and legacyDigest are authoritative only
+// #6363: answers.sealed, filled and legacyDigest are authoritative only
 // on a sealed template's enveloped row. On an ordinary form they are answers a
 // caller chose, so they can neither stand in for required answers nor pick the
 // content digest; a legacy FMLA checkbox named "sealed" still backfills, even
@@ -296,7 +297,7 @@ databaseIt("trusts sealed-marker fields only on an enveloped sealed-template row
     await Promise.all([tab.end(), admin.end()]);
   }
 }, 30000);
-// #5827 round 7 (Sol 6.1) r7s1: a new sealed draft pins the organization's own
+// #5827: a new sealed draft pins the organization's own
 // template, as save_form_draft and the registry do, even when a platform seed
 // has a higher version. Everything stays inside one rolled-back transaction.
 databaseIt("pins a new sealed draft to the organization's own template over a newer platform seed", async () => {
@@ -499,6 +500,11 @@ databaseIt("proves actual accommodation and retaliation RPC writes, RLS reads, p
     await client.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'coordinator',$2)", [staff, chapter]);
     await client.query("update public.member_profiles set chapter_id=$2 where id=$1", [staff, chapter]);
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'coordinator',$2)", [org, staff]);
+    // #13841: an accommodation outcome needs a steward who covers the member.
+    await client.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'steward',$2)", [staff, chapter]);
+    await client.query("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,'steward',$2)", [staff, chapter]);
+    const staffUnit = await scopeFixtureSteward(client, staff, chapter);
+    await client.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values($1,$2,$3)", [staffUnit, chapter, user]);
     const report = randomUUID();
     const accommodation = protectArguments("create_member_accommodation_request", { p_idempotency_key: report, p_description: "Synthetic private accommodation", p_request_type: "schedule" }, org, ring);
     const call = async (actor, value, aal = "aal2") => {
@@ -565,6 +571,7 @@ databaseIt("proves actual accommodation and retaliation RPC writes, RLS reads, p
     const changedReplay = protectArguments("casework_submit_retaliation_report", { ...retaliation.p_arguments, p_protected_activity: "Changed replay must not persist" }, org, ring);
     expect(revealRow("casework_retaliation_reports", (await call(user, changedReplay)).rows[0].value, ring).protected_activity).toBe("Synthetic protected activity");
     const workspace = await as(user, "select public.get_member_support_workspace() value");
+    expect(workspace.rows[0].value).toMatchObject({ memberCopyAvailable: true, memberUserId: user, organizationId: org });
     expect(workspace.rows[0].value.accommodations.some((row) => row.id === report && row.description === "[encrypted]")).toBe(true);
     expect((await as(otherUser, "select * from public.casework_retaliation_reports where id=$1", [written.rows[0].value.id])).rows).toHaveLength(0);
     // R3: report RLS and the source RPC must agree for a restricted singleton.

@@ -1,4 +1,4 @@
-// A minimal TrueType reader for the filing copy (#8701 gate r1s1): enough to
+// A minimal TrueType reader for the filing copy (#8701): enough to
 // embed one font as a PDF Type0/Identity-H font and draw text by glyph id.
 // It reads the character map (formats 4 and 12), the advance widths and the
 // metrics the font descriptor needs. It does no shaping: a character the font

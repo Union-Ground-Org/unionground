@@ -7,8 +7,11 @@ import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { queueAccessibilityAnnouncement, useAccessibilityAnnouncementQueue } from '../lib/announce';
+import { nativeUiText } from '../lib/nativeUiCopy';
+import { deviceLanguage } from '../lib/storeDemoCopy';
 import { openSupportEmailWithFallback, supportEmail } from '../lib/supportContact';
 import { reportNativeRenderError } from '../services/observability';
+import { noteNativeError } from '../services/troubleshootingCapture';
 import { elevation } from '../theme/elevation';
 import { minimumTouchTarget, radii, resolveTheme, spacing } from '../theme/tokens';
 
@@ -32,6 +35,9 @@ export function RootErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 // The screen itself, drawn and audited without storage.
 export function RecoveryScreen({ error, retry }: ErrorBoundaryProps) {
   const theme = resolveTheme(null);
+  // The crashed layout's provider is gone, so use the phone language here.
+  const language = deviceLanguage();
+  const t = nativeUiText(language);
   const systemBarStyle = theme.appearance === 'dark' ? 'light' : 'dark';
   const announcementAttempt = useRef(0);
   const [supportFailure, setSupportFailure] = useState('');
@@ -39,7 +45,6 @@ export function RecoveryScreen({ error, retry }: ErrorBoundaryProps) {
 
   async function emailSupport() {
     setSupportFailure('');
-    const language = Intl.DateTimeFormat().resolvedOptions().locale.split('-')[0] === 'es' ? 'es' : 'en';
     const result = await openSupportEmailWithFallback((url) => Linking.openURL(url), language);
     if (!result.opened) {
       setSupportFailure(result.message);
@@ -49,10 +54,13 @@ export function RecoveryScreen({ error, retry }: ErrorBoundaryProps) {
 
   useEffect(() => {
     reportNativeRenderError(error);
+    // #12625 part 4b: the same error on the in-memory trail (observability.ts
+    // is a pinned telemetry source and stays unchanged until a legal release).
+    noteNativeError(error);
     // The focused screen is gone and accessibilityLiveRegion is Android-only,
     // so tell VoiceOver and TalkBack what replaced it.
     return queueAccessibilityAnnouncement(
-      RECOVERY_ANNOUNCEMENT,
+      nativeUiText(deviceLanguage())(RECOVERY_ANNOUNCEMENT),
       `root-error-boundary:${++announcementAttempt.current}`,
     );
   }, [error]);
@@ -69,33 +77,33 @@ export function RecoveryScreen({ error, retry }: ErrorBoundaryProps) {
       <NavigationBar style={systemBarStyle} />
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.column}>
-          <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>Something went wrong</Text>
+          <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{t('Something went wrong')}</Text>
           <Text style={[styles.body, { color: theme.mutedForeground }]}>
-            Union Ground hit a problem showing this screen. Anything you saved is still there. Try again, or go back to Home.
+            {t('Union Ground hit a problem showing this screen. Anything you saved is still there. Try again, or go back to Home.')}
           </Text>
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Try again"
+              accessibilityLabel={t('Try again')}
               onPress={() => { void retry(); }}
               style={({ pressed }) => [styles.button, elevation.level1, { backgroundColor: theme.primary }, pressed ? styles.pressed : null]}
             >
-              <Text style={[styles.buttonLabel, { color: theme.primaryForeground }]}>Try again</Text>
+              <Text style={[styles.buttonLabel, { color: theme.primaryForeground }]}>{t('Try again')}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Go to Home"
+              accessibilityLabel={t('Go to Home')}
               onPress={() => { void goHome(); }}
               style={({ pressed }) => [styles.button, elevation.level1, { backgroundColor: theme.secondary, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth }, pressed ? styles.pressed : null]}
             >
-              <Text style={[styles.buttonLabel, { color: theme.secondaryForeground }]}>Go to Home</Text>
+              <Text style={[styles.buttonLabel, { color: theme.secondaryForeground }]}>{t('Go to Home')}</Text>
             </Pressable>
           </View>
           {SUPPORT_ADDRESS ? <View style={styles.support}>
-            <Text style={[styles.body, { color: theme.mutedForeground }]}>If this keeps happening, email support.</Text>
+            <Text style={[styles.body, { color: theme.mutedForeground }]}>{t('If this keeps happening, email support.')}</Text>
             <Pressable
               accessibilityRole="link"
-              accessibilityLabel={`Email ${SUPPORT_ADDRESS}`}
+              accessibilityLabel={t('Email {address}', { address: SUPPORT_ADDRESS })}
               onPress={() => { void emailSupport(); }}
               style={({ pressed }) => [styles.link, pressed ? styles.pressed : null]}
             >

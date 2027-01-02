@@ -1,10 +1,11 @@
 // @vitest-environment node
 // Retain legacy fixture grants without new memberships.
 import { legacyStewardFixtureWrite } from "./helpers/steward-unit-fixtures.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { stripComments } from './helpers/migration.js';
-import { reviewedPreGateRead } from '../scripts/account-case-graph-inventory.mjs';
+import { helperFirst, reviewedPreGateRead } from '../scripts/account-case-graph-inventory.mjs';
 import pg from 'pg';
 import { expect, it } from 'vitest';
 const retiredSeeds = JSON.parse(readFileSync('config/retired-pre-bot-seeds.json', 'utf8')).functions;
@@ -27,6 +28,8 @@ async function fixture(c) {
   f.org=randomUUID(); f.chapter=`proof-${f.org}`;
   await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)",[f.org,f.chapter]);
   await c.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,9900)",[f.chapter,f.org]);
+  // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+  await c.query(OPEN_STEWARD_READING_SQL,[[f.org]]);
   await c.query("update public.member_profiles set chapter_id=$2 where id=$1", [f.user,f.chapter]);
   await c.query("insert into public.member_conversations(id,user_id,organization_id,title) values ($1,$2,$3,'Preservation proof')", [f.conversation,f.user,f.org]);
   await c.query("insert into public.member_messages(id,conversation_id,user_id,sender_kind,sender_name,body,created_at) values ($1,$2,$3,'member','Proof','delivered evidence',now()-interval '4 years')", [f.message,f.conversation,f.user]);
@@ -59,6 +62,58 @@ async function admin(c,f) {
   await c.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())",[f.session,f.user]);
   await c.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify({sub:f.user,role:'authenticated',aal:'aal2',session_id:f.session})]);
 }
+async function asSummaryMember(c, f) {
+  await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active') on conflict do nothing", [f.org, f.user]);
+  await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active') on conflict do nothing", [f.user, f.chapter]);
+  await c.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [f.session, f.user]);
+  await c.query("insert into auth.mfa_factors(id,user_id,factor_type,status,created_at,updated_at) values (gen_random_uuid(),$1,'totp','verified',now(),now())", [f.user]);
+  await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: f.user, role: 'authenticated', aal: 'aal2', session_id: f.session })]);
+  await c.query('set local role authenticated');
+}
+live('member conversation summary uses the newest live body and counts only unread live steward messages', async () => {
+  const c = await connect(); await c.query('begin');
+  try {
+    const f = await fixture(c);
+    const unread = randomUUID(), removed = randomUUID();
+    await c.query(`insert into public.member_messages
+      (id,conversation_id,user_id,sender_kind,sender_name,body,read_at,created_at) values
+      ($1,$3,$4,'steward','Fixture steward','Older unread reply',null,now()-interval '3 minutes'),
+      ($2,$3,$4,'steward','Fixture steward','Removed reply',null,now()),
+      (gen_random_uuid(),$3,$4,'steward','Fixture steward','Newest live reply',now(),now()-interval '1 minute'),
+      (gen_random_uuid(),$3,$4,'member','Fixture member','Own message',null,now()-interval '2 minutes')`,
+    [unread, removed, f.conversation, f.user]);
+    await c.query("select private.redact_member_message_row($1,'sender_removed',null)", [removed]);
+    // Place the hold after removal. Projection must neither rewrite the
+    // tombstone nor release the conversation's preservation order.
+    await hold(c, f);
+    await asSummaryMember(c, f);
+    expect((await c.query('select * from public.member_conversation_summaries where conversation_id=$1', [f.conversation])).rows)
+      .toEqual([{ conversation_id: f.conversation, latest_message: 'Newest live reply', unread_count: 1 }]);
+    await c.query('reset role');
+    expect((await c.query('select body, redaction_reason from public.member_messages where id=$1', [removed])).rows)
+      .toEqual([{ body: '', redaction_reason: 'sender_removed' }]);
+    expect((await c.query('select released_at from public.member_message_legal_holds where conversation_id=$1', [f.conversation])).rows)
+      .toEqual([{ released_at: null }]);
+  } finally { await c.query('rollback'); await c.end(); }
+});
+
+live('member conversation summary leaves empty and tombstone-only conversations visible without a preview or unread badge', async () => {
+  const c = await connect(); await c.query('begin');
+  try {
+    const f = await fixture(c);
+    const tombstoned = randomUUID(), empty = randomUUID(), message = randomUUID();
+    await c.query(`insert into public.member_conversations(id,user_id,organization_id,title)
+      values ($1,$3,$4,'Tombstone fixture'),($2,$3,$4,'Empty fixture')`, [tombstoned, empty, f.user, f.org]);
+    await c.query(`insert into public.member_messages(id,conversation_id,user_id,sender_kind,sender_name,body)
+      values ($1,$2,$3,'steward','Fixture steward','Removed reply')`, [message, tombstoned, f.user]);
+    await c.query("select private.redact_member_message_row($1,'sender_removed',null)", [message]);
+    await asSummaryMember(c, f);
+    const rows = (await c.query('select * from public.member_conversation_summaries where conversation_id = any($1::uuid[])', [[tombstoned, empty]])).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([tombstoned, empty].map(conversation_id => ({ conversation_id, latest_message: null, unread_count: 0 }))));
+  } finally { await c.query('rollback'); await c.end(); }
+});
+
 live('account deletion detaches held evidence and destroys unheld bodies through the disposition workers', async () => {
   const c=await connect(); await c.query('begin');
   try {
@@ -464,7 +519,11 @@ live('every reviewed lifecycle RPC enters before initializers and authorization 
     // its successor must retain this same two-connection entry-gate proof.
     const replacedEntries=new Map([[
       'public.update_chapter_space_content(uuid, text, text, text, boolean)',
-      'public.update_chapter_space_content(uuid, text, text, text, boolean, text, text)',
+      'public.update_chapter_space_content(uuid, text, text, text, boolean, text, text, jsonb)',
+    ],[
+      // #15730: the document save takes the values the person saw.
+      'public.update_chapter_document_content(uuid, text, text, text, text, text, text)',
+      'public.update_chapter_document_content(uuid, text, text, text, text, text, text, jsonb)',
     ],[
       'public.coordinator_update_case(uuid, text, text, date, text)',
       'public.coordinator_update_case(uuid, text, text, date, text, text)',
@@ -490,18 +549,27 @@ live('every reviewed lifecycle RPC enters before initializers and authorization 
       const fn=(await a.query(`select p.prosrc, p.proisstrict, n.nspname||'.'||p.proname name,
         array(select format_type(t,null) from unnest(p.proargtypes::oid[]) t) types
         from pg_proc p join pg_namespace n on n.oid=p.pronamespace where p.oid=to_regprocedure($1)`,[signature])).rows[0];
-      expect(stripComments(fn.prosrc).replace(/#variable_conflict use_variable/g,'').trim(),signature)
-        .toMatch(/^(?:declare[\s\S]*?\bbegin|begin)\s+perform private\.(?:lock_message_lifecycle\(\)|lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\));/i);
+      const opening=stripComments(fn.prosrc).replace(/#variable_conflict use_variable/g,'').trim();
+      // #12677: table-free refusals may run before the case-graph gate; helperFirst admits only those.
+      const gateFirst=/^(?:declare[\s\S]*?\bbegin|begin)\s+perform private\.(?:lock_message_lifecycle\(\)|lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\));/i.test(opening);
+      expect(gateFirst || helperFirst(opening),signature).toBe(true);
       expect(fn.proisstrict,signature).toBe(false);
       await a.query('begin');await a.query('select private.lock_message_lifecycle()');
       pending=b.query(`select ${fn.name}(${fn.types.map(t=>`null::${t}`).join(',')})`).then(value=>({value}),error=>({error}));
-      expect(await waiting(),signature).toBe(true);
+      if(!(await waiting())) {
+        // #12677: only a table-free refusal ahead of the gate may answer without
+        // waiting for it, and then only with its own refusal.
+        expect(gateFirst,signature).toBe(false);
+        const early=await pending;
+        if(early.error) expect(['42501','22023'],`${signature}: ${early.error.message}`).toContain(early.error.code);
+      }
       await a.query('commit');
       const result=await pending;
       expect(result.error?.code,signature).not.toBe('40P01');
     }
   } finally {await a.query('rollback');if(pending) await pending;await a.end();await b.end();}
-}, 30000);
+  // #12677: each writer that refuses before the gate adds one 1.5 s wait probe.
+}, 60000);
 
 live('source-pinned outer gate installation refuses an unreviewed function body', async () => {
   const c=await connect();await c.query('begin');
@@ -556,11 +624,12 @@ for (const consumer of ['conversation-owner', 'message-owner', 'draft-participan
   } finally {await owner.end();await other.end();await setup.end();}
 });
 
-live('installed messaging writer, caller, FK-parent and trigger-host closure enters the gate', async () => {
+// It reads every installed function, which takes longer than the usual limit on a small machine.
+live('installed messaging writer, caller, FK-parent and trigger-host closure enters the gate', { timeout: 90_000 }, async () => {
   const c=await connect();
   try {
     const functions=(await c.query(`select p.oid, n.nspname||'.'||p.proname name,
-      p.prorettype::regtype::text result, p.prosrc source from pg_proc p
+      p.prorettype::regtype::text result, p.pronargs as argument_count, p.prosrc source from pg_proc p
       join pg_namespace n on n.oid=p.pronamespace
       where n.nspname in ('public','private') and p.prokind='f'`)).rows;
     for(const f of functions) f.source=stripComments(f.source).toLowerCase();
@@ -599,7 +668,39 @@ live('installed messaging writer, caller, FK-parent and trigger-host closure ent
       'id','instance_id','aud','role','email','phone','deleted_at','banned_until','is_sso_user',
       'is_anonymous','raw_user_meta_data','email_change','phone_change',
     ]);
-    const entries=functions.filter(f=>writers.has(f.oid)&&f.result!=='trigger');
+    const allEntries=functions.filter(f=>writers.has(f.oid)&&f.result!=='trigger');
+    if(process.env.MESSAGE_WRITER_CLOSURE_REPORT) writeFileSync(process.env.MESSAGE_WRITER_CLOSURE_REPORT,
+      JSON.stringify({ count: allEntries.length, roots: [...roots].sort(),
+        entries: allEntries.map(({name,argument_count})=>({name,argument_count})).sort((a,b)=>a.name.localeCompare(b.name)||a.argument_count-b.argument_count) },null,2));
+    // #14660: deciding an export now calls the directory CSV writer through
+    // the requester-context helper. Pin both callers separately from the
+    // existing inventory; the first-lock check below covers every entry.
+    const approvalCallers = ['private.execute_admin_approval_export', 'public.decide_admin_approval'];
+    const approvals = allEntries.filter(f => approvalCallers.includes(f.name));
+    expect(approvals.map(f => [f.name, f.argument_count]).sort()).toEqual([
+      ['private.execute_admin_approval_export', 1], ['public.decide_admin_approval', 2],
+    ]);
+    // #15782: each message writer's form that takes the sender's key, seven in
+    // all. Pinned by name and argument count here, apart from the inventory
+    // below; the first-lock check at the end covers them too.
+    const keyedSends = [['public.schedule_member_message', 4], ['public.send_member_message', 3], ['public.send_member_resource', 4],
+      ['public.send_steward_reply', 3], ['public.send_steward_resource', 4], ['public.start_member_conversation', 2], ['public.start_member_steward_conversation', 3]];
+    const isKeyedSend = f => keyedSends.some(([name, count]) => f.name === name && f.argument_count === count);
+    expect(allEntries.filter(isKeyedSend).map(f => [f.name, f.argument_count]).sort()).toEqual(keyedSends);
+    // #16067: prepared-announcement publish locks the draft, publishes through
+    // the chosen notice writer and appends an audit row; pinned separately so
+    // the inventory count below stays independent, while the first-lock check
+    // at the end still checks it.
+    const preparedAnnouncementWriter = ['public.publish_announcement_draft', 11];
+    const isPreparedAnnouncementWriter = f => f.name === preparedAnnouncementWriter[0] && f.argument_count === preparedAnnouncementWriter[1];
+    expect(allEntries.filter(isPreparedAnnouncementWriter).map(f => [f.name, f.argument_count])).toEqual([preparedAnnouncementWriter]);
+    // #16468: the forms of three saves that take a key. A hub document is a
+    // table messages link to. Pinned here like the keyed sends above; the
+    // first-lock check at the end covers them too.
+    const keyedSaves = [['public.add_chapter_document', 7], ['public.create_chapter_office_document', 8], ['public.reply_to_member_message', 4]];
+    const isKeyedSave = f => keyedSaves.some(([name, count]) => f.name === name && f.argument_count === count);
+    expect(allEntries.filter(isKeyedSave).map(f => [f.name, f.argument_count]).sort()).toEqual(keyedSaves);
+    const entries = allEntries.filter(f => !approvalCallers.includes(f.name) && !isKeyedSend(f) && !isPreparedAnnouncementWriter(f) && !isKeyedSave(f));
     // 114 before REQ-UG-CASEWORK-CONSOLE-51-PROCEDURE-EVERY-PLANE-20260917.
     // Re-derived against this same closure on an installed Main catalogue and
     // on the candidate: the retirement in
@@ -768,19 +869,135 @@ live('installed messaging writer, caller, FK-parent and trigger-host closure ent
     // #9273 adds one graph-gated system-expiry helper: 215 + 1.
     // Group time zones (#9446, part 3) add public.set_group_time_zone, a writer
     // of public.chapters (a trigger host) that opens with the case-graph gate: 216 + 1.
-    expect(entries.length).toBe(217);
+    // #9493 adds one gated organization writer. Catalog defaults stay inside
+    // the existing verification function, preserving the trigger-host closure.
+    // Main's routing-rule archive (#11903) brings its archive and restore
+    // audit writers into the closure. Both must still pass the lock check.
+    // #11847 adds the private task reply writer and the keyed overload;
+    // the original overload remains in the graph as its compatibility caller.
+    // #12411 (20261206093100) adds public.restore_chapter_unit, a writer of
+    // private.chapter_units (already in the closure through delete_chapter_unit)
+    // that opens with the case-graph gate: 221 + 1.
+    // #12411 adds public.restore_chapter_document, a writer of
+    // public.chapter_documents (a messaging trigger host) that opens with the
+    // case-graph gate and the message lifecycle lock: 222 + 1.
+    // #13582 (20261210145000) adds the Later list's two writers of
+    // public.member_saved_messages (a message-lifecycle trigger host),
+    // public.set_member_later_status and public.remove_member_later_item;
+    // both open with the case-graph gate: 223 + 2.
+    // #13649 and #9491 S5a each add one canonical-writer caller: 225 + 2.
+    // #13573 (20261211160500) adds public.update_scheduled_member_message, a
+    // writer of public.member_scheduled_messages that opens with the case-graph
+    // gate and the message lifecycle lock: 227 + 1.
+    // #14375 (20261214221500) adds public.attach_member_evidence_log_to_case,
+    // which opens a case through public.open_member_case and opens with the
+    // case-graph gate: 228 + 1.
+    expect(entries.map(f => f.name)).toContain('public.attach_member_evidence_log_to_case');
+    // #14531 adds the roster officer's two
+    // service-role writers of public.member_invitations (a messaging trigger
+    // host), public.create_roster_officer_invitation and
+    // public.record_roster_officer_invitation_delivery; both open with the
+    // case-graph gate (+2, counted below).
+    expect(entries.map(f => f.name)).toEqual(expect.arrayContaining([
+      'public.create_roster_officer_invitation', 'public.record_roster_officer_invitation_delivery']));
+    // #13581 adds exactly the source-linked quick creator. The installed
+    // diagnostic identified its five-argument signature; chapter_tasks is
+    // an FK parent of chapter_task_messages. Keep the old closure pinned
+    // independently and still check every entry's lifecycle gate below.
+    expect(entries.filter(f=>f.name==='public.create_chapter_task_from_message').map(f=>f.argument_count)).toEqual([5]);
+    // #14473 (20261218172000) creates a Standard Task through create_chapter_task.
+    // chapter_tasks is a parent of chapter_task_messages, so this caller must take the gate too: +1.
+    expect(entries.map(f => f.name)).toContain('public.steward_action_plans');
+    // #14666 (20261218273000) opens a grievance through open_member_case and a
+    // task through create_chapter_task from a workplace issue; both take the gate first: +2.
+    expect(entries.map(f => f.name)).toEqual(expect.arrayContaining([
+      'public.convert_chapter_workplace_issue_to_case', 'public.convert_chapter_workplace_issue_to_task']));
+    // #14684 (20261218288000): the audit ledger export writes its own
+    // organization_audit_ledger row and takes the case-graph gate first: +1.
+    expect(entries.map(f => f.name)).toContain('public.export_organization_audit_ledger');
+    // #14683 (20261220202000) offboards a departing officer: it rewrites the
+    // assignee lists of their open tasks (chapter_tasks is a parent of
+    // chapter_task_messages) and opens with private.lock_case_graph, whose
+    // first act is the message-lifecycle lock: + 1.
+    expect(entries.map(f => f.name)).toContain('public.offboard_member');
+    // #15394 (20261221016000) moves the assignment and report-conversion bodies
+    // into private implementations and adds a scoped entry point to each. Both
+    // implementations and both new entry points take the gate first: +4.
+    expect(entries.filter(f => /^(?:private\.(?:assign_member_case|convert_member_intake_report)_implementation|public\.(?:assign_member_case|convert_member_intake_report|convert_steward_intake_report))$/.test(f.name))
+      .map(f => [f.name, f.argument_count]).sort()).toEqual([
+      ['private.assign_member_case_implementation', 5], ['private.convert_member_intake_report_implementation', 5],
+      ['public.assign_member_case', 3], ['public.assign_member_case', 4], ['public.assign_member_case', 5],
+      ['public.convert_member_intake_report', 3], ['public.convert_steward_intake_report', 4],
+    ]);
+    // #14158 (20261221067161): accepting a case handoff moves the case and
+    // takes the gate first: +1.
+    expect(entries.map(f => f.name)).toContain('public.save_case_handoff');
+    // #9446: the deadline notice sweep's body moves to a form that takes the
+    // recipients' morning hour, and pending personal reminders follow their
+    // owner's group clock. Both open with private.lock_case_graph: + 2.
+    expect(entries.filter(f => ['private.case_deadline_notice_sweep', 'private.follow_personal_reminder_clocks'].includes(f.name))
+      .map(f => [f.name, f.argument_count]).sort()).toEqual([
+      ['private.case_deadline_notice_sweep', 0], ['private.case_deadline_notice_sweep', 1], ['private.follow_personal_reminder_clocks', 0],
+    ]);
+    // #15840 corrects a case's deadline and takes back its last move; both
+    // write member_cases and take the gate first: +2.
+    expect(entries.map(f => f.name)).toEqual(expect.arrayContaining([
+      'public.coordinator_move_case_deadline_earlier', 'public.casework_take_back_step']));
+    // With #14531's two writers above: 230 + 2, #14666's two: + 2, #14684's
+    // export: + 1, #14683's offboarding: + 1, #15394's four: + 4, and #15592's
+    // clean-up of a deleted account's invitations: + 1. #14158's Steward message
+    // (send_steward_message) and handoff (save_case_handoff): + 2.
+    // #9446's two: + 2.
+    // #15601's daily end dates for contact details take the gate first: + 1.
+    // #15766 keeps five of these bodies in private.*_once behind the public
+    // function of the same name; both take the case-graph gate first: +5.
+    expect(entries.map(f => f.name)).toEqual(expect.arrayContaining(['open_member_case', 'attach_member_evidence_log_to_case',
+      'send_member_message', 'send_steward_reply', 'start_member_steward_conversation'].flatMap(name => [`public.${name}`, `private.${name}_once`])));
+    // #15840's two, named above: + 2.
+    // #15919's removal of a channel post and of a topic's title, each a writer
+    // and its entry: + 4.
+    // #16618: the body behind public.casework_bulk_update_cases, and a second form of
+    // five case saves for the version the page showed; each takes the gate first: + 6.
+    // #15869: a third form of the case save, for the deadline the page showed: + 1.
+    expect(entries.filter(f => /^(?:private\.casework_change_cases|public\.(?:casework_bulk_update_cases|casework_apply_macro|coordinator_update_case|coordinator_move_case_deadline_earlier|coordinator_record_case_outcome))$/.test(f.name))
+      .map(f => [f.name, f.argument_count]).sort()).toEqual([
+      ['private.casework_change_cases', 7], ['public.casework_apply_macro', 3], ['public.casework_apply_macro', 4],
+      ['public.casework_bulk_update_cases', 5], ['public.casework_bulk_update_cases', 6],
+      ['public.coordinator_move_case_deadline_earlier', 6], ['public.coordinator_move_case_deadline_earlier', 7],
+      ['public.coordinator_record_case_outcome', 3], ['public.coordinator_record_case_outcome', 4],
+      ['public.coordinator_update_case', 6], ['public.coordinator_update_case', 7], ['public.coordinator_update_case', 8],
+    ]);
+    // #16618 (20261221067273): a second form of four more case saves, for what the page showed. The two
+    // that write member_cases join here, the assignment above and the restriction: + 2. A settlement
+    // and a deadline's status reach no messaging table, in either form.
+    expect(entries.filter(f => /^public\.(?:save_case_settlement|casework_set_restriction|casework_set_deadline_status)$/.test(f.name))
+      .map(f => [f.name, f.argument_count]).sort()).toEqual([
+      ['public.casework_set_restriction', 3], ['public.casework_set_restriction', 4],
+    ]);
+    expect(entries.filter(f=>f.name!=='public.create_chapter_task_from_message')).toHaveLength(266);
+    expect(entries.length).toBe(267);
+    expect(entries.map(f => f.name)).toEqual(expect.arrayContaining(['public.remove_chapter_post', 'public.remove_chapter_thread_title',
+      'private.remove_channel_post_row', 'private.remove_channel_thread_title_row']));
+    expect(entries.map(f => f.name)).toContain('private.clear_deleted_account_identity');
+    expect(entries.map(f => f.name)).toContain('public.set_organization_group_time_zone');
+    expect(entries.filter(f=>f.name==='public.send_chapter_task_message').map(f=>f.argument_count).sort())
+      .toEqual([2,3]);
     expect(entries.map(f => f.name)).toEqual(expect.arrayContaining([
       'public.create_intake_founder_invitation', 'public.confirm_public_interest_stop',
       'public.confirm_public_interest_unsubscribe', 'public.stop_public_interest',
+      'public.set_organization_regional_formats',
+      'public.mi1_delete_automation_routing_rule',
+      'public.mi1_restore_automation_routing_rule',
+      'private.write_chapter_task_message',
     ]));
-    expect(entries.some(entry => retiredSeeds.some(signature => signature.split('(')[0] === entry.name))).toBe(false);
+    expect(allEntries.some(entry => retiredSeeds.some(signature => signature.split('(')[0] === entry.name))).toBe(false);
     expect(entries.map(f => f.name)).toEqual(expect.arrayContaining([
       'private.automation_v2_execute', 'private.automation_v2_rollback_actions',
       'public.casework_save_procedure', 'public.import_organization_structure',
       'public.start_member_steward_conversation', 'public.accept_former_member_invitation',
       'public.create_roster_member_invitation', 'public.approve_member_request_invitation',
       'private.expire_member_invitation_email',
-      'public.create_connected_workflow_task', 'public.save_connected_workflow_reminder',
+      'public.create_connected_workflow_task', 'public.create_chapter_task_from_message', 'public.save_connected_workflow_reminder',
       'public.start_organization_learning_period', 'public.undo_my_learning_action', 'public.run_learning_period_end_job',
       'public.create_chapter_task', 'public.update_chapter_task_fields', 'private.learning_undo_task', 'private.learning_dispatch', 'private.learning_dispatch_before_case_workflow', 'private.learning_dispatch_before_preferences',
       'public.update_my_member_case', 'private.learning_undo_case',
@@ -819,11 +1036,14 @@ live('installed messaging writer, caller, FK-parent and trigger-host closure ent
     ]));
     // Unit/committee container parents are now reachable through scoped
     // records and must carry the same message-lifecycle statement gate.
-    expect(roots.size).toBe(29);
+    // #9520 step A: the member profile language references private.languages,
+    // so the registry joins the closure and carries the same gate.
+    expect(roots.size).toBe(30);
     expect([...roots]).toEqual(expect.arrayContaining([
       'private.bot_production_marks', 'public.organization_audit_ledger',
       'public.organization_automation_settings',
       'private.chapter_units', 'private.chapter_committees',
+      'private.languages',
     ]));
     expect(functions.find(f=>f.name==='private.lock_case_graph').source.trim())
       .toMatch(/^declare[\s\S]*?\bbegin\s+perform private\.lock_message_lifecycle\(\);/);
@@ -832,15 +1052,26 @@ live('installed messaging writer, caller, FK-parent and trigger-host closure ent
     // lock before the graph gate and the unsubscribe adapter's delegation;
     // an eager adapter wrapper would invert that order against a direct stop.
     // Every other entry still opens with the gate.
-    for(const f of entries) {
+    for(const f of allEntries) {
       if (['private.run_minute_cron_task', 'public.confirm_public_interest_stop',
         'public.confirm_public_interest_unsubscribe', 'public.stop_public_interest'].includes(f.name)) {
         const raw = (await c.query('select prosrc from pg_proc where oid=$1', [f.oid])).rows[0].prosrc;
         expect(reviewedPreGateRead({ name: f.name, source: raw })).toBe(true);
         continue;
       }
-      expect(f.source.replace(/#variable_conflict use_variable/g,'').trim(),f.name)
-        .toMatch(/^(?:declare[\s\S]*?\bbegin|begin)\s+perform private\.(?:lock_message_lifecycle\(\)|lock_case_graph\([^;]*\));/);
+      // #16468: this one runs as the person who saves, who may not call the gate.
+      // Its first act, after a list of its own arguments, is the key's helper,
+      // and the helper's first act is the gate.
+      if (f.name === 'public.add_chapter_document') {
+        expect(f.source.trim()).toMatch(/^declare\s+sent jsonb := pg_catalog\.jsonb_build_array\((?:p_\w+(?:, )?)+\);\s+first_id uuid := private\.insert_save_key\('hub_document', sent, p_operation_id, null\);\s+saved public\.chapter_documents%rowtype;\s+begin\s/);
+        expect(functions.find(helper => helper.name === 'private.insert_save_key').source.trim())
+          .toMatch(/^declare\s+prior uuid;\s+caller uuid;\s+chapter text;\s+begin\s+perform private\.lock_case_graph\([^;]*\);/);
+        continue;
+      }
+      const body = f.source.replace(/#variable_conflict use_variable/g,'').trim();
+      // #12677: table-free refusals may run before the case-graph gate; helperFirst admits only those.
+      expect(/^(?:declare[\s\S]*?\bbegin|begin)\s+perform private\.(?:lock_message_lifecycle\(\)|lock_case_graph\([^;]*\));/.test(body)
+        || helperFirst(body), f.name).toBe(true);
     }
   } finally {await c.end();}
 });

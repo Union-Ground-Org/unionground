@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "recordId": "REQ-UNIONGROUND-INTAKE-QUEUE-SEND-INVITATION-FROM-ROW-20261118",
+  "release": "next",
+  "instruments": {
+    "privacy-policy": {
+      "material": true,
+      "priorVersion": "1.4.0",
+      "note": {
+        "en": "Union Ground may share an invite request with an organization’s administrators so they can decide whether to invite the person. The organization keeps the copy with its decision until a confirmed stop deletes it.",
+        "es": "Union Ground puede compartir una solicitud de invitación con quienes administran una organización para que decidan si invitan a la persona. La organización conserva la copia con su decisión hasta que una solicitud de baja confirmada la elimina."
+      },
+      "edits": [
+        {
+          "identity": "legal.privacy.inviteRequests.body",
+          "kind": "string",
+          "prior": {
+            "en": "Union Ground accounts are by invitation only. If you request an invite, the name, email address, organization and optional note you enter are sent by email, through Union Ground's email provider, to the Union Ground support mailbox so the team can reply. The site does not store them and sends nothing to the address you entered. To have a request deleted, email the contact address below.",
+            "es": "Las cuentas de Union Ground son solo por invitación. Si pides una invitación, el nombre, el correo, la organización y la nota opcional que escribes se envían por correo, a través del proveedor de correo de Union Ground, al buzón de soporte de Union Ground para que el equipo pueda responder. El sitio no los guarda y no envía nada a la dirección que escribiste. Para que se elimine una solicitud, escribe a la dirección de contacto que aparece abajo."
+          },
+          "next": {
+            "en": "If you request an invite, Union Ground stores the name, email address, organization, language and optional note you enter, so the team can reply and follow up. Union Ground accounts are by invitation only, and a request grants nothing on its own. One email with the request goes through Union Ground's email provider to the Union Ground support mailbox; nothing is sent to the address you entered. The team may share your name, email address and note with the administrators of an organization on Union Ground so they can decide whether to invite you. The organization keeps that copy with its decision; a confirmed stop request deletes that copy too. Asking again replaces the details on file. The request stays on file, including after the team marks it contacted, invited or closed, until you ask for it to be removed or a confirmed stop request removes it. To have a request deleted, email the contact address below.",
+            "es": "Si pides una invitación, Union Ground guarda el nombre, el correo, la organización, el idioma y la nota opcional que escribes, para que el equipo pueda responder y dar seguimiento. Las cuentas de Union Ground son solo por invitación, y una solicitud no concede nada por sí sola. Un correo con la solicitud se envía, a través del proveedor de correo de Union Ground, al buzón de soporte de Union Ground; no se envía nada a la dirección que escribiste. El equipo puede compartir tu nombre, correo y nota con quienes administran una organización en Union Ground para que decidan si te invitan. La organización conserva esa copia junto con su decisión; una solicitud de baja confirmada también elimina esa copia. Si vuelves a pedirla, se reemplazan los datos guardados. La solicitud se conserva, también después de que el equipo la marque como contactada, invitada o cerrada, hasta que pidas que se elimine o una solicitud de baja confirmada la elimine. Para que se elimine una solicitud, escribe a la dirección de contacto que aparece abajo."
+          }
+        }
+      ]
+    }
+  },
+  "paths": [
+    {
+      "id": "invite-request-pass",
+      "kind": "sharing",
+      "release": "next"
+    }
+  ],
+  "telemetryWriters": []
+}

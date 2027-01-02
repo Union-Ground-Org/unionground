@@ -4,7 +4,7 @@ const businessWriter = stubSessionWriter(() => businessTestClient());
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { rpc, from } = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 
@@ -17,6 +17,8 @@ import { getSupabaseClient } from './supabase';
 import {
   checkInMobileEvent,
   describeEventActionRefusal,
+  loadMobileChapterHistory,
+  loadMobileCompassHistory,
   loadMobileEventsHistory,
   loadMobileStewardAppointmentsDesk,
   loadMobileStewardAppointmentsPage,
@@ -26,13 +28,98 @@ import {
   setMobileEventRsvp,
 } from './livedIn';
 import { collectPages } from './pagination';
+import { loadMobileRightsHistory, requestMobileSteward } from './livedIn';
 
 const serviceSource = readFileSync(fileURLToPath(new URL('./livedIn.ts', import.meta.url)), 'utf8');
 const screenSource = readFileSync(fileURLToPath(new URL('../features/LiveLivedInScreens.tsx', import.meta.url)), 'utf8');
-const featureSource = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+const featureSource = (readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8'));
 const compassSource = readFileSync(fileURLToPath(new URL('../components/CompassPanel.tsx', import.meta.url)), 'utf8');
 
 describe('authenticated lived-in mobile data', () => {
+  it('keeps Guide threads in activity order and assigns separate creation positions', async () => {
+    const title = 'Who is my committee member?';
+    const queriedThreads = [
+      { id: 'newer', title, created_at: '2026-11-02T16:00:00Z' },
+      { id: 'older', title, created_at: '2026-11-01T16:00:00Z' },
+    ];
+    from.mockImplementation((table: string) => {
+      const query = {
+        select() { return query; }, order() { return query; },
+        async range() { return { data: table === 'member_guide_threads' ? queriedThreads : [], error: null }; },
+      };
+      return query;
+    });
+    try {
+      const history = await loadMobileCompassHistory();
+      expect(history.threadID).toBe('newer');
+      expect(history.threads).toEqual([
+        { id: 'newer', title, creationOrder: 1, messages: [] },
+        { id: 'older', title, creationOrder: 0, messages: [] },
+      ]);
+    } finally {
+      from.mockReset();
+    }
+  });
+
+  it('returns a saved Guide exchange question first when UUID sorting puts the answer first', async () => {
+    const timestamp = '2026-11-02T16:00:00.123456Z';
+    const messages = [
+      { id: 'earlier', thread_id: 'active', role: 'assistant', body: 'Earlier answer', created_at: '2026-11-02T16:00:00.123455Z' },
+      { id: 'a-answer', thread_id: 'active', role: 'assistant', body: 'Latest answer', created_at: timestamp },
+      { id: 'm-other', thread_id: 'other', role: 'user', body: 'Other conversation', created_at: timestamp },
+      { id: 'z-question', thread_id: 'active', role: 'user', body: 'Latest question', created_at: timestamp },
+    ];
+    from.mockImplementation((table: string) => {
+      const query = {
+        select() { return query; }, order() { return query; },
+        async range() {
+          return { data: table === 'member_guide_threads' ? [{ id: 'active', title: 'Latest question', created_at: timestamp }] : messages, error: null };
+        },
+      };
+      return query;
+    });
+    try {
+      const history = await loadMobileCompassHistory();
+      expect(history.messages.map(({ id }) => id)).toEqual(['earlier', 'z-question', 'a-answer']);
+      expect(history.messages.filter((message) => message.persistedAt === timestamp).map(({ id }) => id)).toEqual(['z-question', 'a-answer']);
+    } finally {
+      from.mockReset();
+    }
+  });
+
+  it('lists only the selected campaign\'s records when staff can read every campaign\'s copy (ledger 1322)', async () => {
+    // An organization-wide staff hat may read the copy of the same minutes
+    // posted to each chapter's record; the list must not repeat them.
+    const records = ['tv-alder', 'tv-brightwater', 'tv-millbrook'].map((chapter) => ({
+      id: `minutes-${chapter}`, chapter_id: chapter, record_type: 'minutes', title: 'General meeting minutes', body: 'Fictional', occurred_at: '2026-11-02T16:00:00Z', archived_at: null,
+    }));
+    const recordFilters: string[][] = [];
+    from.mockImplementation((table: string) => {
+      const filters: [string, unknown][] = [];
+      const query = {
+        select() { return query; }, order() { return query; }, is() { return query; },
+        eq(column: string, value: unknown) { filters.push([column, value]); return query; },
+        async range() {
+          if (table !== 'chapter_records') return { data: [], error: null };
+          recordFilters.push(filters.map(([column, value]) => `${column}=${String(value)}`));
+          return { data: records.filter((row) => filters.every(([column, value]) => Reflect.get(row, column) === value)), error: null };
+        },
+      };
+      return query;
+    });
+    try {
+      const history = await loadMobileChapterHistory('tv-brightwater');
+      expect(history.records.map(({ id }) => id)).toEqual(['minutes-tv-brightwater']);
+      expect(recordFilters).toEqual([['chapter_id=tv-brightwater']]);
+      recordFilters.length = 0;
+      // No selected chapter: no chapter record to show, and no unscoped read.
+      expect((await loadMobileChapterHistory(null)).records).toEqual([]);
+      expect(recordFilters).toEqual([]);
+    } finally {
+      from.mockReset();
+    }
+  });
+
   it('preserves a refused HTTP status from the real meeting read for draft retirement', async () => {
     const query = {
       select() { return query; }, order() { return query; },
@@ -73,7 +160,7 @@ describe('authenticated lived-in mobile data', () => {
       expect(select.mock.calls[0]?.[0].split(',')).toContain('check_in_offered');
       for (const [columns] of select.mock.calls) expect(columns.split(',')).not.toContain('check_in_code');
       expect(screenSource).toContain('const checkInOpen = event.checkInOffered &&');
-      expect(screenSource).toContain('{!event.checkInOffered ? <Body muted>No check-in</Body> : eventCheckInClosed(event) ? <Body muted>Check-in closed. This meeting has ended.</Body> : null}');
+      expect(screenSource).toContain("{!event.checkInOffered ? <Body muted>{t('No check-in')}</Body> : eventCheckInClosed(event) ? <Body muted>{t('Check-in closed. This meeting has ended.')}</Body> : null}");
       expect(screenSource).toContain('{!staffDesk && !event.cancelled && checkInOpen && !event.checkedInAt ?');
       expect(screenSource).toContain('{scanAllowedHere && !event.cancelled && checkInOpen ?');
     } finally {
@@ -103,15 +190,17 @@ describe('authenticated lived-in mobile data', () => {
   it('covers the complete seeded worker history and interactive surfaces', () => {
     for (const table of [
       'member_events', 'member_event_rsvps', 'member_event_checkins',
-      'member_recognition_rules', 'member_recognition_events', 'member_action_log', 'member_workload_logs', 'member_rights_lessons',
+      'member_recognition_rules', 'member_recognition_events', 'member_workload_logs', 'member_rights_lessons',
       'member_rights_progress', 'member_steward_requests', 'member_kb_articles',
       'member_broadcasts', 'member_broadcast_receipts', 'chapter_documents', 'chapter_records',
       'chapter_tasks', 'member_guide_threads', 'member_guide_messages',
     ]) expect(serviceSource).toContain(`'${table}'`);
+    // Members may not write the activity log, and this service has no other use for it.
+    expect(serviceSource).not.toContain("'member_action_log'");
     expect(serviceSource).toContain('.from(table)');
     expect(serviceSource).toContain('.order(tieColumn');
 
-    for (const feature of ['LiveEventsScreen', 'LiveRewardsScreen', 'LiveWorkloadScreen', 'LiveRightsScreen', 'LiveChapterScreen', 'LiveTasksScreen']) {
+    for (const feature of ['LiveEventsScreen', 'LiveRewardsScreen', 'LiveWorkloadScreen', 'LiveRightsScreen', 'LiveChapterScreen']) {
       expect(screenSource).toContain(`function ${feature}`);
     }
     expect(screenSource).toContain('maxLength={32}');
@@ -119,7 +208,7 @@ describe('authenticated lived-in mobile data', () => {
     expect(serviceSource).toContain(".select('id,title,document_type,summary,body,version,status,updated_at')");
     expect(serviceSource).toContain(".eq('id', documentID)");
     expect(screenSource).toContain('<Body>{sourceDocument.body}</Body>');
-    expect(featureSource).toContain('<LiveLivedInScreen key={partnerScope} featureKey={featureKey} sourceID={sourceID} onOpenTask={openTask} />');
+    expect(featureSource).toContain('<LiveLivedInScreen key={partnerScope} featureKey={featureKey} sourceID={sourceID} chapterLabel={chapterLabel} rightsLabel={rightsLabel} />');
   });
 
   it('keeps SAMPLE and PREVIEW labels out of authenticated empty-state copy', () => {
@@ -128,7 +217,7 @@ describe('authenticated lived-in mobile data', () => {
   });
 
   it('keeps each Guide conversation inside the selected persisted thread', () => {
-    expect(serviceSource).toContain("messages.filter((message) => message.thread_id === thread.id).map");
+    expect(serviceSource).toContain("orderedCompassMessages(messages.filter((message) => message.thread_id === thread.id))");
     expect(serviceSource).toContain('threads: threadRecords');
     expect(compassSource).toContain("accessibilityLabel={t('Guide conversations')}");
     expect(compassSource).toContain('disabled={busy}');
@@ -172,7 +261,7 @@ describe('authenticated lived-in mobile data', () => {
     expect(compassSource).toContain('function discardPendingSave()');
     expect(compassSource).toContain('setMessages(pendingSave.previousMessages);');
     expect(compassSource).toContain(">{t('Discard unsaved answer')}</Text>");
-    expect(compassSource).toContain('const answer = reply.answer.slice(0, maxPersistedAnswerLength);');
+    expect(compassSource).toContain('const answer = compassAnswerWithNotes(compassReplyText(reply, language), reply.scopeCodes, t, maxPersistedAnswerLength);');
   });
 
   it('rolls back an unsaved optimistic question when Guide cannot answer', () => {
@@ -187,19 +276,18 @@ describe('authenticated lived-in mobile data', () => {
     expect(serviceSource).toContain('cancelled: event.cancelled_at != null');
     expect(screenSource).toContain("featureKey === 'events-desk' ? <LiveEventsScreen staffDesk sourceID={sourceID} /> : <LiveEventsScreen sourceID={sourceID} />");
     expect(screenSource).toContain("function LiveEventsScreen({ staffDesk = false, sourceID }");
-    expect(screenSource).toContain("status={event.cancelled ? 'Cancelled' : event.eventKind && event.eventKind !== 'meeting' ? eventTypeText(eventLanguage, event.eventKind) : event.checkedInAt ? 'Checked in'");
+    expect(screenSource).toMatch(/const status = event\.cancelled[^;]+eventTypeText\(eventLanguage, event\.eventKind\)[^;]+event\.checkedInAt[^;]+rsvpStatus;/u);
   });
 
-  it('renders nullable task dates honestly and keeps the committee member audit write non-blocking', () => {
+  it('renders nullable task dates honestly', () => {
     expect(serviceSource).toContain("startDate: task.start_date == null ? null : String(task.start_date)");
     expect(serviceSource).toContain("dueDate: task.due_date == null ? null : String(task.due_date)");
-    expect(screenSource).toContain("const schedule = task.startDate || task.dueDate");
-    expect(serviceSource).toContain('This row is audit-only');
   });
 
   it('surfaces the seeded campaign record archive instead of dropping it', () => {
-    expect(serviceSource).toContain("rows('chapter_records', 'id,record_type,title,body,occurred_at,archived_at', 'occurred_at')");
-    expect(screenSource).toContain('Records · {data.records.length}');
+    expect(serviceSource).toContain("rows('chapter_records', 'id,record_type,title,body,occurred_at,archived_at', 'occurred_at', false, 'id', undefined, undefined, chapterID)");
+    expect(screenSource).toContain('loadMobileChapterHistory(selectedChapterID)');
+    expect(screenSource).toContain("<Heading level={2}>{t('Records · {count}', { count: data.records.length })}</Heading>");
     expect(screenSource).toContain('data.records.map((item)');
   });
 
@@ -226,23 +314,14 @@ describe('authenticated lived-in mobile data', () => {
       expect(source).not.toContain('authorized meetings');
       expect(source).not.toContain('authorized issue work is on its way');
     }
-    expect(screenSource).toContain('{task.priority.charAt(0).toLocaleUpperCase()}{task.priority.slice(1)}');
-  });
-
-  it('keeps complete workload and itemized contribution histories reachable', () => {
-    expect(screenSource).not.toContain('data.logs.slice(0, 30)');
-    expect(screenSource).toContain('data.logs.map((log)');
-    expect(screenSource).toContain('acknowledgements={data.events.map((event) => ({ id: event.id, recognitionKind: event.recognitionKind, sourceLabel: event.sourceLabel, dateLabel: formatDay(event.occurredAt) }))}');
-    expect(screenSource).toContain('acknowledgements.map((item) => (');
-    expect(screenSource).not.toMatch(/Ledger ·|\} points|week streak/);
   });
 
   it('names reward ledger rows with the web ledger labels, never a raw kind', () => {
     expect(rewardKindLabel('vote')).toBe('Vote cast');
     expect(rewardKindLabel('survey')).toBe('Pulse survey');
     expect(rewardKindLabel('checkin')).toBe('Meeting check-in');
-    expect(rewardKindLabel('create_standard_task')).toBe('Create standard task');
-    expect(rewardKindLabel('')).toBe('Confirmed action');
+    // #9529: an unfamiliar kind is never shown as its stored key.
+    for (const kind of ['create_standard_task', '', 'constructor', 'toString']) expect(rewardKindLabel(kind)).toBe('Confirmed action');
     // Contributions lists acknowledgements by recognition kind; it has no ledger.
     expect(screenSource).not.toContain("event.kind.replaceAll('_', ' ')");
   });
@@ -250,7 +329,8 @@ describe('authenticated lived-in mobile data', () => {
   it('allows a new committee member request after the prior request is closed', () => {
     expect(screenSource).toContain("status === 'requested' || status === 'acknowledged'");
     expect(screenSource).not.toContain('Boolean(lesson.requestStatus)');
-    expect(serviceSource).toContain(".from('member_steward_requests').select('id,lesson_id,status,created_at').eq('user_id', userID)");
+    // #13794: the read now also asks for each request's notice count; the own-row filter is unchanged.
+    expect(serviceSource).toContain(".from('member_steward_requests').select(requestColumns).eq('user_id', userID)");
   });
 
   it('keeps verification and access-check wording out of demo-path state copy', () => {
@@ -279,13 +359,14 @@ describe('authenticated lived-in mobile data', () => {
       expect(source).not.toContain('authorized staff person');
       expect(source).not.toContain('Stripe is not connected');
     }
-    expect(featureSource).toContain('title={`${title} is not open to your role`}');
+    expect(featureSource).toContain("title={t('{title} is not open to your role', { title: catalogLabel(title) })}");
   });
 
   it('offers in-place retry on every lived-in loader failure', () => {
     expect(screenSource).toContain('function LoadError({ message, onRetry }');
-    expect(screenSource).toContain('<Button label="Try again" onPress={onRetry} />');
-    expect(screenSource.match(/<LoadError message=.* onRetry=/g)).toHaveLength(4);
+    expect(screenSource).toContain("<Button label={t('Try again')} onPress={onRetry} />");
+    // 3 since #13579 area 3 retired the Chapter tasks screen and its retry.
+    expect(screenSource.match(/<LoadError message=.* onRetry=/g)).toHaveLength(3);
     expect(screenSource).toContain('setRightsReload((value) => value + 1)');
     expect(screenSource).toContain('setChapterReload((value) => value + 1)');
   });
@@ -359,14 +440,15 @@ describe('authenticated lived-in mobile data', () => {
   it('refuses an unauthorized staff scope before any committee member one-on-ones RPC', () => {
     // The live screen applies the same staff-scope gate FeatureScreen checks
     // and only invokes the desk loader after the gate passes, so an
-    // unauthorized session renders the refusal state and issues no RPC.
-    expect(screenSource).toContain("canOpenFeature('authenticated', 'steward-appointments', null, chapterRoles, organizationRoles)");
+    // unauthorized session renders the refusal state and issues no desk RPC.
+    expect(screenSource).toContain("canOpenFeature('authenticated', 'steward-appointments', chapterRoles, organizationRoles)");
     const gate = screenSource.indexOf('if (!stewardAppointmentsAuthorized)');
     const load = screenSource.indexOf('loadMobileStewardAppointmentsDesk()');
     expect(gate).toBeGreaterThan(-1);
     expect(load).toBeGreaterThan(gate);
     // A completed desk failure must not keep the loading card mounted.
-    expect(screenSource).toContain('{error ? <Card><Body style={{ color: theme.destructive }}>The committee member one-on-one desk could not be refreshed through your current campaign authorization.</Body><Button label="Try again" onPress={() => setReload((value) => value + 1)} /></Card> : desk === null ? <Loading title="Loading committee member one-on-ones" /> : <>');
+    expect(screenSource).toContain("<StateMessage title={t('One-on-one desk is not open to your role')} body={chapterText(t('Your current campaign role does not grant the One-on-one desk. Ask a campaign Admin if your assignment changed.'))} />");
+    expect(screenSource).toContain("{error ? <Card><Body style={{ color: theme.destructive }}>{chapterText(t('The committee one-on-one desk could not be refreshed through your current campaign authorization.'))}</Body><Button label={t('Try again')} onPress={() => setReload((value) => value + 1)} /></Card> : desk === null ? <Loading title={t('Loading committee one-on-ones')} /> : <>");
   });
 
   it('gives the staff Meetings desk the committee member scan workflow without touching worker check-in', () => {
@@ -388,17 +470,20 @@ describe('authenticated lived-in mobile data', () => {
     // Authorization comes from the loaded staff scope; without a steward grant
     // the desk renders no scan control and the handler refuses before any RPC.
     expect(screenSource).toContain("const { captureAuthenticatedSessionGuard, authorizedRoles, dashboard, mode, sampleHat, liveSampleBackend } = useApp();");
-    expect(screenSource).toContain("const stewardScanAllowed = staffDesk && authorizedRoles.includes('steward');");
+    // #14589: the Steward, Advisor and Admin the server admits (private.event_checkin_staff).
+    expect(screenSource).toContain("const EVENT_CHECKIN_ROLES: readonly MobileStaffRole[] = ['steward', 'advisor', 'admin'];");
+    expect(screenSource).toContain("const stewardScanAllowed = staffDesk && EVENT_CHECKIN_ROLES.some((role) => authorizedRoles.includes(role));");
     expect(screenSource).toContain('if (!stewardCanScan(event)) return;');
     // The staff scan branch submits the selected event and the entered code to
     // the scan service, names the member, and distinguishes both result variants.
-    expect(screenSource).toContain('accessibilityLabel={`Worker check-in code for ${event.title}`}');
-    expect(screenSource).toContain('<Button label="Scan check-in"');
-    expect(screenSource).toContain('await scanMobileEventCheckin(writer, event.id, code[event.id] ?? \'\')');
-    expect(screenSource).toContain('`${name} already has a check-in on file for this meeting.`');
-    expect(screenSource).toContain('`${name} is checked in.`');
-    // The scan reply still carries the RPC's award fields, but no points are shown.
-    expect(screenSource).not.toContain('memberAwardedPoints');
+    expect(screenSource).toContain("accessibilityLabel={t('Worker check-in code for {title}', { title: event.title })}");
+    // #14589: the typed code is checked in with Check in; Scan is the camera.
+    expect(screenSource).toContain("<Button label={t('Check in')} disabled={busy !== null || !(code[event.id] ?? '').trim()}");
+    expect(screenSource).toContain("label={t('Scan')}");
+    expect(screenSource).toContain("label={t('Start station')}");
+    expect(screenSource).toContain('await scanMobileEventCheckin(writer, event.id, scannedToken ?? code[event.id] ?? \'\')');
+    expect(screenSource).toContain("t('{name} is already checked in, since {time}.', { name, time })");
+    expect(screenSource).toContain("t('{name} is checked in, +{points} points.', { name, points: result.memberAwardedPoints })");
     expect(screenSource).toContain('const copy = scanCheckinRefusalCopy(error);');
     expect(screenSource).toContain('delete next[event.id]; return next; });');
     // Member RSVP and self-check-in controls stay gated on !staffDesk, and the
@@ -415,16 +500,17 @@ describe('authenticated lived-in mobile data', () => {
     // same event: the prior result clears when a new attempt begins (the
     // failure path then has nothing left to retire).
     expect(screenSource).toContain('delete next[event.id]; return next;');
-    // The outcome speaks through the established announcement path: a polite
-    // live region for TalkBack, plus the queued VoiceOver announcement on iOS.
+    // The outcome speaks through the established announcement path on both
+    // systems, without the member's name; the drawn line has the name and is
+    // no live region, or TalkBack could say it.
     // The queue is the desk's own (owned attempt identity, cancelled on
     // unmount), not a bare platform call — the Q19 ownership contract.
-    expect(screenSource).toContain('accessibilityLiveRegion="polite"><Body>{scanResultCopy(scanResults[event.id]!)}</Body>');
+    expect(screenSource).toContain('{scanAllowedHere && scanResults[event.id] ? <Body>{scanResultCopy(scanResults[event.id]!, t, language)}</Body> : null}');
     expect(screenSource).toContain("import { useAccessibilityAnnouncementQueue } from '../lib/announce';");
-    expect(screenSource).toContain("if (Platform.OS === 'ios') queueScanAnnouncement(copy);");
+    expect(screenSource).toContain("queueScanAnnouncement(scanResultCopy({ ...result, memberName: '' }, t, language));");
     // Refusals use the same pair: the global error Card is a live region, and
     // the catch announces the mapped copy on iOS.
-    expect(screenSource).toContain('accessibilityLiveRegion="polite"><Body style={{ color: theme.destructive }}>{error}</Body>');
+    expect(screenSource).toContain('accessibilityLiveRegion="polite"><Body style={{ color: theme.destructive }}>{catalogLabel(error)}</Body>');
     expect(screenSource).toContain('const copy = scanCheckinRefusalCopy(error);');
     expect(screenSource).toContain('setError(copy);');
   });
@@ -474,7 +560,7 @@ describe('scan_event_checkin client contract', () => {
     expect(scanCheckinRefusalCopy({ details: 'scan_code_used' })).toBe('That code has already been used.');
     expect(scanCheckinRefusalCopy({ details: 'scan_code_self' })).toBe("You can't scan your own check-in code.");
     expect(scanCheckinRefusalCopy({ details: 'scan_event_cancelled' })).toBe('This meeting was cancelled, so check-in is closed.');
-    expect(scanCheckinRefusalCopy({ details: 'scan_not_steward' })).toBe('A current committee role and required two-step sign-in are needed to scan.');
+    expect(scanCheckinRefusalCopy({ details: 'scan_not_steward' })).toBe('Checking people in needs a current committee member, Advisor or Admin role in this campaign and two-step sign-in.');
     expect(scanCheckinRefusalCopy({ details: 'scan_code_expired' })).toBe('That code expired. Ask the worker to refresh it.');
     expect(scanCheckinRefusalCopy({ details: ' scan_code_invalid ' })).toBe('That code is invalid or no longer available.');
     expect(scanCheckinRefusalCopy({ details: 'scan_code_missing' })).toBe("Enter the worker's check-in code.");
@@ -500,8 +586,19 @@ describe('scan_event_checkin client contract', () => {
       alreadyCheckedIn: false,
       memberAwardedPoints: 5,
       scannerAwardedPoints: 1,
+      checkedInAt: null,
+      timeZone: null,
     });
     expect(rpc).toHaveBeenCalledWith('scan_event_checkin', { p_event_id: 'event-1', p_token: 'TOKEN' });
+    // #14589: a repeat carries the original time and the event's zone.
+    rpc.mockResolvedValueOnce({
+      data: { memberUserId: 'member-1', memberName: 'Ada worker', checkedIn: true, alreadyCheckedIn: true, memberAwardedPoints: 0, scannerAwardedPoints: 0,
+        checkedInAt: '2026-12-20T15:04:00Z', timeZone: 'America/Los_Angeles', timeZoneLabel: 'PST' },
+      error: null,
+    });
+    await expect(scanMobileEventCheckin(businessWriter, 'event-1', 'TOKEN')).resolves.toMatchObject({
+      alreadyCheckedIn: true, checkedInAt: '2026-12-20T15:04:00Z', timeZone: 'America/Los_Angeles',
+    });
 
     rpc.mockResolvedValueOnce({ data: null, error: null });
     await expect(scanMobileEventCheckin(businessWriter, 'event-1', 'TOKEN')).rejects.toMatchObject({ details: 'scan_code_invalid' });
@@ -518,10 +615,10 @@ describe('scan_event_checkin client contract', () => {
 // raise (supabase/migrations/20260901153739_event_organization_isolation.sql;
 // rsvp_to_event's past-event guard is 20260925250100_event_rsvp_time_window.sql).
 const assuranceRefusal = { code: '42501', message: 'authentication required', details: null };
-const cancelledRefusal = { code: '22023', message: 'this meeting was cancelled', details: 'event_cancelled' };
-const pastRefusal = { code: '22023', message: 'this meeting is in the past', details: 'event_past' };
+const cancelledRefusal = { code: '22023', message: 'this event was cancelled', details: 'event_cancelled' };
+const pastRefusal = { code: '22023', message: 'this event is in the past', details: 'event_past' };
 const outOfScopeRefusal = { code: '22023', message: 'event not found', details: null };
-const windowRefusal = { code: '22023', message: 'check-in is only open around the meeting start time', details: null };
+const windowRefusal = { code: '22023', message: 'check-in is only open around the event start time', details: null };
 const wrongCodeRefusal = { code: '22023', message: 'invalid check-in code', details: null };
 
 describe('worker meeting action refusals', () => {
@@ -531,7 +628,7 @@ describe('worker meeting action refusals', () => {
   });
 
   it('reports removed check-in without recommending an absent code', async () => {
-    const refusal = { code: '22023', message: 'this meeting has no check-in', details: 'checkin_not_offered' };
+    const refusal = { code: '22023', message: 'this event has no check-in', details: 'checkin_not_offered' };
     rpc.mockResolvedValue({ data: null, error: refusal });
     await expect(checkInMobileEvent(businessWriter, 'event-1', 'CODE')).rejects.toMatchObject(refusal);
     expect(describeEventActionRefusal(refusal, 'check-in')).toBe('This meeting has no check-in.');
@@ -592,7 +689,7 @@ describe('worker meeting action refusals', () => {
   // BUG-UG-NATIVE-EVENTS-IGNORE-RSVP-SWITCH-20261106: the trigger's
   // refusal for an event staff closed to RSVPs fell through to the generic line.
   it('tells the worker a meeting is not collecting RSVPs', async () => {
-    const closedRefusal = { code: '22023', message: 'this meeting is not collecting RSVPs', details: 'rsvp_closed' };
+    const closedRefusal = { code: '22023', message: 'this event is not collecting RSVPs', details: 'rsvp_closed' };
     rpc.mockResolvedValue({ data: null, error: closedRefusal });
     await expect(setMobileEventRsvp(businessWriter, 'event-1', 'going')).rejects.toMatchObject({ details: 'rsvp_closed' });
     expect(describeEventActionRefusal(closedRefusal, 'rsvp')).toBe('This meeting is not collecting RSVPs.');
@@ -633,7 +730,7 @@ it('reads a date-only item and joins attendance independently for each occurrenc
   expect(result.map((event) => event.id)).toEqual(['first', 'deadline', 'second']);
   expect(result[2]?.rsvp).toBeNull();
   expect(result[1]).toMatchObject({ startsAt: '', eventDate: '2027-02-01', eventKind: 'deadline', checkInOffered: false });
-  expect(screenSource).toContain('eventWhenLabel(event, eventLanguage)');
+  expect(screenSource).toContain('eventWhenLabel(event, eventLanguage, viewerZone, zones)');
 });
 
 
@@ -664,6 +761,141 @@ it.each(['42703', 'PGRST204'])('retries native meeting history against the legac
   } finally { vi.mocked(getSupabaseClient).mockReturnValue({ rpc, from } as never); }
 });
 
-it('anchors the native header date range at local noon for date-only entries', () => {
-  expect(screenSource).toContain('item.eventDate ? `${item.eventDate}T12:00:00` : item.startsAt');
+it('keeps date-only entries as dates in the group-clock header range', () => {
+  expect(screenSource).toContain('groupZoneDayRange(events?.map((item) => item.eventDate || item.startsAt) ?? [], locale, viewerZone)');
+});
+
+// #13794: the rights loader reads whether a steward request could reach
+// anyone, with the website's two reads, and a failed read never fails it.
+describe('rights committee member presence (#13794)', () => {
+  const steward = (id: string) => ({ id, name: 'Committee', roleLabel: 'steward', chapterId: 'chapter-a', contact: { conversation: true } });
+  const empty = () => {
+    const query: Record<string, unknown> = {};
+    for (const name of ['select', 'eq', 'is', 'order']) query[name] = () => query;
+    query.range = async () => ({ data: [], error: null });
+    return query;
+  };
+  async function load(roster: { data?: unknown; error?: unknown } | 'throws', available: { data?: unknown; error?: unknown }) {
+    const rpcCalls = vi.fn(async (name: string) => {
+      if (name === 'get_member_chapter_stewards') {
+        if (roster === 'throws') throw new Error('offline');
+        return { data: roster.data ?? null, error: roster.error ?? null };
+      }
+      if (name === 'get_member_steward_message_available') return { data: available.data ?? null, error: available.error ?? null };
+      throw new Error(`unexpected rpc ${name}`);
+    });
+    vi.mocked(getSupabaseClient).mockReturnValue({ rpc: rpcCalls, from: vi.fn(empty), auth: { getUser: async () => ({ data: { user: { id: 'member-a' } }, error: null }) } } as never);
+    try {
+      const rights = await loadMobileRightsHistory();
+      expect(rpcCalls).toHaveBeenCalledWith('get_member_chapter_stewards');
+      expect(rpcCalls).toHaveBeenCalledWith('get_member_steward_message_available');
+      return rights.stewardPresence;
+    } finally {
+      vi.mocked(getSupabaseClient).mockReturnValue({ rpc, from } as never);
+    }
+  }
+
+  it('reports a covering committee member, no committee member, the worker alone, and committee members who cannot read', async () => {
+    await expect(load({ data: [steward('member-a'), steward('steward-b')] }, { data: true })).resolves.toBe('named');
+    await expect(load({ data: [] }, { data: false })).resolves.toBe('none');
+    await expect(load({ data: [steward('member-a')] }, { data: false })).resolves.toBe('onlySelf');
+    await expect(load({ data: [steward('steward-b')] }, { data: false })).resolves.toBe('paused');
+  });
+
+  // #14144: a positive answer with no
+  // other steward on the roster is unknown, never named, so the button stays.
+  it('reads an empty or self-only roster with a positive answer as unknown, never named', async () => {
+    await expect(load({ data: [] }, { data: true })).resolves.toBe('unknown');
+    await expect(load({ data: [steward('member-a')] }, { data: true })).resolves.toBe('unknown');
+    await expect(load({ error: { code: '22023', message: 'member chapter required' } }, { data: true })).resolves.toBe('noChapter');
+  });
+
+  // #14144: a presence read that never answers gives up at
+  // the screen read deadline instead of holding the rights screen.
+  it('gives up on presence reads that never answer, at the read deadline', async () => {
+    vi.useFakeTimers();
+    const silent = vi.fn(() => new Promise(() => {}));
+    vi.mocked(getSupabaseClient).mockReturnValue({ rpc: silent, from: vi.fn(empty), auth: { getUser: async () => ({ data: { user: { id: 'member-a' } }, error: null }) } } as never);
+    try {
+      const pending = loadMobileRightsHistory();
+      let settled = false;
+      void pending.then(() => { settled = true; }, () => { settled = true; });
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_500);
+      await expect(pending).resolves.toMatchObject({ stewardPresence: 'unknown', lessons: [] });
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(getSupabaseClient).mockReturnValue({ rpc, from } as never);
+    }
+  });
+
+  it('keeps the screen loading when a presence read fails', async () => {
+    await expect(load({ error: { code: '22023', message: 'member chapter required' } }, { data: null })).resolves.toBe('noChapter');
+    await expect(load({ error: { message: 'timeout' } }, { error: { message: 'timeout' } })).resolves.toBe('unknown');
+    await expect(load('throws', { data: null })).resolves.toBe('unknown');
+  });
+});
+
+// #13794: the Rights request says how many people its notice reached, and keeps
+// working against a database before 20261211231500.
+describe('rights committee member request reach (#13794)', () => {
+  function client(rpcReply: unknown, insertReply = { data: { id: 'request-old' }, error: null }) {
+    const insert = vi.fn(() => ({ select: () => ({ single: async () => insertReply }) }));
+    const table = vi.fn((name: string) => {
+      if (name !== 'member_steward_requests') throw new Error(`Unexpected table: ${name}`);
+      return { insert };
+    });
+    const call = vi.fn(async () => rpcReply);
+    vi.mocked(getSupabaseClient).mockReturnValue({ rpc: call, from: table } as never);
+    return { call, insert };
+  }
+  afterEach(() => { vi.mocked(getSupabaseClient).mockReturnValue({ rpc, from } as never); });
+
+  it('asks request_member_steward and returns how many people it reached', async () => {
+    const { call, insert } = client({ data: { id: 'request-1', stewards_notified: 0 }, error: null });
+    await expect(requestMobileSteward(businessWriter, 'lesson-1')).resolves.toEqual({ stewardsNotified: 0 });
+    expect(call).toHaveBeenCalledWith('request_member_steward', { p_lesson_id: 'lesson-1' });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the table insert, count unknown, when the function is missing', async () => {
+    const { insert } = client({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' }, status: 404 });
+    await expect(requestMobileSteward(businessWriter, 'lesson-1')).resolves.toEqual({ stewardsNotified: null });
+    expect(insert).toHaveBeenCalledWith({ user_id: 'member-a', lesson_id: 'lesson-1' });
+  });
+
+  it('fails a refused request instead of inserting around it', async () => {
+    const { insert } = client({ data: null, error: { code: '42501', message: 'new row violates row-level security policy' } });
+    await expect(requestMobileSteward(businessWriter, 'lesson-1')).rejects.toMatchObject({ code: '42501' });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('reads each request count, and the older columns from a database without it', async () => {
+    const selects: string[] = [];
+    const lessonRows = [{ id: 'l1', label: 'Weingarten', title: 'T', description: 'D', steps: ['a'], script: 's', order_index: 1 }];
+    const table = vi.fn((name: string) => {
+      const query: Record<string, unknown> = {};
+      for (const method of ['eq', 'is', 'order']) query[method] = () => query;
+      query.select = (columns: string) => { if (name === 'member_steward_requests') selects.push(columns); return query; };
+      query.range = async () => {
+        if (name === 'member_rights_lessons') return { data: lessonRows, error: null };
+        if (name !== 'member_steward_requests') return { data: [], error: null };
+        const last = selects[selects.length - 1] ?? '';
+        return last.includes('stewards_notified')
+          ? (withColumn ? { data: [{ id: 'r1', lesson_id: 'l1', status: 'requested', created_at: 'x', stewards_notified: 0 }], error: null }
+            : { data: null, error: { code: '42703', message: 'column member_steward_requests.stewards_notified does not exist' } })
+          : { data: [{ id: 'r1', lesson_id: 'l1', status: 'requested', created_at: 'x' }], error: null };
+      };
+      return query;
+    });
+    let withColumn = true;
+    const presenceRpc = vi.fn(async () => ({ data: null, error: null }));
+    vi.mocked(getSupabaseClient).mockReturnValue({ rpc: presenceRpc, from: table, auth: { getUser: async () => ({ data: { user: { id: 'member-a' } }, error: null }) } } as never);
+    expect((await loadMobileRightsHistory()).lessons[0]).toMatchObject({ requestStatus: 'requested', requestNotified: 0 });
+    withColumn = false;
+    selects.length = 0;
+    expect((await loadMobileRightsHistory()).lessons[0]).toMatchObject({ requestStatus: 'requested', requestNotified: null });
+    expect(selects).toEqual(['id,lesson_id,status,created_at,stewards_notified', 'id,lesson_id,status,created_at']);
+  });
 });

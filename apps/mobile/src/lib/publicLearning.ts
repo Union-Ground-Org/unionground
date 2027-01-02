@@ -14,9 +14,9 @@ export const PUBLIC_LEARNING_GUIDES: readonly PublicLearningGuide[] = [
   {
     id: 'getting-started',
     title: 'Find your way around',
-    revision: '2',
-    reviewedAt: '2026-10-13',
-    body: 'Home brings your campaign work together. Home sits above two drawers: All tools is under the left edge and Campaign work is under the right edge. Move Home aside to open a drawer, and tap the visible edge of Home to close it again.\n\nThe dock has five tabs: Home, Work, Guide, Campaign and Account. Work shows what needs your attention, Guide answers questions about organizing, Campaign holds meetings and campaign records, and Account holds your display, privacy and data settings. Organizing rights and other tools are in All tools.\n\nThe hat you wear, such as Worker, Committee or Organizer, decides which tools you can use. Use Refresh when you want current information. If a connection fails, check the error before trying again. A saved public guide is a local copy and may be older than the current app.',
+    revision: '3',
+    reviewedAt: '2027-01-01',
+    body: 'Home brings your campaign work together. Home sits above one drawer: All tools is under the left edge. Move Home aside to open it, and tap the visible edge of Home to close it again. The right edge opens the Guide.\n\nThe dock has five tabs: Home, My work, Guide, Campaign and Account. My work shows what needs your attention, Guide answers questions about organizing, Campaign holds meetings and campaign records, and Account holds your display, privacy and data settings. Organizing rights and other tools are in All tools.\n\nThe hat you wear, such as Worker, Committee or Organizer, decides which tools you can use. Use Refresh when you want current information. If a connection fails, check the error before trying again. A saved public guide is a local copy and may be older than the current app.',
   },
   {
     id: 'prepare-for-a-conversation',

@@ -16,6 +16,16 @@ const oldSchedules = {
   "ballot-notices-tick": "*/15 * * * *", "event-notices-tick": "*/15 * * * *", "chapter-leadership-claims-tick": "*/15 * * * *",
   "weekly-question-selection-tick": "17 * * * *", "survey-operations-sweep": "41 * * * *",
 };
+// #9446 parts 6b and 6c move three jobs to every zone's local hour after the
+// stagger, and #16097 runs the event notices every 5 minutes; the stagger's own counts and checks read their schedules as the
+// stagger left them.
+const STAGGERED_THEN = {
+  "deadline-notices-tick": "5 13 * * *",
+  "issue-intelligence-weekly-digest": "8-58/10 13-23 * * 1",
+  "analytics-usage-digest": "7-47/20 13-23 * * *",
+  "event-notices-tick": "5-50/15 * * * *",
+};
+const asStaggered = (job) => ({ ...job, schedule: STAGGERED_THEN[job.jobname] ?? job.schedule });
 const fieldMatches = (field, value) => field === "*" || field.split(",").some((part) => {
   const [range, step = "1"] = part.split("/");
   const [start, end] = range === "*" ? [0, 59] : range.split("-").map(Number);
@@ -39,37 +49,59 @@ describe("cron connection start budget", () => {
   });
 
   it("admits only this exact adapter source before the delegated graph gates", () => {
-    const raw = loadMigrationSql("stagger_cron_starts_and_dispatch_minutes");
-    const declaration = raw.indexOf("create or replace function private.run_minute_cron_task(p_job_name text)");
-    const start = raw.indexOf("as $function$", declaration) + "as $function$".length;
+    // Ledger 1141 restated the adapter (a lock timeout is a skipped lock_busy
+    // deferral); #13573 restated it with one bounded draft purge in the
+    // messaging branch; #14376 restated it with one bounded wage/retaliation
+    // filing-deadline sync in the deadline-reminder branch, in its own
+    // exception block; #16151 restated it with the sweep for forms no Steward
+    // can read, in its own block before the alert escalations. That is the
+    // installed source.
+    const raw = loadMigrationSql("forms_without_a_steward_reach_an_officer");
+    const declaration = raw.indexOf("CREATE OR REPLACE FUNCTION private.run_minute_cron_task(p_job_name text)");
+    const start = raw.indexOf("AS $function$", declaration) + "AS $function$".length;
     const source = raw.slice(start, raw.indexOf("$function$;", start));
     const name = "private.run_minute_cron_task";
     expect(reviewedPreGateRead({ name, source })).toBe(true);
     expect(reviewedPreGateRead({ name, source: `${source} ` })).toBe(false);
     expect(reviewedPreGateRead({ name: "private.other_adapter", source })).toBe(false);
     expect(source).not.toMatch(/\b(?:insert\s+into|update|delete\s+from)\s+(?:public|private)\./i);
+    expect(source).toContain("when lock_not_available then\n      outcome := 'skipped'; failure := 'lock_busy';");
+    // The task's own handlers: a lock timeout is caught before the catch-all.
+    expect(source.indexOf("when lock_not_available then")).toBeLessThan(source.indexOf("when others then\n      outcome := 'failed'; failure := 'cron_failed';"));
+    // The draft purge's failure is contained in its own block and never undoes the sends.
+    expect(source).toContain("perform private.purge_expired_member_message_drafts(200);\n        exception when query_canceled or others then\n          raise warning 'Expired draft purge failed [%]', sqlstate;");
   });
 
   it("reduces the full-week maximum from seventeen starts to four and the minute jobs from six to one", () => {
     for (const job of contract.cron) expect(job.schedule.split(" ").slice(2, 4)).toEqual(["*", "*"]);
-    const before = contract.cron.map((j) => ({ ...j, active: true, schedule: oldSchedules[j.jobname] ?? j.schedule }));
+    const before = contract.cron.map((j) => ({ ...j, active: true, schedule: oldSchedules[j.jobname] ?? asStaggered(j).schedule }));
     expect(peak(before)).toBe(17);
     expect(peak(contract.cron)).toBe(4);
     expect(before.filter((j) => j.schedule === "* * * * *")).toHaveLength(6);
     expect(contract.cron.filter((j) => j.active && j.schedule === "* * * * *").map((j) => j.jobname)).toEqual(["mi1-job-health-sync"]);
   });
 
+  it("never leaves people waiting for more than 5 minutes for the rest of an event or minutes notice (#16097)", () => {
+    // 5-55/5 looks like every 5 minutes and leaves out the full hour, when most meetings begin.
+    const job = contract.cron.find((j) => j.jobname === "event-notices-tick");
+    const at = Array.from({ length: 24 * 60 }, (_, m) => m).filter((m) => starts(job, 1, Math.floor(m / 60), m % 60));
+    const gaps = at.map((m, i) => (at[i + 1] ?? at[0] + 24 * 60) - m);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(5);
+    const hole = { ...job, schedule: "5-55/5 * * * *" };
+    expect(starts(hole, 1, 15, 0) || starts(hole, 1, 14, 59)).toBe(false);
+  });
+
   it("keeps each staggered job's hourly frequency, hour/day eligibility and command", () => {
     for (const [name, old] of Object.entries(oldSchedules)) {
-      const current = contract.cron.find((j) => j.jobname === name);
+      const current = asStaggered(contract.cron.find((j) => j.jobname === name));
       expect(current.schedule.split(" ").slice(1)).toEqual(old.split(" ").slice(1));
       const minutes = (schedule) => Array.from({ length: 60 }, (_, m) => m).filter((m) => fieldMatches(schedule.split(" ")[0], m));
       expect(minutes(current.schedule)).toHaveLength(minutes(old).length);
       expect(minutes(current.schedule)).not.toContain(0);
       expect(sql).toContain(`schedule := '${current.schedule}') from cron.job j where j.jobname = '${name}'`);
-      const productJob = PRODUCT_JOBS.find((j) => j.jobName === name);
-      if (name === "sso-identity-link-sweep") expect(productJob).toBeUndefined();
-      else expect(productJob, name).toMatchObject({ cadence: current.schedule });
+      // The single sign-on sweep stays in the database; its screen is left out.
+      if (name === "sso-identity-link-sweep") expect(PRODUCT_JOBS.some((j) => j.jobName === name)).toBe(false);
+      else expect(PRODUCT_JOBS.find((j) => j.jobName === name).cadence).toBe(contract.cron.find((j) => j.jobname === name).schedule);
     }
     expect(sql).not.toMatch(/(?:update|insert into|delete from) cron\./i);
     // Alter only schedule/active on the original jobs; the command that selects

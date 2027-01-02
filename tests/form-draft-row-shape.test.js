@@ -36,7 +36,7 @@ const ORDINARY_INSERT = insertColumns(saveFormDraft);
 const SYSTEM = ["id", "status", "revision", "created_at", "updated_at", "organization_id", "settings_scope"];
 
 describe("what the database stores on a member_forms row", () => {
-  it("an ordinary save inserts only the member, template, version, answers and step", () => {
+  it("an ordinary save inserts only the worker, template, version, answers and step", () => {
     expect(ORDINARY_INSERT).toEqual(["user_id", "template_key", "template_version", "answers", "step"]);
     expect(ORDINARY_INSERT).not.toContain("organization_id");
     expect(ORDINARY_INSERT).not.toContain("settings_scope");

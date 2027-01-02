@@ -1,0 +1,47 @@
+/* A library file row's actions sit
+   in one fixed-width column in the same order on every row. Download and
+   Reject take the first cell of their line, Approve and Quarantine the second,
+   and Publish (the one primary) and Re-check span the column, so the buttons of
+   one row line up with the rows above and below it. */
+.knowledge-workspace__resource-list > li > .knowledge-workspace__actions--file {
+  display: grid;
+  flex: 0 0 min(55%, 17rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+}
+
+.knowledge-workspace__actions--file > .hub2-btn {
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+
+.knowledge-workspace__actions--file > .knowledge-file-action--first { grid-column: 1; }
+.knowledge-workspace__actions--file > .knowledge-file-action--second { grid-column: 2; }
+.knowledge-workspace__actions--file > .knowledge-file-action--wide { grid-column: 1 / -1; }
+
+/* The narrow workspace stacks a row's text over its actions; the column then
+   takes the row's full width. */
+@container knowledge-workspace (max-width: 700px) {
+  .knowledge-workspace__resource-list > li > .knowledge-workspace__actions--file { flex: none; width: 100%; }
+}
+
+/* Rows in the library's file and
+   revision lists are split by the light row divider, not the near-black
+   control border the identity looks map --border to. */
+.knowledge-workspace__resource-list > li,
+.knowledge-workspace__revisions > li { border-bottom-color: var(--divider); }
+
+/* Past four collections the list
+   gets a search and each collection's items open from their own toggle.
+   The two single-class rules name their element: a plain class rule here
+   would hold six deferred knowledge rules in the critical sheet
+   (scripts/lib/route-styles.mjs cascade guard; tests/route-styles.test.js). */
+div.knowledge-library-search { display: grid; gap: 4px; }
+.knowledge-library-search label { font-weight: 700; }
+.knowledge-library-search input { min-height: 44px; padding: 0 12px; border: 1px solid var(--control-border); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; }
+.knowledge-library-search input:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.knowledge-library-search :is(p, div:where([data-spoken])) { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+button.knowledge-library-fold { justify-self: start; min-height: 44px; }

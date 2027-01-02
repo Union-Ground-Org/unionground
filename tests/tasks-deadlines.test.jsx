@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fireEvent, render, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { t as translate } from "../src/lib/i18n.js";
 import { TaskDeadlinesView } from "../src/views/TaskDeadlinesView.jsx";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -11,7 +12,7 @@ const TODAY = new Date(2026, 6, 27, 12);
 const copy = {
   "tasks.view.deadlines": "Deadlines",
   "tasks.deadlinesTitle": "Task deadlines",
-  "tasks.deadlinesSubtitle": "Due work from the same task model used by Board, List and Calendar.",
+  "tasks.deadlinesSubtitle": "See which tasks are overdue, due today, or coming up.",
   "tasks.datedTaskOne": "1 dated task",
   "tasks.datedTaskCount": "{count} dated tasks",
   "tasks.openNamedTask": "Open {task}",
@@ -194,13 +195,31 @@ describe("Green desktop deadline docket", () => {
     expect(within(article).getByText("CHAPTER-509-42 · Member outreach · Review")).toBeInTheDocument();
     expect(within(article).getByText("Maria Santos, Jordan Lee")).toBeInTheDocument();
     expect(within(article).getByText("Overdue")).toBeInTheDocument();
-    expect(within(article).getByText("Jul 25").closest("time")).toHaveAttribute("datetime", "2026-07-25");
+    expect(within(article).getByText("Jul 25, 2026").closest("time")).toHaveAttribute("datetime", "2026-07-25");
 
     const fallback = renderDocket({ tasks: [task({ id: "fallback", title: "Fallback", assigneeName: "Solo Name" })] });
     expect(within(fallback.container).getByText("Solo Name")).toBeInTheDocument();
     fallback.unmount();
     const unassigned = renderDocket({ tasks: [task({ id: "none", title: "Nobody" })] });
     expect(within(unassigned.container).getByText("Unassigned")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Dec 31, 2026", "Jan 1, 2027"],
+    ["es", "31 dic 2026", "1 ene 2027"],
+  ])("keeps the stored calendar dates and shows both years across New Year in %s", (lang, december, january) => {
+    const { container } = renderDocket({
+      lang,
+      t: (key, vars) => translate(lang, key, vars),
+      today: new Date(2026, 11, 31, 12),
+      tasks: [
+        task({ id: "december", dueDate: "2026-12-31" }),
+        task({ id: "january", dueDate: "2027-01-01" }),
+      ],
+    });
+
+    expect(within(container).getByText(december)).toHaveAttribute("datetime", "2026-12-31");
+    expect(within(container).getByText(january)).toHaveAttribute("datetime", "2027-01-01");
   });
 
   it("opens with zero write, reflects due-date rerenders, and preserves the honest empty create path", () => {
@@ -238,6 +257,16 @@ describe("Green desktop deadline docket", () => {
     expect(blocks.join("\n")).toMatch(/min-height:\s*44px\b/);
   });
 
+  it("lets the date column grow with its label at both desktop widths", () => {
+    const styles = readFileSync(join(root, "src/styles.css"), "utf8");
+    const rows = ruleBlock(styles, ".sg-app--desktop .tasks-screen--desktop-work .tasks-deadlines-view .tasks-work-row");
+
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.stringMatching(/grid-template-columns:\s*minmax\(96px, max-content\)/),
+      expect.stringMatching(/grid-template-columns:\s*minmax\(88px, max-content\)/),
+    ]));
+  });
+
   it("bounds the work-row button 44px check to the enclosing rule, not a later unrelated declaration", () => {
     const bridged = [
       ".tasks-work-row > button:focus-visible { outline: 2px }",
@@ -266,4 +295,12 @@ describe("Green desktop deadline docket", () => {
     const commentedRule = "/* .tasks-work-row > button { min-height: 44px; } */";
     expect(ruleBlock(commentedRule, ".tasks-work-row > button")).toHaveLength(0);
   });
+});
+
+it.each([
+  ["en", "See which tasks are overdue, due today, or coming up."],
+  ["es", "Consulta qué tareas están vencidas, cuáles vencen hoy y cuáles vencen pronto."],
+])("explains what you can find in Deadlines (%s)", (lang, summary) => {
+  const { getByText } = renderDocket({ lang, t: (key, vars) => translate(lang, key, vars) });
+  expect(getByText(summary)).toBeInTheDocument();
 });

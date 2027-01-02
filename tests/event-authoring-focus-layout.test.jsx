@@ -23,7 +23,7 @@ for (const mode of ["create", "edit"]) {
   it.each([{ width: 320, zoom: 1 }, { width: 1440, zoom: 1 }, { width: 640, zoom: 2 }, { width: 1440, zoom: 2 }])(`keeps ${mode} fields usable while scrolling and tabbing at $width px, zoom $zoom`, async ({ width, zoom }) => {
     const view = render(<LanguageProvider lang="en"><OrganizationNameProvider value="Tamarack Workers Association">
       <div className="sg-app" data-workspace-theme="union-ground">
-        <MobileTopBar onHome={noop} onFeatures={noop} onNotifications={noop} onProfile={noop} initials="AE" roleLabel="Steward" hatOptions={[{ key: "member", label: "Worker" }, { key: "committee member", label: "Steward" }]} activeHat="committee member" onHatChange={noop} />
+        <MobileTopBar onHome={noop} onFeatures={noop} onNotifications={noop} onProfile={noop} initials="AE" roleLabel="Steward" hatOptions={[{ key: "member", label: "Worker" }, { key: "steward", label: "Steward" }]} activeHat="steward" onHatChange={noop} />
         <main><h1>Events</h1><EventAuthoringCard events={mode === "edit" ? [event] : []} api={{}} onNotice={noop} reload={vi.fn()} chapterName="Tamarack chapter" /></main>
       </div>
     </OrganizationNameProvider></LanguageProvider>);

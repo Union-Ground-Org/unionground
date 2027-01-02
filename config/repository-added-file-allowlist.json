@@ -1,5 +1,11 @@
 {
   "schema": 1,
   "note": "Deliberate exceptions to the added-file guard in scripts/verify-repository-conventions.mjs: a newly added png, jpg, jpeg, webp, gif, pdf or gz file under, or any newly added file over 1 MB, fails unless listed here. Each entry is an exact path, or a folder path ending in '/', with the reason this repository must hold the bytes and the issue or pull request that decided it (field 'record'). Evidence normally goes on the issue or pull request as an attachment. Files already in the tree are not additions and need no entry.",
-  "entries": []
+  "entries": [
+    {
+      "path": "scripts/db-contract.json",
+      "reason": "The database contract grows with 501 imported migrations; it is one generated inventory and every entry is checked against the database.",
+      "record": "Open-source catch-up of January 1, 2027"
+    }
+  ]
 }

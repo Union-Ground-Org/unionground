@@ -53,17 +53,36 @@ export async function saveChapterUnit(client, { id = null, chapterId, name, kind
   }), "Save chapter unit"));
 }
 
+// Removing a unit archives it; restore brings back only the unit,
+// never its memberships, assignments, invitation links or settings.
 export async function deleteChapterUnit(client, unitId) {
-  return normalizeUnits(unwrap(await client.rpc("delete_chapter_unit", { p_unit_id: unitId }), "Remove chapter unit"));
+  return normalizeUnits(unwrap(await client.rpc("delete_chapter_unit", { p_unit_id: unitId }), "Archive chapter unit"));
+}
+
+export function normalizeArchivedUnits(data) {
+  const rows = Array.isArray(data?.units) ? data.units : [];
+  const archivedAt = new Map(rows.map((row) => [row?.id, typeof row?.archivedAt === "string" ? row.archivedAt : null]));
+  return {
+    units: normalizeUnits(rows).map((unit) => ({ ...unit, archivedAt: archivedAt.get(unit.id) ?? null })),
+    more: data?.more === true,
+  };
+}
+
+export async function listArchivedChapterUnits(client) {
+  return normalizeArchivedUnits(unwrap(await client.rpc("list_archived_chapter_units", {}), "Archived chapter units"));
+}
+
+export async function restoreChapterUnit(client, unitId) {
+  return normalizeUnits(unwrap(await client.rpc("restore_chapter_unit", { p_unit_id: unitId }), "Restore chapter unit"));
 }
 
 export async function loadLocalProfile(client) {
-  return normalizeLocalProfile(unwrap(await client.rpc("get_organization_local_profile", {}), "Local profile"));
+  return normalizeLocalProfile(unwrap(await client.rpc("get_organization_local_profile", {}), "Campaign profile"));
 }
 
 export async function saveLocalProfile(client, fields) {
   const profile = Object.fromEntries(LOCAL_PROFILE_FIELDS.map((key) => [key, String(fields?.[key] ?? "").trim() || null]));
-  return normalizeLocalProfile(unwrap(await client.rpc("save_organization_local_profile", { p_profile: profile }), "Save local profile"));
+  return normalizeLocalProfile(unwrap(await client.rpc("save_organization_local_profile", { p_profile: profile }), "Save campaign profile"));
 }
 
 // Units the invite form offers for one chapter, in the order the list keeps.

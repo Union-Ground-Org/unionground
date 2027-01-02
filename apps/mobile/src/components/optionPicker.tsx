@@ -8,6 +8,7 @@ import {
   OPTION_PICKER_MAX_VISIBLE,
   optionPickerSearchNeedle,
 } from './optionPickerFilter';
+import type { NativeUiText } from '../lib/nativeUiCopy';
 import { elevation } from '../theme/elevation';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
@@ -25,11 +26,13 @@ import { typeface } from '../theme/typeface';
  * fields that would demand values the screen never shows (e.g. raw worker
  * ids on the Power map write form).
  */
-export function OptionPicker({ label, value, options, onChange }: {
+export function OptionPicker({ label, value, options, onChange, t }: {
   label: string;
   value: string;
   options: readonly { id: string; label: string; detail?: string | null }[];
   onChange: (id: string) => void;
+  /** The screen's lookup, for the picker's own words. */
+  t: NativeUiText;
 }) {
   const theme = useTheme();
   const [query, setQuery] = useState('');
@@ -46,10 +49,10 @@ export function OptionPicker({ label, value, options, onChange }: {
       <Text style={[styles.optionPickerLabel, { color: theme.foreground }]}>{label}</Text>
       {searchable ? (
         <TextInput
-          accessibilityLabel={`Search ${label}`}
+          accessibilityLabel={t('Search {label}', { label })}
           value={query}
           onChangeText={setQuery}
-          placeholder={`Search ${options.length} workers`}
+          placeholder={t('Search {count} workers', { count: options.length })}
           placeholderTextColor={theme.quietForeground}
           style={[styles.optionPickerSearch, { color: theme.foreground, borderColor: theme.border }]}
         />
@@ -77,7 +80,7 @@ export function OptionPicker({ label, value, options, onChange }: {
         })}
       </View>
       {total > visible.length ? (
-        <Text style={[styles.optionPickerHint, { color: theme.mutedForeground }]}>{`Showing ${visible.length} of ${total} — keep typing to narrow.`}</Text>
+        <Text style={[styles.optionPickerHint, { color: theme.mutedForeground }]}>{t('Showing {visible} of {total} — keep typing to narrow.', { visible: visible.length, total })}</Text>
       ) : null}
     </View>
   );

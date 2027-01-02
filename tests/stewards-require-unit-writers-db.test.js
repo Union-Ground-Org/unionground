@@ -1,6 +1,6 @@
 // @vitest-environment node
-// REQ-UG-STEWARDS-REQUIRE-A-UNIT-20261109 (#7663), gate round 1 of
-// #8589: the writers that could still ask for a steward with no unit. A
+// REQ-UG-STEWARDS-REQUIRE-A-UNIT-20261109 (#7663, #8589):
+// the writers that could still ask for a steward with no unit. A
 // directory group mapped to Steward, and any unfinished steward invitation
 // that names no unit, could never be finished once a steward needs a unit:
 // finalize refuses it and the person does not even join. The migration's
@@ -184,7 +184,7 @@ live("unit-less steward reset on an owned rollback database", () => {
     await db.query("set constraints all immediate");
   });
 
-  // #8589 gate round 1 (P1 r3s4/r4s3): no writer can leave an open steward
+  // #8589: no writer can leave an open steward
   // invitation without a unit in its resend chain after the reset.
   it("refuses at commit an open steward invitation, or a resend of one, with no unit in its chain", async () => {
     await db.query(reset);
@@ -208,7 +208,7 @@ live("unit-less steward reset on an owned rollback database", () => {
     expect(await atCommit(() => invitation("member", { role: null }))).toBeUndefined();
   });
 
-  // #8589 gate round 2 (P1 r5s2/r6s3): deleting a unit cascades its
+  // #8589: deleting a unit cascades its
   // reservation links, so the reservation itself keeps the unit.
   it("refuses at commit removing a unit an open steward invitation or its resend still reserves", async () => {
     await db.query(reset);

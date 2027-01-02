@@ -205,7 +205,7 @@ describe("an unsaved limit edit across a refresh", () => {
     expect(field(LIMITS.daily)).toBeNull();
     // Another setting is saved meanwhile, and its reload is in flight too.
     const assistant = document.querySelector('[data-setting-key="features.ai_assistant.enabled"]');
-    fireEvent.click(within(assistant).getByRole("checkbox"));
+    fireEvent.click(within(assistant).getByRole("switch"));
     fireEvent.click(within(assistant).getByRole("button", { name: /^Save/ }));
     await vi.waitFor(() => expect(api.updateOrganizationSetting).toHaveBeenCalledWith("features.ai_assistant.enabled", false));
     const saved = released.map((item) => (item.key === "features.ai_assistant.enabled" ? { ...item, value: false } : item));

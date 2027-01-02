@@ -6,8 +6,11 @@ import { Body, Button, Card, Heading } from './ui';
 import {
   nextQuarterlyGateVisit, quarterLabel, quarterlyGateContextKey, quarterlyGateStatusFor, type QuarterlyGateCheck, type QuarterlyGateVisit,
 } from '../lib/memberSurveysShared';
+import { madeAsPractice, PRACTICE_ONLY } from '../lib/demoPracticeAnswer';
+import { nativeChapterText } from '../lib/nativeUiCopy';
 import { useNativeUi } from '../lib/useNativeUi';
 import { loadMobileQuarterlySurveyGateStatus } from '../services/memberSurveys';
+import { useMemberChapterLabel } from '../services/memberSwitches';
 import { useApp } from '../state/AppProvider';
 import { spacing } from '../theme/tokens';
 
@@ -15,10 +18,10 @@ import { spacing } from '../theme/tokens';
 // server-enforced since REQ-UG-QUARTERLY-SURVEY-GATE-SERVER-ENFORCED-20261002
 // . get_quarterly_survey_gate decides everything: the
 // organization switch, the admin exemption and every fail-open case, and the
-// worker report reads behind these screens return a locked payload under the
-// same rule. The native half therefore renders the reports, workplace log and
-// analytics content only once the server says the page is open. While locked,
-// one card explains why and opens the surveys (Votes holds them on native);
+// member report reads behind these screens return a locked payload under the
+// same rule. Native reports, workload comparisons and analytics render only
+// once the server says the gate is open. While locked,
+// one card explains why and opens the surveys (Voting holds them on native);
 // a failed or malformed read is locked too, with a retry, so stale data never
 // shows. Signed-out previews are not gated. The gate is re-read whenever the
 // screen regains focus, so returning from a submitted survey unlocks it.
@@ -27,7 +30,7 @@ import { spacing } from '../theme/tokens';
 // the screen regains focus, is already "checking" and never shows the content
 // on the previous answer.
 export function QuarterlySurveyGate({ children }: PropsWithChildren) {
-  const { t } = useNativeUi();
+  const { language, t } = useNativeUi();
   const { mode, organizationID, session } = useApp();
   const router = useRouter();
   const focused = useIsFocused();
@@ -57,6 +60,10 @@ export function QuarterlySurveyGate({ children }: PropsWithChildren) {
   }, [attempt, focused, key, mode]);
 
   const status = quarterlyGateStatusFor(check, key);
+  // #16388: a demo visitor's survey is practice. The server never sees it and
+  // keeps the figures behind this locked, so the card stays and says so.
+  const practiced = status === 'locked' && madeAsPractice(session, 'submit_organization_survey_session');
+  const chapterTerm = useMemberChapterLabel(focused && status === 'locked' && language === 'en');
   const gate = status === 'checking' ? null : check?.gate ?? null;
   if (mode !== 'authenticated' || status === 'open') {
     return <View testID="quarterly-gate-content" style={styles.content}>{children}</View>;
@@ -74,8 +81,9 @@ export function QuarterlySurveyGate({ children }: PropsWithChildren) {
       <Body muted fitWords>
         {failed
           ? t('These stats and charts stay hidden until the check works. Try again, or take the survey now.')
-          : t('Take this quarter’s short survey so the campaign can organize with real data. Your voice unlocks these stats and charts.')}
+          : nativeChapterText(t('Take this quarter’s survey to help your campaign organize with real data. Completing it unlocks these stats and charts.'), chapterTerm, language)}
       </Body>
+      {practiced ? <Body fitWords accessibilityRole="alert">{t(PRACTICE_ONLY)}</Body> : null}
       {failed ? <Button fitWords label={t('Try again')} variant="secondary" onPress={() => setAttempt((count) => count + 1)} /> : null}
       <Button fitWords label={t('Take the survey')} onPress={() => router.push('/feature/voting' as never)} />
     </Card>

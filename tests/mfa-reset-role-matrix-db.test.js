@@ -32,7 +32,9 @@ const SCOPE_NEEDLES = [
   "m.status = 'active'",
   "private.has_organization_role(c.organization_id, array['admin'])",
   "private.member_has_chapter_role(m.chapter_id, array['admin'])",
-  "pc.organization_id = private.current_member_organization()",
+  // #9687 unit 2: the same organization whenever the profile names a chapter,
+  // and the single active organization of an Admin whose profile names none.
+  "pc.organization_id = private.current_mobile_staff_organization()",
 ];
 const AUTHORITIES = [
   "public.authorize_mfa_reset(p_user_id uuid)",
@@ -92,7 +94,7 @@ describe("mfa reset chapter-scope boundary (static)", () => {
         "m.status = 'active'",
         "private.has_organization_role(c.organization_id, array['admin'])",
         "private.member_has_chapter_role(m.chapter_id, array['admin'])",
-        "pc.organization_id = private.current_member_organization()",
+        "pc.organization_id = private.current_mobile_staff_organization()",
       ]));
     }
   });

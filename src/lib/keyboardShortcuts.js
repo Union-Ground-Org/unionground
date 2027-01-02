@@ -1,5 +1,5 @@
-// REQ-UG-KEYBOARD-SHORTCUTS-OFF-BY-DEFAULT-20261103. Owner order,
-// November 3, 2026: keyboard shortcuts are off by default and a member turns
+// REQ-UG-KEYBOARD-SHORTCUTS-OFF-BY-DEFAULT-20261103.
+// Keyboard shortcuts are off by default and a member turns
 // them on in their own Settings. This module is the one switch every
 // application shortcut reads: the rail's Control/Command+1..0, the palette's
 // Control/Command+K, the bare "/" search keys of both shells, the palette's

@@ -82,6 +82,6 @@ describe("top-level crash screen", () => {
   it("is the fallback main.jsx renders inside its alert landmark", () => {
     const src = readFileSync(resolve(process.cwd(), "src/main.jsx"), "utf8");
     expect(src).toMatch(/<main role="alert" className="loading-screen">\s*<CrashScreenContent \/>\s*<\/main>/);
-    expect(src).not.toMatch(/Something went wrong/);
+    expect(src).not.toMatch(/This screen stopped working/);
   });
 });

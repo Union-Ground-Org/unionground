@@ -1,5 +1,5 @@
 import { channelControlsCatalogueSpanish } from "./locales/es/namespaces/channelControls.js";
-// Chapter channel controls (REQ-UG-CHANNEL-CONTROLS-RESTORED-20261001):
+// Chapter channel controls:
 // per-channel notification levels, mute, keyword alerts, pinning, mentions and
 // mention search on responsive web, plus the admin page copy for the eight
 // messaging switches. Split out of the src/lib/i18n.js barrel like
@@ -35,6 +35,7 @@ export const channelControlsCatalogue = {
     "channelControls.keywordsBody": "Posts in this channel that contain a keyword are highlighted and notify you. You are using {used} of {limit} keywords across all channels.",
     "channelControls.keywordsList": "Your keywords for this channel",
     "channelControls.addKeywordLabel": "New keyword",
+    "channelControls.keywordNeeded": "Enter a keyword first.",
     "channelControls.addKeyword": "Add keyword",
     "channelControls.removeKeyword": "Remove keyword {keyword}",
     "channelControls.keywordLength": "A keyword is 2 to 48 characters.",
@@ -47,11 +48,13 @@ export const channelControlsCatalogue = {
     "channelControls.mentionsYou": "Mentions you",
     "channelControls.mention": "Mention someone",
     "channelControls.mentionSearchLabel": "Find a person to mention",
-    "channelControls.mentionCandidates": "People who can read this channel",
+    "channelControls.mentionCandidates": "People you can mention here",
     "channelControls.mentionPerson": "Mention {name}",
+    "channelControls.mentionNameOnly": "Regional rep: gets your name and this channel's name only",
+    "channelControls.mentionNameOnlyNotice": "{name} is a Regional rep for this campaign's region. They receive your name and this channel's name, not your message.",
     "channelControls.mentionNone": "No one in this channel matches.",
-    "channelControls.mentionWhoAppears": "Only people who can read this space appear here.",
-    "channelControls.mentionWhoAppearsMember": "Only other people who can read this space appear here: those with a post in it, and campaign committee members.",
+    "channelControls.mentionWhoAppears": "People who can read this space appear here, and Regional reps for this campaign's region, marked name only.",
+    "channelControls.mentionWhoAppearsMember": "Other people who can read this space appear here: those with a post in it, and campaign committee members. Regional reps for this campaign's region appear too, marked name only.",
     "channelControls.mentionAddPeople": "Add people to the space",
     "channelControls.mentionFailed": "People could not be loaded. Try again.",
     "channelControls.close": "Close",
@@ -69,6 +72,8 @@ export const channelControlsCatalogue = {
     "channelControls.pinned": "Thread pinned.",
     "channelControls.unpinned": "Thread unpinned.",
     "channelControls.pinFailed": "The pin did not change. Try again.",
+    "channelControls.pinPermissionClosed": "You no longer have permission to pin or unpin threads here, so this conversation was closed.",
+    "channelControls.pinLimitReached": "This channel has reached its limit. Unpin another thread before pinning this one.",
     "channelControls.pinnedChip": "Pinned",
     "settings.def.features.messaging.channel_pinning.label": "Thread pinning",
     "settings.def.features.messaging.channel_pinning.description": "Campaign staff can pin channel threads so they stay at the top of the channel for every reader.",

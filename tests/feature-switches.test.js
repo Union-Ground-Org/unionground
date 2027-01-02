@@ -1,11 +1,13 @@
 // @vitest-environment node
 // REQ-UG-FEATURE-SWITCHES-AND-LIMITS-PAGE-20261001 / REQ-UG-CONFIGURABLE-THRESHOLDS-20261001
+import { isLeftOutSetting } from "../src/lib/organizationSettingsAdmin.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
 // tests/setup.js registers Spanish only for DOM files; this node file reads it.
 import "../src/lib/i18n/allLanguages.js";
 import { featureLimit, featureText, featureTextList, isFeatureEnabled } from "../src/lib/featureSwitches.js";
 import {
-  boundsText, draftFromValue, groupSettings, memberSwitchesFromSettings, organizationConfigurationWithSetting,
+  boundsText, defaultFactText, draftFromValue, enumOptionLabel, formatSettingValue, groupSettings, memberSwitchesFromSettings, organizationConfigurationWithSetting,
   parseTextList, settingCategory, settingLabel, validValue, valueFromDraft,
 } from "../src/lib/organizationSettingsAdmin.js";
 import {
@@ -31,7 +33,7 @@ const admin = {
 };
 
 describe("featureSwitches readers", () => {
-  it("read the member switches map and the admin settings array", () => {
+  it("read the worker switches map and the admin settings array", () => {
     expect(isFeatureEnabled(member, "features.passkey_enrollment", true)).toBe(false);
     expect(isFeatureEnabled(admin, "features.passkey_enrollment")).toBe(true);
     expect(featureLimit(member, "limits.casework.deadline_red_days", 5)).toBe(3);
@@ -114,7 +116,63 @@ describe("organization settings admin logic", () => {
     expect(boundsText((key, vars) => t("en", key, vars), integer)).toBe("Allowed 0–90");
   });
 
-  it("keeps the member session's switches and legacy flags current", () => {
+  // Record 12881 (U01-R2-6): "20,000" and "Allowed 100–100,000", never "20000".
+  it.each([
+    ["en", "20,000", "Allowed 100–100,000", "Default: 20,000"],
+    ["es", "20.000", "Permitido de 100 a 100.000", "Predeterminado: 20.000"],
+  ])("writes whole-number limits with the reader's separators in %s", (lang, value, bounds, fact) => {
+    const translate = (key, vars) => t(lang, key, vars);
+    const daily = { key: "limits.notifications.organization_daily", kind: "integer", minimum: 100, maximum: 100000, defaultValue: 20000 };
+    expect(formatSettingValue(translate, daily, 20000, lang)).toBe(value);
+    expect(boundsText(translate, daily, lang)).toBe(bounds);
+    expect(defaultFactText(translate, daily, lang)).toBe(fact);
+  });
+
+  it("gives every active platform setting and enum option English and Spanish copy (#9529)", () => {
+    const dir = "supabase/migrations";
+    const files = readdirSync(dir).filter((name) => name.endsWith(".sql")).sort();
+    const activeKeys = new Set();
+    const enumOptions = new Map();
+    for (const name of files) {
+      const sql = readFileSync(`${dir}/${name}`, "utf8");
+      if (!sql.includes("platform_setting_definitions")) continue;
+      for (const match of sql.matchAll(/\(\s*'([a-z0-9_]+\.[a-z0-9_.]+)'\s*,\s*'(boolean|integer|text|text_list)'/gi)) {
+        activeKeys.add(match[1]);
+      }
+      for (const match of sql.matchAll(/delete\s+from\s+public\.platform_setting_definitions\s+where\s+key\s*=\s*'([a-z0-9_]+\.[a-z0-9_.]+)'/gi)) {
+        activeKeys.delete(match[1]);
+      }
+      for (const match of sql.matchAll(/\(\s*'([a-z0-9_]+\.[a-z0-9_.]+)'\s*,\s*'(text|text_list)'[\s\S]*?\)(?=\s*[,;]|(?:\s*on\s+conflict))/gi)) {
+        const arr = match[0].match(/array\[([^\]]+)\]/i);
+        if (!arr) continue;
+        enumOptions.set(match[1], [...arr[1].matchAll(/'([^']+)'/g)].map((opt) => opt[1]));
+      }
+    }
+    expect(activeKeys.size).toBeGreaterThan(100);
+    // The admin page never offers a setting of a feature this edition leaves out.
+    for (const key of [...activeKeys]) if (isLeftOutSetting({ key })) activeKeys.delete(key);
+    for (const lang of ["en", "es"]) {
+      const translate = (key) => t(lang, key);
+      for (const key of activeKeys) {
+        const labelKey = `settings.def.${key}.label`;
+        const descKey = `settings.def.${key}.description`;
+        expect(translate(labelKey), `${lang} ${labelKey}`).not.toBe(labelKey);
+        expect(translate(descKey), `${lang} ${descKey}`).not.toBe(descKey);
+      }
+      for (const [key, options] of enumOptions.entries()) {
+        if (!activeKeys.has(key)) continue;
+        const item = { key, kind: "text", allowedValues: options };
+        for (const option of options) {
+          const optionKey = `settings.def.${key}.option.${option}`;
+          expect(translate(optionKey), `${lang} ${optionKey}`).not.toBe(optionKey);
+          expect(enumOptionLabel(translate, item, option)).toBe(translate(optionKey));
+          expect(formatSettingValue(translate, item, option)).toBe(translate(optionKey));
+        }
+      }
+    }
+  });
+
+  it("keeps the worker session's switches and legacy flags current", () => {
     const next = organizationConfigurationWithSetting({ recoveryCodeEnrollmentEnabled: false, switches: { "features.mfa_recovery_code_enrollment": false, "limits.a": 1 } }, "features.mfa_recovery_code_enrollment", true);
     expect(next).toEqual({ recoveryCodeEnrollmentEnabled: true, switches: { "features.mfa_recovery_code_enrollment": true, "limits.a": 1 } });
     // Union Ground has no passkey sign-in: the stored switch stays current,

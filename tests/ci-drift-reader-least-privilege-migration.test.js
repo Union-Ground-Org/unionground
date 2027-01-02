@@ -18,7 +18,7 @@ describe("ci_drift_reader least-privilege migration", () => {
     expect(sourceTransactionProblem(migration)).toBeNull();
   });
 
-  it("names no type in the definer body and resolves its return types schema-qualified (gate r1s1)", () => {
+  it("names no type in the definer body and resolves its return types schema-qualified", () => {
     // With search_path = '' an unqualified type still resolves in pg_temp first,
     // where a TEMP holder could plant a domain whose CHECK runs as the owner.
     expect(body).not.toContain("::");
@@ -52,7 +52,7 @@ describe("ci_drift_reader least-privilege migration", () => {
     ]) expect(block).toContain(`raise exception '${refusal}'`);
   });
 
-  it("lets the contract check read cron through the function only when this login may execute it (gate r1g1)", () => {
+  it("lets the contract check read cron through the function only when this login may execute it", () => {
     const verifier = read("scripts/verify-db-contract.mjs");
     expect(verifier).toContain("pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('private.ci_drift_cron_jobs()'), 'EXECUTE')");
     expect(verifier).toContain("pg_catalog.has_schema_privilege(current_user, 'private', 'USAGE')");

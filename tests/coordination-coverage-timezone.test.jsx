@@ -127,7 +127,9 @@ describe("coordination coverage and export times use the form's named zone", () 
       fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
       fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coverage_override" } });
       expect(creator().getByLabelText(ENTRY_ZONE_LABEL)).toHaveValue("America/New_York");
-      expect(screen.getByText(/wall-clock time in America\/New_York/)).toBeVisible();
+      // Record 12881 (U05-R2-17): the zone is named as a place, not a region code.
+      expect(screen.getByText(/wall-clock time in New York — Eastern Time/)).toBeVisible();
+      expect(within(creator().getByLabelText(ENTRY_ZONE_LABEL)).getByRole("option", { name: "Chicago — Central Time" })).toHaveValue("America/Chicago");
       fireEvent.change(creator().getByLabelText(ENTRY_ZONE_LABEL), { target: { value: "America/Chicago" } });
       await submitCoverageOverride(onCreate, "2026-08-29T09:00", "2026-08-29T17:00");
       expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -140,17 +142,37 @@ describe("coordination coverage and export times use the form's named zone", () 
   });
 
   it("refuses an override with an unknown zone instead of sending browser-local instants", async () => {
+    // An engine without the world zone list keeps the free-text field, which
+    // can hold a name the server would refuse.
+    const list = vi.spyOn(Intl, "supportedValuesOf").mockReturnValue([]);
+    const onCreate = vi.fn(async () => true);
+    try {
+      renderDesk(onCreate);
+      fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
+      fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coverage_override" } });
+      fireEvent.change(creator().getByLabelText(ENTRY_ZONE_LABEL), { target: { value: "Not/A_Zone" } });
+      fireEvent.change(creator().getByLabelText("Committee member ID"), { target: { value: "member-1" } });
+      fireEvent.change(creator().getByLabelText("Starts"), { target: { value: "2026-08-29T09:00" } });
+      fireEvent.change(creator().getByLabelText("Ends"), { target: { value: "2026-08-29T17:00" } });
+      fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Coverage exception" } });
+      fireEvent.click(creator().getByRole("button", { name: "Create" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a valid IANA timezone");
+      expect(onCreate).not.toHaveBeenCalled();
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it("offers the zones as places and cannot hold one the world list lacks", async () => {
     const onCreate = vi.fn(async () => true);
     renderDesk(onCreate);
     fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coverage_override" } });
-    fireEvent.change(creator().getByLabelText(ENTRY_ZONE_LABEL), { target: { value: "Not/A_Zone" } });
-    fireEvent.change(creator().getByLabelText("Committee member ID"), { target: { value: "member-1" } });
-    fireEvent.change(creator().getByLabelText("Starts"), { target: { value: "2026-08-29T09:00" } });
-    fireEvent.change(creator().getByLabelText("Ends"), { target: { value: "2026-08-29T17:00" } });
-    fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Coverage exception" } });
-    fireEvent.click(creator().getByRole("button", { name: "Create" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a valid IANA timezone");
-    expect(onCreate).not.toHaveBeenCalled();
+    const picker = creator().getByLabelText(ENTRY_ZONE_LABEL);
+    expect(picker.tagName).toBe("SELECT");
+    expect(within(picker).getByRole("option", { name: "New York — Eastern Time" })).toHaveValue("America/New_York");
+    expect(within(picker).queryByRole("option", { name: "America/New_York" })).toBeNull();
+    fireEvent.change(picker, { target: { value: "Not/A_Zone" } });
+    expect(picker).not.toHaveValue("Not/A_Zone");
   });
 });

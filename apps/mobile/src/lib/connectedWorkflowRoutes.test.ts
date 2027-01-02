@@ -7,7 +7,7 @@ it('preserves exact message, task-message and channel-post coordinates', () => {
   expect(nativeWorkflowRoute('/m/messages?taskThread=t&message=m')).toBe('/task-conversation/t?message=m');
   expect(nativeWorkflowRoute('/m/messages?task=t&message=m')).toBe('/task-conversation/t?message=m');
   expect(nativeWorkflowRoute('/m/messages?task=t')).toBe('/task-conversation/t');
-  expect(nativeWorkflowRoute('/m/tasks?task=t')).toBe('/feature/tasks?source=t');
+  expect(nativeWorkflowRoute('/m/tasks?task=t')).toBe('/task/t');
   expect(nativeWorkflowRoute('/m/events?event=e')).toBe('/feature/events?source=e');
 });
 it('refuses external or unknown routes without changing the selected staff identity', () => {

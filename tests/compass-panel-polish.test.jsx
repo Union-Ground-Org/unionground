@@ -4,7 +4,7 @@
 // the starters run past the panel, a long conversation title is read in full,
 // and on wide desktops the page reflows beside the open panel instead of
 // sitting under it.
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -19,6 +19,28 @@ function rule(selector) {
   const match = styles.match(new RegExp(`(?:^|\\n)\\s*${escaped} \\{([^}]*)\\}`));
   return match ? match[1] : null;
 }
+
+describe("saved Compass history limits", () => {
+  it.each([
+    ["en", "Saved history starts with up to 30 recent conversations and 300 recent messages in total."],
+    ["es", "El historial guardado carga hasta 30 conversaciones recientes y 300 mensajes recientes en total."],
+  ])("explains the server limits when opening history (%s)", (lang, notice) => {
+    const threads = [{ id: "previous", title: "Example conversation", messages: [] }];
+    render(<LanguageProvider lang={lang}><Assistant threads={threads} onClose={vi.fn()} onSend={vi.fn()} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "guide.openConversations") }));
+    const history = within(screen.getByRole("complementary", { name: t(lang, "guide.conversationHistory") }));
+    expect(history.getByText(notice)).toBeVisible();
+    expect(history.getByRole("button", { name: "Example conversation" })).toBeVisible();
+  });
+
+  it("uses the demo's own history wording", () => {
+    render(<LanguageProvider lang="en"><Assistant demo onClose={vi.fn()} onSend={vi.fn()} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: t("en", "guide.openConversations") }));
+    const history = within(screen.getByRole("complementary", { name: t("en", "guide.conversationHistory") }));
+    expect(history.getByText(t("en", "guide.noConversationsDemo"))).toBeVisible();
+    expect(history.queryByText(/saved history starts/i)).not.toBeInTheDocument();
+  });
+});
 
 describe("the question box placeholder fits the hat", () => {
   const cases = [
@@ -71,13 +93,12 @@ describe("follow-up chips wrap inside the panel (Web shell and landing contract)
     expect(button).not.toMatch(/white-space: nowrap/);
   });
 
-  it("the composer's suggestions center, and a tall block scrolls down with a cue", () => {
-    const composerChips = rule(".assistant .guide2-composer > .compass-chips:not(.compass-mode)");
-    expect(composerChips).toMatch(/justify-content: center;/);
-    expect(composerChips).toMatch(/max-height: 154px;/);
-    expect(composerChips).toMatch(/overflow-y: auto;/);
-    expect(composerChips).toMatch(/no-repeat local/);
-    expect(composerChips).toMatch(/no-repeat scroll/);
+  it("follow-ups center without a separate capped scroll region", () => {
+    const followUps = rule(".assistant .compass-followups");
+    expect(followUps).toMatch(/justify-content: center;/);
+    expect(followUps).toMatch(/flex-shrink: 0;/);
+    expect(followUps).not.toMatch(/max-height|overflow|gradient/);
+    expect(rule(".assistant .guide2-composer > .compass-chips:not(.compass-mode)")).toBeNull();
   });
 });
 
@@ -123,7 +144,7 @@ describe("a long conversation title is read in full", () => {
 
 describe("the open panel keeps the page's own buttons reachable on wide desktops", () => {
   it("the page column makes room for the panel from 1500px, and not below", () => {
-    const block = styles.match(/@media \(min-width: 1500px\) \{\n  \.sg-app--compass-wide \.app-column \{ padding-right: calc\(min\(440px, 100vw - 48px\) \+ 28px\); \}\n\}/);
+    const block = styles.match(/@media \(min-width: 1500px\) \{\n {2}\.sg-app--compass-wide \.app-column \{ padding-right: calc\(min\(440px, 100vw - 48px\) \+ 28px\); \}\n\}/);
     expect(block).not.toBeNull();
     // Exactly one reflow rule: none inside the 1360px dock block, where the
     // column beside an open rail would be only 562px.

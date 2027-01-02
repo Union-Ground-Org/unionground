@@ -12,6 +12,7 @@ import {
   zoneDay,
   zoneLabel,
   zoneMidnight,
+  zoneWallClockInstant,
 } from "../src/lib/zoneTime.js";
 import { EASTERN_INSTANTS, atEasternInstant, inDeviceZone } from "./helpers/easternClock.js";
 
@@ -31,6 +32,15 @@ const SAME_INSTANT = [
 ];
 
 describe("the shared time-zone module", () => {
+  it.each([
+    ["America/New_York", "2026-11-01T01:45:00Z", "2026-11-01T06:45:00.000Z"],
+    ["America/New_York", "2026-03-08T02:15:00Z", "2026-03-08T07:15:00.000Z"],
+    ["Australia/Lord_Howe", "2026-04-05T01:45:00Z", "2026-04-04T15:15:00.000Z"],
+    ["Australia/Lord_Howe", "2026-10-04T02:15:00Z", "2026-10-03T15:45:00.000Z"],
+  ])("resolves civil time in %s at %s using the Postgres rule", (zone, wall, expected) => {
+    expect(zoneWallClockInstant(Date.parse(wall), zone).toISOString()).toBe(expected);
+  });
+
   it("reads one instant as each zone's own day and clock, with the zone named", () => {
     for (const [zone, day, text] of SAME_INSTANT) {
       expect(zoneDay(EVENING, zone), zone).toBe(day);
@@ -95,7 +105,7 @@ describe("the shared time-zone module", () => {
 
   it("finds the first start of a day whatever the size of the clock change", () => {
     // Casey station moved its clock back three hours at 2:00 AM on March 5, 2010, so that
-    // date began twice; the day starts at the first (gate stage 527).
+    // date began twice; the day starts at the first.
     expect(zoneMidnight("2010-03-05", "Antarctica/Casey").toISOString()).toBe("2010-03-04T13:00:00.000Z");
     expect(zoneDay("2010-03-04T13:00:00Z", "Antarctica/Casey")).toBe("2010-03-05");
     expect(zoneDay("2010-03-04T12:59:59Z", "Antarctica/Casey")).toBe("2010-03-04");
@@ -103,7 +113,7 @@ describe("the shared time-zone module", () => {
     expect(zoneMidnight("2010-03-06", "Antarctica/Casey").toISOString()).toBe("2010-03-05T16:00:00.000Z");
     expect(nextZoneMidnight("2010-03-04T15:30:00Z", "Antarctica/Casey").toISOString()).toBe("2010-03-04T13:00:00.000Z");
     // Toronto's clock jumped from 11:30 PM on March 30, 1919 to 12:30 AM on March 31: the day
-    // begins at the jump, which no offset calls midnight (final round of #9475).
+    // begins at the jump, which no offset calls midnight (#9475).
     expect(zoneMidnight("1919-03-31", "America/Toronto").toISOString()).toBe("1919-03-31T04:30:00.000Z");
     expect(zoneDay("1919-03-31T04:29:59Z", "America/Toronto")).toBe("1919-03-30");
     expect(zoneDay("1919-03-31T04:30:00Z", "America/Toronto")).toBe("1919-03-31");

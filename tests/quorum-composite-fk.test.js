@@ -116,7 +116,7 @@ describe("quorum composite FK migration", () => {
     // audit-only field: a wildcard parent read would turn a harmless schema
     // addition into member-visible metadata. Keep the one sanctioned embed,
     // but pin it to the same column-scoped catalog grant as the migration.
-    expect(memberApi).toContain('client.from("member_ballots").select("id,title,title_es,body,body_es,closes_at,active,order_index,quorum_target,chapter_id,campaign_state,published_at,closed_at,member_ballot_options(id,ballot_id,label,label_es,order_index)")');
+    expect(memberApi).toContain('client.from("member_ballots").select("id,title,title_es,body,body_es,closes_at,active,order_index,quorum_target,max_selections,chapter_id,campaign_state,published_at,closed_at,member_ballot_options(id,ballot_id,label,label_es,order_index)")');
     expect(memberApi).toContain('client.from("member_surveys").select("id,title,title_es,body,body_es,closes_at,active,order_index,chapter_id,campaign_state,published_at,closed_at,member_survey_options(id,survey_id,label,label_es,order_index)")');
     // Ballot secrecy (20260808230000): the votes table is emptied and headed
     // for the follow-up drop, so the client reads NEITHER ballot storage table

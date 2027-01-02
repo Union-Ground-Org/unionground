@@ -1,31 +1,38 @@
 import type { Session } from '@supabase/supabase-js';
-import { leadershipPulse, organizationFloor, type LeadershipFloors, type LeadershipHat, type LeadershipInput, type LeadershipRead } from '../lib/leadershipPulse';
-import { pulseCount, pulseObject, pulseRows, pulseText } from '../lib/pulseCatalog';
+import { leadershipPulse, organizationFloor, portfolioLeadershipHat, type LeadershipFloors, type LeadershipHat, type LeadershipInput, type LeadershipRead } from '../lib/leadershipPulse';
+import { pulseObject, pulseRows, pulseText } from '../lib/pulseCatalog';
 import { createCapturedSessionRpcClient } from './supabase';
 
 // The advisor portfolio covers the organization; every other hat reads one
 // selected chapter and refuses without it.
 export async function loadLeadershipPulse(session: Session, hat: LeadershipHat, organizationID: string, chapterID: string | null, signal: AbortSignal) {
-  if (hat !== 'advisor' && !chapterID) throw new Error('Leadership figures need a selected campaign.');
+  if (!portfolioLeadershipHat(hat) && !chapterID) throw new Error('Leadership figures need a selected campaign.');
   const client = createCapturedSessionRpcClient(session);
   async function settled(read: PromiseLike<LeadershipRead>): Promise<LeadershipRead> { try { return await read; } catch (error) { return { data: null, error }; } }
   // Every call carries the read's signal, and none is sent once it is aborted
-  // (#9482 r1s1, r2s1): a read stopped at the screen's deadline stops here too.
+  // (#9482): a read stopped at the screen's deadline stops here too.
   const rpc = (name: string, args: Record<string, unknown> = {}) => signal.aborted
     ? Promise.reject(new Error('Leadership figures are unavailable for your current role.'))
     : settled(client.rpc(name, args).abortSignal(signal));
-  async function verifyScope(): Promise<LeadershipFloors> {
+  async function verifyScope(): Promise<LeadershipFloors & { chapterName: string }> {
     // Chapter-bound RPCs resolve the chapter from the server-side selection,
     // which another device can switch; confirm it is still the chapter these
     // figures are filtered and labelled with. The advisor portfolio is
     // organization-wide and never reads the selection.
-    const [result, memberships] = await Promise.all([rpc('get_my_mobile_staff_scope'), hat === 'advisor' ? null : rpc('get_my_chapter_memberships')]);
+    const [result, memberships] = await Promise.all([rpc('get_my_mobile_staff_scope'), portfolioLeadershipHat(hat) ? null : rpc('get_my_chapter_memberships')]);
     const scope = pulseObject(result.data);
     const roles = [scope.roles, scope.chapterRoles].flatMap((value) => Array.isArray(value) ? value : []);
-    const selected = memberships === null || (!memberships.error && pulseRows(memberships.data).some((row) => row.selected === true && row.chapterId === chapterID && row.organizationId === organizationID));
+    const selectedChapter = memberships && !memberships.error
+      ? pulseRows(memberships.data).find((row) => row.selected === true && row.chapterId === chapterID && row.organizationId === organizationID)
+      : undefined;
+    const selected = memberships === null || Boolean(selectedChapter);
     if (signal.aborted || result.error || scope.staffAuthorized !== true || scope.organizationId !== organizationID || !roles.includes(hat) || !selected) throw new Error('Leadership figures are unavailable for your current role.');
     // The organization's own floors, held on the server (never below 25).
-    return { privacy: organizationFloor(scope.privacyFloor), chapterHealth: organizationFloor(scope.chapterHealthFloor) };
+    return {
+      privacy: organizationFloor(scope.privacyFloor),
+      chapterHealth: organizationFloor(scope.chapterHealthFloor),
+      chapterName: pulseText(selectedChapter?.name).trim(),
+    };
   }
   const before = await verifyScope();
   const input: LeadershipInput = {};
@@ -40,16 +47,16 @@ export async function loadLeadershipPulse(session: Session, hat: LeadershipHat, 
     input.notices = { data: Array.isArray(pulseObject(notices.data).notices) ? published : null, error: notices.error };
     const receipts = await Promise.all(published.map((row) => rpc('get_member_notice_receipts', { p_broadcast_id: row.id })));
     input.receipts = { data: receipts.map((row) => { const value = pulseObject(row.data); return { id: value.id, readCount: value.readCount, audienceCount: value.audienceCount }; }), error: receipts.find((row) => row.error)?.error ?? notices.error };
-  } else if (hat === 'advisor') input.health = await rpc('get_chapter_health_portfolio');
+  } else if (portfolioLeadershipHat(hat)) input.health = await rpc('get_chapter_health_portfolio');
   else if (hat === 'coordinator') {
-    const [workload, cases, unassigned] = await Promise.all([
+    const [workload, cases] = await Promise.all([
       rpc('get_workload_stats'),
-      settled(client.from('member_cases').select('id,status,user_id,steward_user_id,chapter_id').eq('organization_id', organizationID).order('updated_at', { ascending: false }).order('id').limit(200).abortSignal(signal)),
-      rpc('list_coordinator_cases', { p_focus: 'all', p_limit: 200 }),
+      settled(client.from('member_cases').select('id,status,user_id,steward_user_id,chapter_id')
+        .eq('organization_id', organizationID).eq('chapter_id', chapterID)
+        .order('updated_at', { ascending: false }).order('id').limit(200).abortSignal(signal)),
     ]);
     input.workload = workload;
     input.cases = cases;
-    input.unassigned = { data: Array.isArray(unassigned.data) ? pulseRows(unassigned.data).filter((row) => row.organization_id === organizationID && row.chapter_id === chapterID && row.steward_user_id === null) : null, error: unassigned.error };
   } else {
     // Profile and form row access has no admin branch, so the forms figures
     // come from one server aggregate that checks admin authority over the
@@ -64,7 +71,7 @@ export async function loadLeadershipPulse(session: Session, hat: LeadershipHat, 
     // on distinct profiles (equal names only reduce it). Never carry those
     // names, identity-hash suffixes or request details into the screen model.
     const inbox = pulseObject(logins.data);
-    const subjects = new Set(pulseRows(inbox.items).filter((row) => row.status === 'open').map((row) => pulseText(row.memberName).trim()).filter((name) => name && name !== 'Former worker'));
+    const subjects = new Set(pulseRows(inbox.items).filter((row) => row.status === 'open').map((row) => pulseText(row.memberName).trim()).filter((name) => name && name !== 'Former member'));
     Object.assign(input, { overview, mfa, forms });
     input.logins = { data: { openCount: inbox.openCount, verifiedSubjects: subjects.size }, error: logins.error };
     input.events = { data: Array.isArray(events.data) ? pulseRows(events.data).filter((row) => row.chapterId === chapterID && !row.cancelledAt) : null, error: events.error };
@@ -79,5 +86,6 @@ export async function loadLeadershipPulse(session: Session, hat: LeadershipHat, 
   const after = await verifyScope();
   const unchanged = (a: number | null, b: number | null) => a !== null && a === b ? a : null;
   input.floors = { privacy: unchanged(before.privacy, after.privacy), chapterHealth: unchanged(before.chapterHealth, after.chapterHealth) };
+  if (hat === 'coordinator') input.chapterName = after.chapterName;
   return leadershipPulse(hat, input);
 }

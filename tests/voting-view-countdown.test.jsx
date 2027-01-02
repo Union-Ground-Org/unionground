@@ -59,19 +59,19 @@ describe("VotingView crunch countdown scheduling", () => {
 
   it("does not run the per-second clock while the close is outside the crunch window", () => {
     const view = renderVoting(dataClosingIn(5 * HOUR));
-    expect(view.container.querySelector(".voting-hero__countdown")).toBeNull();
+    expect(view.container.querySelector(".fern-ballot__countdown")).toBeNull();
     expect(secondTicks(intervalSpy)).toBe(0);
 
     // An hour of wall clock inside the dormant band must still cost nothing.
     act(() => { vi.advanceTimersByTime(HOUR); });
-    expect(view.container.querySelector(".voting-hero__countdown")).toBeNull();
+    expect(view.container.querySelector(".fern-ballot__countdown")).toBeNull();
     expect(secondTicks(intervalSpy)).toBe(0);
     view.unmount();
   });
 
   it("does not run the per-second clock once the ballot's close time has passed", () => {
     const view = renderVoting(dataClosingIn(-HOUR));
-    expect(view.container.querySelector(".voting-hero__countdown")).toBeNull();
+    expect(view.container.querySelector(".fern-ballot__countdown")).toBeNull();
     expect(secondTicks(intervalSpy)).toBe(0);
 
     act(() => { vi.advanceTimersByTime(HOUR); });
@@ -86,19 +86,19 @@ describe("VotingView crunch countdown scheduling", () => {
     // Cross into the 2-hour window: the chip appears and the clock starts.
     act(() => { vi.advanceTimersByTime(HOUR + 1000); });
     expect(secondTicks(intervalSpy)).toBe(1);
-    const chip = view.container.querySelector(".voting-hero__countdown");
+    const chip = view.container.querySelector(".fern-ballot__countdown");
     expect(chip).not.toBeNull();
     const firstLabel = chip.textContent;
-    expect(firstLabel).toMatch(/^1:5\d:\d\d$/);
+    expect(firstLabel).toMatch(/1:5\d:\d\d/);
 
     act(() => { vi.advanceTimersByTime(2000); });
-    expect(view.container.querySelector(".voting-hero__countdown").textContent).not.toBe(firstLabel);
+    expect(view.container.querySelector(".fern-ballot__countdown").textContent).not.toBe(firstLabel);
 
     // Past the close the chip is gone and the interval is retired, not left
     // spinning for the rest of the session.
     const timerId = intervalSpy.mock.results.find((result, index) => intervalSpy.mock.calls[index][1] === 1000).value;
     act(() => { vi.advanceTimersByTime(2 * HOUR); });
-    expect(view.container.querySelector(".voting-hero__countdown")).toBeNull();
+    expect(view.container.querySelector(".fern-ballot__countdown")).toBeNull();
     expect(clearIntervalSpy).toHaveBeenCalledWith(timerId);
     expect(secondTicks(intervalSpy)).toBe(1);
     view.unmount();

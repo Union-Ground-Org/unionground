@@ -133,6 +133,7 @@ describe("stale private-file verdict recovery", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Schedule grievance/ }));
     const dialog = screen.getByRole("dialog");
+    fireEvent.click(screen.getByRole("tab", { name: "Evidence" }));
 
     // 1. The read is refused by the quarantine policy.
     fireEvent.click(within(dialog).getByRole("button", { name: /^Open(?:: |$)/ }));
@@ -182,6 +183,7 @@ describe("stale private-file verdict recovery", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Schedule grievance/ }));
     const dialog = screen.getByRole("dialog");
+    fireEvent.click(screen.getByRole("tab", { name: "Evidence" }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Open(?:: |$)/ }));
     await within(dialog).findByRole("alert");
     // A 5xx says nothing about the verdict, so re-checking would be a guess.
@@ -211,6 +213,7 @@ describe("stale private-file verdict recovery", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Schedule grievance/ }));
     const dialog = screen.getByRole("dialog");
+    fireEvent.click(screen.getByRole("tab", { name: "Evidence" }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Open(?:: |$)/ }));
     const alert = await within(dialog).findByRole("alert");
     // The generic document failure the 503 produces, not the stale-verdict sentence.

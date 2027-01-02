@@ -2,7 +2,7 @@
 // (REQ-UG-CHAPTER-LEADERSHIP-RECOVERY-20261001,
 // REQ-UG-OFFICER-REMOVAL-BALLOTS-20261001). The server decides every
 // eligibility and scope question; these helpers only normalize what it returns
-// and pick honest copy. Native copy is English only (owner ruling).
+// and supply copy keys for the native catalogue.
 
 export type LeadershipClaimStatus = 'pending' | 'granted' | 'rejected' | 'withdrawn' | 'lapsed';
 
@@ -83,7 +83,7 @@ export function leadershipFailureReason(error: unknown): string {
 const FAILED_COPY = 'The claim could not be made. Try again.';
 
 const FAILURE_COPY: Record<string, string> = {
-  active_leader_present: 'A campaign admin or committee member has been active recently, so the campaign cannot be claimed.',
+  active_leader_present: 'A campaign Admin or committee member has been active recently, so the campaign cannot be claimed.',
   claim_pending: 'Someone already has a claim open for this campaign.',
   recently_rejected: 'Your last claim for this campaign was rejected less than 30 days ago.',
   mfa_required: 'Sign in with your second step to claim.',
@@ -100,8 +100,8 @@ export function leadershipFailureCopy(reason: string): string {
 }
 
 export const LEADERSHIP_OUTCOME_COPY: Record<Exclude<LeadershipClaimStatus, 'pending'>, { title: string; body: string | null }> = {
-  granted: { title: 'Your campaign leadership claim took effect', body: 'You now hold the campaign admin role.' },
-  rejected: { title: 'Your campaign leadership claim was not approved', body: 'An organization admin rejected it.' },
+  granted: { title: 'Your campaign leadership claim took effect', body: 'You now hold the campaign Admin role.' },
+  rejected: { title: 'Your campaign leadership claim was not approved', body: 'An organization Admin rejected it.' },
   lapsed: { title: 'Your campaign leadership claim closed', body: 'It did not take effect because the campaign no longer qualified.' },
   withdrawn: { title: 'You withdrew your campaign leadership claim', body: null },
 };
@@ -115,11 +115,12 @@ export type OfficerRemovalDetail = {
 };
 
 const ROLE_LABELS: Record<string, string> = {
-  steward: 'committee member', coordinator: 'campaign lead', advisor: 'advisor', admin: 'admin', vp: 'campaign chair',
+  steward: 'Committee member', coordinator: 'Campaign lead', advisor: 'Advisor', admin: 'Admin', vp: 'Campaign chair',
 };
 
-export function removalRoleLabel(role: string, chapterId?: string | null): string {
-  if (role === 'vp' && chapterId) return 'campaign lead';
+// A campaign President is named by the same title as an organization one
+// (standards 2.3; #14933 line 5), so the ballot needs no campaign.
+export function removalRoleLabel(role: string): string {
   return ROLE_LABELS[role] ?? 'campaign leader';
 }
 

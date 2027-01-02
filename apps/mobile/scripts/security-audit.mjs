@@ -2,7 +2,7 @@
 // Runs npm audit on the full and production dependency graphs and fails on any
 // production advisory that security-audit-exceptions.json does not tolerate. An
 // exception names one advisory in one package and expires; nothing else is ever
-// excused. Owner decision, October 10, 2026: dev-only advisories are printed
+// excused. Dev-only advisories are printed
 // here and reported weekly (dependency-audit-report.yml) but do not fail a
 // check; SECURITY_AUDIT_BLOCK_FULL=1 makes the full graph blocking again.
 // An advisory listed under

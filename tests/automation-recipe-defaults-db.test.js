@@ -235,6 +235,17 @@ live("automation recipe defaults on a disposable database", () => {
     await db.query("rollback to savepoint first_tick");
   });
 
+  it("counts a coordinator's contact as one with the member unless it was with somebody else (#15869)", async () => {
+    for (const [party, quiet] of [["management", true], ["other", true], ["member", false], [null, false]]) {
+      await db.query("savepoint contact_party");
+      await db.query(`insert into public.member_case_contacts(case_id,user_id,coordinator_id,contact_type,direction,summary,contacted_at,contact_with)
+        values ($1,$2,$3,'phone','outbound','Synthetic contact',now() - interval '1 day',$4)`, [f.quietCase, f.quiet, f.coordinator, party]);
+      await tick();
+      expect((await effects()).filter((row) => row.recipe_key === "stale_contact_followup").map((row) => row.source_id), String(party)).toEqual(quiet ? [f.quietCase] : []);
+      await db.query("rollback to savepoint contact_party");
+    }
+  });
+
   it("routes a notice to the overdue task's assignee and to coordinators for unowned cases, in-app only", async () => {
     await db.query("savepoint routing_tick");
     await tick();
@@ -314,16 +325,86 @@ live("automation recipe defaults on a disposable database", () => {
     // Another organization's approver cannot see or delete this rule.
     expect((await ok(f.otherAdmin, "select public.mi1_get_automation_routing_rules() v")).rules).toEqual([]);
     expect(await as(f.otherAdmin, "select public.mi1_delete_automation_routing_rule($1) v", [saved.id])).toMatchObject({ code: "22023" });
-    expect(await ok(f.admin, "select public.mi1_delete_automation_routing_rule($1) v", [saved.id])).toMatchObject({ deleted: true });
+    expect(await ok(f.admin, "select public.mi1_delete_automation_routing_rule($1) v", [saved.id])).toMatchObject({ deleted: true, archived: true });
     expect(await as(f.steward, "select * from public.organization_automation_routing_rules")).toMatchObject({ code: "42501" });
     const audit = (await db.query("select event_type, action, actor_user_id from public.organization_audit_ledger where organization_id=$1 and entity_type='automation_routing_rule' and entity_id=$2", [f.org, saved.id])).rows;
     expect(audit.map((row) => `${row.action}:${row.event_type}`).sort()).toEqual([
-      "create:automation_routing_rule_saved", "delete:automation_routing_rule_deleted", "update:automation_routing_rule_saved",
+      "create:automation_routing_rule_saved", "update:automation_routing_rule_archived", "update:automation_routing_rule_saved",
     ]);
     expect(audit.every((row) => row.actor_user_id === f.admin)).toBe(true);
   });
 
-  // REQ-UG-HOLD-RELEASE-CALENDAR-SWITCHES-20261112 (#8579): held for
+  it("archives routing rules instead of deleting them, hides them from active lists and routing, and restores inactive under approver and scope checks", async () => {
+    await db.query("savepoint routing_archive");
+    try {
+      const rule = {
+        name: "Chapter unassigned case alert",
+        eventKind: "unassigned_case",
+        routeTo: "coordinators",
+        enabled: true,
+        priorities: null,
+        chapterId: f.chapter,
+        sortOrder: 10,
+      };
+      const created = await ok(f.admin, "select public.mi1_save_automation_routing_rule($1::jsonb) v", [JSON.stringify(rule)]);
+      // Archive disables and hides the rule from active list and save updates.
+      expect(await ok(f.admin, "select public.mi1_delete_automation_routing_rule($1) v", [created.id])).toMatchObject({
+        organizationId: f.org, id: created.id, deleted: true, archived: true,
+      });
+      expect(await db.query("select enabled, archived_by, archived_at is not null as archived from public.organization_automation_routing_rules where id=$1", [created.id]))
+        .toMatchObject({ rows: [{ enabled: false, archived_by: f.admin, archived: true }] });
+      expect((await ok(f.admin, "select public.mi1_get_automation_routing_rules() v")).rules.some((r) => r.id === created.id)).toBe(false);
+      expect(await as(f.admin, "select public.mi1_save_automation_routing_rule($1::jsonb) v", [JSON.stringify({
+        ...rule, id: created.id,
+      })])).toMatchObject({ code: "22023" });
+      // Prove routing against a real scheduled effect; turn off the default
+      // fallback so a notice can only come from the rule under test.
+      await db.query("update public.organization_automation_routing_rules set enabled = false where organization_id=$1 and id <> $2", [f.org, created.id]);
+      await tick();
+      const effect = (await db.query(
+        `select e.id from public.organization_automation_effects e
+         join public.organization_automation_definitions d on d.id=e.definition_id
+         where e.organization_id=$1 and e.source_id=$2 and e.status='created' and d.trigger_kind='unassigned_case'`,
+        [f.org, f.quietCase],
+      )).rows[0];
+      expect(effect?.id).toBeTruthy();
+      expect(await notices(f.coordinator)).toEqual([]);
+
+      // Only organization approvers can list or restore archived rules.
+      expect(await as(f.steward, "select public.mi1_list_archived_automation_routing_rules() v")).toMatchObject({ code: "42501" });
+      expect(await as(f.steward, "select public.mi1_restore_automation_routing_rule($1) v", [created.id])).toMatchObject({ code: "42501" });
+      expect(await as(f.otherAdmin, "select public.mi1_restore_automation_routing_rule($1) v", [created.id])).toMatchObject({ code: "22023" });
+      expect((await ok(f.otherAdmin, "select public.mi1_list_archived_automation_routing_rules() v")).rules).toEqual([]);
+      expect(await as(f.admin, "select public.mi1_list_archived_automation_routing_rules(now(), null) v")).toMatchObject({ code: "22023" });
+
+      const archivedList = await ok(f.admin, "select public.mi1_list_archived_automation_routing_rules() v");
+      expect(archivedList.rules).toContainEqual(expect.objectContaining({ id: created.id, enabled: false, name: rule.name }));
+      expect(archivedList.hasMore).toBe(false);
+
+      // Reusing the archived name is allowed while archived; restoring while an active rule has that name is refused.
+      const replacement = await ok(f.admin, "select public.mi1_save_automation_routing_rule($1::jsonb) v", [JSON.stringify({
+        ...rule, enabled: false,
+      })]);
+      expect(await as(f.admin, "select public.mi1_restore_automation_routing_rule($1) v", [created.id])).toMatchObject({ code: "23505" });
+      await ok(f.admin, "select public.mi1_delete_automation_routing_rule($1) v", [replacement.id]);
+
+      // Restoring succeeds with enabled=false, leaves it out of routing until re-enabled, and audits the restore.
+      const restored = await ok(f.admin, "select public.mi1_restore_automation_routing_rule($1) v", [created.id]);
+      expect(restored).toMatchObject({ organizationId: f.org, id: created.id, enabled: false, restored: true });
+      expect((await asCron("select private.automation_route_effect($1) n", [effect.id])).rows[0].n).toBe(0);
+      expect((await ok(f.admin, "select public.mi1_list_archived_automation_routing_rules() v")).rules.some((r) => r.id === created.id)).toBe(false);
+      expect((await ok(f.admin, "select public.mi1_get_automation_routing_rules() v")).rules.some((r) => r.id === created.id && r.enabled === false)).toBe(true);
+      const restoreAudit = (await db.query("select event_type, action from public.organization_audit_ledger where organization_id=$1 and entity_type='automation_routing_rule' and entity_id=$2 and event_type='automation_routing_rule_restored'", [f.org, created.id])).rows;
+      expect(restoreAudit).toEqual([{ event_type: "automation_routing_rule_restored", action: "update" }]);
+      await ok(f.admin, "select public.mi1_save_automation_routing_rule($1::jsonb) v", [JSON.stringify({ ...rule, id: created.id })]);
+      expect((await asCron("select private.automation_route_effect($1) n", [effect.id])).rows[0].n).toBe(1);
+      expect(await notices(f.coordinator)).toHaveLength(1);
+    } finally {
+      await db.query("rollback to savepoint routing_archive");
+    }
+  });
+
+  // REQ-UNIONGROUND-HOLD-RELEASE-CALENDAR-SWITCHES-20261112 (#8579): held for
   // its release date, the feature shows nothing: no defaultRecipes block, no
   // recipe definitions in the workspace, list or detail, and no recipe runs.
   // Turned off by the organization but released, everything shows as before.
@@ -388,7 +469,7 @@ live("automation recipe defaults on a disposable database", () => {
     }
   });
 
-  // #8579, gate round 2 advisory: held recipe runs are removed before the
+  // #8579: held recipe runs are removed before the
   // workspace's 50-run window, so they can never crowd out a custom
   // automation's run history. Released, the window is unchanged.
   it("keeps a custom automation's run in the workspace when more than 50 newer recipe runs are held", async () => {

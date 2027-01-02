@@ -1,0 +1,150 @@
+/* area B: the rearranging controls of Home's cards. A lazy sheet: it
+   loads with HomeBoardInteractive.jsx, after the cards draw. The board's grid
+   itself is in styles.css so the cards sit right before this arrives. */
+
+.home-board__controls {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.home-board__card:hover > .home-board__controls,
+.home-board__card:focus-within > .home-board__controls,
+.home-board__card--dragging > .home-board__controls {
+  opacity: 1;
+}
+
+/* Phone-width Home (one column, to the screen's edge): the controls sit in
+   a row above each card instead of over its corner, always shown. A staff
+   Home on the shell with no rail takes the same row, so its controls cover none of the card. */
+.home:not(.home--desktop) .home-board__controls,
+.sg-app:not(.sg-app--desktop, .sg-app--tablet) .home-board__controls {
+  position: static;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+  opacity: 1;
+}
+
+/* Touch screens have no hover: the controls stay shown. */
+@media (hover: none) {
+  .home-board__controls {
+    opacity: 1;
+  }
+}
+
+.home-board__handle,
+.home-board__options {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--sg-shadow-card);
+  cursor: pointer;
+}
+
+/* On a one-column Home, the
+   shell with no rail, Move and Options take the 48px touch target: member Home's row above each card and a staff Home's card corner. On
+   the desktop and tablet rail shells the corner keeps 44px. */
+.home:not(.home--desktop) :is(.home-board__handle, .home-board__options),
+.sg-app:not(.sg-app--desktop, .sg-app--tablet) :is(.home-board__handle, .home-board__options) {
+  width: 48px;
+  height: 48px;
+}
+
+.home-board__handle {
+  cursor: grab;
+  touch-action: manipulation;
+}
+
+.home-board__card--dragging {
+  z-index: 3;
+  opacity: 0.92;
+}
+
+.home-board__card--dragging .home-board__handle {
+  cursor: grabbing;
+}
+
+.home-board__handle:focus-visible,
+.home-board__options:focus-visible,
+.home-board__menu button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.home-board__menu {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  display: grid;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--sg-shadow-pop);
+}
+
+.home-board__menu button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-board__menu button:hover {
+  background: var(--muted);
+}
+
+.home-board__notice {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.home-board__notice h2,
+.home-board__notice p {
+  margin: 0;
+}
+
+.home-board__notice h2 {
+  font-size: 1rem;
+}
+
+.home-board__notice--failed {
+  border-color: var(--destructive);
+}
+
+.home-board__notice-actions,
+.home-board__reset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.home-board__reset {
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-board__controls {
+    transition: none;
+  }
+}

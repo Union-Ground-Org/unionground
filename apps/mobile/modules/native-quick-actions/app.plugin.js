@@ -154,20 +154,21 @@ function withIosShortcutStrings(config) {
 }
 
 // The Android shortcuts open the app's own main activity, so they name the
-// application id the build uses (config.android.package from app.config.ts).
-const shortcutsXml = (applicationId) => `<?xml version="1.0" encoding="utf-8"?>
+// application id and the link scheme the build uses (config.android.package and
+// config.scheme from app.config.ts).
+const shortcutsXml = (applicationId, scheme) => `<?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
   <shortcut android:shortcutId="open_home" android:enabled="true" android:icon="@drawable/ic_quick_action_home" android:shortcutShortLabel="@string/quick_action_home_short" android:shortcutLongLabel="@string/quick_action_home_long">
-    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="unionground://os-quick-action/home" />
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="${scheme}://os-quick-action/home" />
   </shortcut>
   <shortcut android:shortcutId="open_compass" android:enabled="true" android:icon="@drawable/ic_quick_action_compass" android:shortcutShortLabel="@string/quick_action_compass_short" android:shortcutLongLabel="@string/quick_action_compass_long">
-    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="unionground://os-quick-action/compass" />
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="${scheme}://os-quick-action/compass" />
   </shortcut>
   <shortcut android:shortcutId="open_messages" android:enabled="true" android:icon="@drawable/ic_quick_action_messages" android:shortcutShortLabel="@string/quick_action_messages_short" android:shortcutLongLabel="@string/quick_action_messages_long">
-    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="unionground://os-quick-action/messages" />
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="${scheme}://os-quick-action/messages" />
   </shortcut>
   <shortcut android:shortcutId="open_work" android:enabled="true" android:icon="@drawable/ic_quick_action_work" android:shortcutShortLabel="@string/quick_action_work_short" android:shortcutLongLabel="@string/quick_action_work_long">
-    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="unionground://os-quick-action/work" />
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="${applicationId}" android:targetClass="${applicationId}.MainActivity" android:data="${scheme}://os-quick-action/work" />
   </shortcut>
 </shortcuts>
 `;
@@ -180,8 +181,8 @@ const stringsXml = `<?xml version="1.0" encoding="utf-8"?>
   <string name="quick_action_compass_long">Open Guide</string>
   <string name="quick_action_messages_short">Messages</string>
   <string name="quick_action_messages_long">Open Messages</string>
-  <string name="quick_action_work_short">Work</string>
-  <string name="quick_action_work_long">Open Work</string>
+  <string name="quick_action_work_short">My work</string>
+  <string name="quick_action_work_long">Open My work</string>
 </resources>
 `;
 
@@ -193,8 +194,8 @@ const spanishStringsXml = `<?xml version="1.0" encoding="utf-8"?>
   <string name="quick_action_compass_long">Abrir la Guía</string>
   <string name="quick_action_messages_short">Mensajes</string>
   <string name="quick_action_messages_long">Abrir Mensajes</string>
-  <string name="quick_action_work_short">Trabajo</string>
-  <string name="quick_action_work_long">Abrir Trabajo</string>
+  <string name="quick_action_work_short">Mi trabajo</string>
+  <string name="quick_action_work_long">Abrir Mi trabajo</string>
 </resources>
 `;
 
@@ -213,9 +214,12 @@ function vectorXml(pathData) {
 `;
 }
 
-function writeAndroidShortcutResources(resourceRoot, applicationId) {
+function writeAndroidShortcutResources(resourceRoot, applicationId, scheme) {
   if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(applicationId ?? '')) {
     throw new Error('Android quick actions need the application id the build uses.');
+  }
+  if (!/^[a-z][a-z0-9+.-]*$/.test(scheme ?? '')) {
+    throw new Error('Android quick actions need the link scheme the build uses.');
   }
   const xmlRoot = path.join(resourceRoot, 'xml');
   const valuesRoot = path.join(resourceRoot, 'values');
@@ -225,7 +229,7 @@ function writeAndroidShortcutResources(resourceRoot, applicationId) {
   fs.mkdirSync(valuesRoot, { recursive: true });
   fs.mkdirSync(spanishValuesRoot, { recursive: true });
   fs.mkdirSync(drawableRoot, { recursive: true });
-  fs.writeFileSync(path.join(xmlRoot, 'shortcuts.xml'), shortcutsXml(applicationId));
+  fs.writeFileSync(path.join(xmlRoot, 'shortcuts.xml'), shortcutsXml(applicationId, scheme));
   fs.writeFileSync(path.join(valuesRoot, 'native_quick_action_strings.xml'), stringsXml);
   fs.writeFileSync(path.join(spanishValuesRoot, 'native_quick_action_strings.xml'), spanishStringsXml);
   for (const [name, pathData] of Object.entries(vectorIcons)) {
@@ -267,7 +271,7 @@ function withNativeQuickActions(config) {
 
   return withDangerousMod(config, ['android', async (modConfig) => {
     const resourceRoot = path.join(modConfig.modRequest.platformProjectRoot, 'app/src/main/res');
-    writeAndroidShortcutResources(resourceRoot, modConfig.android?.package);
+    writeAndroidShortcutResources(resourceRoot, modConfig.android?.package, [modConfig.scheme].flat()[0]);
     return modConfig;
   }]);
 }

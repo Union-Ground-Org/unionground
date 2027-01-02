@@ -1,17 +1,24 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Alert, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal } from './AdaptiveModal';
 import { Text, TextInput } from './Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { channelStore } from '../data/demoChannels';
-import { NO_CHAPTER_SUBTITLE } from '../lib/chapterIdentity';
+import { chapterOfficeLabels } from '../lib/chapterAdministrationCopy';
+import { LIVE_STAFF_ROLE_LABELS } from '../lib/hatFunctions';
+import { unconfirmedMessagesWait, unsentWordsWait } from '../lib/leftWords';
 import { useReduceMotion } from '../lib/reduceMotion';
 import { haptics } from '../services/haptics';
 import { useApp } from '../state/AppProvider';
+import { useNativeUi } from '../lib/useNativeUi';
+import { overlayDim } from '../theme/elevation';
 import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget } from '../theme/tokens';
+import { ChapterListNotice } from './ChapterListNotice';
 import { SwipeDownKeyboardDismiss } from './SwipeDownKeyboardDismiss';
 
 import { typeface } from '../theme/typeface';
@@ -42,15 +49,60 @@ const PREVIEW_SWATCHES = [
   ['secondary', 'secondaryForeground'],
 ] as const;
 
+const LIVE_RAIL_ES = {
+  'Your campaigns': 'Tus campañas',
+  'Switching checks your access and loads this campaign’s records.': 'Al cambiar de campaña, se verifica tu acceso y se cargan los registros de la campaña elegida.',
+  'Search campaigns': 'Buscar campañas',
+  'No matching campaign': 'No se encontró ninguna campaña',
+  'Only active memberships are searchable here.': 'Aquí solo puedes buscar campañas donde tienes una membresía activa.',
+  'No active campaign membership': 'Sin membresía activa en una campaña',
+  'You’re not in a campaign yet. Your organization’s Admin can add you to one.': 'Aún no perteneces a una campaña. Quien sea Administrador/a de tu organización puede agregarte a una.',
+  'Jump to a channel…': 'Ir a un canal…',
+  'ONLINE NOW': 'EN LÍNEA AHORA',
+  CHANNELS: 'CANALES',
+  'No channels match that search': 'Ningún canal coincide con esa búsqueda',
+  'Clear the search to see every channel your role can open.': 'Borra la búsqueda para ver todos los canales que tu rol puede abrir.',
+  'Invites are managed by campaign Admins': 'Las invitaciones las gestiona quien sea Administrador/a de la campaña',
+  // Record 14689, area 4: the rail badge's name for a screen reader.
+  '{chapter} campaign': 'Campaña {chapter}',
+  current: 'actual',
+  'preview only. Sign in to switch campaigns': 'solo vista previa. Inicia sesión para cambiar de campaña',
+  'wait while the campaign changes': 'espera mientras cambia la campaña',
+  'Current campaign': 'Campaña actual',
+  'Recent campaign': 'Campaña reciente',
+  'Your campaign': 'Tu campaña',
+  'current campaign': 'campaña actual',
+  'switch campaign': 'cambiar a esta campaña',
+  "We couldn't switch to that campaign. Refresh your campaign list and try again.": 'No pudimos cambiar a esa campaña. Actualiza la lista de campañas e inténtalo de nuevo.',
+  'We couldn\'t change the campaign pin. Refresh your campaign list and try again.': 'No pudimos cambiar la campaña fijada. Actualiza la lista de campañas e inténtalo de nuevo.',
+  'You have words you did not send.': 'Tienes palabras que no enviaste.',
+  'If you switch, they are gone.': 'Si cambias de campaña, se pierden.',
+  'If you switch, they are gone. So is a message we have not confirmed yet.': 'Si cambias de campaña, se pierden. También se pierde un mensaje que aún no hemos confirmado.',
+  'We have not confirmed yet that a message of yours was sent.': 'Aún no hemos confirmado que se envió un mensaje tuyo.',
+  'If you switch, this phone no longer keeps it. Check its chat first.': 'Si cambias de campaña, este teléfono ya no lo guarda. Revisa antes la conversación.',
+  'Switching refreshes every role and record for that campaign.': 'Al cambiar se actualizan todos los roles y registros de esa campaña.',
+  'This account currently belongs to one campaign. Additional active campaign memberships will appear here automatically.': 'Esta cuenta pertenece por ahora a una campaña. Otras campañas activas aparecerán aquí automáticamente.',
+  'Harborview Care United': 'Harborview Care United',
+  Stay: 'Quedarme',
+  Switch: 'Cambiar',
+  Pin: 'Fijar',
+  Unpin: 'Desfijar',
+  'This account currently belongs to one campaign. Additional active memberships will appear here automatically.': 'Esta cuenta pertenece a una sola campaña. Si te agregan a otras campañas, aparecerán aquí automáticamente.',
+};
+
 export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const theme = useTheme();
+  const { catalogLabel, language, t } = useNativeUi();
+  const liveLabel = (text: keyof typeof LIVE_RAIL_ES) => language === 'es' ? LIVE_RAIL_ES[text] : text;
   const reduceMotion = useReduceMotion();
-  const { chapterMemberships, mode, previewHat, refreshChapterMemberships, setChapterPinned, switchChapter } = useApp();
+  const { chapterMemberships, mode, previewHat, resumeDraftReads, refreshChapterMemberships, setChapterPinned, switchChapter } = useApp();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [busyChapter, setBusyChapter] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [listRead, setListRead] = useState<'ready' | 'failed' | 'reading again'>('ready');
+  const newestListRead = useRef(0);
   useSyncExternalStore(channelStore.subscribe, channelStore.getVersion);
   const shift = useRef(new Animated.Value(-RAIL_WIDTH)).current;
   const scrim = useRef(new Animated.Value(0)).current;
@@ -60,14 +112,22 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
     refreshMembershipsRef.current = refreshChapterMemberships;
   }, [refreshChapterMemberships]);
 
+  // A list that could not be read stays as it is, and the rail says so.
+  const readList = useCallback(() => {
+    const read = ++newestListRead.current;
+    const settle = (next: 'ready' | 'failed') => { if (read === newestListRead.current) setListRead(next); };
+    setListRead((now) => (now === 'ready' ? now : 'reading again'));
+    refreshMembershipsRef.current().then(() => settle('ready'), () => settle('failed'));
+  }, []);
+
   useEffect(() => {
     // Opening the rail re-reads the active memberships: a campaign revoked
     // since the last dashboard load must not appear as switchable or pinnable.
     // Publishing that read changes the provider callback; keep the opening
     // keyed on visibility and mode so its own result cannot start another read.
     if (!open || mode !== 'authenticated') return;
-    refreshMembershipsRef.current().catch(() => undefined);
-  }, [mode, open]);
+    readList();
+  }, [mode, open, readList]);
 
   useEffect(() => {
     const destination = open ? 0 : -RAIL_WIDTH;
@@ -82,10 +142,10 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
     ]).start();
   }, [open, reduceMotion, scrim, shift]);
 
-  const visibleChannels = channelStore.channels()
-    .filter((channel) => previewHat !== 'member' || !channel.locked)
+  const allChannels = channelStore.channels().filter((channel) => previewHat !== 'member' || !channel.locked);
+  const visibleChannels = allChannels
     .filter((channel) => channel.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const unreadChannels = visibleChannels.filter((channel) => channel.unread > 0).length;
+  const unreadMessages = allChannels.reduce((total, channel) => total + channel.unread, 0);
   const live = mode === 'authenticated';
   const liveChapters = chapterMemberships.filter((chapter) => (
     chapter.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
@@ -123,17 +183,30 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
     try {
       await switchChapter(chapterID);
       onClose();
-    } catch (nextError) {
+    } catch {
       // A refusal usually means the membership is no longer active (revoked
       // mid-session). Re-read the authorized list so the stale row leaves the
       // rail now instead of at the next cold start.
-      refreshChapterMemberships().catch(() => undefined);
-      setActionError(nextError instanceof Error
-        ? nextError.message
-        : 'That campaign could not be selected. Refresh your campaign list and try again.');
+      readList();
+      setActionError(liveLabel("We couldn't switch to that campaign. Refresh your campaign list and try again."));
     } finally {
       setBusyChapter(null);
     }
+  }
+
+  // Half-written messages, and sent ones that were never confirmed, belong to
+  // the open union and end with it (resumeDraftHolder.ts), so the person is
+  // asked before they are lost. The question names no chat and no words.
+  function askChapter(chapterID: string) {
+    const unsent = unsentWordsWait();
+    const unconfirmed = unconfirmedMessagesWait();
+    if (!unsent && !unconfirmed) { void chooseChapter(chapterID); return; }
+    Alert.alert(liveLabel(unsent ? 'You have words you did not send.' : 'We have not confirmed yet that a message of yours was sent.'),
+      liveLabel(!unsent ? 'If you switch, this phone no longer keeps it. Check its chat first.'
+        : unconfirmed ? 'If you switch, they are gone. So is a message we have not confirmed yet.' : 'If you switch, they are gone.'), [
+      { text: liveLabel('Stay'), style: 'cancel' },
+      { text: liveLabel('Switch'), style: 'destructive', onPress: () => { void chooseChapter(chapterID); } },
+    ]);
   }
 
   async function togglePin(chapterID: string, pinned: boolean) {
@@ -144,8 +217,8 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
     } catch {
       // A refused pin means the membership is no longer active; re-read the
       // list so the row leaves the rail like a refused switch does.
-      refreshChapterMemberships().catch(() => undefined);
-      setActionError('The campaign pin could not be changed. Refresh and try again.');
+      readList();
+      setActionError(liveLabel("We couldn't change the campaign pin. Refresh your campaign list and try again."));
     } finally {
       setBusyChapter(null);
     }
@@ -174,26 +247,28 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
               const previewOnly = !live && !chapter.selected;
               const inert = !live || chapter.selected === true || busyChapter !== null;
               return (
+                // blocked-control: the label names why (current chapter, a chapter change in progress, or preview only with sign in to switch); the dashed frame marks a preview tile
                 <Pressable
                   key={chapter.key}
                   accessibilityRole="button"
-                  accessibilityLabel={`${chapter.label} campaign${chapter.selected ? ', current' : previewOnly ? ', preview only. Sign in to switch campaigns' : ''}`}
+                  // Record 14723: a function replacement, so "$&" or "$1" in a chapter name stays as typed.
+                  accessibilityLabel={[liveLabel('{chapter} campaign').replace('{chapter}', () => chapter.label), chapter.selected ? liveLabel('current') : previewOnly ? liveLabel('preview only. Sign in to switch campaigns') : busyChapter !== null ? liveLabel('wait while the campaign changes') : null].filter(Boolean).join(', ')}
                   accessibilityState={{ disabled: inert, selected: chapter.selected === true }}
                   disabled={inert}
-                  onPress={() => { if (live) void chooseChapter(chapter.key); }}
+                  onPress={() => { if (live) askChapter(chapter.key); }}
                   style={[styles.ritemFrame, chapter.selected ? { borderColor: theme.primary } : previewOnly ? { borderColor: theme.border, borderStyle: 'dashed' } : null]}
                 >
                   <View style={[styles.ritem, { backgroundColor: chapter.background, borderColor: theme.primary }]}>
                     <Text style={[styles.ritemText, { color: chapter.foreground }]}>{chapter.label}</Text>
-                    {chapter.selected && unreadChannels > 0 ? (
-                      <View style={[styles.rbadge, { backgroundColor: theme.destructive, borderColor: theme.muted }]}><Text style={[styles.rbadgeText, { color: theme.destructiveForeground }]}>{unreadChannels}</Text></View>
+                    {chapter.selected && unreadMessages > 0 ? (
+                      <View style={[styles.rbadge, { backgroundColor: theme.destructive, borderColor: theme.muted }]}><Text style={[styles.rbadgeText, { color: theme.destructiveForeground }]}>{unreadMessages}</Text></View>
                     ) : null}
                   </View>
                 </Pressable>
               );
             })}
             {!live ? (
-              <View accessible accessibilityLabel="Additional fictional campaigns appear after onboarding" style={[styles.radd, { backgroundColor: theme.card }]}>
+              <View accessible accessibilityLabel={t('Additional fictional campaigns appear after onboarding')} style={[styles.radd, { backgroundColor: theme.card }]}>
                 <Ionicons name="business-outline" size={19} color={theme.primary} />
               </View>
             ) : null}
@@ -202,7 +277,7 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
             <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 20 }} showsVerticalScrollIndicator={false}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close campaign rail"
+                accessibilityLabel={t('Close campaign rail')}
                 onPress={onClose}
                 style={styles.closeButton}
               >
@@ -212,17 +287,20 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
                 <>
                   <View style={styles.panelTitleRow}>
                     <View>
-                      <Text style={[styles.panelTitle, { color: theme.cardForeground }]}>Your campaigns</Text>
-                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>Switching refreshes every role and record for that campaign.</Text>
+                      <Text style={[styles.panelTitle, { color: theme.cardForeground }]}>{liveLabel('Your campaigns')}</Text>
+                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>{liveLabel('Switching refreshes every role and record for that campaign.')}</Text>
                     </View>
                   </View>
+                  {/* Another read may have confirmed the list since. */}
+                  <ChapterListNotice failed={listRead !== 'ready' && resumeDraftReads?.memberships !== true} busy={listRead === 'reading again'} onRetry={readList} onLeave={onClose} />
+                  {busyChapter !== null ? <Text style={{ color: theme.mutedForeground }}>{t('Wait for the current action to finish.')}</Text> : null}
                   {chapterMemberships.length > 1 ? (
                     <View style={[styles.search, { backgroundColor: theme.secondary }]}>
                       <Ionicons name="search" size={15} color={theme.mutedForeground} />
                       <TextInput
-                        accessibilityLabel="Search your campaigns"
+                        accessibilityLabel={t('Search your campaigns')}
                         keyboardAppearance={theme.appearance}
-                        placeholder="Search campaigns"
+                        placeholder={liveLabel('Search campaigns')}
                         placeholderTextColor={theme.quietForeground}
                         value={query}
                         onChangeText={setQuery}
@@ -234,22 +312,22 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
                   {chapterMemberships.length === 0 ? (
                     <View style={[styles.liveEmpty, { backgroundColor: theme.secondary }]}>
                       <Ionicons name="shield-outline" size={24} color={theme.mutedForeground} />
-                      <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>No active campaign membership</Text>
-                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>{NO_CHAPTER_SUBTITLE}</Text>
+                      <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>{liveLabel('No active campaign membership')}</Text>
+                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>{liveLabel('You’re not in a campaign yet. Your organization’s Admin can add you to one.')}</Text>
                     </View>
                   ) : liveChapters.length === 0 ? (
                     <View style={[styles.liveEmpty, { backgroundColor: theme.secondary }]}>
-                      <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>No matching campaign</Text>
-                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>Only active memberships are searchable here.</Text>
+                      <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>{liveLabel('No matching campaign')}</Text>
+                      <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>{liveLabel('Only active memberships are searchable here.')}</Text>
                     </View>
                   ) : (
                     liveChapters.map((chapter) => (
                       <View key={chapter.chapterID} style={[styles.liveChapter, { borderBottomColor: theme.border }, chapter.selected ? [styles.liveChapterSelected, { backgroundColor: theme.secondary }] : null]}>
-                        <Pressable
+                        <ReasonedPressable
                           accessibilityRole="button"
-                          accessibilityLabel={`${chapter.name}${chapter.selected ? ', current campaign' : ', switch campaign'}`}
-                          disabled={chapter.selected || busyChapter !== null}
-                          onPress={() => void chooseChapter(chapter.chapterID)}
+                          accessibilityLabel={`${chapter.name}, ${liveLabel(chapter.selected ? 'current campaign' : 'switch campaign')}`}
+                          disabled={chapter.selected || busyChapter !== null} disabledReason={chapter.selected ? liveLabel('Current campaign') : t('Wait for the current action to finish.')} reasonShown
+                          onPress={() => askChapter(chapter.chapterID)}
                           style={styles.liveChapterMain}
                         >
                           <View style={[styles.liveMark, { backgroundColor: chapter.selected ? theme.primary : theme.muted }]}>
@@ -260,53 +338,53 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
                           <View style={styles.liveChapterCopy}>
                             <Text style={[styles.liveChapterName, { color: theme.foreground }]}>{chapter.name}</Text>
                             <Text style={[styles.liveSub, { color: theme.mutedForeground }]} numberOfLines={2}>
-                              {chapter.selected ? 'Current campaign' : chapter.lastSelectedAt ? 'Recent campaign' : 'Your campaign'}
+                              {liveLabel(chapter.selected ? 'Current campaign' : chapter.lastSelectedAt ? 'Recent campaign' : 'Your campaign')}
                               {chapter.region ? ` · ${chapter.region}` : ''}
                             </Text>
-                            {chapter.roles.length ? <Text style={[styles.roleLine, { color: theme.primary }]}>{chapter.roles.join(' · ')}</Text> : <Text style={[styles.roleLine, { color: theme.primary }]}>Worker</Text>}
+                            <Text style={[styles.roleLine, { color: theme.primary }]}>{[...chapter.roles.map((role) => catalogLabel(LIVE_STAFF_ROLE_LABELS[role])), ...chapterOfficeLabels(chapter, language)].join(' · ') || t('Worker')}</Text>
                           </View>
-                        </Pressable>
-                        <Pressable
+                        </ReasonedPressable>
+                        <ReasonedPressable
                           accessibilityRole="button"
-                          accessibilityLabel={`${chapter.pinned ? 'Unpin' : 'Pin'} ${chapter.name}`}
-                          disabled={busyChapter !== null}
+                          accessibilityLabel={`${liveLabel(chapter.pinned ? 'Unpin' : 'Pin')} ${chapter.name}`}
+                          disabled={busyChapter !== null} disabledReason={t('Wait for the current action to finish.')} reasonShown
                           hitSlop={8}
                           onPress={() => void togglePin(chapter.chapterID, chapter.pinned)}
                           style={styles.pinButton}
                         >
                           <Ionicons name={chapter.pinned ? 'star' : 'star-outline'} size={20} color={chapter.pinned ? theme.primary : theme.mutedForeground} />
-                        </Pressable>
+                        </ReasonedPressable>
                       </View>
                     ))
                   )}
                   {chapterMemberships.length === 1 ? (
-                    <Text style={[styles.singleNote, { color: theme.mutedForeground }]}>This account currently belongs to one campaign. Additional active campaign memberships will appear here automatically.</Text>
+                    <Text style={[styles.singleNote, { color: theme.mutedForeground }]}>{liveLabel('This account currently belongs to one campaign. Additional active campaign memberships will appear here automatically.')}</Text>
                   ) : null}
                 </>
               ) : (
                 <>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Open Harborview Care United campaign"
+                accessibilityLabel={t('Open Harborview Care United campaign')}
                 onPress={() => { void haptics.select(); onClose(); router.push('/campaign'); }}
                 style={styles.panelTitleRow}
               >
-                <Text style={[styles.panelTitle, { color: theme.cardForeground }]}>Harborview Care United</Text>
+                <Text style={[styles.panelTitle, { color: theme.cardForeground }]}>{liveLabel('Harborview Care United')}</Text>
                 <Ionicons name="chevron-forward" size={16} color={theme.mutedForeground} />
               </Pressable>
               <View style={[styles.search, { backgroundColor: theme.secondary }]}>
                 <Ionicons name="search" size={15} color={theme.mutedForeground} />
                 <TextInput
-                  accessibilityLabel="Search campaign channels"
+                  accessibilityLabel={t('Search campaign channels')}
                   keyboardAppearance={theme.appearance}
-                  placeholder="Jump to a channel…"
+                  placeholder={liveLabel('Jump to a channel…')}
                   placeholderTextColor={theme.quietForeground}
                   value={query}
                   onChangeText={setQuery}
                   style={[styles.searchInput, { color: theme.foreground }]}
                 />
               </View>
-              <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>ONLINE NOW</Text>
+              <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{liveLabel('ONLINE NOW')}</Text>
               <View style={styles.people}>
                 {previewPeople.filter((person) => person.on).map((person) => (
                   <View key={person.init} style={styles.person}>
@@ -318,7 +396,7 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
                   </View>
                 ))}
               </View>
-              <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>CHANNELS</Text>
+              <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{liveLabel('CHANNELS')}</Text>
               {visibleChannels.map((channel) => (
                 <Pressable
                   key={channel.id}
@@ -341,13 +419,13 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
                   the same grammar. */}
               {visibleChannels.length === 0 ? (
                 <View style={[styles.liveEmpty, { backgroundColor: theme.secondary }]}>
-                  <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>No channels match that search</Text>
-                  <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>Clear the search to see every channel your role can open.</Text>
+                  <Text style={[styles.liveEmptyTitle, { color: theme.foreground }]}>{liveLabel('No channels match that search')}</Text>
+                  <Text style={[styles.liveSub, { color: theme.mutedForeground }]}>{liveLabel('Clear the search to see every channel your role can open.')}</Text>
                 </View>
               ) : null}
-              <View accessible accessibilityLabel="Coworker invitations are managed by campaign administrators" style={styles.channelRow}>
+              <View accessible accessibilityLabel={t('Coworker invitations are managed by campaign Admins')} style={styles.channelRow}>
                 <View style={[styles.hash, { backgroundColor: theme.secondary }]}><Ionicons name="person-add-outline" size={15} color={theme.primary} /></View>
-                <Text style={[styles.channelName, { color: theme.primary, ...typeface.control }]}>Invites are managed by campaign administrators</Text>
+                <Text style={[styles.channelName, { color: theme.primary, ...typeface.control }]}>{liveLabel('Invites are managed by campaign Admins')}</Text>
               </View>
                 </>
               )}
@@ -362,7 +440,7 @@ export function ChapterRail({ open, onClose }: { open: boolean; onClose: () => v
 
 const styles = StyleSheet.create({
   overlay: { flex: 1 },
-  scrim: { backgroundColor: 'rgba(10,6,14,0.45)' },
+  scrim: { backgroundColor: overlayDim },
   railwrap: { position: 'absolute', top: 0, bottom: 0, left: 0, width: RAIL_WIDTH, flexDirection: 'row' },
   rail: { width: 76, alignItems: 'center', gap: 14, paddingBottom: 20 },
   ritemFrame: { borderRadius: 20, padding: 2, borderWidth: 3, borderColor: 'transparent' },
@@ -372,15 +450,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -4,
     right: -4,
-    minWidth: 18,
-    height: 18,
+    minWidth: 20,
+    height: 20,
     borderRadius: 99,
     borderWidth: 2.5,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  rbadgeText: { fontSize: 10, ...typeface.controlStrong },
+  rbadgeText: { fontSize: 11, lineHeight: 15, ...typeface.controlStrong },
   radd: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   panel: { flex: 1, borderTopRightRadius: 24, borderBottomRightRadius: 24, marginVertical: 8, overflow: 'hidden', paddingHorizontal: 18 },
   closeButton: { alignSelf: 'flex-end', width: minimumTouchTarget, height: minimumTouchTarget, alignItems: 'center', justifyContent: 'center' },
@@ -394,7 +472,7 @@ const styles = StyleSheet.create({
   personAv: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   personInit: { ...typeface.controlStrong, fontSize: 15 },
   presence: { position: 'absolute', right: -2, bottom: -2, width: 12, height: 12, borderRadius: 6, borderWidth: 2.5 },
-  personName: { fontSize: 10.5, ...typeface.control },
+  personName: { fontSize: 11, lineHeight: 15, ...typeface.control },
   channelRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 12, minHeight: minimumTouchTarget },
   hash: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   hashText: { ...typeface.controlStrong, fontSize: 14 },
@@ -412,7 +490,7 @@ const styles = StyleSheet.create({
   liveMarkText: { fontSize: 12, ...typeface.controlStrong },
   liveChapterCopy: { flex: 1, gap: 1 },
   liveChapterName: { fontSize: 15, lineHeight: 20, ...typeface.controlStrong },
-  roleLine: { fontSize: 11.5, lineHeight: 16, ...typeface.controlStrong, textTransform: 'capitalize' },
+  roleLine: { fontSize: 11.5, lineHeight: 16, ...typeface.controlStrong },
   pinButton: { width: minimumTouchTarget, height: minimumTouchTarget, alignItems: 'center', justifyContent: 'center' },
   singleNote: { fontSize: 12, lineHeight: 18, marginTop: 14 },
 });

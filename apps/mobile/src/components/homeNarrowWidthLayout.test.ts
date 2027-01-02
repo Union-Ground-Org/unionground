@@ -75,7 +75,7 @@ describe('Home narrow-width text (320 pt, October 10 2026)', () => {
   it('leaves the wide-width layout alone: the serif heading and the column keep their declared geometry', () => {
     expect(home).toContain('greeting: { fontFamily: Platform.select({ ios: \'Georgia\', default: \'serif\' }), fontWeight: \'600\', fontSize: 23, color: theme.foreground, lineHeight: 26 },');
     expect(home).toContain('hi: { fontSize: 12.5, color: theme.mutedForeground, ...typeface.control },');
-    expect(home).toContain('statLabel: { fontSize: 10.5, color: theme.mutedForeground, ...typeface.control, lineHeight: 13, marginTop: 2 },');
+    expect(home).toContain('statLabel: { fontSize: 11, color: theme.mutedForeground, ...typeface.control, lineHeight: 15, marginTop: 2 },');
     expect(home).toContain('title: { flex: 1 },');
     // The top chrome itself belongs to
     // REQ-UG-MOBILE-TOP-CHROME-PROGRESSIVE-BLUR-FLOATING-PILL-20261010; this

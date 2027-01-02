@@ -9,6 +9,9 @@ const secureStore = vi.hoisted(() => ({
 vi.mock('expo-secure-store', () => secureStore);
 
 import { loadThemePreference, saveThemePreference } from './themePreference';
+const legacy = 'union-ground.native-theme.v1';
+const reward = 'union-ground.native-theme.v2';
+
 
 describe('device-local native theme preference', () => {
   beforeEach(() => {

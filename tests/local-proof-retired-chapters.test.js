@@ -27,7 +27,7 @@ describe("local proofs seed only chapters that exist", () => {
     expect(retired).toEqual(expect.arrayContaining(["wor", "bos", "dcf-wor"]));
   });
 
-  it.each(PROOFS_THAT_OWN_THEIR_CHAPTER)("%s names no retired chapter", (path) => {
+  it.each(PROOFS_THAT_OWN_THEIR_CHAPTER)("%s names no retired campaign", (path) => {
     const source = readFileSync(path, "utf8");
     const named = retired.filter((id) => source.includes(`'${id}'`) || source.includes(`"${id}"`));
     expect(named).toEqual([]);

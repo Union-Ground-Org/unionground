@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { act, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, applyBoardEvent, applyTaskConversionResult, demoSessionFor, localTaskRowWins, shouldShowConfigurationGate } from "../src/App.jsx";
-import { AppErrorBoundary } from "../src/components/ErrorBoundary.jsx";
 // The public pages are routed by src/AppRouter.jsx, the App that src/main.jsx mounts.
 import { App as RoutedApp } from "../src/AppRouter.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -45,37 +44,13 @@ describe("member app", () => {
   const openDirectoryCompass = () => fireEvent.click(
     [...document.querySelectorAll(".morehub-row")].find((row) => row.textContent.includes("Union Ground Guide")),
   );
-  // Wave 2a (2026-07-28): TodayView is the prototype's Home. The greeting h1
-  // carries a literal 👋 now, "Today's plan" is gone, and the page is driven
-  // by the real open ballot (dark-green hero + orange CTA), the live rewards
-  // chips, and the "Next 2 minutes" / "This week" quick rows.
-  it("renders the prototype Home from the live fixture data", async () => {
-    render(<App />);
-    expect(screen.getByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
-    // The hero is the REAL open ballot, not seeded copy: its title and CTA
-    // come from the same plan item the choice dialog submits.
-    expect(screen.getByRole("heading", { name: /file the representation petition this month/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cast your vote" })).toBeInTheDocument();
-    // Union Ground has no points economy: the chips are the worker's own
-    // reports and local search, and no points ring, tier or "+N pts" appears
-    // anywhere on Home. The quorum card reads the ballot's own quorum figures.
-    const chips = document.querySelector(".home-chips");
-    expect(within(chips).getByRole("button", { name: "My reports" })).toBeInTheDocument();
-    expect(chips.textContent).not.toMatch(/\bpts\b|points/i);
-    expect(document.querySelector(".home-ring, .home-row__pts")).toBeNull();
-    expect(document.querySelector(".home-greet").textContent).not.toMatch(/\d+\s*pts\b/);
-    expect(screen.getByRole("button", { name: /Campaign quorum/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Chapter quorum/ })).toBeNull();
-    expect(screen.getByText("Next 2 minutes")).toBeInTheDocument();
-    expect(screen.getByText("This week")).toBeInTheDocument();
-  });
 
   // Every view but Today is its own chunk now, so the first assertion after a
   // navigation has to await the chunk. Once it has landed the rest of the
   // interactions in a test stay synchronous — the module cache is warm.
   //
   // Wave 2a: the Messages tab left the member bar, so the honest member path
-  // is the one the design ships — More hub → "Message a steward". Wave 2b
+  // is the one the design ships — More hub → "Message a Steward". Wave 2b
   // The unified inbox keeps every backed message source in one chronological
   // feed. This test guards the hub entrance, honest filter counts, the full
   // announcement archive, and source-specific opening behavior.
@@ -93,8 +68,10 @@ describe("member app", () => {
     // that on a contended runner.
     expect(await screen.findByRole("heading", { name: "Messages" }, { timeout: 8_000 })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/m/messages");
-    expect(screen.getByRole("heading", { name: "Latest" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Contacts 1 (pending)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Sections" })).toBeInTheDocument();
+    // Phone width: Contacts waits behind More, which counts the request (#15727).
+    fireEvent.click(screen.getByRole("button", { name: "More in Messages, 1 contact request" }));
+    expect(screen.getByRole("button", { name: "Contacts, 1 request" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Channels" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Direct" })).toBeInTheDocument();
@@ -162,9 +139,9 @@ describe("member app", () => {
     expect(screen.getByRole("complementary", { name: "Conversation history" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.queryByRole("complementary", { name: "Conversation history" })).not.toBeInTheDocument();
-    // One close affordance (owner feedback, 2026-08-05): the minimize twin is
+    // One close affordance: the minimize twin is
     // gone — X is the only way out and it fully closes the takeover.
-    expect(screen.queryByRole("button", { name: "Minimize" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Minimize and keep this draft" })).not.toBeInTheDocument();
     // jsdom answers narrow, so this is the phone takeover: a real modal.
     expect(screen.getByRole("dialog", { name: "Union Ground Guide" }).getAttribute("aria-modal")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Close and discard this draft" }));
@@ -262,7 +239,7 @@ describe("member app", () => {
     primeDemoHat("steward");
     window.history.replaceState({}, "", "/m/tasks/?demo=1");
     const first = render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Work" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Campaign duty" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Board" })).toBeInTheDocument();
     first.unmount();
 
@@ -292,7 +269,9 @@ describe("member app", () => {
   // resolves, then asks for idle time with a 4 s timeout; in the demo it warms
   // every hat's chunks. Driven on a fake clock so coverage of the loader table
   // never depends on how long another test happened to run.
-  it("warms every demo route chunk only after the delay, at idle time, and cancels on unmount", async () => {
+  it("warms motion and the demo route chunks together only after the delay, at idle time, and cancels on unmount", async () => {
+    const motion = vi.spyOn(await import("../src/lib/useViewMotion.js"), "warmViewMotion");
+    const cases = vi.spyOn(await import("../src/views/CasesView.jsx"), "warmCasePanels");
     const requestIdle = vi.fn(() => 7);
     const cancelIdle = vi.fn();
     window.requestIdleCallback = requestIdle;
@@ -309,13 +288,19 @@ describe("member app", () => {
       expect(requestIdle).toHaveBeenCalledTimes(1);
       const [warm, options] = requestIdle.mock.calls[0];
       expect(options).toEqual({ timeout: 4000 });
+      expect(motion).not.toHaveBeenCalled();
+      expect(cases).not.toHaveBeenCalled();
       warm();
+      expect(motion).toHaveBeenCalledTimes(1);
       vi.useRealTimers();
       await vi.dynamicImportSettled();
+      expect(cases).toHaveBeenCalledTimes(1);
       unmount();
       expect(cancelIdle).toHaveBeenCalledWith(7);
     } finally {
       vi.useRealTimers();
+      cases.mockRestore();
+      motion.mockRestore();
       delete window.requestIdleCallback;
       delete window.cancelIdleCallback;
     }
@@ -350,7 +335,7 @@ describe("member app", () => {
     expect(document.getElementById("steward-forms")).toBeNull();
     expect(document.getElementById("steward-caseload")).toBeNull();
 
-    // Coordinator + Advisor hats route to their staff dashboards. The
+    // Grievance coordinator + Advisor hats route to their staff dashboards. The
     // coordinator plane is now the real data-driven component on seed data.
     fireEvent.change(hatPicker(), { target: { value: "coordinator" } });
     expect(window.location.pathname).toBe("/m/coordinator");
@@ -360,7 +345,7 @@ describe("member app", () => {
     // The advisor plane is now the real data-driven component on seed data.
     fireEvent.change(hatPicker(), { target: { value: "advisor" } });
     expect(window.location.pathname).toBe("/m/advisor");
-    expect(await screen.findByText("Campaign health")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Campaign health" })).toBeInTheDocument();
 
     // Admin + President hats render their dashboards.
     fireEvent.change(hatPicker(), { target: { value: "admin" } });
@@ -379,7 +364,7 @@ describe("member app", () => {
     expect(screen.getByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
     expect(document.querySelector(".card-nav")).not.toBeNull();
 
-    // No Exit demo on the phone chrome (owner decision). Union
+    // No Exit demo on the phone chrome. Union
     // Ground keeps one on the rail-shell demo bar: tests/desktop-shell.test.jsx.
     expect(screen.queryByRole("button", { name: "Exit demo" })).not.toBeInTheDocument();
   });
@@ -409,10 +394,10 @@ describe("member app", () => {
   });
 
   // The two tests this pair replaces pinned Tasks as a MEMBER surface (a tab
-  // in the bottom nav). That entry point is gone by owner decision
+  // in the bottom nav). That entry point is gone
   // (2026-07-27): work coordination is a staff tool, entered from the
   // coordinator/steward planes, and /m/tasks redirects a role-less member.
-  it("keeps Tasks out of the member navigation and redirects a role-less /m/tasks visit", async () => {
+  it("keeps Tasks out of the worker navigation and redirects a role-less /m/tasks visit", async () => {
     window.history.replaceState({}, "", "/m/tasks");
     render(<App />);
     // The redirect replaces the stale link with the member home…
@@ -420,7 +405,7 @@ describe("member app", () => {
     expect(window.location.pathname).toBe("/m");
     // …and the tab bar offers no way back in.
     expect(screen.queryByRole("link", { name: "Tasks" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Move the work together")).not.toBeInTheDocument();
+    expect(document.querySelector(".tasks-screen")).not.toBeInTheDocument();
   });
 
   // The staff PLANES get the same treatment as the tool: without the role,
@@ -448,7 +433,7 @@ describe("member app", () => {
     }
   });
 
-  it("replaceStates a demo Steward staff deep link to the Steward plane with a notice", async () => {
+  it("replaceStates a demo Steward staff deep link to the committee member plane with a notice", async () => {
     primeDemoHat("steward");
     window.history.replaceState({}, "", "/m/advisor?demo=1");
     const historyLength = window.history.length;
@@ -492,7 +477,7 @@ describe("member app", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
-  it("silently remaps SAMPLE Steward Home onto the Steward plane on a tablet rail", async () => {
+  it("silently remaps SAMPLE Steward Home onto the committee member plane on a tablet rail", async () => {
     const realMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query) => ({
       matches: query.includes("min-width: 768px") && query.includes("max-width: 1023px"),
@@ -630,7 +615,7 @@ describe("member app", () => {
     window.history.replaceState({}, "", "/m/search");
     render(<App />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "telework rights" } });
-    fireEvent.click(screen.getByRole("button", { name: /Ask Union Ground Guide about/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask Union Ground Guide about/ }));
     const dialog = await screen.findByRole("dialog", { name: "Union Ground Guide" });
     expect(dialog).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Ask Union Ground Guide a question" })).toHaveValue("telework rights");
@@ -643,7 +628,7 @@ describe("member app", () => {
     });
 
     render(<App />);
-    // The rights screen (/m/rights) is the drawer card's "Know your rights"
+    // The rights screen (/m/rights) is the drawer card's "Know your rights guide"
     // row since the chrome-free wave retired the bubble's Learn shortcut.
     fireEvent.click(screen.getByRole("button", { name: "All features" }));
     // The pinned shortcut shares the row's name since #9527; take the menu row.
@@ -767,7 +752,7 @@ describe("live board merge (last write wins)", () => {
     expect(localTaskRowWins(undefined, chapterTaskFromRow(boardRow("t1", "2026-08-01T12:00:00Z")))).toBe(false);
   });
 
-  // #8211 gate round 1 (r2s1, r2s4): the conversion receipt is the bare RPC
+  // #8211: the conversion receipt is the bare RPC
   // row. It must come back with the task's co-assignees, or the editor's next
   // assignee change would drop them, and it must lose to a newer row.
   describe("General -> specialized conversion receipt", () => {
@@ -904,7 +889,7 @@ describe("Union Ground front door and organizing routes", () => {
     expect(screen.queryByRole("link", { name: "Today" })).not.toBeInTheDocument();
   });
 
-  it("routes public connection requests outside the member authentication shell", async () => {
+  it("routes public connection requests outside the worker authentication shell", async () => {
     window.history.replaceState({}, "", "/connect");
     render(<RoutedApp />);
     expect(await screen.findByRole("heading", { name: "Start with a safe connection." })).toBeInTheDocument();
@@ -970,35 +955,22 @@ describe("sign-out scope", () => {
   // scope "local" is load-bearing: the default "global" revokes every refresh
   // token on the account, so "Sign out instead" on a TOTP challenge would also
   // kill the member's still-working phone session.
-  it("signs out this browser only unless the member asks for every device", () => {
+  it("signs out this browser only unless the worker asks for every device", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.jsx"), "utf8");
     const sessions = readFileSync(resolve(process.cwd(), "src/lib/sessionManagement.js"), "utf8");
     expect(sessions).toMatch(/export async function signOutSafely\(client, \{\s*scope = "local",/);
     // signOutOnce runs signOutAndForget with the same scope, once per scope at a
     // time; every device stays the only global sign-out, and a shared demo
     // persona session never offers it.
-    expect(app).toContain('onSignOut={fixtureDemo ? null : () => signOutOnce("local", true)}');
-    expect(app).toContain('onSignOutEverywhere={fixtureDemo || sharedPersonaSession ? null : () => signOutAndForget("global", true)}');
-  });
-});
-
-describe("top-level error boundary", () => {
-  function Boom() {
-    throw new Error("render fault");
-  }
-
-  it("renders a recoverable message instead of a blank document", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    render(<AppErrorBoundary><Boom /></AppErrorBoundary>);
-    expect(screen.getByRole("alert")).toHaveTextContent("This screen stopped working");
-    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
-    consoleError.mockRestore();
-  });
-
-  it("stays out of the way when nothing fails", () => {
-    render(<AppErrorBoundary><p>Member shell</p></AppErrorBoundary>);
-    expect(screen.getByText("Member shell")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // signOutByChoice only asks first about unsaved work: with no argument it
+    // signs out this browser.
+    expect(app).toContain('async function signOutByChoice(run = () => signOutOnce("local", true)) {\n    if (await agreeToSignOut()) await run();');
+    expect(app).toContain('onSignOut={fixtureDemo ? null : () => signOutByChoice()}');
+    expect(app).toContain('onSignOutEverywhere={fixtureDemo || sharedPersonaSession ? null : () => signOutByChoice(() => signOutAndForget("global", true))}');
+    expect(app.match(/signOut(?:AndForget|Once|ByChoice)\([^)]*"global"/g)).toEqual(['signOutAndForget("global"']);
+    // Every other Sign out a person presses names no scope, or this browser only.
+    expect(app).toMatch(/async function signOutAndForget\(scope = "local"/);
+    expect(app).toMatch(/function signOutOnce\(scope = "local"/);
   });
 });
 

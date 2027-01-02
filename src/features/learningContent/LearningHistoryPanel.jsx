@@ -1,6 +1,9 @@
+import { BusyButton } from "../../components/BusyControls.jsx";
 import { useEffect, useId, useRef, useState } from "react";
 import { LEARNING_HISTORY_ACTIONS, LEARNING_PAGE_SIZE, learningErrorKind } from "./model.js";
+import { usePersonTimeZone } from "../../lib/groupTimeZones.js";
 import { formatLearningInstant } from "./time.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const EMPTY = Object.freeze([]);
 const SNAPSHOT_FIELDS = [
@@ -32,6 +35,7 @@ function SnapshotView({ snapshot, tr }) {
 // The audited revisions of one item, 40 at a time, newest first. A version
 // can be copied back into the editor; saving it is a new, audited revision.
 export function LearningHistoryPanel({ api, scope, item, tr, onCopy }) {
+  const zone = usePersonTimeZone();
   const titleId = useId();
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -85,7 +89,7 @@ export function LearningHistoryPanel({ api, scope, item, tr, onCopy }) {
       <button type="button" className="lc-button lc-button--quiet" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((value) => !value)}>
         {open ? tr("history.hide") : tr("history.show")}
       </button>
-      {copied ? <p className="lc-status" role="status">{tr("history.copied")}</p> : null}
+      {copied ? <SpokenMessage className="lc-status">{tr("history.copied")}</SpokenMessage> : null}
       {open ? (
         <div id={listId}>
           {!current ? <p className="lc-status" role="status">{tr("history.loading")}</p> : null}
@@ -97,7 +101,7 @@ export function LearningHistoryPanel({ api, scope, item, tr, onCopy }) {
                 <li key={`${entry.revision}-${entry.action}-${entry.changedAt}`} className="lc-history__entry">
                   <p className="lc-history__line">
                     <strong>{tr("history.entry", { revision: entry.revision, action: actionLabel(entry.action) })}</strong>
-                    {" · "}<time dateTime={entry.changedAt}>{formatLearningInstant(entry.changedAt, scope.locale)}</time>
+                    {" · "}<time dateTime={entry.changedAt}>{formatLearningInstant(entry.changedAt, scope.locale, zone)}</time>
                     {" · "}<span>{author(entry.changedBy)}</span>
                   </p>
                   {entry.snapshot ? (
@@ -112,7 +116,7 @@ export function LearningHistoryPanel({ api, scope, item, tr, onCopy }) {
             </ol>
           ) : null}
           {current?.hasMore ? (
-            <button type="button" className="lc-button lc-button--quiet" disabled={current.loadingMore} onClick={loadMore}>{tr("history.loadMore")}</button>
+            <BusyButton type="button" className="lc-button lc-button--quiet" pending={current.loadingMore} onClick={loadMore}>{tr("history.loadMore")}</BusyButton>
           ) : null}
           {current?.status === "ready" && current.error ? <p className="lc-error" role="alert">{tr(`error.${current.error}`)}</p> : null}
         </div>

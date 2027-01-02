@@ -1,0 +1,21 @@
+{
+  "note": "#13762 area 7: the weekly check-in's two client functions. The member's calls run with one open week of the member's own chapter and the held switches released, inside that call's savepoint (tests/helpers/weekly-checkin-non-interference.mjs); every other persona meets the held switch, as Production does. tests/pulse-weekly-checkin-client-db.test.js proves the person, chapter, organization, hat and demo boundaries with real weeks and answers.",
+  "functions": {
+    "get_weekly_checkin(p_hat text)": {
+      "reason": "The member reads the own chapter's open week whole: its fixed id, the closing time and the caller's own empty answer. Another organization, chapter or unit cannot change any of it.",
+      "arguments": {
+        "p_hat": "member"
+      }
+    },
+    "save_weekly_checkin(p_period uuid, p_operation text, p_expected uuid, p_workload text, p_safety text)": {
+      "reason": "A withdrawal by a member who has not answered passes every caller, chapter and week check, reaches the private dispatcher and answers stale without writing, so the whole answer is stable. A week of another chapter and an unknown week both answer unavailable (dedicated proof).",
+      "arguments": {
+        "p_period": "13762000-0000-4000-8000-000000000001",
+        "p_operation": "withdraw",
+        "p_expected": "13762000-0000-4000-8000-000000000001",
+        "p_workload": null,
+        "p_safety": null
+      }
+    }
+  }
+}

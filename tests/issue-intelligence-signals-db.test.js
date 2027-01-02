@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -120,6 +121,176 @@ live("issue intelligence signals on an owned disposable database", () => {
     // No counts, people or source text leave the database.
     expect(JSON.stringify(staff.data)).not.toMatch(/contributors|evidence"|Private narrative|Can someone explain|@example/);
   });
+
+  const spread = { family: "same_shift_pay_spread", threadKey: "same-shift-pay-spread" };
+  const repeated = { family: "repeated_wage_practice", threadKey: "repeated-wage-practice" };
+  const payPatterns = async (request) => {
+    const result = await request;
+    expect(result.code, result.message).toBe("");
+    return result.data.signals.filter((item) => item.family !== "contract_rights_confusion");
+  };
+  const offer = async (worker, day, rate, facility = "Private facility") => {
+    const id = randomUUID();
+    await db.query(`insert into public.member_evidence_log_entries
+      (id, organization_id, chapter_id, user_id, entry_kind, title, notes, time_zone,
+       pay_offer_facility, pay_offer_agency, pay_offer_role, pay_offer_currency, pay_offer_rate_cents,
+       pay_offer_shift_date, pay_offer_shift_start, pay_offer_shift_end, shared_with_steward, shared_at)
+      values ($1,$2,$3,$4,'pay_offer','Secret title','Never read this','UTC',$5,'App','RN','USD',$6,
+        current_date - $7::int, current_date - $7::int + time '08:00', current_date - $7::int + time '16:00',true,now())`,
+    [id, ids.org, chapter, worker, facility, rate, day]);
+    await db.query("insert into private.pay_offer_pool_consents values ($1)", [id]);
+    return id;
+  };
+
+  async function selectSecondChapter(worker, session) {
+    const second = `${prefix}-second`;
+    await db.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values ($1,$1,$1,$2,false,9913)", [second, ids.org]);
+    await db.query("insert into public.member_chapter_memberships(user_id,chapter_id) values ($1,$2)", [worker, second]);
+    const switched = await as(worker, session, "select public.switch_my_chapter($1) data", [second]);
+    expect(switched, switched.message).toMatchObject({ code: "", data: { chapterId: second } });
+    return second;
+  }
+
+  it("keeps both families at fifteen when a worker switches chapters, only while eligible in the offer chapter", async () => {
+    const worker = randomUUID();
+    const session = randomUUID();
+    await signedIn(worker, session, ids.org, chapter);
+    await db.query(`update public.platform_setting_definitions set release_at = null where key in
+      ('features.rights.pay_and_proof_log','features.rights.pay_offer_ranges','features.intelligence.pay_practice_signals')`);
+    for (const day of [1, 2]) {
+      for (const [index, id] of people.slice(0, 14).entries()) await offer(id, day, index ? 3300 : 4700);
+    }
+    const patterns = () => payPatterns(asMember());
+    expect(await patterns()).toEqual([]);
+    const first = await offer(worker, 1, 3300);
+    const second = await offer(worker, 2, 3300);
+    expect(await patterns()).toEqual([spread, repeated]);
+    await selectSecondChapter(worker, session);
+    expect(await patterns()).toEqual([spread, repeated]);
+    expect(await payPatterns(read(worker, session, "member"))).toEqual([]);
+    expect(await payPatterns(read(ids.otherAdmin, ids.otherSession, "member"))).toEqual([]);
+
+    await setting("limits.intelligence.issue_signal_min_segment", 16);
+    expect(await patterns()).toEqual([]);
+    await setting("limits.intelligence.issue_signal_min_segment", 15);
+    expect(await patterns()).toEqual([spread, repeated]);
+    for (const [sql, scope] of [
+      ["update public.member_chapter_memberships set status='revoked', revoked_at=now() where user_id=$1 and chapter_id=$2", chapter],
+      ["update public.organization_memberships set status='revoked', revoked_at=now() where user_id=$1 and organization_id=$2", ids.org],
+    ]) {
+      await db.query("savepoint revoke_membership");
+      await db.query(sql, [worker, scope]);
+      expect(await patterns()).toEqual([]);
+      await db.query("rollback to savepoint revoke_membership");
+    }
+    expect(await patterns()).toEqual([spread, repeated]);
+    await db.query("delete from private.pay_offer_pool_consents where entry_id=$1", [first]);
+    expect(await patterns()).toEqual([spread]);
+    await db.query("update public.member_evidence_log_entries set shared_with_steward=false, shared_at=null where id=$1", [second]);
+    expect(await patterns()).toEqual([]);
+  }, 60000);
+
+  // A steward's read of these offers is the slow part: a member's ten reads above take a tenth of a second
+  // in all. As one case the checks below took 10 to 46 s in green runs and passed the 60 s limit on a slow
+  // runner (merge queue, January 1, 2027), so four cases share them, each on its own fixture.
+  async function shiftTeam() {
+    const steward = randomUUID();
+    const session = randomUUID();
+    await signedIn(steward, session, ids.org, chapter, ["steward"]);
+    const unit = (await db.query("insert into private.chapter_units(organization_id,chapter_id,name,is_default) values ($1,$2,'Shift team',false) returning id", [ids.org, chapter])).rows[0].id;
+    const workers = [...people];
+    while (workers.length < 25) workers.push(await person(ids.org, chapter));
+    await db.query("insert into private.chapter_unit_members(user_id,chapter_id,unit_id) select unnest($1::uuid[]),$2,$3", [workers, chapter, unit]);
+    await db.query("update public.platform_setting_definitions set release_at = null where key in ('features.rights.pay_and_proof_log','features.rights.pay_offer_ranges')");
+    return { steward, session, unit, workers, patterns: (request = read(steward, session, "steward")) => payPatterns(request) };
+  }
+  const releasePaySignals = () => db.query("update public.platform_setting_definitions set release_at = null where key = 'features.intelligence.pay_practice_signals'");
+  async function cover({ steward, unit }) {
+    await db.query("insert into public.member_roles(user_id, role, chapter_id) values ($1,'steward',$2)", [steward, chapter]);
+    await db.query("insert into public.member_role_chapters(user_id, role, chapter_id) values ($1,'steward',$2)", [steward, chapter]);
+    await scopeFixtureSteward(db, steward, chapter, unit);
+  }
+  const firstShift = async ({ workers }) => {
+    for (const worker of workers.slice(0, 24)) await offer(worker, 1, 3300);
+    await offer(workers[0], 1, 4700);
+  };
+  const secondShift = async ({ workers }) => {
+    for (const worker of workers) await offer(worker, 2, worker === workers[0] ? 4700 : 3300);
+  };
+  // Both shifts shared, pooled and covered: the steward sees both families.
+  async function coveredShifts() {
+    const team = await shiftTeam();
+    await releasePaySignals();
+    await firstShift(team);
+    const last = await offer(team.workers[24], 1, 4700);
+    await cover(team);
+    await secondShift(team);
+    return { ...team, last };
+  }
+
+  it("requires live sharing, pooling and distinct covered workers per shift before surfacing a pay family", async () => {
+    const team = await shiftTeam();
+    const { workers, patterns } = team;
+    await firstShift(team);
+    await offer(workers[24], 1, 4700, "Different place");
+    expect(await patterns(asMember())).toEqual([]);
+    await releasePaySignals();
+    expect(await patterns()).toEqual([]);
+    expect(await patterns(asMember())).toEqual([spread]);
+    await offer(workers[24], 1, 4700);
+    // The hat alone does not confer coverage. Assign this unit explicitly.
+    expect(await patterns()).toEqual([]);
+    await cover(team);
+    expect(await patterns()).toEqual([spread]);
+    expect(await patterns(asAdmin())).toEqual([]);
+    expect(await patterns(read(ids.otherAdmin, ids.otherSession, "member"))).toEqual([]);
+    expect((await asMember("steward")).code).toBe("42501");
+    await secondShift(team);
+    expect(await patterns()).toEqual([spread, repeated]);
+    expect(await patterns(asMember())).toEqual([spread, repeated]);
+    await db.query("delete from public.member_chapter_memberships where user_id=$1 and chapter_id=$2", [ids.member, chapter]);
+    expect((await asMember()).code).toBe("42501");
+  }, 60000);
+
+  it("keeps a worker's offers after they switch chapters, only while the steward covers them where the offers were made", async () => {
+    const { steward, session, unit, workers, patterns } = await coveredShifts();
+    const worker = workers[24];
+    const workerSession = randomUUID();
+    await db.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values ($1,$2,now(),now(),'aal2')", [workerSession, worker]);
+    const second = await selectSecondChapter(worker, workerSession);
+    expect(await patterns()).toEqual([spread, repeated]);
+    // Coverage in the worker's new selection alone cannot qualify their original offers.
+    await db.query("insert into public.member_chapter_memberships(user_id,chapter_id) values ($1,$2)", [steward, second]);
+    await db.query("insert into public.member_role_chapters(user_id, role, chapter_id) values ($1,'steward',$2)", [steward, second]);
+    const otherUnit = (await db.query("insert into private.chapter_units(organization_id,chapter_id,name,is_default) values ($1,$2,'Other team',false) returning id", [ids.org, second])).rows[0].id;
+    await scopeFixtureSteward(db, steward, second, otherUnit);
+    await db.query("insert into private.chapter_unit_members(user_id,chapter_id,unit_id) values ($1,$2,$3)", [worker, second, otherUnit]);
+    await db.query("delete from private.chapter_unit_members where user_id=$1 and unit_id=$2", [worker, unit]);
+    expect(await as(steward, session, "select public.staff_can_see_user($1,'steward') data", [worker])).toMatchObject({ code: "", data: true });
+    expect(await patterns()).toEqual([]);
+    expect(await patterns(asMember())).toEqual([spread, repeated]);
+  }, 60000);
+
+  it("drops a shift once one of its offers is no longer pooled or shared", async () => {
+    const { last, patterns } = await coveredShifts();
+    await db.query("delete from private.pay_offer_pool_consents where entry_id = $1", [last]);
+    expect(await patterns()).toEqual([spread]);
+    await db.query("insert into private.pay_offer_pool_consents values ($1)", [last]);
+    await db.query("update public.member_evidence_log_entries set shared_with_steward=false, shared_at=null where id=$1", [last]);
+    expect(await patterns()).toEqual([spread]);
+  }, 60000);
+
+  it("shows a steward no pay family under the anonymity floor or when every rate is the same", async () => {
+    const { patterns } = await coveredShifts();
+    await setting("limits.analytics.anonymity_floor", 30);
+    expect(await patterns()).toEqual([]);
+    await setting("limits.analytics.anonymity_floor", 25);
+    // The same offers count again at the floor's default, so what hides them next is the equal rate.
+    expect(await patterns()).toEqual([spread, repeated]);
+    await db.query("update public.member_evidence_log_entries set pay_offer_rate_cents=3300 where organization_id=$1 and entry_kind='pay_offer'", [ids.org]);
+    expect(await patterns()).toEqual([]);
+    expect(await patterns(asMember())).toEqual([]);
+  }, 60000);
 
   it("enforces the privacy floor server-side and never lets it drop below fifteen", async () => {
     await setting("limits.intelligence.issue_signal_min_segment", 17);

@@ -196,7 +196,7 @@ describe("form editor autosave payload", () => {
     renderResumed(signedServiceRequest(5), { onSaveDraft, onSubmit });
 
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
-    const submitButton = screen.getByRole("button", { name: "Submit for committee review" });
+    const submitButton = screen.getByRole("button", { name: "Submit for committee member review" });
     expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
@@ -205,7 +205,7 @@ describe("form editor autosave payload", () => {
     await waitFor(() =>
       expect(screen.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/was not submitted/),
     );
-    expect(screen.getByRole("button", { name: "Submit for committee review" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit for committee member review" })).toBeInTheDocument();
   });
 
   it("does not file when the pre-submit save was only queued offline", async () => {
@@ -217,7 +217,7 @@ describe("form editor autosave payload", () => {
     renderResumed(signedServiceRequest(5), { onSaveDraft, onSubmit });
 
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit for committee review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit for committee member review" }));
 
     await waitFor(() => expect(onSaveDraft).toHaveBeenCalled());
     await waitFor(() =>

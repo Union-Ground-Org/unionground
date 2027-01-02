@@ -1,9 +1,12 @@
 // @vitest-environment node
+import { waitUntil } from "@vercel/functions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler, { orderRowsForSyncFairness } from "../api/calendar-sync.js";
 import { decryptRefreshToken, encryptRefreshToken } from "../api/_lib/calendarOAuth.js";
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
+
+vi.mock("@vercel/functions", () => ({ waitUntil: vi.fn() }));
 
 function responseRecorder() {
   return {
@@ -36,6 +39,156 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe("scheduled calendar sync alerts", () => {
+  const webhook = "https://hooks.slack.com/services/fixture/private/operator";
+  const authorization = "Bearer cron-secret-value-32-characters-min";
+  const cron = { method: "GET", headers: { host: "unionground.org", authorization } };
+  const refusal = () => rpcResponse({ message: "private-steward@example.test" }, { ok: false, status: 503 });
+  const runWrites = () => global.fetch.mock.calls
+    .filter(([url]) => String(url).endsWith("record_calendar_sync_run"))
+    .map(([, init]) => JSON.parse(init.body));
+  const alerts = () => global.fetch.mock.calls.filter(([url]) => String(url) === webhook);
+  const flush = () => Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+  beforeEach(() => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("UG_ALERTS_SLACK_WEBHOOK_URL", webhook);
+    vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_ID", "google-client-id");
+    vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET", "google-client-secret-value");
+    vi.stubEnv("CALENDAR_OAUTH_TOKEN_WRAP_KEY", "wrap-key-value-32-characters-long!");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    waitUntil.mockClear();
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["backend", 15, 503, { ok: false, error: "not_configured" }, "backend is unavailable"],
+    ["connection list", 16, 502, { ok: false, error: "list_failed" }, "could not list"],
+    ["fair scheduling cursor", 17, 503, { ok: false, error: "fairness_cursor_unavailable" }, "could not safely rotate"],
+    ["calendar refresh", 18, 207, { ok: false, synced: 0, failed: 1 }, "incomplete work"],
+    ["event import", 19, 207, { ok: false, synced: 1, failed: 0, event_import_failed: 1 }, "incomplete work"],
+    ["unreadable list", 20, 502, { ok: false, error: "list_failed" }, "could not list"],
+  ])("alerts when %s fails and leaves the response unchanged", async (failure, hour, status, outcome, reason) => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 3, hour)));
+    if (failure === "backend") vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    const row = { provider: "google", stewardId: "private-steward-id", scopes: "https://www.googleapis.com/auth/calendar.readonly", refreshTokenCiphertext: encryptRefreshToken(process.env, "saas", "private-refresh-token") };
+    const fetcher = vi.fn(async (url) => {
+      const path = String(url);
+      if (path === webhook) return rpcResponse({ ok: true });
+      if (path.endsWith("record_calendar_sync_run")) return rpcResponse(true);
+      if (path.endsWith("list_steward_calendar_oauth_tokens")) {
+        if (failure === "connection list") return refusal();
+        if (failure === "unreadable list") return rpcResponse({});
+        return rpcResponse(failure === "fair scheduling cursor" ? [row, { ...row, stewardId: "second-steward" }] : [row]);
+      }
+      if (path.includes("oauth2.googleapis.com/token")) return rpcResponse({ access_token: "private-access-token" });
+      if (path.endsWith("/freeBusy")) return failure === "calendar refresh" ? refusal() : rpcResponse({ calendars: { primary: { busy: [] } } });
+      if (path.includes("/events?")) return refusal();
+      if (["set_calendar_busy", "mark_calendar_connection_error", "mark_calendar_import_error"].some((rpc) => path.endsWith(rpc))) return rpcResponse({ ok: true });
+      throw new Error("Unexpected destination");
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const res = responseRecorder();
+    await handler(cron, res);
+    expect(res.statusCode).toBe(status);
+    expect(jsonBody(res)).toMatchObject(outcome);
+    const writes = runWrites();
+    expect(writes).toEqual(failure === "backend" ? [] : [
+      { p_run_id: expect.stringMatching(/^[a-f0-9-]{36}$/), p_status: "in_progress" },
+      { p_run_id: writes[0]?.p_run_id, p_status: "failed" },
+    ]);
+    if (writes.length) expect(res.body).not.toContain(writes[0].p_run_id);
+    await flush();
+    expect(alerts()).toHaveLength(1);
+    const [, options] = alerts()[0];
+    expect(JSON.parse(options.body).text).toContain("job: calendar-sync");
+    expect(JSON.parse(options.body).text).toContain(reason);
+    expect(options.body).not.toMatch(/private-steward|private-refresh-token|private-access-token|googleapis/);
+  });
+
+  it("records idle, revoked and unset runs while keeping refused, manual and preview calls out", async () => {
+    let listReply = refusal();
+    const fetcher = vi.fn(async (url) => {
+      if (String(url) === webhook) return rpcResponse({ ok: true });
+      if (String(url).endsWith("record_calendar_sync_run")) return rpcResponse(true);
+      if (String(url).endsWith("list_steward_calendar_oauth_tokens")) return listReply;
+      throw new Error("Unexpected destination");
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const refused = responseRecorder();
+    await handler({ ...cron, headers: { ...cron.headers, authorization: "Bearer wrong" } }, refused);
+    expect(refused.statusCode).toBe(401);
+    expect(fetcher).not.toHaveBeenCalled();
+    const manual = responseRecorder();
+    await handler({ ...cron, method: "POST" }, manual);
+    expect(manual.statusCode).toBe(502);
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const preview = responseRecorder();
+    await handler(cron, preview);
+    expect(preview.statusCode).toBe(502);
+    expect(runWrites()).toEqual([]);
+    vi.stubEnv("VERCEL_ENV", "production");
+    listReply = rpcResponse([]);
+    const idle = responseRecorder();
+    await handler(cron, idle);
+    expect(jsonBody(idle)).toMatchObject({ ok: true, synced: 0 });
+    listReply = rpcResponse([{ provider: "google", status: "revoked" }]);
+    const revoked = responseRecorder();
+    await handler(cron, revoked);
+    expect(jsonBody(revoked)).toMatchObject({ ok: true, synced: 0, skipped_revoked: 1 });
+    vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET", "");
+    const inactive = responseRecorder();
+    await handler(cron, inactive);
+    expect(jsonBody(inactive)).toMatchObject({ ok: true, skipped: "activation_unset" });
+    const writes = runWrites();
+    expect(writes).toHaveLength(6);
+    expect(new Set(writes.filter((_, index) => index % 2 === 0).map(({ p_run_id }) => p_run_id)).size).toBe(3);
+    for (let i = 0; i < writes.length; i += 2) {
+      expect(writes[i]).toEqual({ p_run_id: expect.any(String), p_status: "in_progress" });
+      expect(writes[i + 1]).toEqual({ p_run_id: writes[i].p_run_id, p_status: "completed" });
+    }
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("list_steward_calendar_oauth_tokens"))).toHaveLength(4);
+    await flush();
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it("alerts when a successful calendar tick's terminal record cannot be confirmed", async () => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 20)));
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const path = String(url);
+      if (path === webhook) return rpcResponse({ ok: true });
+      if (path.endsWith("list_steward_calendar_oauth_tokens")) return rpcResponse([]);
+      if (path.endsWith("record_calendar_sync_run")) return rpcResponse(JSON.parse(init.body).p_status === "in_progress");
+      throw new Error("Unexpected destination");
+    }));
+    const res = responseRecorder();
+    await handler(cron, res);
+    expect(jsonBody(res)).toMatchObject({ ok: true, synced: 0 });
+    await flush();
+    expect(alerts()).toHaveLength(1);
+    expect(JSON.parse(alerts()[0][1].body).text).toContain("run record could not be confirmed");
+  });
+
+  it("continues an idle production tick and stays quiet before the recorder is installed", async () => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 5, 16)));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path === webhook) return rpcResponse({ ok: true });
+      if (path.endsWith("record_calendar_sync_run")) return rpcResponse({ code: "PGRST202" }, { ok: false, status: 404 });
+      if (path.endsWith("list_steward_calendar_oauth_tokens")) return rpcResponse([]);
+      throw new Error("Unexpected destination");
+    }));
+    const res = responseRecorder();
+    await handler(cron, res);
+    expect(jsonBody(res)).toMatchObject({ ok: true, synced: 0 });
+    expect(runWrites()).toEqual([{ p_run_id: expect.any(String), p_status: "in_progress" }]);
+    await flush();
+    expect(alerts()).toHaveLength(0);
+    expect(console.error).not.toHaveBeenCalled();
+  });
 });
 
 describe("calendar sync API", () => {
@@ -231,7 +384,7 @@ describe("calendar sync API", () => {
     expect(JSON.stringify(body)).not.toContain("private title");
   });
 
-  it("pages event imports and clears only the bounded import view above 500 events", async () => {
+  it("pages event imports and clears only the bounded import view above 500 meetings", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-30T12:00:00Z"));
     vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_ID", "google-client-id");

@@ -10,6 +10,7 @@ const backend = await vi.hoisted(async () => {
   const harness = createMemberBackendHarness();
   const originalRpc = harness.client.rpc;
   harness.client.rpc = async (name, args) => {
+    if (name === "get_group_time_zones") return { data: { released: false }, error: null };
     if (["create_member_event", "create_member_event_model"].includes(name)) {
       harness.state.createCalls += 1;
       if (harness.state.holdCreate) await new Promise(resolve => { harness.state.releaseCreate = resolve; });
@@ -187,7 +188,10 @@ it.each(["admin", "rail"])("%s switch waits for the submitted event to finish in
   expect(await screen.findByText("Event in chapter b")).toBeVisible();
 });
 
-it("releases a pending chapter switch when the submitted event is refused", async () => {
+// #15831 (comment 8028103132): a refused event save stops the chapter switch
+// that waited for it, keeps the desk open with the typed words and refusal
+// error, and clears the fence so later switches are not wedged.
+it("stops a pending chapter switch when the submitted event is refused and keeps the typed event", async () => {
   render(<App />);
   await screen.findByText("Event in chapter a");
   backend.state.holdCreate = true;
@@ -195,14 +199,22 @@ it("releases a pending chapter switch when the submitted event is refused", asyn
   startCreate();
   await waitFor(() => expect(backend.state.createCalls).toBe(1));
   let switching;
-  await act(async () => { switching = backend.state.adminApi.switchMyChapter("b"); });
+  await act(async () => { switching = backend.state.adminApi.switchMyChapter("b").catch((error) => error); });
   expect(backend.state.switchCalls).toBe(0);
-  await act(async () => { backend.state.releaseCreate(); await switching; });
+  let outcome;
+  await act(async () => { backend.state.releaseCreate(); outcome = await switching; });
+  expect(outcome).toMatchObject({ stoppedForWrite: true });
   expect(backend.state.createdChapters).toEqual([]);
+  expect(backend.state.switchCalls).toBe(0);
+  expect(backend.state.chapter).toBe("a");
+  expect(screen.getByLabelText("Title")).toHaveValue("Chapter event");
+  expect(screen.getByRole("alert")).toBeVisible();
+  // The switch fence is cleared, so a later switch is not stuck.
+  await act(async () => { await backend.state.adminApi.switchMyChapter("b"); });
   expect(await screen.findByText("Event in chapter b")).toBeVisible();
 });
 
-// Gate round 1 on: a draft save in flight holds a chapter switch, so
+// A draft save in flight holds a chapter switch, so
 // the draft cannot land in the chapter selected next; once the switch is
 // under way a new draft save is refused like a create.
 it("holds a chapter switch until a submitted staff-only draft has saved", async () => {
@@ -271,7 +283,7 @@ it.each(["admin", "rail"])("%s switch keeps a failed refresh fenced until an exp
   // A failed shell profile also has its own route error. Recovering that read
   // must not silently release the outstanding chapter transition.
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-  await screen.findByText("The selected campaign could not be refreshed. Try again before using admin tools.");
+  await screen.findByText("The selected campaign could not be refreshed. Try again before using Admin tools.");
   expect(screen.queryByRole("button", { name: "New meeting" })).toBeNull();
   const retry = await screen.findByRole("button", { name: "Try again" });
   fireEvent.click(retry);
@@ -282,7 +294,7 @@ it.each(["admin", "rail"])("%s switch keeps a failed refresh fenced until an exp
 // The switch commits chapter B, then an optional
 // read fails. That section degrades on its own; the desk must not stay fenced.
 const OPTIONAL_ADMIN_READS = ["rpc:get_staff_mfa_standing", "table:chapter_tasks"];
-const FENCE = "The selected campaign could not be refreshed. Try again before using admin tools.";
+const FENCE = "The selected campaign could not be refreshed. Try again before using Admin tools.";
 
 it.each(OPTIONAL_ADMIN_READS)("a committed switch is not fenced when optional %s fails", async resource => {
   render(<App />);

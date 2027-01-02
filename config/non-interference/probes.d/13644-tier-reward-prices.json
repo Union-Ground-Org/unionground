@@ -1,0 +1,29 @@
+{
+  "note": "#13644: the scoped claim, organization tier reward price setter and price read operate only in the confirmed current organization.",
+  "functions": {
+    "claim_reward_for_organization(p_expected_organization_id uuid, p_item_key text, p_expected_price integer, p_shipping_address text, p_note text)": {
+      "reason": "An active chapter member with tier 2 claims the platform item in the confirmed organization at its absent price. Refuse a caller from another organization and compare scope, cost and the complete wallet.",
+      "arguments": {
+        "p_expected_organization_id": "$organizationId",
+        "p_item_key": "custom-theme",
+        "p_expected_price": null,
+        "p_shipping_address": null,
+        "p_note": "Fictional scoped claim"
+      }
+    },
+    "get_reward_item_prices(p_organization_id uuid)": {
+      "reason": "The own organization's tier reward prices, the caller's own points to spend and whether the caller may set prices; another organization must be refused. Compare the entire response.",
+      "arguments": {
+        "p_organization_id": "$organizationId"
+      }
+    },
+    "set_reward_item_price(p_organization_id uuid, p_item_key text, p_price integer)": {
+      "reason": "An organization administrator sets the own organization's price for a tier reward of its own tier catalog; the function returns nothing, so the answer cannot change with a neighbour. A member, a steward or another organization's caller is refused the same way whether or not the neighbour exists.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_item_key": "minutes-name",
+        "p_price": 5
+      }
+    }
+  }
+}

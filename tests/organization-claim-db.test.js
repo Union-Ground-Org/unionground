@@ -558,6 +558,31 @@ live('4. submit bounds raise 22023', async () => {
   });
 }, 120_000);
 
+live('records the organization country and qualified unlisted region for verification', async () => {
+  await withClient(async (c) => {
+    const admin = await organization(c);
+    await c.query("update public.organizations set country='DE' where id=$1", [admin.org]);
+    const unlisted = { name: 'Example Workers Guild', city: 'München', country: 'DE', subdivision: 'DE-BY' };
+    for (const location of [
+      { ...unlisted, country: 'CA', subdivision: 'CA-QC' },
+      { ...unlisted, subdivision: 'CA-QC' },
+      { ...unlisted, subdivision: 'DE-ZZZ' },
+      { name: unlisted.name, state: 'MA' },
+    ]) {
+      await expectRefusal(submit(c, { admin, unlisted: location }), '22023', 'claim location invalid');
+    }
+    const filed = await file(c, { admin, unlisted, locale: 'es' });
+    expect(await claimRow(c, filed.id)).toMatchObject({
+      unlisted_country: 'DE', unlisted_subdivision: 'DE-BY', unlisted_state: null, unlisted_city: 'München',
+    });
+    const operator = await verifier(c);
+    await owner(c);
+    await c.query("update public.organizations set country='CA' where id=$1", [admin.org]);
+    const detail = await svc(c, 'public.get_organization_claim($1,$2,$3)', [operator, filed.id, verifierSession(operator)]);
+    expect(detail.unlisted).toEqual({ ...unlisted, state: null });
+  });
+}, 120_000);
+
 live('5. submit by a non-admin member, an admin of another organization or an admin of a suspended organization raises 42501', async () => {
   await withClient(async (c) => {
     await catalog(c);
@@ -627,6 +652,7 @@ live('6. confirm with an unknown, reused or 25-hour-old token answers accepted a
 live('7. domain rung: a unique own-domain claim approves automatically and sets verified_at, leaving the self-reported parent byte-identical', async () => {
   await withClient(async (c) => {
     await catalog(c);
+    await c.query("update private.catalog_organizations set country = case when catalog_key = $1 then 'GB' else 'CA' end where catalog_key in ($1, $2)", [K1, K9]);
     const admin = await organization(c);
     // Two stewards and one plain member beside the admin.
     await member(c, admin, { role: 'steward' });
@@ -635,6 +661,8 @@ live('7. domain rung: a unique own-domain claim approves automatically and sets 
     await selfReport(c, admin, { parent: K9 });
     const before = await placementRow(c, admin.org);
     expect(before).toMatchObject({ parent_catalog_key: K9, verification_status: 'self_reported', verified_at: null, identity_catalog_key: null });
+    const readRegionalFormats = async () => (await c.query('select private.organization_regional_formats($1) as formats', [admin.org])).rows[0].formats;
+    expect(await readRegionalFormats()).toEqual({ country: 'US', dateOrder: 'MDY', clock: 'h12', weekStart: 1, weekendDays: [6, 7] });
     const filed = await file(c, { admin, target: K1, email: ownEmail(1) });
     const confirmed = await confirm(c, filed.token);
     expect(confirmed).toEqual({ accepted: true, next: 'notify_approved', claimId: filed.id, email: ownEmail(1), locale: 'en' });
@@ -651,6 +679,7 @@ live('7. domain rung: a unique own-domain claim approves automatically and sets 
     });
     const after = await placementRow(c, admin.org);
     expect(after).toMatchObject({ verification_status: 'verified', identity_catalog_key: K1, verified_claim_id: filed.id });
+    expect(await readRegionalFormats()).toEqual({ country: 'GB', dateOrder: 'DMY', clock: 'h23', weekStart: 1, weekendDays: [6, 7] });
     expect(after.verified_at).not.toBeNull();
     for (const column of ['parent_catalog_key', 'unlisted_parent_name', 'unlisted_parent_state', 'identity_unlisted', 'placed_at']) {
       expect(after[column], column).toEqual(before[column]);
@@ -1073,7 +1102,8 @@ live('16. parent-union rung: a verified parent vouches for its child and for an 
     expect(await placementRow(c, unlistedAdmin.org)).toMatchObject({ verification_status: 'verified', identity_unlisted: true, parent_catalog_key: K9, verified_claim_id: unlisted.id });
     const vouched = (await c.query("select claim_id, actor_kind, actor_user_id, idempotency_key, metadata from private.catalog_review_events where event_type='claim_vouched' and claim_id = any($1::uuid[])", [[child.id, unlisted.id]])).rows;
     expect(vouched).toHaveLength(2);
-    expect(vouched.filter((row) => row.idempotency_key === idem).map((row) => row.claim_id)).toEqual([sorted([child.id, unlisted.id])[0]]);
+    const storedIdem = (await c.query("select storage_key as key from private.scoped_operation_keys where namespace='catalog-vouch' and scope_key=$1::text || ':' || $2::text and request_key=$3::uuid", [parent.org, parent.user, idem])).rows[0].key;
+    expect(vouched.filter((row) => row.idempotency_key === storedIdem).map((row) => row.claim_id)).toEqual([sorted([child.id, unlisted.id])[0]]);
     for (const row of vouched) {
       expect(row).toMatchObject({ actor_kind: 'organization_admin', actor_user_id: parent.user, metadata: { method: 'parent_body_confirmation', verifierKind: 'parent_organization', relationship: 'parent', toStatus: 'approved' } });
     }
@@ -1874,9 +1904,9 @@ live('26. the local-wide filing wrapper is service-role only and needs a catalog
   });
 }, 120_000);
 
-// Early read P1 (addendum of 9:21 AM ET Tue Nov 10): a local-wide request is
+// A local-wide request is
 // accepted only from an organization holding at most one chapter, refused with
-// nothing written otherwise. Early read P2: platform review sees the scope.
+// nothing written otherwise. Platform review sees the scope.
 live('27. a local-wide request from an organization with more than one chapter is refused, and review shows the scope', async () => {
   await withClient(async (c) => {
     await catalog(c);
@@ -1890,7 +1920,7 @@ live('27. a local-wide request from an organization with more than one chapter i
     ]), '42501', 'An organization with more than one chapter cannot request to be the local-wide organization.');
     expect(error.detail).toBe('local_wide_more_than_one_chapter');
     expect((await c.query('select count(*)::int n from private.organization_claims')).rows[0].n).toBe(claimsBefore);
-    // Sol final G6-8050-2: someone who does not run the organization learns
+    // Someone who does not run the organization learns
     // nothing about its chapters; the refusal is the ordinary one.
     const outsider = await organization(c, { name: 'Example Workers Local 48' });
     const outsiderError = await expectRefusal(svc(c, 'public.submit_local_wide_organization_claim($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9)', [
@@ -1908,7 +1938,7 @@ live('27. a local-wide request from an organization with more than one chapter i
     const single = await organization(c, { name: 'Example Workers Local 46' });
     const filed = await fileLocalWide(c, single, { target: key(46), email: CONSUMER_EMAIL.replace('@', '+46@') });
     expect(filed.result).toEqual({ accepted: true, deliver: true });
-    // Sol final G6-8050-1: the admin read names the local a requested
+    // The admin read names the local a requested
     // organization asked for, so the page can file it again.
     await as(c, single);
     expect(await getVerification(c, single.org)).toMatchObject({ localWide: 'requested', localWideCatalogKey: key(46) });

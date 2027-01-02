@@ -29,7 +29,7 @@ describe("organization names longer than 200 characters (#8743)", () => {
     expect(rowViolations("organizations", { ...row, name: " x " }).join()).toMatch(/name trimmed length 1 is outside 2\.\.1000/);
   });
 
-  // Final review of #8755, r4s2: a name-only parent reference is read at the
+  // #8755: a name-only parent reference is read at the
   // organization name limit, so a long registered name still keys the edge.
   it("keys a name-only parent reference by a long registered name and stores no label over 300", () => {
     const fixture = addAmericasSnapshot(baseFixture());

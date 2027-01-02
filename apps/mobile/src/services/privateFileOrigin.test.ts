@@ -88,7 +88,7 @@ const SECOND = PAIRS.second;
 const REFUSED: Array<[string, Partial<MobileConfig>]> = [
   ['a backend paired with the other portal', { supabaseUrl: FIRST.backend, portalBaseUrl: SECOND.portal }],
   ['the sibling SAMPLE pair', { supabaseUrl: 'https://unionground-sample.supabase.co', portalBaseUrl: 'https://sibling-product.example' }],
-  ['the sibling production pair', { supabaseUrl: 'https://productionprojectref.supabase.co', portalBaseUrl: 'https://sibling-saas.example' }],
+  ['the sibling production pair', { supabaseUrl: 'https://unionground-live.supabase.co', portalBaseUrl: 'https://sibling-saas.example' }],
   ['an approved backend with a sibling portal', { supabaseUrl: FIRST.backend, portalBaseUrl: 'https://sibling-saas.example' }],
   ['an unknown backend with an approved portal', { supabaseUrl: 'https://attacker.example', portalBaseUrl: FIRST.portal }],
   ['a look-alike backend host', { supabaseUrl: `${FIRST.backend}.attacker.example`, portalBaseUrl: FIRST.portal }],

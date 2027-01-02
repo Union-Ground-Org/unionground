@@ -203,7 +203,7 @@ describe.skipIf(!postgresBin)("legal version integrity in PostgreSQL", () => {
     expect((await db.client.query("select count(*)::int n from private.legal_acceptances where source = 'invitation'")).rows[0].n).toBe(0);
   });
 
-  it("retains sign-in acceptance for the current organization after a chapter change", async () => {
+  it("retains sign-in acceptance for the current organization after a campaign change", async () => {
     await db.client.query("begin");
     try {
       await db.client.query("update public.member_profiles set chapter_id = 'chapter-b' where id = $1", [user]);

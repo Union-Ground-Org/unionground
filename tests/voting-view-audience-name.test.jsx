@@ -28,7 +28,7 @@ describe.each([
 ])("poll audience control on %s", (_label, desktop) => {
   it("names the audience radiogroup separately from the question text box", () => {
     const view = renderSuggest({ desktop });
-    const group = screen.getByRole("radiogroup");
+    const group = screen.getByRole("radiogroup", { name: /^(Poll audience|Público de la encuesta rápida)$/ }) // #12758 area 4: Fern ballot options are radio groups too;
     const input = view.container.querySelector(".voting-suggest__input");
     const groupName = group.getAttribute("aria-label");
     const inputName = input.getAttribute("aria-label");
@@ -39,20 +39,20 @@ describe.each([
     view.unmount();
   });
 
-  it("keeps both audience options inside the separately named group", () => {
-    const view = renderSuggest({ desktop });
-    const group = screen.getByRole("radiogroup");
+  it.each([
+    ["en", "MY CAMPAIGN", "WHOLE ORGANIZATION"],
+    ["es", "MI CAMPAÑA", "TODA LA ORGANIZACIÓN"],
+  ])("names the chapter and the organization in the audience group (%s)", (lang, chapter, organization) => {
+    const view = renderSuggest({ desktop, lang });
+    const group = screen.getByRole("radiogroup", { name: /^(Poll audience|Público de la encuesta rápida)$/ }) // #12758 area 4: Fern ballot options are radio groups too;
     const radios = within(group).getAllByRole("radio");
-    expect(radios.map((radio) => radio.textContent)).toEqual([
-      catalogue.en["voting.myChapter"],
-      catalogue.en["voting.wholeLocal"],
-    ]);
+    expect(radios.map((radio) => radio.textContent)).toEqual([chapter, organization]);
     view.unmount();
   });
 
   it("translates the audience group name instead of reusing the Spanish text-box name", () => {
     const view = renderSuggest({ desktop, lang: "es" });
-    const group = screen.getByRole("radiogroup");
+    const group = screen.getByRole("radiogroup", { name: /^(Poll audience|Público de la encuesta rápida)$/ }) // #12758 area 4: Fern ballot options are radio groups too;
     const input = view.container.querySelector(".voting-suggest__input");
     expect(group.getAttribute("aria-label")).toBe(catalogue.es["voting.suggestAudience"]);
     expect(group.getAttribute("aria-label")).not.toBe(input.getAttribute("aria-label"));

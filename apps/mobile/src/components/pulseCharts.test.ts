@@ -90,7 +90,7 @@ describe('Campaign pulse screen composition', () => {
     expect(pulse).toContain("from '../components/charts'");
     for (const name of CHART_COMPONENTS) {
       // The generic pledge primitive still serves other features; Pulse
-      // retired its money card on the owner's October 31 decision.
+      // has no money card.
       if (name === 'PledgeRing') continue;
       expect(pulse).toContain(`<${name}`);
     }
@@ -197,7 +197,7 @@ describe('Campaign pulse screen composition', () => {
       ['Average pledge', '$134'],
       ['Days left', '41'],
     ]);
-    // October 31 owner decision: Pulse contains no money figures. Generic
+    // Pulse contains no money figures. Generic
     // pledge formatting remains tested for callers outside Pulse.
     expect(pulse).not.toContain('pledgeDrive');
     // The ring, its goal caption and its spoken label read the same totals.

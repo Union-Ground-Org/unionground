@@ -3,8 +3,8 @@
 // Repo-wide guard against RE-WIDENING a column-scoped grant.
 //
 // WHY THIS FILE EXISTS. tests/steward-requests-insert-scope.test.js carries a
-// negative pin asserting its migration issues no table-form INSERT grant. An
-// adversarial review on 2026-07-26 showed that pin has two blind spots, and
+// negative pin asserting its migration issues no table-form INSERT grant. A
+// review on 2026-07-26 showed that pin has two blind spots, and
 // both were reproduced before this file was written:
 //
 //   1. SPELLING. The pin's regex requires the literal `public.` prefix, so

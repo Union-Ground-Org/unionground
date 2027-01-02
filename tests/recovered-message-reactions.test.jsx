@@ -6,6 +6,7 @@ import { MessageReactionPicker, MessageReactionSummary } from '../src/components
 import { MESSAGE_REACTION_CHOICES, aggregateMessageReactions } from '../src/features/messaging/reactions.js';
 import { REACTION_ARTWORK } from '../src/features/messaging/reactionArtwork.js';
 import { LanguageProvider } from '../src/lib/LanguageContext.jsx';
+import { catalogue } from '../src/lib/i18n.js';
 
 function luminance(hex) {
   const values = hex.slice(1).match(/../g).map(part => parseInt(part, 16) / 255)
@@ -23,7 +24,10 @@ describe('message reaction summary semantics', () => {
     const group = screen.getByRole('group', { name });
     expect(within(group).getAllByRole('button')).toHaveLength(1);
     expect(within(group).getByRole('button')).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button')).toHaveAccessibleName(/: 2$/);
+    const button = within(group).getByRole('button');
+    const label = catalogue[lang][MESSAGE_REACTION_CHOICES.find((entry) => entry.kind === 'care').labelKey];
+    expect(button).toHaveAccessibleName(`${label}: 2`);
+    expect(within(button).getByText(label)).toBeVisible();
   });
   it('does not name an empty summary or expose an empty group', () => {
     const { container } = render(<MessageReactionSummary aggregate={aggregate} onReact={() => {}} />);

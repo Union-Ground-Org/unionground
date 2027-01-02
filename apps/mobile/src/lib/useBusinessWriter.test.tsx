@@ -3,6 +3,7 @@ import { act, createElement, type Dispatch, type SetStateAction } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
+import { originalLogin, replacementLogin, staffCaseTestSession } from '../testing/staffCaseFixtures';
 
 const rendered = vi.hoisted(() => ({
   mode: 'authenticated', session: { user: { id: 'person-a' }, access_token: 'test-a' } as Session | null,
@@ -11,10 +12,14 @@ const rendered = vi.hoisted(() => ({
   chapterMemberships: [{ chapterID: 'chapter-a', selected: true }], authorizedRoles: ['admin'],
   assuranceUnavailable: false, resumeDraftReads: { dashboard: true, memberships: true, staff: true },
   organizationRoles: [] as string[],
+  captureAccountSessionGuard: () => () => true,
 }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => rendered }));
-vi.mock('../services/supabase', () => ({ captureSessionWriter: (session: Session | null) => ({ userId: session?.user.id ?? null }) }));
-import { useBusinessRequests, useBusinessState, useBusinessSubjectState, useBusinessWriter } from './useBusinessWriter';
+vi.mock('../services/supabase', () => ({
+  captureSessionWriter: (session: Session | null) => ({ userId: session?.user.id ?? null }),
+  createCapturedSessionRpcClient: vi.fn(),
+}));
+import { useBusinessRequests, useBusinessState, useBusinessSubjectState, useBusinessWriter, useLoginBoundWriter, useLoginID } from './useBusinessWriter';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -42,6 +47,46 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
+
+let login: string | null;
+let bound: ReturnType<typeof useLoginBoundWriter>;
+function LoginProbe() {
+  login = useLoginID();
+  bound = useLoginBoundWriter('same campaign');
+  return null;
+}
+const showLogin = async () => { await act(async () => root.render(createElement(LoginProbe))); };
+
+it.each<[string, unknown]>([
+  ['missing', undefined], ['null', null], ['non-string', 42], ['object', {}], ['empty', ''], ['malformed', 'header.!.signature'],
+])('returns no login and refuses a bound client when the token is %s', async (_kind, token) => {
+  rendered.session = staffCaseTestSession('person-a');
+  if (token === undefined) Reflect.deleteProperty(rendered.session, 'access_token');
+  else Reflect.set(rendered.session, 'access_token', token);
+  await showLogin();
+  expect(login).toBeNull();
+  expect(bound.available).toBe(false);
+  await expect(bound.client()).rejects.toThrow('The account changed.');
+});
+
+it('keeps a rotating token on its login and retires the old writer on a same-person replacement', async () => {
+  rendered.session = staffCaseTestSession('person-a');
+  await showLogin();
+  const first = bound;
+  expect(login).toBe(originalLogin);
+  rendered.session = staffCaseTestSession('person-a', originalLogin, 1);
+  await showLogin();
+  expect(login).toBe(originalLogin);
+  expect(first.current()).toBe(true);
+  rendered.session = staffCaseTestSession('person-a', replacementLogin);
+  await showLogin();
+  expect(login).toBe(replacementLogin);
+  expect(first.current()).toBe(false);
+  rendered.session = null;
+  await showLogin();
+  expect(login).toBeNull();
+  expect(bound.available).toBe(false);
+});
 
 it('retires permission-dependent continuations for a confirmed new grant, while retaining the composing person’s pending state', async () => {
   await render(); act(() => setDraft('write still pending'));

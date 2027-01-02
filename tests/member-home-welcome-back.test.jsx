@@ -2,6 +2,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { WELCOME_BACK_RPC, normalizeWelcomeBack, resolveWelcomeBackStep } from "../src/features/memberHome/welcomeBack.js";
 import { WelcomeBackScreen, useWelcomeBack, welcomeBackInputs } from "../src/features/memberHome/WelcomeBack.jsx";
 import { TodayView } from "../src/views/TodayView.jsx";
@@ -12,9 +13,13 @@ const SWITCH = "features.home.reactivation_welcome_back";
 const NOW = new Date(2026, 9, 1, 12);
 const at = (days) => new Date(NOW.getTime() + days * 86_400_000).toISOString();
 
+function homeClient(rpc, clock = () => ({ data: { released: false } })) {
+  return { rpc: (name) => name === "get_group_time_zones" ? clock() : rpc(name) };
+}
+
 function liveTransport(payload, error = null) {
   const rpc = vi.fn(async () => ({ data: payload, error }));
-  return { rpc, transport: { createSessionClient: vi.fn(() => ({ rpc })), session: { access_token: "token-1" } } };
+  return { rpc, transport: { createSessionClient: vi.fn(() => homeClient(rpc)), session: { access_token: "token-1" } } };
 }
 
 function member(overrides = {}) {
@@ -33,6 +38,25 @@ afterEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   vi.useRealTimers();
+});
+
+it.each(["en", "es"])("labels the welcome event fact and action with the Home clocks in %s", (lang) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-18T14:00:00Z") });
+  const zones = normalizeGroupTimeZones({ released: true, organization: { timeZone: "America/New_York" },
+    chapters: [{ chapterId: "ch-1", timeZone: "America/Los_Angeles" }, { chapterId: "host", timeZone: "Asia/Kathmandu" }],
+    memberClock: { chapterId: "ch-1", timeZone: "America/Denver" } });
+  const event = { id: "e", title: "Planning meeting", startsAt: "2026-11-19T06:30:00Z", chapterId: "host", isPublicAcrossAgencies: true };
+  const show = (events) => <LanguageProvider lang={lang}><GroupTimeZonesProvider value={{ zones }}>
+    <WelcomeBackScreen data={member({ events })} onDismiss={vi.fn()} onOpenEvents={vi.fn()} />
+  </GroupTimeZonesProvider></LanguageProvider>;
+  const view = render(show([event]));
+  for (const element of screen.getAllByText(/Planning meeting/u)) {
+    expect(element).toHaveTextContent(/11:30.*MST.*12:15.*GMT\+5:45/u);
+  }
+  expect(screen.getAllByText(/Planning meeting/u)).toHaveLength(2);
+  view.rerender(show([{ id: "d", title: "Filing date", eventDate: "2026-11-19", eventKind: "deadline" }]));
+  expect(screen.getByText(/Filing date/u)).toHaveTextContent(lang === "es" ? /19 nov/u : /Nov 19/u);
+  expect(screen.getByText(/Filing date/u)).not.toHaveTextContent(/MST|EST|Invalid Date/u);
 });
 
 describe("welcome-back model", () => {
@@ -54,13 +78,18 @@ describe("welcome-back model", () => {
   it("builds inputs from the member snapshot only", () => {
     const inputs = welcomeBackInputs(member({
       member: { id: "m", notificationCount: 2, chapterId: "ch-1" },
-      broadcasts: [{ id: "b1", title: "Older", unread: true, publishedAt: at(-3) }, { id: "b2", title: "Newest", unread: true, publishedAt: at(-1) }, { id: "b3", title: "Read", unread: false, publishedAt: at(0) }],
+      notifications: [
+        { id: "read", title: "Read notice", created_at: at(0), read_at: at(0) },
+        { id: "newest", title: "Newest unread notice", created_at: at(-1), read_at: null },
+        { id: "older", title: "Older unread notice", created_at: at(-2), read_at: null },
+      ],
+      broadcasts: [{ id: "b1", title: "Messages-only announcement", unread: true, publishedAt: at(0) }],
       planItems: [{ id: "v", kind: "ballot", title: "Open vote", closed: false }, { id: "cast", kind: "ballot", title: "Cast", receiptCode: "SG-1" }],
       events: [{ id: "e", title: "Meeting", startsAt: at(2), chapterId: "ch-1" }, { id: "x", title: "Cancelled", startsAt: at(1), cancelledAt: at(0) }],
       cases: [{ id: "c1", status: "active" }, { id: "c2", status: "resolved" }],
     }), NOW);
-    expect(inputs.unreadUpdates).toBe(4);
-    expect(inputs.newestUpdateTitle).toBe("Newest");
+    expect(inputs.unreadUpdates).toBe(2);
+    expect(inputs.newestUpdateTitle).toBe("Newest unread notice");
     expect(inputs.openPolls).toEqual([{ id: "v", title: "Open vote" }]);
     expect(inputs.events.map((item) => item.id)).toEqual(["e"]);
     expect(inputs.activeCases.map((item) => item.id)).toEqual(["c1"]);
@@ -131,7 +160,7 @@ describe("useWelcomeBack", () => {
       { data: { enabled: true, welcomeBack: true, afterDays: 21 }, error: null },
     ];
     const rpc = vi.fn(async () => answers.shift());
-    const transport = { createSessionClient: vi.fn(() => ({ rpc })), session: { access_token: "token-1" } };
+    const transport = { createSessionClient: vi.fn(() => homeClient(rpc)), session: { access_token: "token-1" } };
     const data = member();
     const hook = renderHook(() => useWelcomeBack({ data, transport }));
     await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
@@ -148,7 +177,7 @@ describe("useWelcomeBack", () => {
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(hook.result.current.show).toBe(true));
-    expect(window.localStorage.getItem("ug-home-return:v2:active:member-1:org-1")).toBe("2026-10-03");
+    expect(window.localStorage.getItem("ug-home-return:v2:active:member-1:org-1")).toBe("day:2026-10-03");
   });
 
   it("keeps a fresh tab from recording the same day twice, and keeps a dismissal for the visit", async () => {
@@ -169,12 +198,110 @@ describe("useWelcomeBack", () => {
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for the snapshot and session to agree before using the person's clock", async () => {
+    const { rpc, transport } = liveTransport({ enabled: true, welcomeBack: true });
+    transport.session.user = { id: "different-member" };
+    const hook = renderHook(() => useWelcomeBack({ data: member(), transport }));
+    await act(async () => {});
+    expect(transport.createSessionClient).not.toHaveBeenCalled();
+    transport.session.user = { id: "member-1" };
+    hook.rerender();
+    await act(async () => {});
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.show).toBe(true);
+  });
+
+  it("claims once across simultaneous Homes, even if recording fails", async () => {
+    const { rpc, transport } = liveTransport(null);
+    rpc.mockRejectedValueOnce(new Error("offline"));
+    const locks = { request: vi.fn(async (_name, claim) => claim()) };
+    vi.stubGlobal("navigator", { locks });
+    try {
+      renderHook(() => useWelcomeBack({ data: member(), transport }));
+      renderHook(() => useWelcomeBack({ data: member(), transport }));
+      await act(async () => {});
+      expect(locks.request).toHaveBeenCalledTimes(2);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(rpc).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("replaces a legacy UTC claim, ignores UTC midnight, and advances only on a visible personal visit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-08T23:59Z") });
+    const key = "ug-home-return:v2:active:member-1:org-1";
+    localStorage.setItem(key, "2026-03-08");
+    let zones = { released: false };
+    const { rpc, transport } = liveTransport({ enabled: true, welcomeBack: false });
+    transport.createSessionClient.mockImplementation(() => homeClient(rpc, () => ({ data: zones })));
+    const home = renderHook(() => useWelcomeBack({ data: member(), transport }));
+    const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => {});
+    expect(localStorage.getItem(key)).toBe("day:2026-03-08");
+    vi.setSystemTime(new Date("2026-03-09T00:01Z"));
+    await focus();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date("2026-03-09T04:00Z"));
+    home.rerender();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    await focus();
+    expect(rpc).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(new Date("2026-03-09T15:00Z"));
+    zones = { released: true, organization: { timeZone: "Europe/Berlin" }, personTimeZone: "Asia/Tokyo" };
+    await focus();
+    expect(localStorage.getItem(key)).toBe("day:2026-03-10");
+    zones.personTimeZone = "America/Los_Angeles";
+    await focus();
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(localStorage.getItem(key)).toBe("day:2026-03-10");
+    vi.setSystemTime(new Date("2026-03-11T07:00Z"));
+    await focus();
+    expect(rpc).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not claim for unresolved, failed, hidden or superseded clocks; retries on visible return", async () => {
+    const { rpc, transport } = liveTransport({ enabled: true, welcomeBack: true });
+    const late = Promise.withResolvers();
+    const clock = vi.fn().mockReturnValueOnce(late.promise).mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce({ data: { released: true, organization: { timeZone: "Asia/Tokyo" } } })
+      .mockReturnValueOnce({ data: { released: true, organization: { timeZone: "Asia/Tokyo" }, personTimeZone: "Unknown/Zone" } })
+      .mockReturnValue({ data: { released: false } });
+    transport.createSessionClient.mockImplementation(() => homeClient(rpc, clock));
+    renderHook(() => useWelcomeBack({ data: member(), transport }));
+    const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+    for (let n = 0; n < 3; n++) await focus();
+    await act(async () => { late.resolve({ data: { released: false } }); });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await focus();
+      expect(rpc).not.toHaveBeenCalled();
+      expect(Object.keys(localStorage)).toEqual([]);
+    } finally { visibility.mockRestore(); }
+    await focus();
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a later day's decision when the previous answer arrives last", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T03:59Z") });
+    const { rpc, transport } = liveTransport({ enabled: true, welcomeBack: false });
+    const late = Promise.withResolvers();
+    rpc.mockReturnValueOnce(late.promise);
+    const hook = renderHook(() => useWelcomeBack({ data: member(), transport }));
+    await act(async () => {});
+    vi.setSystemTime(new Date("2026-11-01T04:00Z"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => { late.resolve({ data: { enabled: true, welcomeBack: true } }); });
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.show).toBe(false);
+    expect(sessionStorage.getItem("ug-home-return:v2:member-1:org-1")).toBe("seen");
+  });
+
   // BUG-UG-WELCOME-BACK-PENDING-REFRESH-20261020
   function deferredTransport(token) {
     let answer;
     const response = new Promise((resolve) => { answer = resolve; });
     const rpc = vi.fn(() => response);
-    const createSessionClient = vi.fn(() => ({ rpc }));
+    const createSessionClient = vi.fn(() => homeClient(rpc));
     const transportFor = (access) => ({ session: { access_token: access }, createSessionClient });
     return { rpc, createSessionClient, answer, response, transportFor, initial: transportFor(token) };
   }
@@ -183,7 +310,7 @@ describe("useWelcomeBack", () => {
     const { rpc, answer, response, transportFor, initial } = deferredTransport("before-refresh");
     const data = member();
     const hook = renderHook(({ transport }) => useWelcomeBack({ data, transport }), { initialProps: { transport: initial } });
-    expect(rpc).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
     hook.rerender({ transport: transportFor("after-refresh") });
     await act(async () => { answer({ data: { enabled: true, welcomeBack: true, afterDays: 21 }, error: null }); await response; });
     expect(window.sessionStorage.getItem("ug-home-return:v2:member-1:org-1")).toBe("welcome");
@@ -194,11 +321,11 @@ describe("useWelcomeBack", () => {
   it("ignores a late answer from a member who left, and asks once for the member who arrived", async () => {
     const first = deferredTransport("token-a");
     const hook = renderHook(({ data, transport }) => useWelcomeBack({ data, transport }), { initialProps: { data: member(), transport: first.initial } });
-    expect(first.rpc).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(first.rpc).toHaveBeenCalledTimes(1));
     const second = deferredTransport("token-b");
     const other = member({ member: { id: "member-2", organizationId: "org-2", firstName: "Ana", chapterId: "ch-1", notificationCount: 0 } });
     hook.rerender({ data: other, transport: second.initial });
-    expect(second.rpc).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(second.rpc).toHaveBeenCalledTimes(1));
     await act(async () => { first.answer({ data: { enabled: true, welcomeBack: true, afterDays: 21 }, error: null }); await first.response; });
     // The departed member's answer is stored for that member only, never shown to the new scope.
     expect(hook.result.current.show).toBe(false);
@@ -213,7 +340,7 @@ describe("useWelcomeBack", () => {
     const hook = renderHook(({ transport }) => useWelcomeBack({ data, transport }), { initialProps: { transport: { session: null, createSessionClient } } });
     expect(rpc).not.toHaveBeenCalled();
     hook.rerender({ transport: transportFor("late-token") });
-    expect(rpc).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
     expect(createSessionClient).toHaveBeenCalledWith({ access_token: "late-token" });
   });
 });
@@ -221,14 +348,54 @@ describe("useWelcomeBack", () => {
 describe("WelcomeBackScreen", () => {
   it("shows three facts and ONE picked next step, and taking it dismisses the screen", () => {
     const onDismiss = vi.fn();
-    const onOpenUpdates = vi.fn();
-    render(<LanguageProvider><WelcomeBackScreen data={member({ member: { id: "m", firstName: "Darnell", notificationCount: 1 } })} onDismiss={onDismiss} onOpenUpdates={onOpenUpdates} onOpenRights={vi.fn()} /></LanguageProvider>);
+    const onOpenActivity = vi.fn();
+    const data = member({
+      member: { id: "m", firstName: "Darnell", notificationCount: 1 },
+      notifications: [{ title: "Already read", read_at: at(0) }, { title: "Campaign update", read_at: null }],
+      broadcasts: [{ title: "Messages-only announcement", unread: true }],
+    });
+    render(<LanguageProvider><WelcomeBackScreen data={data} onDismiss={onDismiss} onOpenActivity={onOpenActivity} onOpenRights={vi.fn()} /></LanguageProvider>);
     expect(screen.getByRole("heading", { level: 1, name: "Good to see you, Darnell." })).toBeTruthy();
     expect(screen.getByText("1 unread update")).toBeTruthy();
+    expect(screen.getByText("Newest: “Campaign update”")).toBeTruthy();
+    expect(screen.getByText("Start with “Campaign update”.")).toBeTruthy();
     expect(screen.getByText("Your worker support is still here")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Catch up on 1 update" }));
     expect(onDismiss).toHaveBeenCalled();
-    expect(onOpenUpdates).toHaveBeenCalled();
+    expect(onOpenActivity).toHaveBeenCalled();
+  });
+
+  it("opens the picked poll with its original item when there are no unread notifications", () => {
+    const poll = { id: 42, kind: "ballot", title: "Chapter poll", closed: false };
+    const onDismiss = vi.fn();
+    const onVote = vi.fn();
+    render(<LanguageProvider><WelcomeBackScreen data={member({ planItems: [poll] })} onDismiss={onDismiss} onVote={onVote} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Vote in the open poll" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onVote).toHaveBeenCalledExactlyOnceWith(poll);
+  });
+
+  it("shows the upcoming meeting and opens Events when there is no unread update or poll", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const onDismiss = vi.fn();
+    const onOpenEvents = vi.fn();
+    const data = member({ events: [{ id: "meeting", title: "campaign meeting", startsAt: at(2), chapterId: "ch-1" }] });
+    render(<LanguageProvider><WelcomeBackScreen data={data} onDismiss={onDismiss} onOpenEvents={onOpenEvents} /></LanguageProvider>);
+    expect(screen.getByText(/^campaign meeting is coming up on/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See what is happening" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onOpenEvents).toHaveBeenCalledOnce();
+  });
+
+  it("opens the active case by ID when there is no nearer next step", () => {
+    const onDismiss = vi.fn();
+    const onOpenCase = vi.fn();
+    const data = member({ cases: [{ id: "c1", status: "active", reference: "GR-1" }] });
+    render(<LanguageProvider><WelcomeBackScreen data={data} onDismiss={onDismiss} onOpenCase={onOpenCase} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Review issue GR-1" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onOpenCase).toHaveBeenCalledExactlyOnceWith("c1");
   });
 
   it("falls back to organizing rights and always offers the full Home", () => {
@@ -246,7 +413,7 @@ describe("TodayView welcome back", () => {
   it("replaces the full Home with the welcome-back screen until the member moves on", async () => {
     const { transport } = liveTransport({ enabled: true, welcomeBack: true, afterDays: 21 });
     const data = { ...fallbackData, organizationConfiguration: { switches: { [SWITCH]: true } }, member: { ...fallbackData.member, id: "member-77", organizationId: "org-1" } };
-    render(<LanguageProvider><TodayView data={data} onPlanAction={() => {}} learningContent={transport} welcomeBack={{ onOpenRights: vi.fn(), onOpenUpdates: vi.fn() }} /></LanguageProvider>);
+    render(<LanguageProvider><TodayView data={data} onPlanAction={() => {}} learningContent={transport} welcomeBack={{ onOpenRights: vi.fn(), onOpenActivity: vi.fn() }} /></LanguageProvider>);
     expect(await screen.findByRole("button", { name: "Show my full Home" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show my full Home" }));
     expect(screen.queryByRole("button", { name: "Show my full Home" })).toBeNull();

@@ -1,6 +1,6 @@
 // The source line under every sourced figure or document
-// (REQ-UG-PROVENANCE-CONTRACT-20261012, docs/conventions/provenance.md).
-// Split out of the src/lib/i18n.js barrel like ./qa.js so the web
+// (docs/conventions/provenance.md).
+// Split out of the src/lib/i18n.js barrel like ./memberCasework.js so the web
 // SourceLine and apps/mobile's SourceLine read one register without the whole
 // catalogue. This file is the ONLY declaration of every `sourceLine.` key; the
 // barrel spreads it back in place.

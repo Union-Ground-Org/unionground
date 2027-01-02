@@ -1,10 +1,12 @@
 import { mobileConfig } from '../lib/config';
 import { isUnionGroundBackend } from '../lib/configPolicy';
+import { readsAsNoAnswer } from '../lib/fetchNoAnswer';
 import { resetAccount } from '../lib/pendingPasswordReset';
+import { referralOutcomeForCode, type ReferralOutcome } from '../../../../src/lib/invitationReferral.js';
 
 export type EmailAuthFailure = 'link-invalid' | 'unavailable' | 'rate-limited' | 'in-progress'
   | 'code-not-accepted' | 'password-rejected' | 'two-step-unavailable' | 'terms-version-stale' | 'recovery-incomplete' | 'recovery-unfinished' | 'recovery-held'
-  | 'email-domain-blocked'
+  | 'email-domain-blocked' | 'offline'
   // Shown by the screen when a recovery code (not the server) was refused.
   | 'recovery-rejected' | 'reset-invalidated';
 // `account` is the server's opaque tag for the account a password-reset begin
@@ -12,7 +14,10 @@ export type EmailAuthFailure = 'link-invalid' | 'unavailable' | 'rate-limited' |
 export type EmailAuthError = { status: EmailAuthFailure; reason?: 'rate-limited' | 'unavailable' | 'two-step-unavailable'; account?: string };
 export type EmailRecovery = { status: 'challenge' | 'enroll'; state: string; secret: string; account?: string };
 
-type Reply = { ok: boolean; status: number; payload: Record<string, unknown> };
+// `noAnswer` says a fetch that threw got no answer: the app's own deadline
+// ended it, or its words read so. A reset request uses it to tell a lost
+// connection from a certificate refusal (ledger 1516).
+type Reply = { ok: boolean; status: number; payload: Record<string, unknown>; noAnswer?: boolean };
 
 // Both APIs spend the one-time link early (the invitation claim, the recovery
 // verify) and then make sequential calls each allowed 8 seconds: up to seven
@@ -36,6 +41,7 @@ async function post(path: '/api/accept-invitation' | '/api/password-reset', body
   if (!isUnionGroundBackend(mobileConfig)) return { ok: false, status: 503, payload: {} };
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let receivedStatus = 0;
   try {
     const response = await fetch(`${mobileConfig.portalBaseUrl}${path}`, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
@@ -43,12 +49,16 @@ async function post(path: '/api/accept-invitation' | '/api/password-reset', body
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
       body: JSON.stringify(body), signal: controller.signal,
     });
+    // Keep a success status even if its body is lost; finish cannot treat
+    // that as an ordinary refusal. Other unreadable replies stay generic.
+    receivedStatus = response.ok ? response.status : 503;
     const value: unknown = await response.json();
     const payload = value && typeof value === 'object' && !Array.isArray(value)
       ? value as Record<string, unknown> : {};
     return { ok: response.ok, status: response.status, payload };
-  } catch {
-    return { ok: false, status: 503, payload: {} };
+  } catch (error) {
+    const noAnswer = controller.signal.aborted || (error instanceof Error && readsAsNoAnswer(`${error.name}: ${error.message}`));
+    return { ok: false, status: receivedStatus, payload: {}, noAnswer };
   } finally { clearTimeout(timeout); }
 }
 
@@ -72,16 +82,21 @@ function failure(reply: Reply): EmailAuthError {
   return { status: 'unavailable' };
 }
 
+function resetFailure(reply: Reply): EmailAuthError {
+  return reply.status === 0 ? { status: 'offline' } : failure(reply);
+}
+
 // residenceState is the state the person chose and ageAttested their answer to
 // the age attestation it selects; the
 // route refuses a versioned acceptance without both. referralCode is the
-// optional code of the member who brought this person in (, as the web
-// page sends it for); an empty field sends none.
-export async function acceptEmailInvitation(token: string, acceptedVersions: Record<string, string>, residenceState: string, ageAttested: true, referralCode = ''): Promise<{ status: 'accepted'; reactivated: boolean } | EmailAuthError> {
+// optional code of the member who brought this person in (#8175, as the web
+// page sends it for #8152); an empty field sends none.
+export async function acceptEmailInvitation(token: string, acceptedVersions: Record<string, string>, residenceState: string, ageAttested: true, referralCode = ''): Promise<{ status: 'accepted'; reactivated: boolean; referralOutcome?: ReferralOutcome } | EmailAuthError> {
   const referral = referralCode.trim();
   const reply = await post('/api/accept-invitation', { token, acceptedVersions, residenceState, ageAttested, ...(referral ? { referralCode: referral } : {}) });
-  return reply.ok && reply.payload.accepted === true
-    ? { status: 'accepted', reactivated: reply.payload.reactivated === true } : failure(reply);
+  if (!reply.ok || reply.payload.accepted !== true) return failure(reply);
+  const referralOutcome = referralOutcomeForCode(reply.payload.referralOutcome, referral);
+  return { status: 'accepted', reactivated: reply.payload.reactivated === true, ...(referralOutcome ? { referralOutcome } : {}) };
 }
 
 // Only a build pointed at Union Ground can send a reset email; SAMPLE has none.
@@ -99,7 +114,13 @@ export function resetRequestEmailValid(email: string): boolean {
 export async function requestEmailPasswordReset(email: string, locale: 'en' | 'es'): Promise<{ status: 'sent' } | EmailAuthError> {
   if (!resetRequestEmailValid(email)) return { status: 'unavailable' };
   const reply = await post('/api/password-reset', { action: 'request', email: email.trim(), locale }, RESET_REQUEST_TIMEOUT_MS);
-  return reply.ok && reply.payload.accepted === true ? { status: 'sent' } : failure(reply);
+  if (reply.ok && reply.payload.accepted === true) return { status: 'sent' };
+  // A request spends nothing, so only its words change: a fetch that threw
+  // reads as offline only when it got no answer (ledger 1516). The begin and
+  // finish keep any status 0 as offline, because that decides whether the
+  // reset is held as unconfirmed or a new link is offered.
+  if (reply.status === 0 && reply.noAnswer === false) return { status: 'unavailable' };
+  return resetFailure(reply);
 }
 
 export async function beginEmailPasswordReset(token: string): Promise<EmailRecovery | EmailAuthError> {
@@ -110,16 +131,18 @@ export async function beginEmailPasswordReset(token: string): Promise<EmailRecov
       && (mode !== 'enroll' || (typeof secret === 'string' && /^[A-Z2-7]{16,256}$/.test(secret)))) {
     return { status: mode, state, secret: typeof secret === 'string' ? secret : '', ...withAccount(reply.payload.account) };
   }
-  return failure(reply);
+  return resetFailure(reply);
 }
 
 export async function finishEmailPasswordReset(state: string, code: string, password: string): Promise<
-  { status: 'completed'; sessionsEnded: boolean; recoveryCodeUsed: boolean } | EmailAuthError
+  { status: 'completed'; sessionsEnded: boolean; recoveryCodeUsed: boolean } | { status: 'reset-unconfirmed' } | EmailAuthError
 > {
   const reply = await post('/api/password-reset', { action: 'finish', state, code, password });
-  return reply.ok && reply.payload.completed === true
-    ? { status: 'completed', sessionsEnded: reply.payload.sessionsEnded !== false, recoveryCodeUsed: reply.payload.recoveryCodeUsed === true }
-    : failure(reply);
+  if (reply.ok && reply.payload.completed === true) {
+    return { status: 'completed', sessionsEnded: reply.payload.sessionsEnded !== false, recoveryCodeUsed: reply.payload.recoveryCodeUsed === true };
+  }
+  if (reply.status >= 200 && reply.status < 300) return { status: 'reset-unconfirmed' };
+  return resetFailure(reply);
 }
 
 // The signed-in account's reset tag, or null when it cannot be read: Account

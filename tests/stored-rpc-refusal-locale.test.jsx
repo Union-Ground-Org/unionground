@@ -11,7 +11,7 @@ import { t } from "../src/lib/i18n.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 
 afterEach(cleanup);
-const member = { firstName: "Example", fullName: "Example Member", initials: "EM", roleLine: "Member", sinceYear: 2026 };
+const member = { firstName: "Example", fullName: "Example Member", initials: "EM", roleLine: "Worker", sinceYear: 2026 };
 function deferred() {
   let resolve;
   const promise = new Promise((yes) => { resolve = yes; });
@@ -45,7 +45,8 @@ describe("stored RPC refusals follow a completed language load", () => {
     fireEvent.click(await screen.findByRole("button", { name: caseListOpenerName(desk.cases[0]) }));
     const detail = within(container.querySelector(".gq-detail"));
     expect(detail.getByText(t("en", "cases.noDocuments"))).toBeInTheDocument();
-    expect(detail.getByLabelText(t("en", "coordinator.factDeadline"))).toHaveValue("");
+    expect(detail.getByLabelText(t("en", "coordinator.clockCase"))).toHaveValue("");
+    fireEvent.change(detail.getByLabelText(t("en", "coordinator.factStatus")), { target: { value: "resolved" } });
     fireEvent.change(detail.getByLabelText(t("en", "coordinator.changeReason")), { target: { value: "Retained draft" } });
     fireEvent.click(detail.getByRole("button", { name: t("en", "coordinator.saveChanges") }));
     expect(await detail.findByRole("alert")).toHaveTextContent(t("en", "error.serviceBusy"));

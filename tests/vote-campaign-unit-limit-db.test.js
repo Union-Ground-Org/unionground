@@ -8,7 +8,7 @@
 // carry-over stewards keep what they have. A refusal for a campaign the caller
 // may not manage reads exactly like a missing campaign. The staff registry
 // also answers canManageChapter, so the web page offers a unit-limited steward
-// no chapter-wide authoring (record #8950's work, gate finding r1s1).
+// no chapter-wide authoring (record #8950's work).
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -56,8 +56,16 @@ describe("vote campaign unit limit migration (static)", () => {
     const added = "    -- #8941: false for a steward limited to one unit, so a client offers no\n    -- chapter-wide authoring the save would refuse.\n    'canManageChapter', caller_chapter is not null and coalesce(private.can_manage_vote_scope(caller_chapter), false),\n";
     expect(now).toContain(added);
     expect(now.replace(added, "")).toBe(before);
+    const multiPick = definitionOf(loadMigrationSql("ballot_multi_pick"), "public.get_staff_vote_campaigns");
+    expect(bodyOf(multiPick).replace(" 'maxSelections', b.max_selections,", "")).toBe(now);
     const entry = contract.functions.find((row) => row.sig === "public.get_staff_vote_campaigns(p_state text, p_limit integer, p_cursor jsonb)");
-    expect(entry.bodyMd5).toBe(createHash("md5").update(definitionOf(sql, "public.get_staff_vote_campaigns")).digest("hex"));
+    // #12411 (archive_vote_campaign_drafts) keeps archived drafts out of the list;
+    // ledger 1681 (held DRAFT) adds campaign poll floor and restore capability metadata.
+    const archived = definitionOf(loadMigrationSql("archive_vote_campaign_drafts"), "public.get_staff_vote_campaigns");
+    expect(archived.replace("\n      and b.archived_at is null", "").replace("\n      and s.archived_at is null", "")).toBe(multiPick);
+    const newest = definitionOf(loadMigrationSql("task_history_and_service_updates_part2"), "public.get_staff_vote_campaigns");
+    expect(newest).toBeTruthy();
+    expect(entry.bodyMd5).toBe(createHash("md5").update(newest).digest("hex"));
     expect(entry.bodyContains).toContain("'canManageChapter', caller_chapter is not null and coalesce(private.can_manage_vote_scope(caller_chapter), false)");
   });
 

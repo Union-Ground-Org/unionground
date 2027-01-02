@@ -71,13 +71,15 @@ describe("founder invitation from a join row", () => {
     expect(bodyOf(callsTo(fetcher, "record_organization_founder_invitation_delivery")[0])).toEqual({ p_invitation_id: INVITATION, p_delivery_version: 1, p_outcome: "sent" });
     expect(JSON.stringify(out.body)).not.toMatch(/normalizedEmail|token_hash|founder@example|Alex Fixtureperson/);
   });
-  it("refuses the pending name-collection path before any database write or email", async () => {
+  it("refuses the unproven name-collection path before any database write or email", async () => {
     gate.live = false;
     const fetcher = routes();
     expect(await run(handler, request())).toMatchObject({ status: 409, body: { error: "refused", reason: "legal-release-pending" } });
     expect(callsTo(fetcher, "create_intake_founder_invitation")).toHaveLength(0);
     expect(callsTo(fetcher, "resend")).toHaveLength(0);
     const operation = vi.fn();
+    // The release of Dec 6, 2026 published both paths; with no proof that the
+    // release is live and its pack verified here, neither runs.
     expect(await runVerifiedServerLegalOperation({}, INTAKE_FOUNDER_PATH, operation)).toMatchObject({ ran: false, reason: "pending-release" });
     // The rebased bundle must retain #9159's separate sharing disclosure too.
     expect(await runVerifiedServerLegalOperation({}, "invite-request-pass", operation)).toMatchObject({ ran: false, reason: "pending-release" });

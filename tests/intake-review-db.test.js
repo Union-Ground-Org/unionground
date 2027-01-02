@@ -302,6 +302,8 @@ live("intake review (live)", () => {
       expect((await list(client, reviewer, { search: "COUNCIL 9" })).requests.map((r) => r.email)).toEqual([JOIN]);
       expect((await list(client, reviewer, { search: `${TAG}%_x` })).requests).toEqual([]);
       expect((await list(client, reviewer, { status: "closed" })).requests).toEqual([]);
+      // Accents without a letter are a search that finds nobody, not a blank one (#16383).
+      for (const search of ["\u0301", "\u0301 \u0301"]) expect((await list(client, reviewer, { search })).requests, JSON.stringify(search)).toEqual([]);
 
       const first = await list(client, reviewer, { limit: 3 });
       expect(first.requests).toHaveLength(3);
@@ -316,7 +318,7 @@ live("intake review (live)", () => {
       await expectRefusal(client, () => list(client, reviewer, { before: first.cursorSubmittedAt }), "22023", "cursor needs both parts");
 
       const audit = (await events(client)).filter((e) => e.action === "list");
-      expect(audit).toHaveLength(7);
+      expect(audit).toHaveLength(9);
       expect(audit[0]).toMatchObject({ actor_user_id: reviewer.user, kind_filter: null, searched: true, row_count: 4 });
       expect(audit[1]).toMatchObject({ kind_filter: "join", row_count: 1 });
     });
@@ -410,8 +412,9 @@ live("intake review (live)", () => {
       expect(result.truncated).toBe(false);
       expect(result.requests.map((r) => r.email).sort()).toEqual([INVITE, UPDATES].sort());
       expect((await exportRows(client, reviewer, { kind: "invite" })).requests).toHaveLength(1);
+      for (const search of ["\u0301", "\u0301 \u0301"]) expect((await exportRows(client, reviewer, { search })).requests, JSON.stringify(search)).toEqual([]);
       const audit = (await events(client)).filter((e) => e.action === "export");
-      expect(audit.map((e) => [e.kind_filter, e.row_count, e.searched])).toEqual([[null, 2, true], ["invite", 1, true]]);
+      expect(audit.map((e) => [e.kind_filter, e.row_count, e.searched])).toEqual([[null, 2, true], ["invite", 1, true], [null, 0, true], [null, 0, true]]);
     });
   });
 
@@ -443,6 +446,230 @@ live("intake review (live)", () => {
       await client.query("savepoint service_probe");
       await expect(client.query("select private.intake_review_require_operator($1, $2)", [reviewer.user, reviewer.session])).rejects.toThrow(/permission denied/);
       await client.query("rollback to savepoint service_probe");
+    });
+  });
+});
+
+// An earlier access fix:
+// the check api/invite-request.js runs before every support email while the
+// store is held, and the release after a send the provider refused. Same
+// rolled-back transaction per case.
+live("invite request email limit (live)", () => {
+  const TOTAL_SCOPE = createHash("sha256").update("invite-request-email-total-v1").digest("hex");
+
+  function consume(client, network, email) {
+    return call(client, "public.consume_invite_request_email_limit($1, $2)", [hex(`limit-network:${network}`), hex(`limit-email:${email}`)]);
+  }
+
+  async function verdict(client, network, email) {
+    return (await consume(client, network, email)).verdict;
+  }
+
+  function release(client, email, window) {
+    return call(client, "public.release_invite_request_email_limit($1, $2::timestamptz)", [hex(`limit-email:${email}`), window]);
+  }
+
+  async function windowRow(client, scope, operation) {
+    await asRole(client, "postgres");
+    const { rows } = await client.query(
+      "select request_count from private.public_interest_submission_limits where scope_hash = $1 and operation = $2",
+      [scope, operation],
+    );
+    await asRole(client, "service_role");
+    return rows[0]?.request_count ?? 0;
+  }
+
+  async function windowStart(client, email) {
+    await asRole(client, "postgres");
+    const { rows } = await client.query(
+      "select window_started_at::text as started from private.public_interest_submission_limits where scope_hash = $1 and operation = 'email-interest-day'",
+      [hex(`limit-email:${email}`)],
+    );
+    await asRole(client, "service_role");
+    return rows[0]?.started ?? null;
+  }
+
+  async function age(client, scope, operation, interval) {
+    await asRole(client, "postgres");
+    await client.query(
+      "update private.public_interest_submission_limits set window_started_at = window_started_at - $3::interval where scope_hash = $1 and operation = $2",
+      [scope, operation, interval],
+    );
+    await asRole(client, "service_role");
+  }
+
+  async function seedNetwork(client, network, count) {
+    await asRole(client, "postgres");
+    await client.query(
+      "insert into private.public_interest_submission_limits (scope_hash, operation, window_started_at, request_count) values ($1, 'network-15m', clock_timestamp(), $2)",
+      [hex(`limit-network:${network}`), count],
+    );
+    await asRole(client, "service_role");
+  }
+
+  async function withLimits(run) {
+    await withCase(async (client) => {
+      await asRole(client, "postgres");
+      await client.query("delete from private.public_interest_submission_limits where scope_hash = $1", [TOTAL_SCOPE]);
+      await asRole(client, "service_role");
+      await run(client);
+    });
+  }
+
+  it("sends a person's first request, names the window it charged, quiets the address after three and resets the next day", async () => {
+    await withLimits(async (client) => {
+      const first = await consume(client, "home", "alex");
+      expect(first.verdict).toBe("send");
+      expect(new Date(first.window).getTime()).toBe(new Date(await windowStart(client, "alex")).getTime());
+      const answers = ["send"];
+      for (let n = 0; n < 4; n += 1) answers.push(await verdict(client, "home", "alex"));
+      expect(answers).toEqual(["send", "send", "send", "quiet", "quiet"]);
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(3);
+      await age(client, hex("limit-email:alex"), "email-interest-day", "1 day");
+      expect(await verdict(client, "home", "alex")).toBe("send");
+    });
+  });
+
+  it("refuses a network past twenty in fifteen minutes, charging nothing, and lets it back in after the window", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 20; n += 1) expect(await verdict(client, "flood", `person-${n}`)).toBe("send");
+      expect(await verdict(client, "flood", "person-20")).toBe("limited");
+      expect(await windowRow(client, hex("limit-email:person-20"), "email-interest-day")).toBe(0);
+      expect(await windowRow(client, hex("limit-network:flood"), "network-15m")).toBe(20);
+      expect(await windowRow(client, TOTAL_SCOPE, "invite-email-total-hour")).toBe(20);
+      expect(await verdict(client, "elsewhere", "person-20")).toBe("send");
+      await age(client, hex("limit-network:flood"), "network-15m", "15 minutes");
+      expect(await verdict(client, "flood", "person-21")).toBe("send");
+    });
+  });
+
+  it("refuses every network once thirty requests were admitted this hour, and admits again after the hour", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 30; n += 1) expect(await verdict(client, `net-${n}`, `person-${n}`)).toBe("send");
+      expect(await verdict(client, "net-new", "person-new")).toBe("limited");
+      expect(await verdict(client, "net-other", "person-other")).toBe("limited");
+      await age(client, TOTAL_SCOPE, "invite-email-total-hour", "1 hour");
+      expect(await verdict(client, "net-new", "person-new")).toBe("send");
+    });
+  });
+
+  // A refusal charges nothing.
+  it("charges nothing for refusals at a full total, so the address keeps all three emails for after the hour", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 30; n += 1) expect(await verdict(client, `fill-${n}`, `filler-${n}`)).toBe("send");
+      for (let n = 0; n < 3; n += 1) expect(await verdict(client, "home", "alex")).toBe("limited");
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(0);
+      expect(await windowRow(client, hex("limit-network:home"), "network-15m")).toBe(0);
+      expect(await windowRow(client, TOTAL_SCOPE, "invite-email-total-hour")).toBe(30);
+      await age(client, TOTAL_SCOPE, "invite-email-total-hour", "1 hour");
+      const after = [];
+      for (let n = 0; n < 4; n += 1) after.push(await verdict(client, "home", "alex"));
+      expect(after).toEqual(["send", "send", "send", "quiet"]);
+    });
+  });
+
+  // A quiet request charges the network and the total
+  // exactly like a send, never the address.
+  it("charges a quiet request to the network and the total like a send, never to the address", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 3; n += 1) expect(await verdict(client, "home", "alex")).toBe("send");
+      expect(await verdict(client, "home", "alex")).toBe("quiet");
+      expect(await verdict(client, "home", "alex")).toBe("quiet");
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(3);
+      expect(await windowRow(client, hex("limit-network:home"), "network-15m")).toBe(5);
+      expect(await windowRow(client, TOTAL_SCOPE, "invite-email-total-hour")).toBe(5);
+    });
+  });
+
+  it("gives a follow-up request the same answer whether the address before it was capped or not", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 3; n += 1) expect(await verdict(client, `capper-${n}`, "capped")).toBe("send");
+      await seedNetwork(client, "probe-a", 19);
+      await seedNetwork(client, "probe-b", 19);
+      const probeCapped = [await verdict(client, "probe-a", "capped"), await verdict(client, "probe-a", "fresh-a")];
+      const probeUnused = [await verdict(client, "probe-b", "unused"), await verdict(client, "probe-b", "fresh-b")];
+      expect(probeCapped).toEqual(["quiet", "limited"]);
+      expect(probeUnused).toEqual(["send", "limited"]);
+    });
+  });
+
+  // At a full network window or a full total, a capped
+  // address and an unused one get the same answer.
+  it("answers a capped address and an unused one alike when the total or the network window is full", async () => {
+    await withLimits(async (client) => {
+      for (let n = 0; n < 3; n += 1) expect(await verdict(client, `capper-${n}`, "capped")).toBe("send");
+      for (let n = 0; n < 20; n += 1) expect(await verdict(client, "busy", `busy-${n}`)).toBe("send");
+      expect(await verdict(client, "busy", "capped")).toBe("limited");
+      expect(await verdict(client, "busy", "never-seen")).toBe("limited");
+      for (let n = 0; n < 7; n += 1) expect(await verdict(client, `more-${n}`, `more-${n}`)).toBe("send");
+      expect(await windowRow(client, TOTAL_SCOPE, "invite-email-total-hour")).toBe(30);
+      expect(await verdict(client, "quiet-net", "capped")).toBe("limited");
+      expect(await verdict(client, "quiet-net", "never-seen")).toBe("limited");
+      expect(await windowRow(client, hex("limit-email:never-seen"), "email-interest-day")).toBe(0);
+    });
+  });
+
+  // A send the provider refused gives the slot back.
+  it("gives an address its slot back after a refused send, so the next try is emailed", async () => {
+    await withLimits(async (client) => {
+      const sends = [];
+      for (let n = 0; n < 3; n += 1) sends.push(await consume(client, "home", "alex"));
+      expect(await release(client, "alex", sends[2].window)).toBe(true);
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(2);
+      expect(await windowRow(client, TOTAL_SCOPE, "invite-email-total-hour")).toBe(3);
+      expect(await verdict(client, "home", "alex")).toBe("send");
+      expect(await verdict(client, "home", "alex")).toBe("quiet");
+    });
+  });
+
+  // A late release names the window its send charged
+  // and never touches a newer one.
+  it("never takes a charge from a newer window when a release arrives after the rollover", async () => {
+    await withLimits(async (client) => {
+      expect(await verdict(client, "home", "alex")).toBe("send");
+      await age(client, hex("limit-email:alex"), "email-interest-day", "1 day");
+      const oldWindow = await windowStart(client, "alex");
+      const fresh = await consume(client, "home", "alex");
+      expect(fresh.verdict).toBe("send");
+      expect(await release(client, "alex", oldWindow)).toBe(false);
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(1);
+      expect(await release(client, "alex", fresh.window)).toBe(true);
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(0);
+    });
+  });
+
+  it("never releases below zero, for an address with no window, or into a window that has ended", async () => {
+    await withLimits(async (client) => {
+      expect(await release(client, "nobody", new Date().toISOString())).toBe(false);
+      const sent = await consume(client, "home", "alex");
+      expect(await release(client, "alex", sent.window)).toBe(true);
+      expect(await release(client, "alex", sent.window)).toBe(false);
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(0);
+      expect(await verdict(client, "home", "alex")).toBe("send");
+      expect(await windowRow(client, hex("limit-email:alex"), "email-interest-day")).toBe(1);
+      expect(await verdict(client, "home", "bea")).toBe("send");
+      await age(client, hex("limit-email:bea"), "email-interest-day", "1 day");
+      expect(await release(client, "bea", await windowStart(client, "bea"))).toBe(false);
+      expect(await windowRow(client, hex("limit-email:bea"), "email-interest-day")).toBe(1);
+    });
+  });
+
+  it("keeps both functions away from browser roles and refuses a malformed scope", async () => {
+    await withLimits(async (client) => {
+      const now = new Date().toISOString();
+      for (const role of ["anon", "authenticated"]) {
+        await asRole(client, role);
+        for (const probe of [() => verdict(client, "home", "alex"), () => release(client, "alex", now)]) {
+          await client.query("savepoint role_probe");
+          await expect(probe()).rejects.toThrow(/permission denied/);
+          await client.query("rollback to savepoint role_probe");
+        }
+      }
+      await asRole(client, "service_role");
+      await expectRefusal(client, () => call(client, "public.consume_invite_request_email_limit($1, $2)", ["not-a-digest", hex("e")]), "22023", "invalid rate scope");
+      await expectRefusal(client, () => call(client, "public.consume_invite_request_email_limit($1, $2)", [hex("n"), null]), "22023", "invalid rate scope");
+      await expectRefusal(client, () => call(client, "public.release_invite_request_email_limit($1, $2::timestamptz)", ["not-a-digest", now]), "22023", "invalid rate scope");
+      await expectRefusal(client, () => call(client, "public.release_invite_request_email_limit($1, $2::timestamptz)", [hex("e"), null]), "22023", "invalid rate scope");
     });
   });
 });

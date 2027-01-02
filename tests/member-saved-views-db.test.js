@@ -21,9 +21,9 @@ const definition = { filters: { step: "Step 2", caseType: "", assignee: "", dead
 // a real, MFA-satisfied one: an auth.sessions row the JWT's session_id resolves
 // to, at aal2. A bare `sub` claim is exactly what private.mfa_satisfied()
 // refuses, and the refusal case below pins that.
-async function asUser(client, id, { session = sessionOf[id], aal = "aal2" } = {}) {
+async function asUser(client, id, { session = sessionOf[id], aal = "aal2", org = ids.org } = {}) {
   await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: id, role: "authenticated", session_id: session, aal })]);
-  await client.query("select set_config('app.saved_view_org', $1, true)", [ids.org]);
+  await client.query("select set_config('app.saved_view_org', $1, true)", [org]);
   await client.query("set local role authenticated");
 }
 
@@ -47,7 +47,7 @@ live("member saved views", () => {
 
   afterAll(async () => { if (client) { await client.query("rollback").catch(() => {}); await client.end(); } });
 
-  it("creates, lists, updates, defaults, and deletes an owner's saved views", async () => {
+  it("creates, lists, updates, archives, and restores an owner's saved views", async () => {
     await asUser(client, ids.owner);
     const first = (await client.query("select public.save_member_saved_view(null, 'coordinator', 'Urgent', $1::jsonb, true) as view", [JSON.stringify(definition)])).rows[0].view;
     expect(first).toMatchObject({ name: "Urgent", isDefault: true, definition });
@@ -59,6 +59,41 @@ live("member saved views", () => {
     expect(listed[0].id).toBe(first.id);
     await client.query("select public.delete_member_saved_view($1)", [first.id]);
     expect((await client.query("select public.list_member_saved_views('coordinator') as views")).rows[0].views).toEqual([]);
+    expect((await client.query("select public.list_archived_member_saved_views('coordinator') as views")).rows[0].views)
+      .toEqual([{ id: first.id, name: "Urgent today" }]);
+    expect((await client.query("select public.list_archived_member_saved_views('steward') as views")).rows[0].views).toEqual([]);
+    expect((await client.query("select archived_at, archived_by from public.member_saved_views where id = $1", [first.id])).rows[0])
+      .toMatchObject({ archived_at: expect.any(Date), archived_by: ids.owner });
+    await client.query("savepoint archived_save");
+    await expect(client.query("select public.save_member_saved_view($1, 'coordinator', 'Rewrite', $2::jsonb, false)",
+      [first.id, JSON.stringify(definition)])).rejects.toMatchObject({ code: "42501" });
+    await client.query("rollback to savepoint archived_save");
+    await client.query("select public.restore_member_saved_view($1)", [first.id]);
+    expect((await client.query("select public.list_member_saved_views('coordinator') as views")).rows[0].views)
+      .toEqual([expect.objectContaining({ id: first.id, isDefault: false, definition: updatedDefinition })]);
+  });
+
+  it("lets older builds reuse a removed name and keeps the current default when restoring", async () => {
+    await asUser(client, ids.owner);
+    const saveNamed = async (name) => (await client.query(
+      "select public.save_member_saved_view(null, 'coordinator', $1, $2::jsonb, true) as view",
+      [name, JSON.stringify(definition)],
+    )).rows[0].view;
+    const original = await saveNamed("Shared name");
+    await client.query("select public.delete_member_saved_view($1)", [original.id]);
+    const replacement = await saveNamed("Shared name");
+    await client.query("savepoint expected_name_collision");
+    await expect(client.query("select public.restore_member_saved_view($1)", [original.id])).rejects.toMatchObject({ code: "23505" });
+    await client.query("rollback to savepoint expected_name_collision");
+    expect((await client.query("select public.list_archived_member_saved_views('coordinator') as views")).rows[0].views)
+      .toContainEqual({ id: original.id, name: "Shared name" });
+    await client.query("select public.delete_member_saved_view($1)", [replacement.id]);
+    const preferred = await saveNamed("New default");
+    await client.query("select public.restore_member_saved_view($1)", [original.id]);
+    expect((await client.query("select public.list_member_saved_views('coordinator') as views")).rows[0].views).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: preferred.id, isDefault: true }),
+        expect.objectContaining({ id: original.id, isDefault: false })]),
+    );
   });
 
   it("keeps rows and RPC writes owner-only under RLS", async () => {
@@ -82,18 +117,37 @@ live("member saved views", () => {
     await client.query("savepoint expected_plane_rejection");
     await expect(client.query("select public.save_member_saved_view($1, 'coordinator', 'Only me', $2::jsonb, true)", [ownerView.id, JSON.stringify(definition)])).rejects.toMatchObject({ code: "42501" });
     await client.query("rollback to savepoint expected_plane_rejection");
+    await client.query("select public.delete_member_saved_view($1)", [ownerView.id]);
+    for (const [user, org] of [[ids.other, ids.org], [ids.owner, ids.closingOrg]]) {
+      await asUser(client, user, { org });
+      expect((await client.query("select public.list_archived_member_saved_views('steward') as views")).rows[0].views).toEqual([]);
+      await client.query("savepoint expected_restore_rejection");
+      await expect(client.query("select public.restore_member_saved_view($1)", [ownerView.id])).rejects.toMatchObject({ code: "42501" });
+      await client.query("rollback to savepoint expected_restore_rejection");
+    }
   });
 
   it("refuses a session that does not satisfy the organization assurance policy", async () => {
     // The RPCs are SECURITY DEFINER and bypass the table's restrictive
     // mfa_assurance policy, so the assurance floor is re-stated inside each of
     // them. A verified TOTP factor plus an aal1 session is the real step-down.
+    await asUser(client, ids.owner);
+    const view = (await client.query("select public.save_member_saved_view(null, 'steward', 'Assured', $1::jsonb, false) as view",
+      [JSON.stringify(definition)])).rows[0].view;
+    await client.query("select public.delete_member_saved_view($1)", [view.id]);
     await client.query("reset role");
-    await client.query("savepoint expected_assurance_rejection");
     await client.query("insert into auth.mfa_factors(id,user_id,friendly_name,factor_type,status,created_at,updated_at) values (gen_random_uuid(),$1,'proof totp','totp','verified',now(),now())", [ids.owner]);
     await asUser(client, ids.owner, { session: ids.ownerAal1Session, aal: "aal1" });
+    await client.query("savepoint expected_assurance_rejection");
     await expect(client.query("select public.list_member_saved_views('coordinator')")).rejects.toMatchObject({ code: "42501" });
     await client.query("rollback to savepoint expected_assurance_rejection");
+    await asUser(client, ids.owner, { session: ids.ownerAal1Session, aal: "aal1" });
+    await client.query("savepoint expected_archive_list_assurance_rejection");
+    await expect(client.query("select public.list_archived_member_saved_views('steward')")).rejects.toMatchObject({ code: "42501" });
+    await client.query("rollback to savepoint expected_archive_list_assurance_rejection");
+    await client.query("savepoint expected_restore_assurance_rejection");
+    await expect(client.query("select public.restore_member_saved_view($1)", [view.id])).rejects.toMatchObject({ code: "42501" });
+    await client.query("rollback to savepoint expected_restore_assurance_rejection");
   });
 
   // public.member_saved_views deliberately carries no foreign key to auth.users

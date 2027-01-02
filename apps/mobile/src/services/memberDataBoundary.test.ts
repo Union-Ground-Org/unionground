@@ -30,9 +30,14 @@ describe('native worker data boundary', () => {
   });
 
   it('scopes issue timeline and conversation reads to the worker plus protected parent record', () => {
-    const caseBody = functionBody('loadCaseDetail', 'setNotificationReadState');
+    const caseBody = functionBody('loadCaseDetail', 'loadEarlierMemberNotifications');
     const conversationBody = functionBody('loadConversationThread', 'markConversationRead');
-    expect(caseBody.match(/\.eq\('user_id', userID\)/g)).toHaveLength(2);
+    // The case row has one read, shared with the page's question whether it is still open.
+    const rowBody = source.slice(source.indexOf('function readCaseRow('), source.indexOf('export async function caseIsOpen('));
+    expect(rowBody).toContain("(coordinatorAccess ? query : query.eq('user_id', userID)).maybeSingle()");
+    expect(caseBody).toContain('readCaseRow(supabase, columns, userID, caseID, coordinatorAccess)');
+    expect(caseBody).not.toContain("from('member_cases')");
+    expect(caseBody.match(/\.eq\('user_id', userID\)/g)).toHaveLength(1);
     expect(caseBody).toContain(".eq('case_id', caseID)");
     expect(conversationBody.match(/\.eq\('user_id', userID\)/g)).toHaveLength(3);
     expect(conversationBody).toContain(".eq('conversation_id', conversationID)");
@@ -66,8 +71,14 @@ describe('native worker data boundary', () => {
     expect(conversationBody).toContain('export const THREAD_MESSAGE_PAGE = 200;');
     expect(conversationBody).toMatch(/\.order\('created_at', \{ ascending: false \}\)\.order\('id', \{ ascending: false \}\)\.limit\(THREAD_MESSAGE_PAGE\)/);
     expect(conversationBody).toContain('const rows = [...newestFirst].reverse();');
-    expect(conversationScreenSource).toContain('sendError ? <View accessibilityLiveRegion="polite">');
-    expect(accountScreenSource).toContain('profileError ? <View accessibilityLiveRegion="polite">');
+    // #10918: announced on both platforms; no live region mounted with its words.
+    expect(conversationScreenSource).toContain('useAlertAnnouncement(sendError ? nativeCatalogLabel(language, sendError) : null);');
+    // #13576: the failure sits with its Retry above the floating field.
+    expect(conversationScreenSource).toContain('{sendError ? <View style={styles.sendFailure}>');
+    expect(conversationScreenSource).toContain('<Body accessibilityRole="alert" style={{ color: theme.destructive }}>{catalogLabel(sendError)}</Body>');
+    // #15979: drawn without a live region and said by the shared way of a form's result.
+    expect(accountScreenSource).toContain('{profileError ? <Body style={profileError === BUSINESS_SAVED_STALE ? undefined : { color: theme.destructive }}>');
+    expect(accountScreenSource).toContain('const pressProfile = useSpokenResult(');
     expect(messagesScreenSource).toContain('minimumFontScale={0.5}');
     expect(messagesScreenSource).toContain('numberOfLines={1}');
   });
@@ -76,8 +87,9 @@ describe('native worker data boundary', () => {
     const dashboardBody = functionBody('loadDashboard', 'loadCaseDetail');
     expect(dashboardBody).toContain(".from('member_notifications')");
     expect(dashboardBody).toContain('.limit(MAX_DASHBOARD_NOTIFICATIONS)');
-    expect(dashboardBody).toContain('.limit(MAX_DASHBOARD_CASES)');
-    expect(dashboardBody).toContain('.limit(MAX_DASHBOARD_CONVERSATIONS)');
+    expect(dashboardBody).toContain('readOwnCaseRows(supabase, userID, MAX_DASHBOARD_CASES)');
+    expect(source).toMatch(/function readOwnCaseRows\([\s\S]+?\.limit\(limit\);/);
+    expect(dashboardBody).toContain('readOwnDirectRows(supabase, userID, MAX_DASHBOARD_CONVERSATIONS)');
     expect(dashboardBody).toContain(".from('member_conversation_summaries')");
     expect(dashboardBody).not.toContain(".from('member_messages')\n      .select('id,conversation_id,sender_kind,sender_name,body,read_at,created_at')\n      .eq('user_id', userID)\n      .order('created_at', { ascending: false })\n      .limit(1_000)");
   });
@@ -94,8 +106,8 @@ describe('native worker data boundary', () => {
     expect(source).not.toContain('payload?.error');
     expect(source).toContain("payload?.code === 'compass_paused'");
     expect(source).toContain('throw new CompassPausedError()');
-    expect(source).toContain("super('The Guide is paused by an administrator.')");
-    expect(compassSource).toContain('The Guide is unavailable right now.');
+    expect(source).toContain("super('The Guide is paused by your organization’s Admin or by Union Ground.')");
+    expect(compassSource).toContain('The Guide couldn’t answer right now. Try again shortly.');
     expect(compassSource).not.toContain('nextError.message');
     const provider = readFileSync(fileURLToPath(new URL('../state/AppProvider.tsx', import.meta.url)), 'utf8');
     expect(provider).not.toContain('function messageFrom');
@@ -174,11 +186,14 @@ describe('native worker data boundary', () => {
   });
 
   it('uses the existing MFA-gated RPC writers and restricts editable profile columns', () => {
-    const sendBody = functionBody('sendMemberMessage', 'startMemberConversation');
+    const sendBody = functionBody('sendMemberMessage', 'sendStewardReply');
+    const replyBody = functionBody('sendStewardReply', 'startMemberConversation');
     const startBody = functionBody('startMemberConversation', 'updateMemberProfile');
     const profileBody = source.slice(source.indexOf('export async function updateMemberProfile'));
     expect(sendBody).toContain("supabase.rpc('send_member_message'");
     expect(startBody).toContain("supabase.rpc('start_member_conversation'");
+    // #15782: each write carries the key that makes a second send the same message.
+    for (const body of [sendBody, replyBody, startBody]) expect(body).toContain('p_operation_id: operationID');
     expect(sendBody).not.toContain("from('member_messages').insert");
     expect(profileBody).toContain("supabase.rpc('update_my_member_profile'");
     expect(profileBody).toContain('p_fields: { first_name: firstName, full_name: fullName, initials, language: input.language }');

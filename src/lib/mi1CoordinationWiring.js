@@ -90,7 +90,8 @@ function keepEquivalentActor(next) {
 export function useCoordinationActor(client, actor) {
   const actorKey = JSON.stringify(buildCoordinationActor(actor));
   const stable = useMemo(() => JSON.parse(actorKey), [actorKey]);
-  const [scoped, setScoped] = useState(() => mergeCoordinationScope(stable));
+  const pending = useMemo(() => mergeCoordinationScope(stable), [stable]);
+  const [scoped, setScoped] = useState(null);
   // The actor/client this retry (or discovery) may write for. Established during
   // render, not in the effect: an awaited retry resolves in a microtask, and an
   // effect is a later turn, so a guard bumped only from the reset effect would
@@ -108,9 +109,9 @@ export function useCoordinationActor(client, actor) {
   }, []);
   useEffect(() => {
     let active = true;
-    setScoped(keepEquivalentActor(mergeCoordinationScope(stable)));
+    const issued = run.current;
     loadCoordinationSessionScope(client).then((scope) => {
-      if (active) setScoped(keepEquivalentActor(mergeCoordinationScope(stable, scope)));
+      if (active && issued === run.current) setScoped({ issued, actor: mergeCoordinationScope(stable, scope) });
     });
     return () => { active = false; };
   }, [client, stable]);
@@ -125,9 +126,12 @@ export function useCoordinationActor(client, actor) {
     const issued = run.current;
     const scope = await loadCoordinationSessionScope(client);
     if (!live.current || issued !== run.current) return;
-    setScoped(keepEquivalentActor(mergeCoordinationScope(stable, scope)));
+    const next = mergeCoordinationScope(stable, scope);
+    setScoped((previous) => previous?.issued === issued
+      ? { issued, actor: keepEquivalentActor(next)(previous.actor) }
+      : { issued, actor: next });
   }, [client, stable]);
-  return { actor: scoped, retryScope };
+  return { actor: scoped?.issued === run.current ? scoped.actor : pending, retryScope };
 }
 
 // Which projection a latched request belongs to: one organization, read by one
@@ -259,15 +263,16 @@ export function useCoordinationDirectoryExtensions(adapter, actor) {
       // and its closed latch exactly as they were — no failure panel replacing
       // loaded panels, and no new press that would write a second audit row —
       // and marks the retained answer stale so the acknowledgement can say so.
-      if (COORDINATION_EXTENSIONS_ANSWERED_STATES.includes(next.state)) write(next);
-      else {
-        setStored((previous) => {
-          if (previous.scope !== issued.scope || previous.adapter !== issued.adapter) return previous;
-          if (previous.value?.stale) return previous;
-          return { ...previous, value: { ...previous.value, stale: true } };
-        });
+      if (COORDINATION_EXTENSIONS_ANSWERED_STATES.includes(next.state)) {
+        write(next);
+        return next;
       }
-      return;
+      setStored((previous) => {
+        if (previous.scope !== issued.scope || previous.adapter !== issued.adapter) return previous;
+        if (previous.value?.stale) return previous;
+        return { ...previous, value: { ...previous.value, stale: true } };
+      });
+      return null;
     }
     // Only an outcome the desk offers a retry for reopens the latch, and that is
     // only the outcome the client can prove never executed. A refusal, an
@@ -314,6 +319,6 @@ export const MI1_COORDINATION_DATABASE_DEPENDENCIES = Object.freeze({
     COORDINATION_RPCS.coalitionDecisions,
     COORDINATION_RPCS.micrositeEditor,
   ]),
-  explicitRpcs: Object.freeze([COORDINATION_RPCS.extensions]),
+  explicitRpcs: Object.freeze([COORDINATION_RPCS.extensions, COORDINATION_RPCS.searchMembers]),
   rpcs: Object.freeze(Object.values(COORDINATION_RPCS)),
 });

@@ -97,7 +97,7 @@ live("group time zones on a migrated database", () => {
     expect(await refused("update public.chapters set time_zone = 'America/Los_Angeles' where id = $1", [f.chapter])).toBeNull();
     expect(await refused("update private.chapter_units set time_zone = 'Asia/Kathmandu' where id = $1", [f.unit])).toBeNull();
     // Every region name the server knows is really stored, through each table's own check
-    // (gate stage 527: a pattern query alone proves the shape, not the check).
+    // (a pattern query alone proves the shape, not the check).
     const regions = (await db.query("select name from pg_catalog.pg_timezone_names where name ~ '/' order by name")).rows.map((row) => row.name);
     expect(regions.length).toBeGreaterThan(300);
     for (const [table, id] of [["public.organizations", f.otherOrg], ["public.chapters", f.otherChapter], ["private.chapter_units", f.otherUnit]]) {
@@ -221,7 +221,7 @@ live("group time zones on a migrated database", () => {
     expect(await start("America/Havana", "2026-11-01")).toBe("2026-11-01T04:00:00Z");
     expect(await start("Europe/Berlin", "2026-11-13")).toBe("2026-11-12T23:00:00Z");
     // Casey station moved its clock back three hours on March 5, 2010: the date began twice
-    // and the day starts at the first (gate stage 527). Every day of 2009 to 2012 agrees with
+    // and the day starts at the first. Every day of 2009 to 2012 agrees with
     // the shared module.
     expect(await start("Antarctica/Casey", "2010-03-05")).toBe("2010-03-04T13:00:00Z");
     expect(await start("Antarctica/Casey", "2010-03-06")).toBe("2010-03-05T16:00:00Z");

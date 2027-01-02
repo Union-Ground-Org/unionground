@@ -6,7 +6,7 @@
 //
 //   * the migration's two policies carry the assignee predicate and the
 //     steward role gate, and NOT the chapter-wide staff_can_see_user
-//     primitive — the owner decision was assignee scope, deliberately
+//     primitive — the scope is the assignee, deliberately
 //     narrower than the coordinator plane;
 //   * scripts/db-contract.json carries matching pins (so verify:db enforces
 //     the live catalog) and no longer forbids the steward read it used to;
@@ -122,20 +122,24 @@ describe("db-contract pins", () => {
     expect(rowVisible?.bodyContains).toEqual(expect.arrayContaining([
       "not p_case.is_restricted",
       "p_case.coordinator_user_id = (select auth.uid())",
-      "private.has_organization_role(p_case.organization_id, array['advisor','admin','vp'])",
+      // #14655: Admin and VP lift a restriction; an Advisor gets counts only.
+      "private.has_organization_role(p_case.organization_id, array['admin','vp'])",
       "private.casework_actor_has_active_grant(p_case.id)",
     ]));
+    expect(rowVisible?.bodyForbids).toContain("'advisor'");
     // 20260917103000 put the child rows behind the same gate as the case row:
     // the coordinator's scope conjunct survives, and the parent must also be
     // visible under the member_cases policies. member_case_updates no longer
     // has a coordinator branch since 20261106226000; its single
     // readable-parent branch is pinned above.
     for (const table of ["member_case_contacts", "member_case_outcomes", "coordinator_case_audit"]) {
-      const coordinator = `(staff_can_see_user(user_id, 'coordinator'::text) AND (EXISTS ( SELECT 1\n   FROM member_cases c\n  WHERE (c.id = ${table}.case_id))))`;
+      // #15854: the coordinator of the case, not whoever may see the member.
+      const coordinator = `(private.coordinator_covers_case_id(case_id) AND (EXISTS ( SELECT 1\n   FROM member_cases c\n  WHERE (c.id = ${table}.case_id))))`;
       // Article-bearing updates also admit the existing scoped staff editor;
       // the original coordinator branch and its parent gate remain exact.
+      // #16131: that editor must also be able to open the case, because the reason beside the change is typed.
       const expected = table === "coordinator_case_audit"
-        ? `(${coordinator} OR ((action = 'case_updated'::text) AND (before_value ? 'articles'::text) AND (after_value ? 'articles'::text) AND ((before_value -> 'articles'::text) IS DISTINCT FROM (after_value -> 'articles'::text)) AND (NOT ((before_value - 'articles'::text) IS DISTINCT FROM (after_value - 'articles'::text))) AND private.casework_staff_can_access(case_id)))`
+        ? `(${coordinator} OR ((action = 'case_updated'::text) AND (before_value ? 'articles'::text) AND (after_value ? 'articles'::text) AND ((before_value -> 'articles'::text) IS DISTINCT FROM (after_value -> 'articles'::text)) AND (NOT ((before_value - 'articles'::text) IS DISTINCT FROM (after_value - 'articles'::text))) AND private.casework_staff_can_access(case_id) AND private.case_words_open(case_id)))`
         : coordinator;
       // Since 20261106216000  the outcome read is one merged policy:
       // the case owner's branch first, then this coordinator branch verbatim.
@@ -198,6 +202,61 @@ const profileRow = { data: [{ id: "member-1", full_name: "Renata Cole", initials
 const resolvedCase = { ...assignedCase, id: "case-2", status: "resolved", deadline: null };
 
 describe("loadStewardDesk caseload behavior", () => {
+  it("reads open clocks for the loaded assignments and chooses the next deadline in its own zone", async () => {
+    const logs = {};
+    const timeZone = "Pacific/Honolulu";
+    const row = (id, deadline) => ({ ...assignedCase, id, deadline, time_zone: timeZone });
+    const clock = (case_id, due_at, status) => ({ id: `${case_id}-${status}`, case_id, label: "Step 2", due_at, status, time_zone: timeZone });
+    const desk = await loadStewardDesk(deskClient({
+      logs,
+      tables: {
+        member_cases: [
+          { data: [row("clock-only", null), row("clock-earlier", "2026-12-15"), row("case-earlier", "2026-11-26")], error: null },
+          { data: [resolvedCase], error: null },
+        ],
+        casework_deadlines: { data: [
+          clock("clock-only", "2026-11-25T06:00:00Z", "active"),
+          clock("clock-earlier", "2026-11-26T06:00:00Z", "extended"),
+          clock("case-earlier", "2026-11-28T06:00:00Z", "missed"),
+          clock("case-earlier", "2026-11-24T06:00:00Z", "met"),
+        ], error: null },
+      },
+    }));
+    expect(logs.casework_deadlines).toContainEqual(["in", ["case_id", ["clock-only", "clock-earlier", "case-earlier"]]]);
+    expect(logs.casework_deadlines).toContainEqual(["in", ["status", ["active", "extended", "missed"]]]);
+    const byId = Object.fromEntries(desk.caseload.map((item) => [item.id, item]));
+    expect(byId["clock-only"]).toMatchObject({ deadline: null, nextDeadline: { kind: "step", label: "Step 2", dueOn: "2026-11-24", timeZone } });
+    expect(byId["clock-earlier"]).toMatchObject({ deadline: "2026-12-15", nextDeadline: { kind: "step", dueOn: "2026-11-25", timeZone } });
+    expect(byId["case-earlier"]).toMatchObject({ deadline: "2026-11-26", nextDeadline: { kind: "case", dueOn: "2026-11-26", timeZone } });
+    expect(byId["case-2"].nextDeadline).toBeNull();
+  });
+
+  it("keeps the case date when the optional clock read fails", async () => {
+    const desk = await loadStewardDesk(deskClient({
+      tables: {
+        member_cases: [{ data: [assignedCase], error: null }, { data: [], error: null }],
+        casework_deadlines: { data: null, error: { message: "Clock read unavailable" } },
+      },
+    }));
+    expect(desk.caseloadUnavailable).toBe(false);
+    expect(desk.caseload[0].nextDeadline).toMatchObject({ kind: "case", dueOn: assignedCase.deadline });
+  });
+
+  it("keeps both case windows available before the saved-zone columns apply", async () => {
+    const logs = {};
+    const missing = { data: null, error: { code: "42703", message: "column member_cases.time_zone does not exist" } };
+    const desk = await loadStewardDesk(deskClient({
+      logs,
+      tables: {
+        member_cases: [missing, missing, { data: [assignedCase], error: null }, { data: [resolvedCase], error: null }],
+      },
+    }));
+    const selects = logs.member_cases.filter(([method]) => method === "select").map(([, [columns]]) => columns);
+    expect(selects.map((columns) => columns.split(",").includes("time_zone"))).toEqual([true, true, false, false]);
+    expect(desk.caseloadUnavailable).toBe(false);
+    expect(desk.caseload.map((item) => item.id)).toEqual([assignedCase.id, resolvedCase.id]);
+  });
+
   it("scopes both windows to the assignee, excludes self-owned cases, and orders each window for its cap", async () => {
     const logs = {};
     const desk = await loadStewardDesk(deskClient({
@@ -234,6 +293,22 @@ describe("loadStewardDesk caseload behavior", () => {
     expect(desk.caseloadUnavailable).toBe(true);
     expect(desk.caseload).toEqual([]);
     expect(logs.member_cases ?? []).toEqual([]);
+    expect(desk.caseloadRefused).toBe(true);
+  });
+
+  // #15812: the desk keeps its last good caseload through a read that got no
+  // answer, so the loader says when the answer was a refusal instead.
+  it.each([
+    ["a permission refusal", { status: 403, error: { code: "42501", message: "permission denied" } }, true],
+    ["a gateway's 401 with no code", { status: 401, error: { message: "Unauthorized" } }, true],
+    ["a server error", { status: 500, error: { code: "XX000", message: "boom" } }, undefined],
+    ["a dropped connection", { status: 0, error: { code: "", message: "TypeError: Failed to fetch" } }, undefined],
+  ])("tells %s from an outage", async (_name, answer, refused) => {
+    for (const windows of [[{ data: null, ...answer }, { data: [], error: null }], [{ data: [], error: null }, { data: null, ...answer }]]) {
+      const desk = await loadStewardDesk(deskClient({ tables: { member_cases: windows } }), { caseloadOnly: true });
+      expect(desk.caseloadUnavailable).toBe(true);
+      expect(desk.caseloadRefused).toBe(refused);
+    }
   });
 
   it("treats a failed window read as unavailable", async () => {
@@ -263,7 +338,9 @@ describe("loadStewardDesk caseload behavior", () => {
     // 201 rows back = overflow proven; the 201st is sliced off and the
     // disclosure carries the REAL loaded counts.
     const overflow = Array.from({ length: 201 }, (_, i) => ({ ...assignedCase, id: `case-a${i}` }));
+    const logs = {};
     const desk = await loadStewardDesk(deskClient({
+      logs,
       tables: {
         member_cases: [{ data: overflow, error: null }, { data: [resolvedCase], error: null }],
         member_profiles: profileRow,
@@ -272,6 +349,10 @@ describe("loadStewardDesk caseload behavior", () => {
     expect(desk.caseloadTruncated).toBe(true);
     expect(desk.caseload).toHaveLength(201);
     expect(desk.caseloadWindow).toEqual({ active: 200, resolved: 1 });
+    const clockBatches = logs.casework_deadlines.filter(([method, [column]]) => method === "in" && column === "case_id")
+      .map(([, [, ids]]) => ids);
+    expect(clockBatches.map((batch) => batch.length)).toEqual([100, 100]);
+    expect(clockBatches.flat()).toEqual(overflow.slice(0, 200).map((row) => row.id));
   });
 
   it("batches the timeline RPC under PostgREST's 1,000-row response cap", async () => {
@@ -342,7 +423,11 @@ describe("loadStewardDesk caseload behavior", () => {
       },
       rpcs: {
         list_vp_case_reviews: {
-          data: [{ caseId: "case-1", reviewedAt: "2026-08-06T15:00:00Z", reviewedBy: "vp-1", reviewerName: "Taylor Morgan" }],
+          // Newest first; the earlier review of the same case is history (#16232).
+          data: [
+            { caseId: "case-1", reviewedAt: "2026-08-06T15:00:00Z", reviewedBy: "vp-1", reviewerName: "Taylor Morgan" },
+            { caseId: "case-1", reviewedAt: "2026-07-01T15:00:00Z", reviewedBy: "vp-2", reviewerName: "Earlier Reviewer" },
+          ],
           error: null,
         },
       },
@@ -352,6 +437,25 @@ describe("loadStewardDesk caseload behavior", () => {
     // pre-label it into a language the view never chose.
     expect(desk.caseload[0].review).toEqual({ reviewerName: "Taylor Morgan", reviewedAt: "2026-08-06T15:00:00Z" });
     expect(desk.caseload[1].review).toBeNull();
+  });
+
+  it("omits attribution rather than showing an older reviewer when the newest review has no name (#16420)", async () => {
+    const desk = await loadStewardDesk(deskClient({
+      tables: {
+        member_cases: [{ data: [assignedCase], error: null }, { data: [resolvedCase], error: null }],
+        member_profiles: profileRow,
+      },
+      rpcs: {
+        list_vp_case_reviews: {
+          data: [
+            { caseId: "case-1", reviewedAt: "2026-08-06T15:00:00Z", reviewedBy: null, reviewerName: null },
+            { caseId: "case-1", reviewedAt: "2026-07-01T15:00:00Z", reviewedBy: "vp-2", reviewerName: "Earlier Reviewer" },
+          ],
+          error: null,
+        },
+      },
+    }));
+    expect(desk.caseload[0].review).toBeNull();
   });
 
   it("degrades a failed review read to null attribution without touching the caseload", async () => {

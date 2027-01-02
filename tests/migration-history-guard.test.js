@@ -12,6 +12,7 @@ import {
   repoOnlyOrderingFailures,
   report,
 } from "../scripts/verify-migration-history.mjs";
+import { canonicaliseSql, maskSqlCommentsAndLiterals, stripSqlComments } from "../scripts/lib/sql-text.mjs";
 
 const L = (file, sql) => [file.slice(0, 14), { file, hash: normalise(sql) }];
 const R = (version, name, sql) => [version, { name, hash: normalise(sql) }];
@@ -37,8 +38,8 @@ describe("normalise", () => {
     expect(normalise(null)).toBeNull();
   });
 
-  // The three cases below were false PASSes until 2026-07-26, when an
-  // adversarial review found this function stripping comments with the naive
+  // The three cases below were false PASSes until 2026-07-26, when a
+  // review found this function stripping comments with the naive
   // `/--[^\n]*/g` regex that tests/helpers/migration.js was written to warn
   // against, and flattening literal contents along with everything else.
   it("does not treat a -- inside a quoted literal as a comment", () => {
@@ -76,6 +77,44 @@ describe("normalise", () => {
     const recorded = "insert into t select * from jsonb_array_elements($j$[\"it's\"]$j$)\ncommit";
     expect(normalise(file)).toBe(normalise(recorded));
     expect(normalise("select $j$[\"a\"]$j$")).not.toBe(normalise("select $j$[\"A\"]$j$"));
+  });
+});
+
+// Tooling ledger 12 (#8169): an apostrophe in a dollar-quoted body's data
+// opened a literal that ran past the body to the next quote in the file.
+describe("a quote inside a dollar-quoted body", () => {
+  it("hashes a file like its recorded statements when a body holds a lone apostrophe", () => {
+    const file = "insert into public.notes(body) values ($$Don't panic$$);\n-- a comment\nSELECT   1;\n";
+    const recorded = "insert into public.notes(body) values ($$Don't panic$$)\nselect 1";
+    expect(normalise(file)).toBe(normalise(recorded));
+    // Spelling after the body is still folded, and literals outside it still count.
+    expect(canonicaliseSql(file)).toBe("insertintopublic.notes(body)values($$don'tpanic$$)select1");
+    expect(normalise(`${recorded}\nselect 'A b'`)).not.toBe(normalise(`${recorded}\nselect 'a b'`));
+  });
+
+  it("strips a comment after the body and keeps a grant after it visible to scanners", () => {
+    const sql = "create function g() returns text language sql as $$ select $q$won't$q$ $$;\n-- revoke all on function g() from public;\ngrant execute on function g() to anon;\n";
+    expect(stripSqlComments(sql)).not.toContain("revoke");
+    expect(stripSqlComments(sql)).toContain("grant execute on function g() to anon;");
+    const masked = maskSqlCommentsAndLiterals(sql);
+    expect(masked).toHaveLength(sql.length);
+    expect(masked).toContain("grant execute on function g() to anon;");
+    expect(masked).not.toContain("revoke");
+  });
+
+  it("keeps a body's own literals, its comments stripped, and stops a comment at the closing tag", () => {
+    const body = "create function f() returns text language plpgsql as $body$ begin -- grant to anon\n return 'It''s  Here'; end $body$;";
+    expect(stripSqlComments(body)).not.toContain("grant to anon");
+    expect(canonicaliseSql(body)).toContain("'It''s  Here'");
+    // A "--" in a body's data reads as a comment, but it no longer eats the
+    // closing tag and the SQL after it on the same line.
+    const data = "select $j$scrape --only-main$j$::jsonb, 'x';";
+    expect(stripSqlComments(data)).toBe("select $j$scrape $j$::jsonb, 'x';");
+  });
+
+  it("reads an unclosed tag, a positional parameter and an identifier dollar as plain text", () => {
+    expect(stripSqlComments("select $1, a$b$ from t -- note\n")).toBe("select $1, a$b$ from t \n");
+    expect(stripSqlComments("select $x$ 'open -- kept\n")).toBe("select $x$ 'open -- kept\n");
   });
 });
 

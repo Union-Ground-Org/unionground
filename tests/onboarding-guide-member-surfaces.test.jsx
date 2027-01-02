@@ -30,7 +30,20 @@ import { plan } from "../src/features/onboardingGuideEngine/engine.js";
 import { createSessionGuard } from "../src/lib/sessionGuard.js";
 import { buildMemberGuidePayload, UNAVAILABLE_GUIDE_PAYLOAD } from "../src/features/onboardingGuideEngine/memberServer.js";
 import { COACH_MARK_WAIT_SECONDS, MEMBER_FEATURES, PROPOSED_MEMBER_SWITCHES, coachMarkDecision, featureOfView, memberFeatureGuides, proposedSwitchOn } from "../src/features/onboardingGuideEngine/memberLayers.js";
-import { COACH_MARK_ID, MemberCoachMark, MemberFeatureGuide, MemberGuideList, countGuideAction, noteGuideNavigation, useCoachMarkFacts, useMemberGuideLayers } from "../src/features/onboardingGuideEngine/MemberGuideLayers.jsx";
+import { COACH_MARK_ID, GuidePracticeControls, MemberCoachMark, MemberFeatureGuide, MemberGuideList, countGuideAction, noteGuideNavigation, useCoachMarkFacts, useMemberGuideLayers } from "../src/features/onboardingGuideEngine/MemberGuideLayers.jsx";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
+it.each([
+  ["en", "Where would you like to get branch updates? Choose a practice preference."],
+  ["es", "¿Dónde quieres recibir noticias de la campaña? Elige una preferencia de práctica."],
+])("uses the organization’s chapter vocabulary in %s practice guidance", (lang, expected) => {
+  render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "branch" }}>
+    <GuidePracticeControls lang={lang} feature="settings" message="demo.practice.settings" />
+  </LanguageProvider>);
+  expect(screen.getByText(expected)).toBeVisible();
+});
 
 const DAY = 86_400_000;
 // Monday, October 19, 2026, 9:00 AM Eastern.
@@ -226,7 +239,7 @@ describe("R36 per-feature guides for workers (proposed)", () => {
     expect(view.showing).toBeNull();
     expect(why).toEqual({ key: "guideEngine.why.r36.list", params: { count: 8, done: 0 } });
     expect(featureOfView("voice")).toBe("pulse");
-    expect(featureOfView("issues")).toBeNull();
+    expect(featureOfView("cases")).toBeNull();
   });
 
   it("gives no guide to the staff hat or to a person who is not worker only", () => {
@@ -258,7 +271,7 @@ describe("R36 per-feature guides for workers (proposed)", () => {
     expect(reopened.view.showingAs).toBe("reopened");
     const closedAgain = memberFeatureGuides({ ...base, view: "events", marks: { seen: { events: 10 }, got: { events: 40 }, reopen: { events: 30 } } });
     expect(closedAgain.view.showing).toBeNull();
-    expect(memberFeatureGuides({ ...base, view: "issues" }).view.showing).toBeNull();
+    expect(memberFeatureGuides({ ...base, view: "cases" }).view.showing).toBeNull();
   });
 
   it("finishes a guide by its real action, telling done-before-opened from done", () => {
@@ -271,7 +284,7 @@ describe("R36 per-feature guides for workers (proposed)", () => {
     expect(later.why.params).toEqual({ count: 8, done: 1 });
   });
 
-  it("labels Be heard's first action as what it does: sharing, since Be heard has no answer action (gate round 1)", () => {
+  it("labels Be heard's first action as what it does: sharing, since Be heard has no answer action", () => {
     const pulse = memberFeatureGuides(base).view.items.find((item) => item.feature === "pulse");
     expect(pulse.firstLabel).toEqual({ key: "guideEngine.fg.first.pulse" });
     expect(catalogue.en["guideEngine.fg.first.pulse"]).toBe("Share what's going on");
@@ -310,7 +323,7 @@ describe("R26 coach marks (proposed)", () => {
     expect(coachMarkDecision({ ...ready, secondsOnScreen: 0, shownThisSession: "next-step:s2" }).show).toBe(true);
   });
 
-  it("hides this session's mark while a dialog or a feature guide is open, and brings it back after (gate round 1)", () => {
+  it("hides this session's mark while a dialog or a feature guide is open, and brings it back after", () => {
     expect(whyOf({ ...ready, shownThisSession: "next-step:s2", blocked: true })).toBe("blocked");
     expect(whyOf({ ...ready, shownThisSession: "next-step:s2", featureGuideOpen: true })).toBe("held");
     expect(coachMarkDecision({ ...ready, shownThisSession: "next-step:s2", secondsOnScreen: 0 }).show).toBe(true);
@@ -380,7 +393,7 @@ describe("device marks for the layers", () => {
   });
 });
 
-describe("gate round 1 repairs", () => {
+describe("RSVP outcomes and feature guides", () => {
   it.each(["queued first", "committed first"])("isolates concurrent RSVP guide outcomes when %s", async order => {
     const source = readFileSync("src/App.jsx", "utf8");
     const mutationStart = source.indexOf("  async function mutate(");
@@ -532,24 +545,29 @@ describe("gate round 1 repairs", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("stays silent on a page load and speaks when the in-app move is noted after the card mounted", async () => {
+  it.each([
+    ["en", "Help is available on Organizing rights."],
+    ["es", "Hay ayuda disponible en Derechos de organización."],
+  ])("stays silent on page load and announces help after an in-app move (%s)", async (lang, announcement) => {
     vi.resetModules();
     const fresh = await import("../src/features/onboardingGuideEngine/MemberGuideLayers.jsx");
     const { LanguageProvider: FreshProvider } = await import("../src/lib/LanguageContext.jsx");
+    const { loadLanguage } = await import("../src/lib/i18n.js");
+    await loadLanguage(lang);
     const guides = memberFeatureGuides({ on: true, memberHat: true, memberOnly: true, view: "rights" }).view;
     vi.useFakeTimers();
-    const load = render(<FreshProvider lang="en"><fresh.MemberFeatureGuide guides={guides} /></FreshProvider>);
+    const load = render(<FreshProvider lang={lang}><fresh.MemberFeatureGuide guides={guides} /></FreshProvider>);
     act(() => { vi.advanceTimersByTime(100); });
-    expect(load.container.querySelector("[role=\"status\"]").textContent).toBe("");
+    expect(load.container.querySelector('[aria-live="polite"][aria-atomic="true"]').textContent).toBe("");
     load.unmount();
-    const moved = render(<FreshProvider lang="en"><fresh.MemberFeatureGuide guides={guides} /></FreshProvider>);
+    const moved = render(<FreshProvider lang={lang}><fresh.MemberFeatureGuide guides={guides} /></FreshProvider>);
     fresh.noteGuideNavigation();
     act(() => { vi.advanceTimersByTime(100); });
-    expect(moved.container.querySelector("[role=\"status\"]").textContent).toBe("Guide for Organizing rights.");
+    expect(moved.container.querySelector('[aria-live="polite"][aria-atomic="true"]').textContent).toBe(announcement);
   });
 });
 
-describe("gate round 2 repairs", () => {
+describe("spotlight and blocked steps", () => {
   const COACH = { titleKey: "onboardingGuide.spotlight", bodyKey: "onboardingGuide.nextStep", params: { title: "Meet your committee contact" } };
   function CoachShell({ blocked, seconds }) {
     const layers = useMemberGuideLayers({ memberId: "m-2", featureGuidesOn: false, coachMarksOn: true });
@@ -628,12 +646,12 @@ describe("the layers on screen", () => {
     act(() => { vi.advanceTimersByTime(100); });
     expect(screen.getByText("Done before you opened this guide")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "RSVP to a meeting" })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Guide for Meetings.");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Guide for Meetings.");
     expect(screen.getByRole("button", { name: "Got it" })).toHaveClass("member-guide-card__quiet");
   });
 
   it("renders nothing without a guide to show", () => {
-    const { container } = wrap(<MemberFeatureGuide guides={guides({}, "issues")} />);
+    const { container } = wrap(<MemberFeatureGuide guides={guides({}, "cases")} />);
     expect(container.innerHTML).toBe("");
     expect(wrap(<MemberGuideList guides={null} />).container.innerHTML).toBe("");
   });
@@ -680,7 +698,7 @@ describe("the engine's lines in the barrels", () => {
   });
 
   it("does not assume a real committee worker's gender in Spanish", () => {
-    expect(catalogue.es["guideEngine.fg.member.askName"]).toBe("{name}, tu representante sindical");
-    expect(catalogue.es["guideEngine.fg.memberFirst.memberSupport.name"]).toBe("Saluda a {name}, tu representante sindical");
+    expect(catalogue.es["guideEngine.fg.member.askName"]).toBe("{name}, tu contacto del comité");
+    expect(catalogue.es["guideEngine.fg.memberFirst.memberSupport.name"]).toBe("Saluda a {name}, tu contacto del comité");
   });
 });

@@ -1,4 +1,9 @@
+import { useContext, useId } from "react";
 import { PageHeader } from "./PageHeader.jsx";
+import { ArrivalCount, ChartArrival } from "./ChartArrival.jsx";
+import { useWorkspace } from "./WorkspacePages.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./fernStaffHome.css";
 import { Button } from "./Button.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { formatCount } from "../lib/formatCount.js";
@@ -51,6 +56,24 @@ export function PlaneHeader({ title, eyebrow = null, sub = null, chapterName = n
   );
 }
 
+export function useFernStaffHome() {
+  const theme = useContext(WorkspaceThemeContext);
+  const workspace = useWorkspace();
+  return usesFernLayout(theme) && (!workspace || workspace.section === "overview");
+}
+
+export function PlaneKpiGroup({ label, scope, className = "pkpi-grid", children, arrivalName = null }) {
+  const scopeId = useId();
+  const Group = arrivalName ? ChartArrival : "div";
+  const classes = arrivalName ? `${className} pkpi-grid--fern-home` : className;
+  return (
+    <Group {...(arrivalName ? { name: arrivalName } : {})} className={classes} role="group" aria-label={label} aria-describedby={scopeId}>
+      <p className="pkpi-grid__scope" id={scopeId}>{scope}</p>
+      {children}
+    </Group>
+  );
+}
+
 // tone: green | gold | danger | terra — the four accent rails the prototype's
 // staff KPIs actually use. The gold sub line swaps the rail colour for
 // --gold-ink (gold itself fails 4.5:1 as text on the card); the other three
@@ -58,16 +81,21 @@ export function PlaneHeader({ title, eyebrow = null, sub = null, chapterName = n
 // suffix: a unit that reads with the number ("71 % of quorum"), set smaller
 // beside it so the figure stays the headline.
 //
-// Every staff desk draws its headline numbers with this one tile; a desk
-// theme must not restyle it (UB-UG-STAFF-DESK-STAT-CARDS-THREE-TREATMENTS-20261108).
-export function PlaneKpi({ label, value, suffix = null, sub = null, tone = "green", active = false, controls = null, onClick = null }) {
+// All staff desks share the same tile. The the workspace layout Home variant can animate a
+// backed figure and leaves missing display-only figures out of the row.
+export function PlaneKpi({ label, value, suffix = null, sub = null, tone = "green", active = false, controls = null, onClick = null, arrivalIndex = null }) {
   const { lang } = useLang();
+  if (arrivalIndex != null && value == null && !sub && !onClick) return null;
+  const shown = formatCount(value, lang);
+  const figure = arrivalIndex == null ? shown : <ArrivalCount value={shown ?? "—"} index={arrivalIndex} />;
+  const hero = arrivalIndex === 0 ? "" : undefined;
+  const classes = `pkpi pkpi--${tone}${arrivalIndex == null ? "" : " pkpi--fern-home"}`;
   const content = (
     <>
       <div className="pkpi__label">{label}</div>
       {suffix
-        ? <div className="pkpi__value pkpi__value--suffixed"><span>{formatCount(value, lang)}</span><small className="pkpi__suffix">{suffix}</small></div>
-        : <div className="pkpi__value">{formatCount(value, lang)}</div>}
+        ? <div className="pkpi__value pkpi__value--suffixed"><span>{figure}</span><small className="pkpi__suffix">{suffix}</small></div>
+        : <div className="pkpi__value">{figure}</div>}
       {sub && <div className="pkpi__sub">{sub}</div>}
     </>
   );
@@ -75,7 +103,8 @@ export function PlaneKpi({ label, value, suffix = null, sub = null, tone = "gree
     return (
       <button
         type="button"
-        className={`pkpi pkpi--${tone} pkpi--interactive`}
+        className={`${classes} pkpi--interactive`}
+        data-fern-stat-hero={hero}
         aria-expanded={active}
         aria-controls={controls || undefined}
         onClick={onClick}
@@ -85,5 +114,5 @@ export function PlaneKpi({ label, value, suffix = null, sub = null, tone = "gree
       </button>
     );
   }
-  return <div className={`pkpi pkpi--${tone}`}>{content}</div>;
+  return <div className={classes} data-fern-stat-hero={hero}>{content}</div>;
 }

@@ -1,0 +1,12 @@
+{
+  "note": "#15959: the entry that is written before staff get a member's file or read a handed-in form. It answers only somebody who may read it; another world's file is refused \"not authorized\", as a missing one is.",
+  "functions": {
+    "record_member_file_opening(p_kind text, p_id uuid)": {
+      "reason": "The variant's confirmed case file (member_case_files__confirmed). Staff who may read the case get an entry; anyone else, and another world's file, must be refused as a missing one is. tests/member-file-openings-db.test.js covers forms, their files and shared pay files for every role.",
+      "arguments": {
+        "p_kind": "case_file",
+        "p_id": "@member_case_files__confirmed"
+      }
+    }
+  }
+}

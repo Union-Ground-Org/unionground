@@ -51,6 +51,7 @@ describe("the Leadership team on the President's desk (#9533)", () => {
     const desk = await loadVpOverview(client);
     expect(rosterCalls(client)).toEqual([["get_staff_roster", { p_chapter_only: true }], ["get_staff_roster"]]);
     expect(desk.roster).toEqual(organization);
+    expect(desk.rosterFallback).toBe(true);
   });
 
   it("shows the open chapter's list once the database has it, with no second call", async () => {
@@ -58,6 +59,7 @@ describe("the Leadership team on the President's desk (#9533)", () => {
     const desk = await loadVpOverview(client);
     expect(rosterCalls(client)).toEqual([["get_staff_roster", { p_chapter_only: true }]]);
     expect(desk.roster).toEqual(chapter);
+    expect(desk.rosterFallback).toBe(false);
   });
 
   it("handles any other roster error as before, without asking for the organization list", async () => {
@@ -98,6 +100,7 @@ describe("the Leadership team on the Advisor's desk (#10025)", () => {
     const desk = await loadAdvisorDesk(client);
     expect(rosterCalls(client)).toEqual([["get_staff_roster", { p_chapter_only: true }]]);
     expect(desk.roster).toEqual(chapter);
+    expect(desk.rosterFallback).toBe(false);
   });
 
   it("falls back once to the organization list while the database has no p_chapter_only", async () => {
@@ -105,6 +108,7 @@ describe("the Leadership team on the Advisor's desk (#10025)", () => {
     const desk = await loadAdvisorDesk(client);
     expect(rosterCalls(client)).toEqual([["get_staff_roster", { p_chapter_only: true }], ["get_staff_roster"]]);
     expect(desk.roster).toEqual(organization);
+    expect(desk.rosterFallback).toBe(true);
   });
 
   it("handles any other roster error as before, without asking for the organization list", async () => {

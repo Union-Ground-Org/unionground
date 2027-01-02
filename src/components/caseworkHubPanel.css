@@ -2,8 +2,64 @@
    a tool index first, then bargaining tables as compact rows that open one at
    a time, ten to a page. The index, row toggles and pager are 48px targets. */
 .cwk-hub-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--divider); }
-.cwk-hub-tools .cwk-btn, .cwk-hub-toggle, .cwk-hub-pager .cwk-btn { min-height: 48px; }
+/* Where the Steward's cases are worked, in line with the tools under it. */
+.cwk-hub > .cwk-hub-caseload { margin: 0; padding: 12px 20px 0; color: var(--ink); font-size: 14px; line-height: 1.45; }
+/* The hub on the page is the one before a failed read. */
+.cwk-hub-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 20px; border-bottom: 1px solid var(--divider); }
+.cwk-hub-stale > p { flex: 1 1 16rem; margin: 0; color: var(--ink); font-size: 14px; line-height: 1.45; }
+.cwk-hub-toggle, .cwk-hub-pager .cwk-btn { min-height: 48px; }
 .cwk-hub-workspace { padding-top: 12px; border-top: 1px solid var(--border); }
 .cwk-hub-workspace + .cwk-hub-workspace { margin-top: 12px; }
 .cwk-hub-workspace > p.cwk-hub-workspace__summary { margin-top: 0; }
 .cwk-hub-workspace > div:not([hidden]) { margin-top: 12px; }
+
+/* The hub's
+   panels reuse the message card, whose chat-bubble limit (max-width: 86%) left
+   a 146px empty strip beside every panel. A panel fills its column. */
+.cwk-hub .cwk-col > .thread-message { max-width: none; }
+
+/* The hub's tools are sections of
+   its one panel, not chat-bubble cards inside it. As cards they stacked with no
+   gap on the workspace pages (their columns are display: contents there), so
+   borders doubled, corners collided and the last card sat on the panel's edge.
+   A light divider separates the sections; the first one under the tool index
+   takes the index's own line. */
+.cwk-panel .thread-message.cwk-hub-section { max-width: none; margin: 0; padding: 20px; border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: transparent; box-shadow: none; }
+.cwk-hub-tools + .cwk-grid > .cwk-col:first-child > .cwk-hub-section:first-child { border-top: 0; }
+
+/* These are jump links to sections that all stay on the page, not tabs,
+   so they are drawn as outlined link pills rather than a tab row with no selected tab. */
+.cwk-hub-tools.workspace-subpages { border-bottom: 1px solid var(--divider); }
+.cwk-hub-tools.workspace-subpages > a { padding: 0 14px; border: 1px solid var(--sg-color-border); border-radius: 999px; color: var(--ink); font-size: 14px; }
+.cwk-hub-tools.workspace-subpages > a:hover { background: var(--secondary); color: var(--secondary-foreground); }
+/* The hub's filter and bulk forms lay their
+   short fields side by side, and its create forms keep a reading width
+   instead of running every field across the whole section. */
+.cwk-hub-section .stack-form--grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); align-items: end; }
+.cwk-hub-section > .stack-form:not(.stack-form--grid) { max-width: 40rem; }
+@media (max-width: 767px) {
+  .cwk-hub-section .stack-form input:where(:not([type]), [type="text"], [type="search"]) { min-height: var(--target); }
+}
+
+/* The hub's sections reuse the message
+   card, whose 11 px names, 12 px lines and smaller notes made every row a
+   stack of tiny text beside 48 px buttons. In the hub a name is 14 px and
+   runs inline (the card's block name left an empty line before each <br>),
+   every line and note is 13 px, and a status chip is 12 px on the name's line. */
+.cwk-hub-section :is(p, small) { font-size: 13px; line-height: 1.45; }
+.cwk-hub-section strong { font-size: 14px; }
+.cwk-hub-section p > strong { display: inline; }
+.cwk-hub-workspace > p:first-child > strong { margin-inline-end: 6px; }
+.cwk-hub-section .cwk-chip { font-size: 12px; }
+/* A jump lands the section at the top with a little
+   room (more under the phone shell's sticky top bar), and the link of the
+   section last jumped to reads as current. */
+.cwk-hub-section { scroll-margin-top: 16px; }
+.sg-app:not(.sg-app--desktop, .sg-app--tablet) .cwk-hub-section { scroll-margin-top: 76px; }
+.cwk-hub-tools.workspace-subpages > a[aria-current="location"] { border-color: var(--sg-light-brand); background: var(--sg-light-brand); color: var(--sg-light-on-primary); }
+
+/* A case found in the coordinator's search beside the button that
+   opens it; the button drops below the text on a narrow phone. */
+.cwk-hub-case { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border-bottom: 1px solid var(--divider); padding-bottom: 8px; }
+.cwk-hub-case > .cwk-row { flex: 1 1 220px; width: auto; min-width: 0; border-bottom: 0; }
+.cwk-hub-page-action { display: inline-grid; max-width: 100%; margin-inline-end: 8px; vertical-align: top; }

@@ -17,7 +17,10 @@
 //     up the difference inside the parent that clips it (React Native never
 //     lets a hit slop reach past the parent's bounds), or it is listed below
 //     with a reason. A style the audit cannot inspect is a failure, not a skip.
-//  3. Every native Switch needs a 48 dp layout target or sufficient hitSlop.
+//  3. Every on/off switch is SwitchControl (src/components/SwitchControl.tsx):
+//     the only native Switch is drawn inside its 48 dp Pressable and takes no
+//     touches, because a Switch's own style and hitSlop do not widen its tap
+//     area on either platform (#12839).
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,11 +124,13 @@ report(
 // so a measurement cannot be argued away by an invisible inflation.
 report('floating controls carry no hitSlop', !/hitSlop=/.test(hatSwitcher) && !/hitSlop=/.test(pinnedHeader), 'layout bounds are the tap area');
 // The actual button carries the label on both platforms, not a container.
-const hatPressable = hatSwitcher.slice(hatSwitcher.indexOf('<Pressable\n            accessible'), hatSwitcher.indexOf('onPress={open ? closeMenu : openMenu}'));
+// The pill presses on the shared PressableScale (record 12805), which passes the
+// label and role to its Pressable.
+const hatPressable = hatSwitcher.slice(hatSwitcher.indexOf('<PressableScale\n            accessible'), hatSwitcher.indexOf('onPress={open ? closeMenu : openMenu}'));
 report(
   'role pill button carries a non-empty accessibility label',
   hatPressable.includes('accessibilityRole="button"')
-    && /accessibilityLabel=\{mode === 'preview' \? `PREVIEW demo, switch role, \$\{current\.label\}` : `Demo, switch role, \$\{current\.label\}`\}/.test(hatPressable),
+    && hatPressable.includes("t('Demo, switch role, {role}', { role: catalogLabel(current.label) })"),
   'label on the Pressable that owns onPress',
 );
 
@@ -351,6 +356,7 @@ function styleReferences(tag) {
   return references;
 }
 
+const switchControlFile = 'src/components/SwitchControl.tsx';
 let scanned = 0;
 let switchesScanned = 0;
 for (const root of ['src', 'app']) {
@@ -374,39 +380,21 @@ for (const root of ['src', 'app']) {
     for (const { name, tag, line, parents } of jsxTags(source, switchNames)) {
       if (switchNames.includes(name)) {
         switchesScanned += 1;
-        const slop = hitSlopOf(tag);
-        // Android's unstyled native Switch is 46 x 27 dp. A 48 dp row
-        // alone is not interactive; the control itself needs layout bounds
-        // or enough hitSlop (the existing privacy-switch pattern).
-        let width = 46;
-        let height = 27;
-        const bodies = [tag.match(/\bstyle=\{([\s\S]*)\}/)?.[1] ?? ''];
-        for (const { sheet, entry } of styleReferences(tag)) {
-          const body = visible.get(sheet)?.get(entry);
-          if (body) bodies.push(body);
-        }
-        for (const body of bodies) {
-          const resolved = body.replace(/\bminimumTouchTarget\b/g, String(minimum));
-          width = Math.max(width, numberIn(resolved, 'minWidth') ?? numberIn(resolved, 'width') ?? 0);
-          height = Math.max(height, numberIn(resolved, 'minHeight') ?? numberIn(resolved, 'height') ?? 0);
-        }
-        width += slop ? slop.left + slop.right : 0;
-        height += slop ? slop.top + slop.bottom : 0;
-        const parent = parents.at(-1);
-        if (slop && parent) {
-          const parentBodies = [parent.match(/\bstyle=\{([\s\S]*)\}/)?.[1] ?? ''];
-          for (const { sheet, entry } of styleReferences(parent)) {
-            const body = visible.get(sheet)?.get(entry);
-            if (body) parentBodies.push(body);
-          }
-          for (const body of parentBodies) {
-            const resolved = body.replace(/\bminimumTouchTarget\b/g, String(minimum));
-            width = Math.min(width, numberIn(resolved, 'width') ?? width);
-            height = Math.min(height, numberIn(resolved, 'height') ?? height);
-          }
-        }
-        report(`${relative}:${line} <${name}>`, width >= minimum && height >= minimum,
-          `${width} x ${height} dp${width < minimum || height < minimum ? ` under ${minimum}` : ''}`);
+        // #12839 (ios-member-047, ios-steward-127): a native Switch's own style
+        // and hitSlop never widen where it can be tapped. On iPhone UIKit keeps
+        // the UISwitch at its own 63 x 28 pt and a tap outside it lands on the
+        // host view; on Android a hitSlop never reaches the native switch. So
+        // the only native Switch is the drawing inside SwitchControl, whose
+        // 48 dp Pressable owns the tap, and the Switch takes no touches.
+        const inControl = relative === switchControlFile;
+        const target = (inControl ? visible.get('styles')?.get('target') : null) ?? '';
+        const resolved = target.replace(/\bminimumTouchTarget\b/g, String(minimum));
+        const width = numberIn(resolved, 'minWidth') ?? 0;
+        const height = numberIn(resolved, 'minHeight') ?? 0;
+        const drawnOnly = parents.some((parent) => /\bpointerEvents="none"/.test(parent));
+        report(`${relative}:${line} <${name}>`, inControl && drawnOnly && width >= minimum && height >= minimum,
+          !inControl ? `draw it with ${switchControlFile}: a native Switch's own style and hitSlop do not widen its tap area`
+            : `${width} x ${height} dp SwitchControl target${drawnOnly ? '' : ', but the Switch itself still takes touches'}`);
         continue;
       }
       if (name !== 'Pressable') continue;

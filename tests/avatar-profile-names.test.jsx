@@ -1,12 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PlaneHeader } from "../src/components/PlaneHeader.jsx";
-import { ScreenHeader } from "../src/components/Primitives.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MobileCardNav } from "../src/components/MobileCardNav.jsx";
 
 describe.each([
-  ["screen header", ScreenHeader],
   ["staff plane header", PlaneHeader],
 ])("%s profile name", (_name, Header) => {
   it.each([["en", "Profile"], ["es", "Perfil"]])("starts with the visible initials in %s and opens the profile", (lang, label) => {

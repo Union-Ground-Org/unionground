@@ -18,8 +18,8 @@
 //   8. caught up (buildCaughtUpAttention)
 //
 // ULP filing-deadline and retaliation-flag rules are left out:
-// Union Ground has no unfair labor practice deadline (owner decision,
-// 2026-10-13), and its issue summary carries neither field.
+// Union Ground has no unfair labor practice deadline,
+// and its issue summary carries neither field.
 //
 // Rules 6 and 7 keep "caught up" from sitting above a survey to answer or an
 // unread notice that Home and Pulse list. A survey whose answer deadline has
@@ -29,8 +29,7 @@
 //
 // Pure: no fetching, no clock reads except the `now` argument. Native imports
 // this module through apps/mobile/src/lib/memberHomeShared.ts.
-import { easternDay } from "../../lib/easternCalendar.js";
-import { zoneDay } from "../../lib/zoneTime.js";
+import { groupTimeZone, zoneDay } from "../../lib/zoneTime.js";
 
 export const WHAT_MATTERS_SWITCH = "features.home.what_matters_now";
 export const FILING_DEADLINE_RISK_DAYS = 3;
@@ -45,13 +44,14 @@ function isoDate(value) {
 }
 
 // Whole calendar days to a YYYY-MM-DD deadline, counted in the zone the
-// deadline was set in when one is given (#9446), else on the Eastern calendar.
+// deadline was set in, else the zone every group reads until its own is
+// delivered (#9446).
 // UTC midnights below are ordinal calendar dates, not the instants when days
 // start: 0 = today, 1 = tomorrow, negative = past.
 /** @param {string | null} [zone] the zone the deadline was set in */
 export function calendarDaysUntil(dateValue, now = new Date(), zone = null) {
   const iso = isoDate(dateValue);
-  const day = zone ? zoneDay(now, zone) : easternDay(now);
+  const day = zoneDay(now, groupTimeZone(zone));
   if (!iso || !day) return null;
   const target = Date.parse(`${iso}T00:00:00Z`);
   const today = Date.parse(`${day}T00:00:00Z`);

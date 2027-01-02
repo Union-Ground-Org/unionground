@@ -8,6 +8,7 @@ import {
 } from "../src/features/analytics/index.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { buildMi1AnalyticsActor } from "../src/lib/mi1AnalyticsWiring.js";
+import { EXPORT_NOTES } from "../src/features/analytics/export.js";
 import { AnalyticsCoreView } from "../src/views/AnalyticsCoreView.jsx";
 import { createAnalyticsCoreAdapter } from "../src/features/analytics/adapter.js";
 import { showAnalyticsView } from "./helpers/analyticsView.js";
@@ -107,7 +108,7 @@ describe("MI1 analytics web view", () => {
     await screen.findByRole("navigation", { name: "Analytics sections" });
     showAnalyticsView("Charts studio");
     expect(await screen.findByRole("heading", { name: "Your charts" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: /Chapter sign-ups$/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Campaign sign-ups$/ })).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Layout name" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Pulse" }));
     expect(onOpenPulse).toHaveBeenCalledTimes(1);
@@ -117,7 +118,7 @@ describe("MI1 analytics web view", () => {
   // EXPLORER-AND-STUDIO-20261031 renders the Pulse builder only for the wired
   // and preview desks). The view's save, remove and export callbacks call the
   // adapter, re-read the desk after a confirmed change, and pass refusals on.
-  it("saves, removes and exports through an injected desk api, re-reading the desk after each confirmed change", async () => {
+  it("saves, archives, restores and exports through an injected desk api, re-reading after each confirmed change", async () => {
     vi.stubGlobal("crypto", { randomUUID: () => "11111111-1111-4111-8111-111111111111" });
     const base = createAnalyticsCoreAdapter({
       fetchSnapshot: async () => createPreviewAnalyticsSnapshot(),
@@ -128,6 +129,13 @@ describe("MI1 analytics web view", () => {
       loadDesk: vi.fn((options) => base.loadDesk(options)),
       saveLayout: vi.fn().mockResolvedValueOnce({ ok: false, reason: "save_failed" }).mockResolvedValue({ ok: true }),
       deleteLayout: vi.fn(async () => ({ ok: true })),
+      listArchivedLayouts: vi.fn(async () => ({ ok: true, page: { layouts: [{
+        id: "33333333-3333-4333-8333-333333333333", organizationId: "preview-analytics-org",
+        name: "Old briefing", scope: "personal", chapterId: null, canEdit: true,
+        spec: { datasetId: "organization:chapter-health", chartType: "bar", title: "Old briefing" },
+        archivedAt: "2026-12-05T10:00:00Z",
+      }], hasMore: false, nextBefore: null, nextBeforeId: null } })),
+      restoreLayout: vi.fn(async () => ({ ok: true })),
       exportDesk: vi.fn(async () => ({ ok: false, reason: "export_failed" })),
     };
     wrap(<AnalyticsCoreView viewer={buildMi1AnalyticsActor({
@@ -143,7 +151,7 @@ describe("MI1 analytics web view", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(await screen.findByText("The export could not be prepared. Try again.")).toBeInTheDocument();
-    expect(adapter.exportDesk).toHaveBeenCalledWith(expect.objectContaining({ state: "ready" }), expect.objectContaining({ selectedHat: "admin" }), { format: "csv" });
+    expect(adapter.exportDesk).toHaveBeenCalledWith(expect.objectContaining({ state: "ready" }), expect.objectContaining({ selectedHat: "admin" }), { format: "csv", lang: "en", meetingWords: { on: "Meeting on {date}", onIn: "Meeting on {date}, {chapter}" }, notes: { ...EXPORT_NOTES, noStewards: "No committee members are counted in this organization's campaigns, so there is no average per committee member." } });
 
     showAnalyticsView("Charts studio");
     fireEvent.change(screen.getByRole("textbox", { name: "Layout name" }), { target: { value: "Health briefing" } });
@@ -156,9 +164,14 @@ describe("MI1 analytics web view", () => {
 
     await screen.findByRole("navigation", { name: "Analytics sections" });
     showAnalyticsView("Charts studio");
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Archive" })[0]);
     await waitFor(() => expect(adapter.deleteLayout).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(reads()).toBe(initialReads + 2));
+    fireEvent.click(screen.getByRole("button", { name: "Show archived layouts" }));
+    await screen.findByRole("heading", { name: "Old briefing" });
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(adapter.restoreLayout).toHaveBeenCalledWith(expect.objectContaining({ id: "33333333-3333-4333-8333-333333333333" })));
+    await waitFor(() => expect(reads()).toBe(initialReads + 3));
     vi.unstubAllGlobals();
   });
 
@@ -179,10 +192,13 @@ describe("MI1 analytics web view", () => {
 
   async function renderReadyDesk(focusTarget) {
     const scope = deferred();
+    let scopeReads = 0;
     const client = {
       rpc: vi.fn((name) => {
         if (name !== "get_my_chapter_memberships") return Promise.resolve({ data: null, error: null });
-        return scope.promise.then((organizationId) => ({
+        // Establish the desk from confirmed grants first. Ledger 1595 no
+        // longer paints a ready desk from a scope read that is still pending.
+        return (++scopeReads === 1 ? Promise.resolve(ORG) : scope.promise).then((organizationId) => ({
           data: [{
             selected: true,
             organizationId,
@@ -200,7 +216,7 @@ describe("MI1 analytics web view", () => {
         .mockImplementation(() => new Promise(() => {})),
       exportDesk: vi.fn(),
     };
-    wrap(
+    const deskTree = (activeClient) => (
       <>
         <nav>
           <button type="button">Shell nav</button>
@@ -213,11 +229,12 @@ describe("MI1 analytics web view", () => {
             mfaSatisfied: true,
             selectedHat: "admin",
           })}
-          client={client}
+          client={activeClient}
           api={adapter}
         />
-      </>,
+      </>
     );
+    const mounted = wrap(deskTree(client));
     const exportButton = await screen.findByRole("button", { name: "Export CSV" });
     const focusNode = {
       export: exportButton,
@@ -231,6 +248,8 @@ describe("MI1 analytics web view", () => {
       adapter,
       focused: focusNode,
       async blankScope() {
+        mounted.rerender(<LanguageProvider lang="en">{deskTree({ ...client })}</LanguageProvider>);
+        expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
         await act(async () => {
           scope.resolve(OTHER_ORG);
           await scope.promise;
@@ -242,17 +261,30 @@ describe("MI1 analytics web view", () => {
     };
   }
 
-  it.each([
-    ["export", "Export CSV"],
-    ["tab", "Activity"],
-    ["stats", "Show"],
-  ])("restores heading focus when a scope answer blanks a desk focused on %s", async (focusTarget) => {
-    const desk = await renderReadyDesk(focusTarget);
+  it("restores heading focus when a scope answer blanks a desk focused on export", async () => {
+    const desk = await renderReadyDesk("export");
     expect(desk.adapter.loadDesk.mock.calls[0][0].viewer.organizationId).toBe(ORG);
     await desk.blankScope();
     expect(screen.getByText(/Loading organization analytics/)).toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Organization analytics" }));
     expect(document.activeElement).not.toBe(document.body);
+    expect(desk.adapter.loadDesk.mock.calls.at(-1)[0].viewer.organizationId).toBe(OTHER_ORG);
+  });
+
+  // BUG-UG-AUDIT-WEB-LOAD-FAILURES-INTERMITTENT-20261207: the section
+  // tabs and view picker stay mounted while the desk reloads, so focus on one
+  // of them stays where it is instead of jumping to the heading.
+  it.each([
+    ["tab", () => screen.getByRole("button", { name: "Activity" })],
+    ["stats", () => screen.getByRole("combobox", { name: "Show" })],
+  ])("keeps focus on the %s control when a scope answer blanks the desk", async (focusTarget, control) => {
+    const desk = await renderReadyDesk(focusTarget);
+    const focused = control();
+    expect(document.activeElement).toBe(focused);
+    await desk.blankScope();
+    expect(screen.getByText(/Loading organization analytics/)).toBeInTheDocument();
+    expect(document.activeElement).toBe(focused);
+    expect(focused.isConnected).toBe(true);
     expect(desk.adapter.loadDesk.mock.calls.at(-1)[0].viewer.organizationId).toBe(OTHER_ORG);
   });
 

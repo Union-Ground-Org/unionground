@@ -13,14 +13,22 @@ export async function maintainSensitiveFields(client, { ring, mode = "backfill",
   const nextCursors = { ...cursors };
   let exhausted = true;
   for (const [table, fields] of Object.entries(SENSITIVE_FIELDS)) {
-    let after = cursors[table] || "00000000-0000-0000-0000-000000000000";
+    const scoped = table === "member_accommodation_requests";
+    const zero = "00000000-0000-0000-0000-000000000000";
+    // A legacy id-only checkpoint cannot establish which organizations were
+    // processed. Restart this idempotent table rather than skip a tied row.
+    let after = scoped
+      ? (typeof cursors[table] === "object" && cursors[table]?.organizationId && cursors[table]?.id ? cursors[table] : { organizationId: zero, id: zero })
+      : (cursors[table] || zero);
     for (let index = 0; index < limit; index += 1) {
       await client.query("begin");
       try {
-        const result = await client.query(`select * from public.${table} where id > $1 order by id limit 1 for update`, [after]);
+        const result = scoped
+          ? await client.query(`select * from public.${table} where (organization_id, id) > ($1::uuid, $2::uuid) order by organization_id, id limit 1 for update`, [after.organizationId, after.id])
+          : await client.query(`select * from public.${table} where id > $1 order by id limit 1 for update`, [after]);
         const row = result.rows[0];
         if (!row) { await client.query("commit"); break; }
-        after = row.id;
+        after = scoped ? { organizationId: row.organization_id, id: row.id } : row.id;
         const envelopes = {};
         const values = [];
         const assignments = [];
@@ -51,10 +59,12 @@ export async function maintainSensitiveFields(client, { ring, mode = "backfill",
           await client.query("select set_config('app.sensitive_maintenance','on',true)");
           await client.query("select set_config('app.sensitive_envelopes',$1,true)", [JSON.stringify(envelopes)]);
           values.push(row.id);
-          await client.query(`update public.${table} set ${assignments.join(",")} where id = $${values.length}`, values);
+          const idPosition = values.length;
+          if (scoped) values.splice(idPosition - 1, 0, row.organization_id);
+          await client.query(`update public.${table} set ${assignments.join(",")} where ${scoped ? `organization_id = $${idPosition} and id = $${idPosition + 1}` : `id = $${idPosition}`}`, values);
         }
         await client.query("commit"); processed += 1;
-        nextCursors[table] = row.id;
+        nextCursors[table] = after;
         if (index === limit - 1) exhausted = false;
       } catch {
         await client.query("rollback");

@@ -37,13 +37,13 @@ describe('native onboarding oversight (REQ-UG-ONBOARDING-AUTO-ASSIGN-AND-STEWARD
     expect(nativeSkipReason(` ${'x'.repeat(500)} `)).toBe('x'.repeat(500));
   });
 
-  it('wires live staff to the shared adapter and keeps PREVIEW on the plain roster', () => {
+  it('wires live staff to the shared adapter', () => {
     const screen = source('./MemberSupportScreen.tsx');
-    expect(screen).toContain("return mode === 'preview' ? roster : <NativeOnboardingOversight");
+    expect(screen).toContain('<NativeOnboardingOversight adapter={adapter}');
     const panel = source('./NativeOnboardingOversight.tsx');
     expect(panel).toContain('adapter.loadOnboardingOversight(actor)');
     expect(panel).toContain('adapter.updateMemberOnboarding(actor, { planId: member.planId, action, stepId, reason })');
-    // REQ-UG-ONBOARDING-ADMIN-SERVER-GAPS-20261104: a skip sends the reason it asked for.
+    // REQ-UNIONGROUND-ONBOARDING-ADMIN-SERVER-GAPS-20261104: a skip sends the reason it asked for.
     expect(panel).toContain("change(member, 'skip', next.id, 'Step skipped.', reason)");
     expect(panel).toContain('disabled={disabled || !reason}');
     expect(panel).toContain("change(member, 'reset', null");
@@ -51,7 +51,7 @@ describe('native onboarding oversight (REQ-UG-ONBOARDING-AUTO-ASSIGN-AND-STEWARD
     expect(panel).toContain('oversight.staffOverridesEnabled');
   });
 
-  // #7022 gate r2s1: a skip reason belongs to the step it was typed for.
+  // #7022: a skip reason belongs to the step it was typed for.
   it('closes the skip form and drops its reason when the next step changes', () => {
     const draft = { stepId: 'step-2', text: 'Covered at the committee member meeting' };
     expect(nativeSkipDraftFor(draft, 'step-2')).toBe(draft);
@@ -68,6 +68,6 @@ describe('native onboarding oversight (REQ-UG-ONBOARDING-AUTO-ASSIGN-AND-STEWARD
   it('keeps "Mark complete" disabled while the skip form is open', () => {
     const panel = source('./NativeOnboardingOversight.tsx');
     expect(panel).toContain('const skipping = openDraft !== null;');
-    expect(panel).toMatch(/label=\{`Mark "\$\{next\.title\}" complete for \$\{member\.memberLabel\}`\} busy=\{busy\} disabled=\{disabled \|\| skipping\}/);
+    expect(panel).toContain(`label={t('Mark "{title}" complete for {name}', { title: next.title, name: member.memberLabel })} busy={busy} disabled={disabled || skipping}`);
   });
 });

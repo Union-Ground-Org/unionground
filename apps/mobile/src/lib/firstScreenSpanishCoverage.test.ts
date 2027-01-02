@@ -5,9 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 // over English (`{ ...COPY.en, ...COPY.es }`), so a missing Spanish string
 // silently shows English. This reads each table's own Spanish entries: an
 // entry that is missing, empty, the English text again, or the raw key is a
-// gap. Gaps are listed by key and the list can only shrink. The native app is
-// not required to be Spanish (owner ruling, Sep 20, 2026); the list records
-// what it shows in English to a Spanish-language member.
+// gap. Under standards 2.3 (Dec 7, 2026), every listed screen speaks Spanish
+// in full and ENGLISH_ONLY stays empty.
 const stub = vi.hoisted(() => (extra: Record<string, unknown> = {}) => new Proxy(extra, {
   get: (target, key) => (key in target ? target[key as string] : key === '__esModule' ? true : key === 'then' ? undefined : String(key)),
   has: () => true,
@@ -45,7 +44,7 @@ type Table = { en: unknown; es?: unknown };
 // the Messages tab.
 const FIRST_SCREENS: Record<string, Table> = {
   'sign-in': SIGN_IN_COPY,
-  'sign-in-link': { en: SIGN_IN_LINK_COPY },
+  'sign-in-link': SIGN_IN_LINK_COPY,
   'password-reset': PASSWORD_RESET_COPY,
   'support-link': supportLinkCopy,
   notifications: notificationCopy,
@@ -90,18 +89,8 @@ function gaps(tables: Record<string, Table>): string[] {
   return out.sort();
 }
 
-// What these screens show in English to a Spanish-language member today
-// (Nov 11, 2026). A key that gains Spanish must leave the list; nothing may join.
-const ENGLISH_ONLY = [
-  // The private-link outcomes render in English for every member language
-  // (EmailAuthScreen, LINK_COPY).
-  'sign-in-link:accepted', 'sign-in-link:invitationPassword', 'sign-in-link:linkInvalidInvitation',
-  'sign-in-link:linkInvalidReset', 'sign-in-link:linkInvalidUnknown', 'sign-in-link:linkInvalidUnknownNoReset',
-  'sign-in-link:newResetLink', 'sign-in-link:noAdministrator', 'sign-in-link:passwordMissing', 'sign-in-link:resetPassword',
-  // The recovery-code steps of the reset screen.
-  'sign-in:completedRecovery', 'sign-in:recovery-held', 'sign-in:recovery-incomplete', 'sign-in:recovery-rejected',
-  'sign-in:recovery-unfinished', 'sign-in:recoveryCode', 'sign-in:recoveryIntro', 'sign-in:useAuthenticator', 'sign-in:useRecovery',
-];
+// Every listed first screen now speaks English and Spanish in full.
+const ENGLISH_ONLY: string[] = [];
 
 describe('first-screen Spanish coverage (phone)', () => {
   it('reads every listed screen', () => {
@@ -112,10 +101,9 @@ describe('first-screen Spanish coverage (phone)', () => {
     expect(gaps(FIRST_SCREENS).filter((key) => !ENGLISH_ONLY.includes(key))).toEqual([]);
   });
 
-  it('lists only strings that are still English-only, so the list can only shrink', () => {
-    expect(ENGLISH_ONLY.filter((key) => !gaps(FIRST_SCREENS).includes(key))).toEqual([]);
-    expect(new Set(ENGLISH_ONLY).size).toBe(ENGLISH_ONLY.length);
-    expect(ENGLISH_ONLY.length).toBeLessThanOrEqual(19);
+  it('keeps the English-only gap list empty', () => {
+    expect(ENGLISH_ONLY).toEqual([]);
+    expect(gaps(FIRST_SCREENS)).toEqual([]);
   });
 
   it('fails on seeded violations that the merged lookup would hide', () => {
@@ -132,5 +120,12 @@ describe('first-screen Spanish coverage (phone)', () => {
     };
     expect(gaps(seeded)).toEqual(['english:title', 'missing:title', 'rawKey:nested.empty', 'sameFunction:unread', 'singular:unread']);
     expect({ ...seeded.missing.en, ...seeded.missing.es }.title).toBe('Messages');
+  });
+
+
+  it('lists only strings that are still English-only, so the list can only shrink', () => {
+    expect(ENGLISH_ONLY.filter((key) => !gaps(FIRST_SCREENS).includes(key))).toEqual([]);
+    expect(new Set(ENGLISH_ONLY).size).toBe(ENGLISH_ONLY.length);
+    expect(ENGLISH_ONLY.length).toBeLessThanOrEqual(19);
   });
 });

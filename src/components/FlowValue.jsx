@@ -1,27 +1,27 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import NumberFlow, { useIsSupported } from "@number-flow/react";
+import { useLang } from "../lib/LanguageContext.jsx";
+import { localeFor } from "../lib/i18n/format.js";
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion.js";
+import { motionSetShown, switchedSinceLoad } from "../lib/routeVisit.js";
 
-const MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const NUMBER = /[+-]?[\p{Decimal_Number}]+(?:[.,\u066b\u066c'’\u00a0\u202f ]+[\p{Decimal_Number}]+)*/u;
 
-function subscribeMotion(listener) {
-  const media = globalThis.window?.matchMedia?.(MOTION_QUERY);
-  if (!media) return () => {};
-  if (media.addEventListener) {
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
+// Raw numbers need the same display text for animated and static rendering.
+// Strings already carry their caller's punctuation, precision and units.
+export function formatFlowValue(value, locales) {
+  if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) return value;
+  const plain = String(value);
+  if (plain.includes("e")) return value;
+  try {
+    const maximumFractionDigits = plain.split(".")[1]?.length ?? 0;
+    return new Intl.NumberFormat(locales, { maximumFractionDigits }).format(value);
+  } catch {
+    return value;
   }
-  media.addListener?.(listener);
-  return () => media.removeListener?.(listener);
 }
 
-function reducedMotion() {
-  return globalThis.window?.matchMedia?.(MOTION_QUERY).matches ?? true;
-}
-
-// Stat values are already formatted by their callers. Only animate a number
-// when Intl can reproduce its exact spelling; punctuation, precision and units
-// are content, and must never change as a side effect of adding motion.
+// Animate supplied text only when Intl can reproduce its exact spelling.
 export function splitFlowValue(value, locales = "en-US") {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const text = String(value);
@@ -66,15 +66,29 @@ export function splitFlowValue(value, locales = "en-US") {
   }
 }
 
-export function FlowValue({ value, className, locales = "en-US" }) {
+// `countIn` (a view's figure tiles): a number that appears after the reader
+// switched to its view or tab counts up from zero into place, as on the
+// Fernly dashboard, in the the workspace layout look only
+// (motionSetShown; this theme takes it). The page's first load
+// and Reduce Motion show the number at once.
+export function FlowValue({ value, className, locales, countIn = false }) {
+  const { lang } = useLang();
+  const numberLocale = locales ?? localeFor(lang);
   const supported = useIsSupported();
-  const motionDisabled = useSyncExternalStore(subscribeMotion, reducedMotion, () => true);
-  const parts = useMemo(() => splitFlowValue(value, locales), [value, locales]);
-  if (!parts || !supported) return <span className={className}>{value}</span>;
+  const motionDisabled = usePrefersReducedMotion({ fallback: true });
+  const [entering, setEntering] = useState(() => countIn && switchedSinceLoad() && motionSetShown());
+  useEffect(() => {
+    if (!entering) return undefined;
+    const frame = requestAnimationFrame(() => setEntering(false));
+    return () => cancelAnimationFrame(frame);
+  }, [entering]);
+  const displayValue = useMemo(() => formatFlowValue(value, numberLocale), [value, numberLocale]);
+  const parts = useMemo(() => splitFlowValue(displayValue, numberLocale), [displayValue, numberLocale]);
+  if (!parts || !supported) return <span className={className}>{displayValue}</span>;
   return (
     <NumberFlow
       className={className}
-      value={parts.number}
+      value={entering && !motionDisabled ? 0 : parts.number}
       locales={parts.locales}
       format={parts.format}
       prefix={parts.prefix}

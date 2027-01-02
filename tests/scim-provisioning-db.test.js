@@ -714,6 +714,97 @@ live("SCIM provisioning on a disposable database", () => {
     }
   });
 
+  // #14933 line 3 (UX-UG-LAST-ADMIN-REFUSALS-SAY-WHY-20261219): the
+  // chapter last-Admin guard (20261218238000) refuses at commit. SCIM checks
+  // first, changes nothing, and records why, so the deprovision is not
+  // rolled back into a generic refusal.
+  it("keeps a chapter's only live Admin, records why, and deprovisions once the chapter has another", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      await provisioned(t);
+      const chapterAdmin = await person({ chapter: t.chapterA, organization: t.orgA });
+      const makeChapterAdmin = async (id, chapter) => {
+        await client.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,'admin',$2) on conflict do nothing", [id, chapter]);
+        await client.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'admin',$2)", [id, chapter]);
+      };
+      await makeChapterAdmin(chapterAdmin, t.chapterA);
+      // The same person is also the only Admin of a chapter in the other
+      // organization; SCIM for A never weighs that chapter.
+      await client.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [t.orgB, chapterAdmin]);
+      await client.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active')", [chapterAdmin, t.chapterB]);
+      await client.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'admin',$2)", [chapterAdmin, t.chapterB]);
+      await client.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [randomUUID(), chapterAdmin]);
+      const email = (await client.query("select email from auth.users where id=$1", [chapterAdmin])).rows[0].email;
+      const sessions = async () => (await client.query("select count(*)::int as n from auth.sessions where user_id=$1", [chapterAdmin])).rows[0].n;
+      const liveAdmins = async (chapter) => (await client.query(
+        `select r.user_id from public.member_role_chapters r
+         join public.member_chapter_memberships m on m.user_id = r.user_id and m.chapter_id = r.chapter_id and m.status = 'active'
+         where r.chapter_id = $1 and r.role = 'admin' order by 1`, [chapter])).rows.map((row) => row.user_id);
+      const directoryRow = async (id) => (await client.query(
+        "select active, provisioning_state, state_reason from public.scim_users where id=$1", [id])).rows[0];
+
+      await actAsService();
+      const linked = await upsert(t.orgA, null, scimUser(email), HASH("0c"));
+      expect(linked.ok, linked.message).toBe(true);
+      const id = linked.row.v.user.id;
+      // #14875: the row is older than the delete, so the kept update must move
+      // updated_at forward (the admin desk's attention list sorts by it).
+      await asOwner();
+      await client.query("update public.scim_users set updated_at = now() - interval '1 day' where id=$1", [id]);
+      const updatedAt = async () => (await client.query("select updated_at from public.scim_users where id=$1", [id])).rows[0].updated_at;
+      const before = await updatedAt();
+      await actAsService();
+      const removed = await capture("select public.scim_delete_user($1,$2) as v", [t.orgA, id]);
+      expect(removed.ok, removed.message).toBe(true);
+      expect(removed.row.v).toEqual({ deleted: false, reason: "last_chapter_admin" });
+      await asOwner();
+      expect((await updatedAt()).getTime()).toBeGreaterThan(before.getTime());
+      await actAsService();
+      // Deactivating instead of deleting gives the same answer. The directory
+      // row stays active, as the account is, so a provider that compares its
+      // state with a read sees the difference and sends the deprovision again.
+      const off = await upsert(t.orgA, id, scimUser(email, { active: false }), null);
+      expect(off.ok, off.message).toBe(true);
+      expect(off.row.v.user).toMatchObject({ active: true, state: "needs_admin", stateReason: "last_chapter_admin" });
+      const read = await capture("select public.scim_get_user($1,$2) as v", [t.orgA, id]);
+      expect(read.row.v).toMatchObject({ active: true, state: "needs_admin" });
+      await asOwner();
+      // Nothing was removed, so the commit-time guard has nothing to refuse.
+      await client.query("set constraints z97_chapter_keeps_an_admin immediate");
+      await client.query("set constraints z97_chapter_keeps_an_admin deferred");
+      expect(await directoryRow(id)).toEqual({ active: true, provisioning_state: "needs_admin", state_reason: "last_chapter_admin" });
+      expect(await membership(t.orgA, chapterAdmin)).toBe("active");
+      expect(await liveAdmins(t.chapterA)).toEqual([chapterAdmin]);
+      expect(await sessions()).toBe(1);
+      expect((await client.query(
+        "select count(*)::int as n from public.organization_audit_ledger where organization_id=$1 and event_type='membership.scim_deprovisioned'", [t.orgA])).rows[0].n).toBe(0);
+
+      // Control: once the chapter has another live Admin, the provider's
+      // re-sent deactivation deprovisions (and a delete then removes the
+      // entry), and the other organization's chapter keeps its Admin.
+      const successor = await person({ chapter: t.chapterA, organization: t.orgA });
+      await makeChapterAdmin(successor, t.chapterA);
+      await actAsService();
+      const resent = await upsert(t.orgA, id, scimUser(email, { active: false }), null);
+      expect(resent.ok, resent.message).toBe(true);
+      expect(resent.row.v.user).toMatchObject({ active: false, state: "deprovisioned" });
+      const again = await capture("select public.scim_delete_user($1,$2) as v", [t.orgA, id]);
+      expect(again.ok, again.message).toBe(true);
+      expect(again.row.v).toEqual({ deleted: true });
+      await asOwner();
+      await client.query("set constraints z97_chapter_keeps_an_admin immediate");
+      await client.query("set constraints z97_chapter_keeps_an_admin deferred");
+      expect(await membership(t.orgA, chapterAdmin)).toBe("revoked");
+      expect(await liveAdmins(t.chapterA)).toEqual([successor]);
+      expect(await liveAdmins(t.chapterB)).toEqual([chapterAdmin]);
+      expect(await membership(t.orgB, chapterAdmin)).toBe("active");
+      expect(await sessions()).toBe(0);
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
   it("does not revoke another tenant's sessions when an unlinked directory entry is deleted", async () => {
     await client.query("begin");
     try {

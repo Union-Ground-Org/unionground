@@ -1,5 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { learningContentCopy } from "../../lib/i18n/learningContent.js";
+// The words this component names come from the learningContent
+// catalogue, which must be registered here, not by another screen.
+import "../../lib/i18n/features/learningContentStrings.js";
 import {
   LEARNING_AUDIENCES,
   LEARNING_KINDS,
@@ -19,6 +23,7 @@ import { LearningPreviewPanel } from "./LearningPreviewPanel.jsx";
 import { LearningPublicationPanel } from "./LearningPublicationPanel.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { prepareBusyWrite } from "../../lib/busyWrite.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // Limit violations show while typing; "required" and other issues wait for
 // the first save attempt so an empty new form is not a wall of errors.
@@ -76,7 +81,8 @@ function ListField({ idBase, legend, hint, values, onChange, countLimit, entryLi
           </div>
         );
       })}
-      <button type="button" className="lc-button lc-button--quiet" disabled={values.length >= countLimit} onClick={() => onChange([...values, ""])}>{addLabel}</button>
+      {/* blocked-control: the visible list hint names the count limit for bullets or topics. */}
+      <button type="button" className="lc-button lc-button--quiet" aria-describedby={`${idBase}-hint`} disabled={values.length >= countLimit} onClick={() => onChange([...values, ""])}>{addLabel}</button>
       {listIssues.length ? <p className="lc-field__error">{listIssues.map((issue) => issueMessage(tr, issue)).join(" ")}</p> : null}
     </fieldset>
   );
@@ -85,7 +91,8 @@ function ListField({ idBase, legend, hint, values, onChange, countLimit, entryLi
 // One item's editor: the bounded form, the member-facing preview, the
 // publication controls for the saved revision, and its audited history.
 export function LearningEditor({ api, scope, workspaceScope, item, initialKind = "quote", onSaved, onBack, onReload }) {
-  const tr = useMemo(() => learningContentCopy(scope.locale), [scope.locale]);
+  const organizationTranslate = useOrganizationTranslator(scope.locale);
+  const tr = useMemo(() => learningContentCopy(scope.locale, organizationTranslate), [scope.locale, organizationTranslate]);
   const [initial] = useState(() => (item ? learningDraftFromItem(item) : emptyLearningDraft({ kind: initialKind, locale: scope.locale })));
   const [saved, setSaved] = useState(item);
   const [baseline, setBaseline] = useState(initial);
@@ -309,13 +316,13 @@ export function LearningEditor({ api, scope, workspaceScope, item, initialKind =
           {issuesFor("payload").length ? <p className="lc-field__error">{issuesFor("payload").map((issue) => issueMessage(tr, issue)).join(" ")}</p> : null}
           {visibleToMembers && dirty ? <p className="lc-notice">{tr("editor.visibleWarning")}</p> : null}
           <div className="lc-actions">
-            <BusyButton type="submit" className="lc-button" pending={saving} disabled={!dirty && Boolean(saved)}>
+            <BusyButton type="submit" className="lc-button" pending={saving} disabledReason={tr("editor.noChanges")} disabled={!dirty && Boolean(saved)}>
               {saving ? tr("editor.saving") : tr("editor.save")}
             </BusyButton>
             {dirty ? <span className="lc-status">{tr("editor.unsaved")}</span> : null}
           </div>
           {status.kind === "invalid" ? <p className="lc-error" role="alert">{tr("editor.fixErrors")}</p> : null}
-          {status.kind === "saved" ? <p className="lc-status" role="status">{tr("editor.saved", { revision: status.revision })}</p> : null}
+          {status.kind === "saved" ? <SpokenMessage className="lc-status">{tr("editor.saved", { revision: status.revision })}</SpokenMessage> : null}
           {status.kind === "error" ? (
             <div className="lc-error" role="alert">
               <p>{tr(`error.${status.errorKind}`)}</p>

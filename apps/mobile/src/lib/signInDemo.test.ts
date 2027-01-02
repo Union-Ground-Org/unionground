@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
 // Render the real screen with platform primitives replaced by inert host
 // elements. Union Ground has no SAMPLE backend yet, so the live-entry
 // predicate is mocked to prove both builds still offer exactly one demo action.
+vi.mock('../components/SupportLink', () => ({ SupportLink: () => null }));
+vi.mock('../services/supabase', () => ({ pinSignInOffered: vi.fn() }));
 vi.mock('react-native', () => ({
   KeyboardAvoidingView: ({ children }: PropsWithChildren) => createElement('div', null, children),
   ScrollView: ({ children }: PropsWithChildren) => createElement('div', null, children),
@@ -53,6 +55,7 @@ vi.mock('../theme/ThemeProvider', async () => {
 });
 
 import SignInScreen from '../../app/sign-in';
+import { pinnedSampleSupabaseOrigin } from '../../../../src/lib/sampleBackend';
 
 function render() {
   return renderToStaticMarkup(createElement(SignInScreen));
@@ -69,6 +72,9 @@ beforeEach(() => {
   state.buttons.length = 0;
   vi.clearAllMocks();
 });
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const release = { nativeEvent: { pageX: 0, pageY: 0 } };
+
 
 describe('one signed-out demo action per build', () => {
   it('keeps retired demo labels out of mobile sources', () => {

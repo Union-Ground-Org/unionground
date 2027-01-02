@@ -21,7 +21,7 @@
 // and it is followed by another separator, the end of the text (closing
 // punctuation before white space or the end counts as the end) or another
 // article word. Anything else ("3rd step", "2024 agreement", "500 dollars")
-// ends the citation, and nothing is guessed from it (#9533 B-50, Sol read).
+// ends the citation, and nothing is guessed from it (#9533).
 const ARTICLE_WORD = /\bart(?:[ií]culos?|icles?)?\.?(?=\s*\d)/giu;
 const ITEM = /^\s*(\d+)(?:\.\d+)*[a-z]?(?![\p{L}\p{N}])(?:\s*§+\s*\d+(?:\.\d+)*[a-z]?(?![\p{L}\p{N}]))?/iu;
 const SEPARATOR = /^\s*(?:,|;|&|\/|and\b|y\b)/iu;

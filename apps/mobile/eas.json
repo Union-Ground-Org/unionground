@@ -45,6 +45,9 @@
       "environment": "preview",
       "channel": "staging",
       "autoIncrement": true,
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.2"
+      },
       "env": {
         "MOBILE_BUILD_PROFILE": "staging",
         "MOBILE_RELEASE_ENV": "staging",
@@ -56,6 +59,9 @@
       "environment": "production",
       "channel": "production",
       "autoIncrement": true,
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.2"
+      },
       "env": {
         "MOBILE_BUILD_PROFILE": "production",
         "MOBILE_RELEASE_ENV": "production",

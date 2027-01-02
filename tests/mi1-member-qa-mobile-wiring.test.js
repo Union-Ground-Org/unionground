@@ -25,7 +25,9 @@ describe("CR-018 native Q&A wiring", () => {
     const navUsage = read("apps/mobile/src/lib/navUsageShared.ts");
     const feature = read("apps/mobile/src/features/FeatureScreen.tsx");
     expect(catalog).toContain("'qa'");
-    expect(catalog).toContain("qa: 'Worker questions'");
+    // The page takes its name from the function list.
+    expect(catalog).toContain("qa: functionName('qa')");
+    expect(JSON.parse(read("config/function-map.json")).functions.find((entry) => entry.id === "qa").name).toBe("Worker questions");
     expect(hats).toContain("href: '/feature/qa'");
     expect(navUsage).toContain("href: '/feature/qa'");
     expect(existsSync("apps/mobile/app/union.tsx")).toBe(false);

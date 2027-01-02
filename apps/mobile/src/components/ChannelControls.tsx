@@ -1,5 +1,8 @@
+import { isDemoPractice, PRACTICE_ONLY } from '../lib/demoPracticeAnswer';
+import { asksForSignIn } from '../lib/sessionRestriction';
 import { useApp } from '../state/AppProvider';
 import { captureSessionWriter } from '../services/supabase';
+import { settleBusinessWrite } from '../lib/businessWriteContinuation';
 // Native surfaces for the chapter channel controls
 // (REQ-UG-CHANNEL-CONTROLS-RESTORED-20261001): per-channel notification
 // level, mute and keyword alerts; highlighted post bodies; the mention picker;
@@ -9,6 +12,8 @@ import { captureSessionWriter } from '../services/supabase';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './Text';
+import { ActionsWithDock } from './KeyboardActionDock';
+import { useKeyboardRevealBlocks } from './keyboardRevealBlocks';
 
 import { Body, Button, Notice, SearchField } from './ui';
 import { channelControlsApi, type MentionCandidate } from '../data/channelControls';
@@ -29,13 +34,16 @@ import {
 } from '../lib/channelControlsShared';
 import { useTheme } from '../theme/ThemeProvider';
 import { nativeUiText, type NativeUiKey, type NativeUiText } from '../lib/nativeUiCopy';
+import { useTextScale } from '../lib/textScale';
 import { useNativeUi } from '../lib/useNativeUi';
+import { useNativeGroupClock } from '../lib/useNativeGroupClock';
 import { isAuthoritativeReadRefusal } from '../lib/readRefusal';
 import { readResumeDraft, resumeDraftIsCurrent, resumeDraftReadsConfirmed, retireResumeDraft, settleResumeDraft, useResumeDraft, useResumeDraftKey, writeResumeDraft, type ResumeDraftKey } from '../lib/resumeDraftHolder';
-import { radii, spacing } from '../theme/tokens';
+import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 
 import { typeface } from '../theme/typeface';
 import { useRequestGeneration } from '../lib/useRequestGeneration';
+import { WriterSessionChanged } from '../../../../src/lib/sessionBoundWriter.js';
 // English text, which is also each phrase's catalogue key (see useNativeUi).
 const LEVEL_COPY: Record<ChannelNotificationLevel, { label: NativeUiKey; detail: NativeUiKey }> = {
   all: { label: 'Every post', detail: 'Each new post in this channel notifies you.' },
@@ -49,26 +57,31 @@ const MUTE_COPY: Partial<Record<string, NativeUiKey>> = {
 
 export const CHANNEL_BOUNDARIES_COPY = 'These settings apply only to this channel. Direct messages, task conversations, announcements and urgent notices are never muted by them. Quiet hours and your notification topics still apply.';
 
-// #9426 round 1 (r1s1/r2s1): only a dispatched save whose answer was lost
-// may have been saved. The session writer refuses before dispatch with
-// details 'writer_session_changed'; an answered Postgrest rejection carries
-// its SQLSTATE/PostREST code (22023 keyword-limit included) or a 4xx HTTP
-// status, while a lost answer arrives with neither. A 5xx gateway answer
-// can arrive after the function committed, so it stays unknown.
-function channelSaveOutcomeUnknown(error: unknown): boolean {
-  const fields = error && typeof error === 'object' ? error as { code?: unknown; details?: unknown; status?: unknown } : null;
-  if (!fields) return true;
-  if (fields.details === 'writer_session_changed') return false;
-  if (isKeywordLimitError(error) || isChannelControlDisabled(error)) return false;
-  if (typeof fields.code === 'string' && fields.code !== '') return false;
-  if (typeof fields.status === 'number' && fields.status >= 400 && fields.status < 500) return false;
-  return true;
-}
+const CHANNEL_SAVE_UNCONFIRMED = 'We couldn’t confirm the change. Reopen this screen to check your setting.';
+const CHANNEL_SAVE_FAILED = 'That change was not saved. Try again.';
+const CHANNEL_SAVE_SIGN_IN = 'We couldn’t verify your sign-in. Sign in again to save this change.';
 
-function failureCopy(error: unknown, t: NativeUiText): string {
-  if (isChannelControlDisabled(error)) return t('Your organization has turned this off.');
-  if (isKeywordLimitError(error)) return t("You have reached your organization's keyword limit. Remove one first.");
-  return t('That change was not saved. Try again.');
+function channelSaveFailure(error: unknown): NativeUiKey {
+  if (!error || typeof error !== 'object') return CHANNEL_SAVE_UNCONFIRMED;
+  if (isDemoPractice(error)) return PRACTICE_ONLY;
+  const { code, message, status } = error as { code?: unknown; message?: unknown; status?: unknown };
+  // A missing or gateway reply can arrive after the setting was saved,
+  // including when the gateway supplies its own error code.
+  if (status === 0 || status === 502 || status === 503 || status === 504) return CHANNEL_SAVE_UNCONFIRMED;
+  if (error instanceof WriterSessionChanged && status === undefined) return CHANNEL_SAVE_SIGN_IN;
+  if (isChannelControlDisabled(error)) return 'Your organization has turned this off.';
+  if (isKeywordLimitError(error)) return "You have reached your organization's keyword limit. Remove one first.";
+  if (status === 401 || code === 'PGRST301' || code === 'PGRST302' || code === 'PGRST303'
+    || (code === '42501' && asksForSignIn(message))) return CHANNEL_SAVE_SIGN_IN;
+  if (code === 'P0002' && message === 'channel unavailable') return 'Channel settings weren’t saved because this channel is unavailable.';
+  if (code === '42501' || status === 403) return 'Your account can’t change these channel settings.';
+  if (status === 429) return 'Channel settings weren’t saved because there were too many requests. Try again in a moment.';
+  if (code === '22023') {
+    if (message === 'invalid notification level') return 'The notification level wasn’t saved. Choose a level shown here.';
+    if (message === 'mute choice required' || message === 'a timed mute ends within the next year') return 'The mute wasn’t saved. Choose a new duration.';
+  }
+  if (typeof status === 'number' && status >= 400 && status < 500) return CHANNEL_SAVE_FAILED;
+  return typeof code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(code) ? CHANNEL_SAVE_FAILED : CHANNEL_SAVE_UNCONFIRMED;
 }
 
 export function channelHasAnyControl(controls: ChannelControls): boolean {
@@ -76,10 +89,10 @@ export function channelHasAnyControl(controls: ChannelControls): boolean {
   return controls.available && (s.notificationLevels || s.channelMute || s.keywordAlerts);
 }
 
-function muteLabel(setting: ChannelSetting, t: NativeUiText, locale: string): string {
+function muteLabel(setting: ChannelSetting, t: NativeUiText, formatMoment: (value: unknown) => string | null): string {
   if (!setting.mutedUntil) return t('Muted until you unmute it');
-  const until = new Date(setting.mutedUntil);
-  return t('Muted until {time}', { time: until.toLocaleString(locale, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) });
+  const time = formatMoment(setting.mutedUntil);
+  return time ? t('Muted until {time}', { time }) : t('Time unavailable');
 }
 
 type ChannelSettingsProps = {
@@ -114,11 +127,14 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
   sendKey: ResumeDraftKey<'channelSettingSend'> | null;
 }) {
   const theme = useTheme();
-  const { language, locale } = useNativeUi();
+  const keywordReveal = useKeyboardRevealBlocks()('channel-keyword', { dock: true });
+  const { language } = useNativeUi();
+  const largerText = useTextScale() >= 1.3;
   const t = useMemo(() => nativeUiText(language), [language]);
   const { session } = useApp();
   const writer = useMemo(() => captureSessionWriter(session), [session]);
   const setting = channelSettingFor(controls, spaceID);
+  const { formatMoment } = useNativeGroupClock(Boolean(setting.mutedUntil));
   const switches = controls.switches;
   const [localBusy, setBusy] = useState(false);
   const retained = useResumeDraft(resumeKey, true);
@@ -144,7 +160,7 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
   useEffect(() => {
     if (!sending || sending.pending) return;
     if (sending.value.failed) {
-      setNotice({ failed: true, text: t('That change was not saved. Try again.') });
+      setNotice({ failed: true, text: t(sending.value.failure ?? CHANNEL_SAVE_FAILED) });
       // Ledger 680: consuming the failed companion must not lose the fact
       // that this keyword was dispatched; stamp it on the keyword draft so
       // the own-text panel keeps its uncertainty line after this unmounts.
@@ -160,10 +176,14 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
     const saved = sending.value.saved;
     if (!saved) return;
     const ticket = saves.capture();
-    void writer.isCurrent().then((current) => {
-      if (!current || !ticket.isCurrent() || !resumeDraftIsCurrent(sending, true)) return;
-      onSaved(spaceID, saved); setNotice({ failed: false, text: t('Saved.') });
-      retireResumeDraft(sendKey);
+    // Ledger 594: an accepted save is said even when the session check is
+    // unavailable; only a replaced account or scope keeps it quiet.
+    void settleBusinessWrite(writer, {
+      current: () => ticket.isCurrent() && resumeDraftIsCurrent(sending, true),
+      accepted: () => { onSaved(spaceID, saved); setNotice({ failed: false, text: t('Saved.') }); retireResumeDraft(sendKey); },
+      // Ledger 1115: onSaved has applied the setting on screen, so "Saved." is
+      // true and no "reopen" line follows it when the check is unavailable.
+      stale: () => {},
     });
   }, [sending, saves, writer, onSaved, spaceID, sendKey, resumeKey, t]);
 
@@ -187,19 +207,23 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
         // when the submitting component disappeared during foreground boot.
         return false;
       }
-      const current = await writer.isCurrent();
-      if (!ticket.isCurrent() || !current) return false;
-      onSaved(spaceID, saved);
-      setNotice({ failed: false, text: t('Saved.') });
-      return true;
+      // Ledger 594: as above, an accepted save is never silent.
+      let accepted = false;
+      await settleBusinessWrite(writer, {
+        current: () => ticket.isCurrent(),
+        accepted: () => { accepted = true; onSaved(spaceID, saved); setNotice({ failed: false, text: t('Saved.') }); },
+        stale: () => {},
+      });
+      return accepted;
     } catch (error) {
+      const failure = channelSaveFailure(error);
       if (pending) {
         if (isAuthoritativeReadRefusal(error) || isChannelControlDisabled(error)) {
           if (settleResumeDraft(pending, null)) retireResumeDraft(resumeKey);
-        } else settleResumeDraft(pending, { failed: true, saved: null, keywordOperation: keyword, outcomeUnknown: channelSaveOutcomeUnknown(error) });
+        } else settleResumeDraft(pending, { failed: true, saved: null, keywordOperation: keyword, failure, outcomeUnknown: failure === CHANNEL_SAVE_UNCONFIRMED });
       }
       const proof = await writer.check();
-      if (ticket.isCurrent() && proof !== 'changed') setNotice({ failed: true, text: failureCopy(error, t) });
+      if (ticket.isCurrent() && proof !== 'changed') setNotice({ failed: true, text: t(failure) });
       return false;
     } finally {
       if (ticket.isCurrent()) setBusy(false);
@@ -218,6 +242,8 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
   }
 
   const muteActive = isMuteActive(setting);
+  const feedback = notice ? (notice.failed ? <Notice accessibilityRole="alert">{notice.text}</Notice>
+    : <Text accessibilityLiveRegion="polite" style={[styles.saved, { color: theme.mutedForeground }]}>{notice.text}</Text>) : null;
   return (
     <View style={[styles.panel, { borderColor: theme.border, backgroundColor: theme.card }]}>
       {switches.notificationLevels ? (
@@ -225,12 +251,12 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
           <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{t('Notify me about')}</Text>
           <View accessibilityRole="radiogroup" accessibilityLabel={t('Notify me about')} style={styles.options}>
             {CHANNEL_NOTIFICATION_LEVELS.map((level) => (
-              <Button
+              <Button fitWords keepPill
                 key={level}
                 label={t(LEVEL_COPY[level].label)}
                 variant="secondary"
                 selected={setting.level === level}
-                disabled={busy}
+                disabled={busy} disabledReason={t('Wait for the current action to finish.')}
                 onPress={() => { if (setting.level !== level) void save(() => channelControlsApi.setLevel(writer, spaceID, level)); }}
               />
             ))}
@@ -243,17 +269,17 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
           <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{t('Mute')}</Text>
           {muteActive ? (
             <>
-              <Body>{muteLabel(setting, t, locale)}</Body>
-              <Button label={t('Unmute')} variant="secondary" disabled={busy} onPress={() => { void save(() => channelControlsApi.setMute(writer, spaceID, false, null)); }} />
+              <Body>{muteLabel(setting, t, formatMoment)}</Body>
+              <Button label={t('Unmute')} variant="secondary" disabled={busy} disabledReason={t('Wait for the current action to finish.')} onPress={() => { void save(() => channelControlsApi.setMute(writer, spaceID, false, null)); }} />
             </>
           ) : (
             <>
               <View accessibilityRole="radiogroup" accessibilityLabel={t('Mute for')} style={styles.options}>
                 {CHANNEL_MUTE_DURATIONS.map((choice) => (
-                  <Button key={choice.id} label={(() => { const words = MUTE_COPY[choice.id]; return words ? t(words) : choice.id; })()} variant="secondary" selected={duration === choice.id} disabled={busy} onPress={() => setDuration(choice.id)} />
+                  <Button key={choice.id} label={(() => { const words = MUTE_COPY[choice.id]; return words ? t(words) : choice.id; })()} variant="secondary" selected={duration === choice.id} disabled={busy} disabledReason={t('Wait for the current action to finish.')} onPress={() => setDuration(choice.id)} />
                 ))}
               </View>
-              <Button label={t('Mute channel')} disabled={busy} onPress={() => { void save(() => channelControlsApi.setMute(writer, spaceID, true, muteUntilFor(duration))); }} />
+              <Button label={t('Mute channel')} disabled={busy} disabledReason={t('Wait for the current action to finish.')} onPress={() => { void save(() => channelControlsApi.setMute(writer, spaceID, true, muteUntilFor(duration))); }} />
             </>
           )}
           <Body muted>{t('While muted, nothing from this channel notifies you, mentions included. Mentions still appear in Your mentions.')}</Body>
@@ -264,13 +290,18 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
           <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{t('Keyword alerts')}</Text>
           <Body muted>{t('Posts here that contain a keyword are highlighted and notify you. You are using {used} of {limit} keywords across all channels.', { used: controls.keywordCount, limit: controls.keywordLimit })}</Body>
           {setting.keywords.map((keyword) => (
-            <View key={keyword} style={styles.keywordRow}>
+            <View key={keyword} style={[styles.keywordRow, largerText ? styles.keywordStack : null]}>
               <Text style={[styles.keyword, { color: theme.foreground }]}>{keyword}</Text>
-              <Button label={t('Remove keyword {keyword}', { keyword })} variant="secondary" disabled={busy}
-                onPress={() => { void save(() => channelControlsApi.setKeywords(writer, spaceID, setting.keywords.filter((item) => item !== keyword))); }} />
+              {/* Ledger 1775: Remove and the reason it writes while disabled stack in one column, so the reason sits under Remove, not beside it. */}
+              <View style={styles.keywordAction}>
+                <Button label={t('Remove keyword {keyword}', { keyword })} variant="destructive" disabled={busy} disabledReason={t('Wait for the current action to finish.')}
+                  onPress={() => { void save(() => channelControlsApi.setKeywords(writer, spaceID, setting.keywords.filter((item) => item !== keyword))); }} />
+              </View>
             </View>
           ))}
+          <View {...keywordReveal.block} style={styles.section}>
           <TextInput
+            {...keywordReveal.field}
             accessibilityLabel={t('New keyword')}
             value={keywordDraft}
             onChangeText={setKeywordDraft}
@@ -282,11 +313,17 @@ function ScopedChannelSettingsPanel({ spaceID, controls, onSaved, resumeKey, sen
             style={[styles.input, { color: theme.foreground, borderColor: theme.border }]}
             onSubmitEditing={() => { void addKeyword(); }}
           />
-          <Button label={t('Add keyword')} variant="secondary" disabled={busy || !keywordDraft.trim()} onPress={() => { void addKeyword(); }} />
+          <ActionsWithDock reveal={keywordReveal} notice={feedback}>
+            {/* Ledger 1775: one column, so the reason Add keyword writes while disabled sits under it in the keyboard dock's sideways row too. */}
+            <View>
+              <Button label={t('Add keyword')} variant="secondary" disabled={busy || !keywordDraft.trim()} disabledReason={busy ? t('Wait for the current action to finish.') : t('Type a keyword to add it.')} onPress={() => { void addKeyword(); }} />
+            </View>
+          </ActionsWithDock>
+          </View>
         </View>
       ) : null}
       <Body muted>{t(CHANNEL_BOUNDARIES_COPY)}</Body>
-      {notice ? (notice.failed ? <Notice>{notice.text}</Notice> : <Text accessibilityLiveRegion="polite" style={[styles.saved, { color: theme.mutedForeground }]}>{notice.text}</Text>) : null}
+      {keywordReveal.docked ? null : feedback}
     </View>
   );
 }
@@ -342,7 +379,7 @@ export function MentionPickerPanel({ spaceID, disabled, open, onClose, onPick }:
     <View style={styles.section} onAccessibilityEscape={onClose}>
       <SearchField value={query} onChangeText={setQuery} placeholder={t('Find a person to mention')} accessibilityLabel={Platform.OS === 'ios' ? undefined : t('Find a person to mention')} />
       {rows.map((person) => (
-        <Button key={person.id} label={`${t('Mention {name}', { name: person.name })}${rows.some((other) => other.id !== person.id && other.name === person.name) ? ` (${person.id})` : ''}`} variant="secondary" disabled={disabled} onPress={() => { onPick(person); onClose(); setQuery(''); }} />
+        <Button key={person.id} label={`${t('Mention {name}', { name: person.name })}${rows.some((other) => other.id !== person.id && other.name === person.name) ? ` (${person.id})` : ''}`} variant="secondary" disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => { onPick(person); onClose(); setQuery(''); }} />
       ))}
       {state === 'ready' && rows.length === 0 ? <Body muted>{t('No one in this channel matches.')}</Body> : null}
       {state === 'error' ? <Notice>{t('People could not be loaded. Try again.')}</Notice> : null}
@@ -357,8 +394,11 @@ const styles = StyleSheet.create({
   heading: { fontSize: 15, lineHeight: 20, ...typeface.heading },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   keywordRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  // Side by side the long button left the keyword a column its own size kept narrowing.
+  keywordStack: { flexDirection: 'column', alignItems: 'stretch' },
   keyword: { fontSize: 14, lineHeight: 19, ...typeface.controlStrong, flexShrink: 1 },
-  input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.sm, paddingHorizontal: spacing.sm, minHeight: 44, fontSize: 15 },
+  keywordAction: { flexShrink: 1, alignItems: 'flex-end' },
+  input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.sm, paddingHorizontal: spacing.sm, minHeight: minimumTouchTarget, fontSize: 15 },
   saved: { fontSize: 13, lineHeight: 18 },
   body: { fontSize: 15, lineHeight: CHANNEL_BODY_LINE_HEIGHT },
   highlight: { ...typeface.controlStrong },

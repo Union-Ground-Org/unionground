@@ -174,7 +174,7 @@ describe('native MFA recovery codes (UX-UG-NATIVE-MFA-CHALLENGE-HAS-NO-RECOVERY-
   it('names the next step for every outcome', () => {
     expect(mfaRecoveryMessage('recovered')).toContain('Sign in again');
     expect(mfaRecoveryMessage('rejected')).toContain('not accepted');
-    expect(mfaRecoveryMessage('unavailable')).toContain('campaign administrator');
+    expect(mfaRecoveryMessage('unavailable')).toContain('campaign Admin');
     expect(mfaRecoveryMessage('cleanup-required')).toContain('code will not be sent again');
     const outcomes: MfaRecoveryOutcome[] = ['recovered', 'rejected', 'unavailable', 'cleanup-required'];
     for (const outcome of outcomes) {
@@ -197,7 +197,7 @@ describe('native MFA recovery codes (UX-UG-NATIVE-MFA-CHALLENGE-HAS-NO-RECOVERY-
   it('offers the recovery path on the native challenge screen itself', () => {
     const screen = readFileSync(fileURLToPath(new URL('../../app/mfa-challenge.tsx', import.meta.url)), 'utf8');
     expect(screen).toContain('redeemMfaRecoveryCode');
-    expect(screen).toContain('accessibilityLabel="One-time recovery code"');
+    expect(screen).toContain("accessibilityLabel={t('One-time recovery code')}");
     expect(screen).toContain('accessibilityState={{ expanded: recoveryOpen }}');
     // The escape hatch is a field on the screen, not only an instruction to
     // telephone the office.

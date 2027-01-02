@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { inspectPrivateFileBytes } from '../../../../api/_lib/privateFileSafety.js';
-import { registerTaskAttachmentOwner, TaskDocumentHandoff } from '../lib/taskDocumentHandoff';
-import { stubSessionWriter } from '../testing/stubSessionWriter';
+import type { HeldStagedSelection } from '../components/AttachmentPanel';
+import { captureLockedTaskRemoval, registerTaskAttachmentOwner, TaskDocumentHandoff } from '../lib/taskDocumentHandoff';
+import { stoppableRpc, stubSessionWriter } from '../testing/stubSessionWriter';
 
 const state = vi.hoisted(() => ({
   client: null as Record<string, unknown> | null,
@@ -11,6 +12,7 @@ const state = vi.hoisted(() => ({
   uuids: [] as string[],
   documentResult: null as null | { canceled: boolean; assets: Array<Record<string, unknown>> | null },
   documentResultGate: null as Promise<void> | null,
+  textGate: null as Promise<void> | null,
   cameraResultGate: null as Promise<void> | null,
   cameraResult: null as null | { canceled: boolean; assets: Array<Record<string, unknown>> | null },
   pendingResult: vi.fn(),
@@ -31,9 +33,11 @@ function joinedURI(parts: Array<string | { uri: string }>): string {
 
 vi.mock('./supabase', () => ({
   getSupabaseClient: () => state.client,
+  createCapturedSessionRpcClient: () => state.client,
   verifyCapturedMobileSession: async (session: { user: { id: string } }) => ({ data: { user: session.user }, error: null }),
 }));
 vi.mock('expo/fetch', () => ({ fetch: state.fetchImpl }));
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
 vi.mock('../lib/config', () => ({
   mobileConfig: {
@@ -73,6 +77,8 @@ vi.mock('expo-file-system', () => {
       const bytes = state.files.get(this.uri)?.bytes ?? new Uint8Array();
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     }
+    async text() { await state.textGate; return Buffer.from(await this.arrayBuffer()).toString(); }
+    async base64() { return Buffer.from(await this.arrayBuffer()).toString('base64'); }
     create() {
       state.files.set(this.uri, { ...state.files.get(this.uri), bytes: new Uint8Array(), exists: true });
     }
@@ -133,6 +139,7 @@ vi.mock('expo-image-picker', () => ({
   CameraType: { back: 'back' },
   requestCameraPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
   launchCameraAsync: async () => { await state.cameraResultGate; return state.cameraResult; },
+  launchImageLibraryAsync: async () => state.cameraResult,
   getPendingResultAsync: state.pendingResult,
 }));
 
@@ -146,7 +153,14 @@ vi.mock('expo-sharing', () => ({
   shareAsync: state.share,
 }));
 
+import { startSignOutLimit } from './signOutLimit';
+import { nativeCatalogLabel } from '../lib/nativeUiCopy';
+import { signOutFilesMessage } from './signOutFailure';
 import * as attachmentService from './attachments';
+import { coverShares } from '../lib/coveredShares';
+import { openMobileEvidenceLogFile } from './payProofLog';
+import { downloadAdminApproval } from './adminApprovalDownload';
+import { adminApprovalText } from '../lib/adminApprovalCopy';
 import { diagnosticReason, readLifecycleDiagnostics, resetLifecycleDiagnostics, setLifecycleDiagnosticsSink } from './lifecycleDiagnostics';
 
 const DOCUMENT_UUID = '11111111-1111-4111-8111-111111111111';
@@ -168,6 +182,7 @@ beforeEach(() => {
   state.uuids.length = 0;
   state.documentResult = null;
   state.documentResultGate = null;
+  state.textGate = null;
   state.cameraResult = null;
   state.cameraResultGate = null;
   state.pendingResult.mockReset().mockResolvedValue(null);
@@ -193,6 +208,54 @@ afterEach(() => {
 });
 
 describe('attachment cache lifecycle', () => {
+  it.each(['unlock', 'sign out', 'revoked file', 'lost role', 'stale cleanup'])('keeps pay proof private until %s and releases the cache for sign-out', async exit => {
+    const session = { access_token: 'member-access-token', user: { id: 'user' } };
+    const writer = stubSessionWriter(() => ({ auth: { getSession: async () => ({ data: { session } }) } }), 'user');
+    state.uuids.push(VIEWER_UUID);
+    const uri = `${ATTACHMENT_CACHE}/${VIEWER_UUID}.pdf`;
+    const result = openMobileEvidenceLogFile(writer, {
+      id: DOCUMENT_UUID, entryId: RAW_CAMERA_UUID, filename: 'proof.pdf', mimeType: 'application/pdf',
+      sizeBytes: 3, createdAt: '', confirmedAt: null,
+    }).then(() => 'shared', () => 'cancelled');
+    coverShares(true, false, undefined);
+    try {
+      await vi.waitFor(() => expect(state.files.get(uri)?.exists).toBe(true));
+      expect(state.share).not.toHaveBeenCalled();
+      if (exit === 'sign out') await attachmentService.purgeAttachmentCacheForSignOut();
+      if (exit === 'stale cleanup') await attachmentService.purgeAttachmentCacheForSessionLoss(() => false);
+      if (exit === 'revoked file') state.fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      coverShares(false, false, exit === 'lost role' ? 'member' : '');
+      const allowed = exit === 'unlock' || exit === 'stale cleanup';
+      expect(await result).toBe(allowed ? 'shared' : 'cancelled');
+      expect(state.share).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(state.files.get(uri)?.exists).toBe(false);
+      await attachmentService.purgeAttachmentCacheForSignOut();
+    } finally { coverShares(false, true, ''); }
+  });
+
+  it.each([true, false])('removes picker and crop files even when decoding fails (valid: %s)', async (valid) => {
+    const raw = 'file:///cache/ImagePicker/photo.jpg';
+    const crop = 'file:///cache/ImageManipulator/crop.jpg';
+    const jpeg = new Uint8Array(readFileSync(new URL('./fixtures/ios-uikit-blank-64.jpg', import.meta.url)));
+    state.files.set(raw, { bytes: jpeg, exists: true });
+    state.files.set(crop, { bytes: valid ? jpeg : new Uint8Array([1, 2]), exists: true });
+    state.cameraResult = { canceled: false, assets: [{ uri: raw }] };
+    const resize = vi.fn(() => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: crop }) }) }));
+    state.manipulate.mockImplementation(() => ({ resize }));
+    if (valid) {
+      const payload = await attachmentService.pickProfilePhoto();
+      const bytes = Buffer.from(payload!, 'base64');
+      expect(bytes.length).toBeLessThan(jpeg.length);
+      expect(bytes.includes('Exif')).toBe(false);
+      expect(resize).toHaveBeenCalledWith({ width: 512, height: 512 });
+    } else {
+      await expect(attachmentService.pickProfilePhoto()).rejects.toThrow();
+    }
+    expect(state.files.get(raw)?.exists).toBe(false);
+    expect(state.files.get(crop)?.exists).toBe(false);
+    expect(state.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('keeps a task picker result through protected-child teardown and transfers it after fresh target authorization', async () => {
     const sourceURI = 'file:///cache/DocumentPicker/task-document.txt';
     state.files.set(sourceURI, { bytes: new Uint8Array([1, 2, 3]), exists: true });
@@ -279,7 +342,50 @@ describe('attachment cache lifecycle', () => {
       }
       expect(state.files.get(retainedURI)?.exists).toBe(false);
       expect(state.fetchImpl).not.toHaveBeenCalled();
-    } finally { await owner.releaseForSessionEnd(); unregister(); }
+    } finally { await owner.releaseForSessionEnd('session-loss'); unregister(); }
+  });
+
+  it('keeps the used-copy notice after dismissal and retries only the failed file deletion', async () => {
+    const rpc = vi.fn(async () => ({ data: { csv: 'name' } }));
+    const requestedBy = 'requester';
+    state.client = { rpc: stoppableRpc(rpc), auth: { getSession: async () => ({ data: { session: { user: { id: requestedBy } } } }) } };
+    const writer = stubSessionWriter(() => state.client, requestedBy);
+    const expiresAt = new Date(Date.now() + 900000).toISOString();
+    state.uuids.push(VIEWER_UUID);
+    state.share.mockResolvedValueOnce(undefined);
+    state.deleteError = Object.assign(new Error('private native file path'), { code: 'EACCES' });
+    const receipt = await downloadAdminApproval(writer, {
+      id: 'request', kind: 'full_export', status: 'used', requestedBy,
+      requestedAt: new Date().toISOString(), expiresAt, downloadExpiresAt: expiresAt,
+      exportKind: 'member_directory_csv', decidedBy: null, targetUserId: null, chapterId: null,
+      inviteEmail: null, inviteName: null, unitId: null, locale: null, domains: null,
+      format: null, from: null, to: null,
+    }, 'en', 'UTC', 'Save', () => true);
+    expect(adminApprovalText('en')(receipt)).toContain('one-time copy was used and is no longer available');
+    expect(adminApprovalText('es')(receipt)).toContain('ya se usó y no está disponible');
+    expect(readLifecycleDiagnostics()).toContainEqual(expect.objectContaining({
+      scope: 'attachment-cache', step: 'cache-purge-failed', outcome: 'cache-entry-delete', reason: 'permission-denied',
+    }));
+    const uri = `${ATTACHMENT_CACHE}/${VIEWER_UUID}.csv`;
+    expect(state.files.get(uri)?.exists).toBe(true);
+    state.deleteError = null;
+    // Hide the directory from the sweep: only the queued URI can remove this file.
+    state.directories.delete(ATTACHMENT_CACHE);
+    expect(await attachmentService.purgeAttachmentCache()).toBe(true);
+    expect(state.files.get(uri)?.exists).toBe(false);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('download_admin_approval_export', { p_request_id: 'request' });
+    expect(state.share).toHaveBeenCalledOnce();
+  });
+
+  it('keeps JSON for an approved export without allowing JSON attachments', async () => {
+    state.uuids.push(VIEWER_UUID, DOCUMENT_UUID);
+    const approved = await attachmentService.createAdminExportCacheFile('json');
+    const ordinary = await attachmentService.createOpaqueAttachmentCacheFile('export.json');
+    expect(approved.uri).toBe(`${ATTACHMENT_CACHE}/${VIEWER_UUID}.json`);
+    expect(ordinary.uri).toBe(`${ATTACHMENT_CACHE}/${DOCUMENT_UUID}.bin`);
+    expect(attachmentService.ALLOWED_ATTACHMENT_MIME_TYPES).not.toContain('application/json');
+    await attachmentService.cleanupLocalURI(approved.uri);
+    await attachmentService.cleanupLocalURI(ordinary.uri);
   });
 
   it('relocates a picked document to a dedicated opaque cache path', async () => {
@@ -393,6 +499,8 @@ describe('attachment cache lifecycle', () => {
         }),
       },
       from: vi.fn(() => query),
+      // #15959: the entry in the member's access history comes before the bytes.
+      rpc: vi.fn().mockResolvedValue({ data: { ok: true, recorded: true }, error: null }),
       storage: { from: vi.fn() },
     };
 
@@ -400,6 +508,7 @@ describe('attachment cache lifecycle', () => {
       { kind: 'case', id: '66666666-6666-4666-8666-666666666666' },
       '55555555-5555-4555-8555-555555555555',
       stubSessionWriter(() => state.client, 'user'),
+      'Open authorized attachment',
     );
 
     expect(state.share).toHaveBeenCalledWith(`${ATTACHMENT_CACHE}/${VIEWER_UUID}.pdf`, expect.any(Object));
@@ -454,6 +563,79 @@ describe('attachment cache lifecycle', () => {
     expect(state.files.get(leftover)?.exists).toBe(false);
   });
 
+  it.each(['return', 'another file', 'changed owner', 'changed campaign', 'changed roles', 'task removed', 'session loss', 'close panel', 'locked removal'])(
+    'protects a named task selection through refused sign-out: %s', async (ending) => {
+      async function pick(uuid: string) {
+        const uri = `file:///cache/DocumentPicker/${uuid}.txt`;
+        state.files.set(uri, { bytes: new Uint8Array([65]), exists: true });
+        state.uuids.push(uuid);
+        state.documentResult = { canceled: false, assets: [{ uri, name: 'note.txt', mimeType: 'text/plain', size: 1 }] };
+        const file = await attachmentService.pickAuthorizedDocument();
+        if (!file) throw new Error('document missing');
+        return file;
+      }
+      const owner = new TaskDocumentHandoff<attachmentService.AttachmentCandidate, HeldStagedSelection>(attachmentService.cleanupAttachmentCandidate);
+      const candidate = await pick(DOCUMENT_UUID);
+      const other = ending === 'another file' ? await pick(VIEWER_UUID) : null;
+      const unregister = registerTaskAttachmentOwner(owner);
+      try {
+        owner.observe('account:session', 'org:chapter', 'authorized', 'steward');
+        owner.authorizeTasks(['task']);
+        owner.setOpen('task', true);
+        owner.observe('account:session', null, 'checking');
+        const held: HeldStagedSelection = {
+          selection: { targetKey: 'task:task', kind: 'document', candidate, extension: '.txt', converted: false, preview: null },
+          stem: 'August agenda',
+        };
+        expect(owner.hold('task', candidate, held)).toBe(true);
+        await expect(attachmentService.purgeAttachmentCacheForSignOut()).rejects.toMatchObject({ code: 'cleanup' });
+        expect(state.files.get(candidate.uri)?.exists).toBe(true);
+        expect(owner.restore('task')).toBeNull();
+        if (ending === 'locked removal') {
+          expect(captureLockedTaskRemoval('other:login')).toBeNull();
+          const remove = captureLockedTaskRemoval('account:session');
+          if (!remove) throw new Error('missing locked removal');
+          state.deleteError = new Error('cannot delete');
+          await expect(remove(() => true)).rejects.toMatchObject({ code: 'cleanup' });
+          state.deleteError = null;
+          await expect(attachmentService.purgeAttachmentCache()).resolves.toBe(false);
+          await expect(attachmentService.purgeAttachmentCacheForSignOut()).rejects.toMatchObject({ code: 'cleanup' });
+          expect(state.files.get(candidate.uri)?.exists).toBe(true);
+          await expect(remove(() => true)).resolves.toBe(true);
+          expect(state.files.get(candidate.uri)?.exists).toBe(false);
+          await expect(remove(() => true)).resolves.toBe(false);
+        }
+        if (other) {
+          expect(state.files.get(other.uri)?.exists).toBe(true);
+          await attachmentService.cleanupAttachmentCandidate(other);
+        }
+        if (ending === 'session loss') {
+          await expect(attachmentService.purgeAttachmentCacheForSessionLoss(() => true)).resolves.toBe(true);
+        }
+        owner.observe(ending === 'changed owner' ? 'other:session' : 'account:session',
+          ending === 'changed campaign' ? 'org:other' : 'org:chapter', 'authorized',
+          ending === 'changed roles' ? 'member' : 'steward');
+        expect(owner.restore('task')).toBeNull();
+        owner.authorizeTasks(ending === 'task removed' ? [] : ['task']);
+        if (ending === 'close panel') owner.setOpen('task', false);
+        if (ending === 'return' || other) {
+          expect(owner.getSnapshot().openTaskIDs).toEqual(['task']);
+          expect(owner.restore('task')).toBe(held);
+          await attachmentService.cleanupAttachmentCandidate(candidate);
+        }
+        expect(owner.restore('task')).toBeNull();
+        await expect(attachmentService.purgeAttachmentCacheForSignOut()).resolves.toBeUndefined();
+        expect(state.files.get(candidate.uri)?.exists).toBe(false);
+        expect(state.fetchImpl).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+        await owner.releaseForSessionEnd('session-loss');
+        await attachmentService.cleanupAttachmentCandidate(candidate);
+        await attachmentService.cleanupAttachmentCandidate(other);
+      }
+    },
+  );
+
   it('refuses sign-out purge while a staged candidate is active', async () => {
     const sourceURI = 'file:///cache/DocumentPicker/active.pdf';
     state.files.set(sourceURI, { bytes: new Uint8Array([1, 2, 3]), exists: true });
@@ -496,6 +678,119 @@ describe('attachment cache lifecycle', () => {
 // The original native exception must survive as a safe reason before the
 // purge replaces it with its fail-closed cleanup refusal.
 describe('sign-out purge diagnosis', () => {
+  it.each(['rejected', 'stalled', 'undeletable'])('explains a %s cache step without guessing what failed', async (mode) => {
+    vi.useFakeTimers();
+    let finish = () => undefined as void;
+    const uri = 'file:///cache/ImagePicker/leftover.jpg';
+    if (mode === 'rejected') state.pendingResult.mockRejectedValueOnce(new Error('camera unavailable'));
+    if (mode === 'stalled') state.pendingResult.mockReturnValueOnce(new Promise<null>(resolve => { finish = () => resolve(null); }));
+    if (mode === 'undeletable') state.files.set(uri, { bytes: new Uint8Array([1]), exists: true, deleteFails: true });
+    try {
+      const attempt = startSignOutLimit().wait(() => attachmentService.purgeAttachmentCacheForSignOut())
+        .then(() => 'unexpected success', (error: unknown) => signOutFilesMessage('purge-attachment-cache', error));
+      await vi.advanceTimersByTimeAsync(21000);
+      const en = await attempt, es = nativeCatalogLabel('es', en);
+      expect(en).toContain('still signed in');
+      expect(es).toContain('sesión sigue abierta');
+      if (mode === 'undeletable') {
+        expect(en).toContain('could not be deleted');
+        expect(es).toMatch(/eliminar|borrar/u);
+      } else {
+        expect(state.pendingResult).toHaveBeenCalledOnce();
+        expect(en).toMatch(/check.*did not finish.*Sign out again.*close the app completely/u);
+        expect(es).toMatch(/no se completó.*[Vv]uelve a cerrar sesión.*cierra la aplicación por completo/u);
+      }
+    } finally {
+      finish();
+      vi.useRealTimers();
+      state.files.delete(uri);
+      await attachmentService.purgeAttachmentCacheForSignOut();
+    }
+  });
+
+  // r3a5, r4a1 (#16989): none of these has a Send or a Discard yet, so that advice could not be followed.
+  describe.each<'en' | 'es'>(['en', 'es'])('a file the phone is still busy with (%s)', (language) => {
+    const jpeg = new Uint8Array(readFileSync(new URL('./fixtures/ios-uikit-blank-64.jpg', import.meta.url)));
+    const says = async () => nativeCatalogLabel(language, signOutFilesMessage('purge-attachment-cache',
+      await attachmentService.purgeAttachmentCacheForSignOut().then(() => { throw new Error('It went through.'); }, (error: unknown) => error)));
+    const sendOrDiscard = language === 'es' ? /Envíalo o descártalo/u : /Send it or discard it/u;
+    const waits = language === 'es' ? /espera a que termine y luego cierra sesión/u : /wait until it is done, then sign out/u;
+    const left = () => [...state.files].filter(([, entry]) => entry.exists).map(([uri]) => uri);
+    function picked(name: string, mimeType: string, bytes: Uint8Array) {
+      const uri = `file:///cache/DocumentPicker/${name}`;
+      state.files.set(uri, { bytes, exists: true });
+      state.documentResult = { canceled: false, assets: [{ uri, name, mimeType, size: bytes.byteLength, lastModified: 0 }] };
+    }
+    // The converter's answer is held; its copy appears with it.
+    function heldConversion(held: Promise<void>, input: string) {
+      const output = 'file:///cache/ImageManipulator/output.jpg';
+      state.files.set(input, { bytes: jpeg, exists: true });
+      const renderAsync = async () => {
+        await held;
+        return { width: 64, height: 64, saveAsync: async () => { state.files.set(output, { bytes: jpeg, exists: true }); return { uri: output }; } };
+      };
+      state.manipulate.mockImplementation(() => ({ renderAsync, resize: () => ({ renderAsync }) }));
+    }
+    const KINDS: [string, (held: Promise<void>) => () => Promise<unknown>][] = [
+      ['the file window is open', (held) => { state.documentResultGate = held; state.documentResult = { canceled: true, assets: null }; return () => attachmentService.pickAuthorizedDocument(); }],
+      ['a CSV is being read', (held) => { state.textGate = held; state.uuids.push(DOCUMENT_UUID); picked('members.csv', 'text/csv', new Uint8Array([78])); return () => attachmentService.pickImportCsv(1024); }],
+      ['a profile photo is being converted', (held) => {
+        const uri = 'file:///cache/ImagePicker/photo.jpg';
+        heldConversion(held, uri); state.cameraResult = { canceled: false, assets: [{ uri }] };
+        return () => attachmentService.pickProfilePhoto();
+      }],
+      ['a chosen photo is being converted', (held) => {
+        const uri = 'file:///cache/DocumentPicker/photo.heic';
+        state.uuids.push(RAW_CAMERA_UUID, SANITIZED_CAMERA_UUID); heldConversion(held, uri); picked('photo.heic', 'image/heic', jpeg);
+        return () => attachmentService.pickAuthorizedDocument();
+      }],
+      ['a scan is being prepared', (held) => {
+        const uri = 'file:///cache/ImagePicker/scan.jpg';
+        state.uuids.push(RAW_CAMERA_UUID, SANITIZED_CAMERA_UUID); heldConversion(held, uri); state.cameraResult = { canceled: false, assets: [{ uri }] };
+        return () => attachmentService.captureAuthorizedScan();
+      }],
+    ];
+    const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 5); });
+    it.each(KINDS)('says to wait while %s, and names the file once it can be sent or discarded', async (_what, prepare) => {
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const running = prepare(held)();
+      try {
+        await settle();
+        const words = await says();
+        expect(words).toMatch(waits);
+        expect(words).not.toMatch(sendOrDiscard);
+      } finally { release(); }
+      const result = await running as { uri?: string; candidate?: { uri: string } } | string | null;
+      const chosen = result && typeof result === 'object' ? result.candidate?.uri ?? result.uri : undefined;
+      // A file that was chosen is kept and named; the copy of a CSV or a profile photo is gone already.
+      expect(left()).toEqual(chosen ? [chosen] : []);
+      if (chosen) {
+        expect(await says()).toMatch(sendOrDiscard);
+        expect(left()).toEqual([chosen]);
+        await attachmentService.cleanupLocalURI(chosen);
+      }
+      await attachmentService.purgeAttachmentCacheForSignOut();
+      expect(left()).toEqual([]);
+    });
+    it('names a file that is not sent also while the phone is busy with another one', async () => {
+      state.uuids.push(VIEWER_UUID);
+      const chosen = await attachmentService.createOpaqueAttachmentCacheFile('photo.jpg');
+      chosen.write(new Uint8Array([1]));
+      let release = () => undefined as void;
+      state.textGate = new Promise<void>((resolve) => { release = resolve; });
+      state.uuids.push(DOCUMENT_UUID);
+      picked('members.csv', 'text/csv', new Uint8Array([78]));
+      const reading = attachmentService.pickImportCsv(1024);
+      try {
+        await settle();
+        expect(await says()).toMatch(sendOrDiscard);
+      } finally { release(); await reading; }
+      expect(left()).toEqual([chosen.uri]);
+      await attachmentService.cleanupLocalURI(chosen.uri);
+    });
+  });
+
   it('records the originating pending camera exception without its private message', async () => {
     state.pendingResult.mockRejectedValueOnce(Object.assign(new Error('private file path'), { code: 'EACCES' }));
     await expect(attachmentService.purgeAttachmentCacheForSignOut()).rejects.toMatchObject({ code: 'cleanup' });

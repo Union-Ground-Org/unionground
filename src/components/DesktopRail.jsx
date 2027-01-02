@@ -1,11 +1,15 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RAIL_EXTRA_ITEMS } from "./BottomNav.jsx";
+import { RAIL_EXTRA_ITEMS } from "../lib/railItems.js";
 import { BrandMark } from "./BrandMark.jsx";
+import { usesFernLayout } from "../lib/workspaceTheme.js";
 import { ORGANIZER_RAIL_ITEMS, PRODUCT_NAME } from "../lib/productIdentity.js";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { useKnownOrganizationName, useOrganizationName } from "../lib/organizationName.js";
+import { useKnownOrganizationName } from "../lib/organizationName.js";
 import { currentStaffSection, staffItemHref, staffRailGroups, STAFF_ROLE_NAVIGATION, visibleStaffNavigation } from "../lib/staffNavigation.js";
+import { OrganizationWorkspaceScopeContext } from "../lib/OrganizationWorkspaceScopeContext.js";
+import { isCurrentRailRow } from "../lib/workspacePages.js";
+import { visibleOrganizationWorkspaceLinks } from "../lib/organizationWorkspaceAccess.js";
 import { isEditableShortcutTarget, openCommandPalette, railShortcutIndex, shortcutModifierLabel } from "../lib/commandPalette.js";
 import { keyboardShortcutsEnabled, useKeyboardShortcutsEnabled } from "../lib/keyboardShortcuts.js";
 import { hasOpenModalLayer, registerEscapeLayer } from "../lib/escapeLayers.js";
@@ -17,15 +21,16 @@ import { guidedNavItems, hiddenGuidedNavCount, isSpotlit, spotlightNavItem } fro
 import { personalizeNavGroups, pinnedNavItems } from "../features/memberHome/navUsage.js";
 import { FEATURE_GROUPS, NAV_HINT_KEYS, navHintKey } from "../lib/mobileNav.js";
 import { useStewardPresence } from "./NoStewardNote.jsx";
-import { Activity, Bell, Building2, CalendarDays, ChartNoAxesColumnIncreasing, CheckSquare2, ChevronLeft, ChevronRight, Circle, CircleHelp, Clock3, Compass, ExternalLink, Eye, FileText, FolderKanban, Gift, House, Mail, Megaphone, MessageSquare, Network, Search, Settings, ShieldCheck, Target, Users, Vote } from "lucide-react";
+import { Activity, Bell, Building2, CalendarDays, ChartNoAxesColumnIncreasing, CheckSquare2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, Clock3, Compass, ExternalLink, Eye, FileText, FolderKanban, Gift, House, Mail, Megaphone, MessageSquare, Network, Search, Settings, ShieldCheck, Target, Users, Vote } from "lucide-react";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
+import "./desktopRail.css";
 
 const DEMO_DESKTOP_RAIL_COLLAPSE_KEY = "sg:demo:desktop-main-rail:collapsed";
-// The fades src/styles.css paints over the scrolling list's edges: the sticky
-// `.desktop-rail__items::before` (10px) and the Command palette strip's
-// `box-shadow: 0 -12px 12px` (24px). tests/desktop-rail-reveal-open-row.test.jsx
-// reads both from the stylesheet.
-const RAIL_LIST_TOP_FADE_PX = 10;
-const RAIL_LIST_BOTTOM_FADE_PX = 24;
+// The fades ./desktopRail.css masks over the scrolling list's edges, 28px
+// at the top and 28px at the bottom. tests/desktop-rail-reveal-open-row.test.jsx
+// reads both from that stylesheet.
+const RAIL_LIST_TOP_FADE_PX = 28;
+const RAIL_LIST_BOTTOM_FADE_PX = 28;
 
 function availableStorage(kind) {
   try { return globalThis[kind] ?? null; } catch { return null; }
@@ -39,6 +44,13 @@ function storeCollapse(storage, key, collapsed) {
   if (!key) return;
   try { storage?.setItem(key, String(collapsed)); } catch { /* Storage may be unavailable. */ }
 }
+
+// Folded rail groups, per person and per desk, kept only while the page is
+// open. Nothing is written
+// to browser storage: a stored fold is a new storage key, which the telemetry
+// disclosure must name through a legal release first.
+const FOLDED_GROUPS = new Map();
+
 
 const RAIL_TOOLTIP_CLOSE_DELAY_MS = 150;
 
@@ -256,7 +268,7 @@ function useCompactRailTooltip(compact, label, suppliedControlRef = null, suppre
 // their shared work tool remain distinct: roles are identities a member can
 // switch into, while Chapter work is a tool those roles can open.
 //
-// Exactly one of BottomNav/DesktopRail renders at a time (App gates on
+// Exactly one of the phone chrome and DesktopRail renders at a time (App gates on
 // matchMedia), which keeps every accessible link name unique.
 
 // Me — prototype order: Home, Voting, Rewards, [Compass], My cases, Forms,
@@ -280,6 +292,7 @@ const ME_REST_ITEMS = [
   // reports in the Me group, after Messages so the Control+1..0 shortcuts keep
   // their destinations.
   { key: "pulse", labelKey: "nav.pulse", path: "/m/pulse", icon: "📊" },
+  RAIL_EXTRA_ITEMS.find((item) => item.key === "appointments"),
 ];
 // Union Ground's campaign group. Dues, contract clauses and civic action
 // are left out (no union, contract or civic programme exists yet), and the
@@ -295,6 +308,7 @@ const UNION_ITEMS = [
   { key: "org-structure", viewKey: "orgStructure", labelKey: "nav.orgStructure", path: "/m/org-structure", icon: "◍" },
   { key: "hub", labelKey: "nav.myChapter", path: "/m/organize/organize", icon: "⌂" },
   { key: "network", viewKey: "coordination", labelKey: "nav.network", path: "/m/network", icon: "◎" },
+  { key: "qa", labelKey: "nav.qa", path: "/m/qa", icon: "❓" },
   { key: "pay", labelKey: "nav.pay", path: "/m/pay", icon: "💲" },
   { key: "search", labelKey: "nav.search", path: "/m/search", icon: "🔍" },
 ];
@@ -349,17 +363,17 @@ const DESKTOP_ICON_BY_KEY = {
 // fails on either); its source is hashed by the telemetry key-constructor pin
 // (its name contains KEY), so icon work leaves it as it is.
 function DesktopRailIcon({ item }) {
-  const name = railIconName(item.key);
+  const name = railIconName(item.iconKey ?? item.key);
   if (name) return <RailIcon name={name} />;
   const Icon = DESKTOP_ICON_BY_KEY[item.key];
   if (Icon) return <Icon size={17} strokeWidth={2} />;
   return <Circle size={14} strokeWidth={2} />;
 }
 
-function shortcutItemsForHat(hat, onAsk, dues, demoNavigation = false) {
+function shortcutItemsForHat(hat, onAsk, dues, demoNavigation = false, scope = null) {
   const items = hat === "member"
     ? [...ME_TOP_ITEMS, ...(onAsk ? [{ key: "compass", action: onAsk }] : []), ...ME_REST_ITEMS, ...UNION_ITEMS, ...ACCOUNT_ITEMS]
-    : visibleStaffNavigation(STAFF_ROLE_NAVIGATION[hat] ?? [], demoNavigation);
+    : visibleOrganizationWorkspaceLinks(visibleStaffNavigation(STAFF_ROLE_NAVIGATION[hat] ?? [], demoNavigation), scope, hat);
   return dues ? items : items.filter((item) => item.key !== "dues");
 }
 
@@ -375,12 +389,21 @@ function ShortcutHint({ keys }) {
 // turn gold; every other count stays green.
 const ATTENTION_COUNTS = new Set(["forms"]);
 
+// The heading of the rail group a row belongs to: the nearest group label
+// before it in the list.
+export function railGroupHeading(row) {
+  for (let node = row?.previousElementSibling; node; node = node.previousElementSibling) {
+    if (node.classList?.contains("desktop-rail__grouplabel")) return node;
+  }
+  return null;
+}
+
 function RailLink({ item, active, activeSection, onSection, onNavigate, badge = null, badgeDetail = null, pill = false, shortcutNumber = null, shortcutModifier = "Ctrl", compact = false, spotlit = false }) {
   const { t } = useLang();
   // A spotlit row links to the onboarding step itself.
   const target = spotlit ? spotlightNavItem(item) : item;
   const { key, viewKey = key, labelKey, path, sectionId } = target;
-  const selected = sectionId ? active === viewKey && activeSection === sectionId : active === viewKey && !activeSection;
+  const selected = isCurrentRailRow(target, active, activeSection);
   const label = t(labelKey);
   const countedLabel = badge > 0 ? `${label} ${badge}` : label;
   // The onboarding spotlight is announced, not only drawn.
@@ -498,8 +521,17 @@ function ExpandedHatSwitcher({ items, active, onSwitch, onFocusedUnmount = null 
   );
 }
 
-function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocusedUnmount = null }) {
+// The identity menu. "compact" is the folded rail's icon trigger; "name" is
+// the line under the name on the live origin, "Working as <desk>", which
+// switches desks (option B, one desk at a time).
+function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocusedUnmount = null, variant = "compact", triggerLabel = null, menuLabel = null, activeLabel = null, roleKey = null }) {
   const { t } = useLang();
+  const nameVariant = variant === "name";
+  // The folded desk switch sits at the top of the rail, so its menu opens
+  // from the trigger's top edge down; the SAMPLE hat chooser sits at the
+  // bottom and opens upward.
+  const deskVariant = variant === "desk";
+  const itemLabel = (item) => item.label ?? t(item.labelKey);
   const menuId = useId();
   const boundaryRef = useFocusedUnmount(onFocusedUnmount);
   const triggerRef = useRef(null);
@@ -549,7 +581,16 @@ function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocu
     const gutter = 8;
     const availableHeight = Math.max(44, viewportHeight - (gutter * 2));
     const menuHeight = Math.min(menu.scrollHeight, availableHeight);
-    const preferredTop = triggerRect.bottom - menuHeight;
+    if (nameVariant) {
+      // Below the line under the name, its left edges lined up.
+      const viewportWidth = document.documentElement.clientWidth;
+      setMenuPlacement({
+        left: Math.max(gutter, Math.min(triggerRect.left, viewportWidth - gutter - menu.offsetWidth)),
+        top: Math.max(gutter, Math.min(triggerRect.bottom + 6, viewportHeight - gutter - menuHeight)),
+      });
+      return;
+    }
+    const preferredTop = deskVariant ? triggerRect.top : triggerRect.bottom - menuHeight;
     setMenuPlacement({
       left: triggerRect.right + 12,
       top: Math.max(gutter, Math.min(preferredTop, viewportHeight - gutter - menuHeight)),
@@ -634,41 +675,50 @@ function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocu
   };
 
   const activeItem = items[activeIndex];
-  const chooserLabel = t("desktopRail.switchHatCurrent", { hat: t(activeItem.labelKey) });
-  const compactTooltip = useCompactRailTooltip(true, chooserLabel, triggerRef, open);
+  const chooserLabel = triggerLabel ?? t("desktopRail.switchHatCurrent", { hat: itemLabel(activeItem) });
+  const compactTooltip = useCompactRailTooltip(!nameVariant, chooserLabel, triggerRef, open);
+  const triggerProps = {
+    ...compactTooltip.controlProps,
+    type: "button",
+    "aria-haspopup": "menu",
+    "aria-expanded": open,
+    "aria-controls": open ? menuId : undefined,
+    onClick: () => open ? closeMenu(true) : openMenu(activeIndex),
+    onKeyDown: (event) => {
+      compactTooltip.controlProps.onKeyDown?.(event);
+      if (event.defaultPrevented) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      openMenu(event.key === "ArrowUp" ? items.length - 1 : activeIndex);
+    },
+  };
   // The prototype's menu motion: it drops in and fades out over .18s, taking
   // no input while it fades.
   const menu = useMenuPresence(open);
   return (
     <div
       ref={boundaryRef}
-      className="desktop-rail__hat-switcher desktop-rail__hat-switcher--compact"
+      className={nameVariant ? "desktop-rail__role-switch" : deskVariant ? "desktop-rail__hat-switcher--compact desktop-rail__desk-chooser" : "desktop-rail__hat-switcher desktop-rail__hat-switcher--compact"}
       onBlur={(event) => {
         if (!open || event.currentTarget.contains(event.relatedTarget) || menuRef.current?.contains(event.relatedTarget)) return;
         closeMenu(false);
       }}
     >
-      <button
-        type="button"
-        className="desktop-rail__hat-menu-trigger"
-        aria-label={chooserLabel}
-        {...compactTooltip.controlProps}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => open ? closeMenu(true) : openMenu(activeIndex)}
-        onKeyDown={(event) => {
-          compactTooltip.controlProps.onKeyDown?.(event);
-          if (event.defaultPrevented) return;
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          openMenu(event.key === "ArrowUp" ? items.length - 1 : activeIndex);
-        }}
-      >
-        <span className={`desktop-rail__hat-dot desktop-rail__hat-dot--${activeItem.key}`} aria-hidden="true" />
-        <span className="desktop-rail__hat-trigger-caret" aria-hidden="true">›</span>
-        {compactTooltip.tooltip}
-      </button>
+      {nameVariant ? (
+        // Its name is the line it shows ("Working as Steward"); the menu
+        // popup role says it opens the desks.
+        <button {...triggerProps} className="desktop-rail__role desktop-rail__role-trigger" data-role={roleKey ?? activeItem.key}>
+          <span className="desktop-rail__role-mark" aria-hidden="true" />
+          <span className="desktop-rail__role-text">{activeLabel}</span>
+          <ChevronDown className="desktop-rail__role-caret" size={14} strokeWidth={2} aria-hidden="true" />
+        </button>
+      ) : (
+        <button {...triggerProps} className="desktop-rail__hat-menu-trigger" aria-label={chooserLabel}>
+          <span className={`desktop-rail__hat-dot desktop-rail__hat-dot--${activeItem.key}`} aria-hidden="true" />
+          <span className="desktop-rail__hat-trigger-caret" aria-hidden="true">›</span>
+          {compactTooltip.tooltip}
+        </button>
+      )}
       {menu.shown && (
         <div
           ref={menuRef}
@@ -679,7 +729,7 @@ function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocu
           inert={menu.closing ? true : undefined}
           onTransitionEnd={menu.onTransitionEnd}
           role="menu"
-          aria-label={t("demo.hatsLabel")}
+          aria-label={menuLabel ?? t("demo.hatsLabel")}
           style={menuPlacement ? { left: `${menuPlacement.left}px`, top: `${menuPlacement.top}px` } : undefined}
           onBlur={(event) => {
             if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -699,7 +749,7 @@ function CompactHatChooser({ items, active, onSwitch, dismissVersion = 0, onFocu
               onKeyDown={(event) => onItemKeyDown(event, index, item)}
             >
               <span className={`desktop-rail__hat-dot desktop-rail__hat-dot--${item.key}`} aria-hidden="true" />
-              <span>{t(item.labelKey)}</span>
+              <span>{itemLabel(item)}</span>
             </button>
           ))}
         </div>
@@ -719,14 +769,15 @@ export function DesktopRail({
   // of a hat switcher; the staff rail adds Member as the way back.
   deskEntrances = [],
   activeHat = "member",
+  chapterOfficeLabel = null,
   onSwitchHat = null,
   stewardBadges = null,
   badges = null,
   onNotifications = null, // bell in the brand row; renders only when wired
   notifDot = false,
   notifCount = 0, // unread count folded into the bell's accessible name, as on the phone surfaces
-  roleLabel = null, // uppercase line under the wordmark; defaults to org line
   user = null, // { name, initials, subtitle } → prototype's footer user card
+  externalProfileRef = null,
   workspaceTheme = null, // role-owned shell theme supplied by MemberApp
   renderMode,
   memberId = null,
@@ -759,6 +810,8 @@ export function DesktopRail({
   // triggerId, current: { name, abbreviation } } opens the chapter flyout
   // from this rail, the one desktop rail.
   chapterFlyout = null,
+  // True while the
+  // person has applied the earned desk strip (a free cosmetic of kind layout).
 }) {
   const { t } = useLang();
   // The worn identity, always named under the organization so a steward task
@@ -766,7 +819,7 @@ export function DesktopRail({
   const roleLabelKey = activeHat === "member"
     ? "demo.hatMember"
     : [...staffPlanes, ...deskEntrances].find((plane) => plane.key === activeHat)?.labelKey ?? null;
-  const organizationName = useOrganizationName();
+  const activeRoleLabel = chapterOfficeLabel ?? (roleLabelKey ? t(roleLabelKey) : null);
   const knownOrganizationName = useKnownOrganizationName();
   // No parent-union logo: Union Ground ships no union trademarks.
   const orgLine = (text) => <span className="desktop-rail__org">{text}</span>;
@@ -777,7 +830,10 @@ export function DesktopRail({
   const [collapsed, setCollapsed] = useState(() => readStoredCollapse(collapseStorage, collapseKey));
   const compact = desktopMode && collapsed;
   const [, setActiveSection] = useState(currentStaffSection);
-  const activeSection = currentStaffSection();
+  const activeSection = active === "today" ? "" : currentStaffSection();
+  // The open address: one page of a view (Settings > Requests) has its own
+  // rail row, so the open row is re-revealed when only the page changes.
+  const pathname = globalThis.location?.pathname ?? "";
   const homeLabel = t("nav.home");
   const notificationLabel = typeof notifCount === "number"
     ? t("header.notifications", { count: notifCount })
@@ -815,10 +871,22 @@ export function DesktopRail({
   // scrolls, by the least amount, so that row is inside it; while the desk's
   // rows are still arriving it re-checks for a few seconds, and stops at the
   // viewer's first scroll or press in the rail so it never fights them.
+  const revealedOnceRef = useRef(false);
   useLayoutEffect(() => {
     const list = itemsListRef.current;
     if (!desktopMode || !list) return undefined;
-    //  A-40: the row must also clear the fades painted over the list's
+    // After a page change the open row is brought into
+    // view smoothly, not in one frame under the pointer. The first reveal (the
+    // page as it loads) and Reduce Motion stay instant.
+    const smooth = revealedOnceRef.current
+      && typeof list.scrollBy === "function"
+      && !prefersReducedMotion();
+    revealedOnceRef.current = true;
+    const scrollListBy = (delta) => {
+      if (smooth) list.scrollBy({ top: delta, behavior: "smooth" });
+      else list.scrollTop += delta;
+    };
+    // The row must also clear the fades painted over the list's
     // edges, the 10px sticky fade at its top and the Command palette strip's
     // shadow (0 -12px 12px, 24px) at its bottom, or it is revealed half under
     // them. Same least-amount scroll, plus the old 8px margin past each fade.
@@ -834,8 +902,17 @@ export function DesktopRail({
         <= listBox.bottom - listBox.top - RAIL_LIST_TOP_FADE_PX - RAIL_LIST_BOTTOM_FADE_PX;
       const clearBottom = listBox.bottom - (fitsBetweenFades ? RAIL_LIST_BOTTOM_FADE_PX : 0);
       const clearTop = listBox.top + (fitsBetweenFades ? RAIL_LIST_TOP_FADE_PX : 0);
-      if (rowBox.bottom > clearBottom) list.scrollTop += rowBox.bottom - clearBottom + 8;
-      else if (rowBox.top < clearTop) list.scrollTop -= clearTop - rowBox.top + 8;
+      if (rowBox.bottom <= clearBottom && rowBox.top >= clearTop) return;
+      // The least scroll left the row above the
+      // list's top edge half under the fade. Show the open row's group from
+      // its heading instead, when the heading and the row fit together; a
+      // group too tall for that keeps the least scroll. The folded rail hides
+      // its headings, whose box then reads top 0: use one only when drawn.
+      const heading = railGroupHeading(row);
+      const headingTop = heading?.getClientRects().length ? heading.getBoundingClientRect().top : undefined;
+      if (headingTop !== undefined && rowBox.bottom - headingTop <= clearBottom - clearTop) scrollListBy(headingTop - clearTop);
+      else if (rowBox.bottom > clearBottom) scrollListBy(rowBox.bottom - clearBottom + 8);
+      else scrollListBy(-(clearTop - rowBox.top + 8));
     };
     reveal();
     // Rows arrive late (desk data), and the header above grows once the
@@ -861,7 +938,39 @@ export function DesktopRail({
       clearTimeout(timer);
       for (const name of interactions) list.removeEventListener(name, stop);
     };
-  }, [active, activeSection, desktopMode]);
+  }, [active, activeSection, desktopMode, pathname]);
+  // The fades over the list's edges are for rows
+  // scrolled under them. Painted at rest they laid a dark smear over the
+  // first row and over the last row (often the open page's white row) above
+  // the Command palette strip. The list says which edge has rows past it,
+  // and src/styles.css paints a fade only there.
+  useLayoutEffect(() => {
+    const list = itemsListRef.current;
+    if (!list) return undefined;
+    const mark = () => {
+      const past = list.scrollTop > 0;
+      const below = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
+      if (list.dataset.rowsAbove !== String(past)) list.dataset.rowsAbove = String(past);
+      if (list.dataset.rowsBelow !== String(below)) list.dataset.rowsBelow = String(below);
+    };
+    mark();
+    list.addEventListener("scroll", mark, { passive: true });
+    const observers = [];
+    if (typeof ResizeObserver === "function") {
+      const resizes = new ResizeObserver(mark);
+      resizes.observe(list);
+      observers.push(resizes);
+    }
+    if (typeof MutationObserver === "function") {
+      const mutations = new MutationObserver(mark);
+      mutations.observe(list, { childList: true, subtree: true });
+      observers.push(mutations);
+    }
+    return () => {
+      list.removeEventListener("scroll", mark);
+      for (const observer of observers) observer.disconnect();
+    };
+  }, [compact, desktopMode]);
   const profileControlRef = useRef(null);
   const collapseControlRef = useRef(null);
   const hatSwitcherFocusedUnmountRef = useRef(false);
@@ -895,12 +1004,15 @@ export function DesktopRail({
   // would have no room to be seen) or without a wired escape hatch.
   const railGuide = memberRail && !compact && onGuideShowAllChange ? guide : null;
   const activePlane = visiblePlanes.find((plane) => plane.key === activeHat) ?? null;
+  // A chapter office (Secretary, Records, Treasurer) has no desk plane
+  // and opens only its record page, so its rail keeps Member and that page.
+  const officeHatRail = !memberRail && Boolean(chapterOfficeLabel) && !activePlane;
+  const workspaceScope = useContext(OrganizationWorkspaceScopeContext);
   const activePlaneItems = useMemo(
     // The organize plane has no role navigation; its desk is
-    // Union Ground's organizer rail (lib/productIdentity.js). Dues are not
-    // offered here, so the dues entry never shows.
-    () => activePlane ? visibleStaffNavigation(STAFF_ROLE_NAVIGATION[activePlane.key] ?? (activePlane.key === "organize" ? ORGANIZER_RAIL_ITEMS : []), demoNavigation).filter((item) => dues || item.key !== "dues") : [],
-    [activePlane, demoNavigation, dues],
+    // Union Ground's organizer rail (lib/productIdentity.js).
+    () => !activePlane ? [] : activePlane.key === "organize" ? ORGANIZER_RAIL_ITEMS : shortcutItemsForHat(activePlane.key, null, dues, demoNavigation, workspaceScope),
+    [activePlane, demoNavigation, dues, workspaceScope],
   );
   const unionItems = useMemo(() => dues ? UNION_ITEMS : UNION_ITEMS.filter((item) => item.key !== "dues"), [dues]);
   const hatRows = useMemo(() => [
@@ -908,6 +1020,38 @@ export function DesktopRail({
     ...visiblePlanes.map((plane) => ({ key: plane.key, labelKey: plane.labelKey, path: plane.path })),
   ], [visiblePlanes]);
   const showHatSwitcher = Boolean(onSwitchHat) && hatRows.length > 1;
+  // On the live origin the line under the name switches
+  // desks. It offers what the Desks group offered before, no more: Member,
+  // the chapter office being worn and each role-derived desk the account
+  // holds. The SAMPLE origin keeps its top-bar hat selector.
+  const deskMenuRows = useMemo(() => (showHatSwitcher || (deskEntrances.length === 0 && !officeHatRail)) ? [] : [
+    { key: "member", viewKey: "today", labelKey: "demo.hatMember", path: "/m" },
+    ...(officeHatRail ? [{ key: activeHat, viewKey: "hub", labelKey: `access.role.${activeHat}`, label: chapterOfficeLabel, path: "/m/organize/record" }] : []),
+    ...deskEntrances.map((plane) => ({ key: plane.key, viewKey: plane.view ?? plane.key, labelKey: plane.labelKey, path: plane.path })),
+  ], [activeHat, chapterOfficeLabel, deskEntrances, officeHatRail, showHatSwitcher]);
+  const showDeskMenu = deskMenuRows.length > 1;
+  const switchDesk = (key) => {
+    const row = deskMenuRows.find((desk) => desk.key === key);
+    if (!row || row.key === activeHat) return;
+    setActiveSection("");
+    onNavigate(row.viewKey, row.path, "");
+  };
+  const deskMenuLabel = t("shell.groupDesks");
+  const deskTriggerLabel = activeRoleLabel ? t("desktopRail.switchDeskCurrent", { desk: activeRoleLabel }) : null;
+  // A group of the desk's rail folds when its label is pressed; the choice
+  // is kept per person and per desk while the page is open.
+  const groupFoldKey = activePlane && (demo || memberId) ? `${demo ? "demo" : memberId}:${activePlane.key}` : null;
+  const [foldedGroups, setFoldedGroups] = useState(() => new Set(FOLDED_GROUPS.get(groupFoldKey) ?? []));
+  useEffect(() => setFoldedGroups(new Set(FOLDED_GROUPS.get(groupFoldKey) ?? [])), [groupFoldKey]);
+  const toggleGroup = (key) => {
+    setFoldedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      if (groupFoldKey) FOLDED_GROUPS.set(groupFoldKey, [...next]);
+      return next;
+    });
+  };
   const previousShowHatSwitcherRef = useRef(showHatSwitcher);
   useLayoutEffect(() => {
     const switcherWasRemoved = previousShowHatSwitcherRef.current && !showHatSwitcher;
@@ -915,10 +1059,10 @@ export function DesktopRail({
     const focusedSwitcherWasRemoved = hatSwitcherFocusedUnmountRef.current;
     hatSwitcherFocusedUnmountRef.current = false;
     if (!switcherWasRemoved || !focusedSwitcherWasRemoved) return;
-    const nextFocus = [profileControlRef.current, collapseControlRef.current, homeControlRef.current]
+    const nextFocus = [profileControlRef.current, externalProfileRef?.current, collapseControlRef.current, homeControlRef.current]
       .find((control) => control?.isConnected);
     nextFocus?.focus();
-  }, [compact, desktopMode, showHatSwitcher]);
+  }, [compact, desktopMode, externalProfileRef, showHatSwitcher]);
   // One number on the Steward entry: open steward
   // requests plus the forms inbox, from get_steward_badge_counts — a single
   // chapter-scoped aggregate, never the desk's capped list fetches. Null
@@ -951,7 +1095,7 @@ export function DesktopRail({
   const offeredAccountItems = ACCOUNT_ITEMS.filter((item) => siteGuide || item.key !== "site-guide");
   const railMemberItems = [...ME_TOP_ITEMS.filter((item) => item.key !== "today"), ...ME_REST_ITEMS, ...unionItems, ...offeredAccountItems];
   // A pin can name a member destination the rail does not list by default
-  // (Events, Open Q&A, Appointments…); it joins the Pinned group from the
+  // (such as Collective actions); it joins the Pinned group from the
   // phone directory so the pin is never silently lost.
   const pinnedItems = memberRail && navUsagePins?.length
     ? pinnedNavItems([
@@ -975,7 +1119,7 @@ export function DesktopRail({
   // moved destination is held back exactly as it would be in its own group.
   const guidedMostUsed = guidedNavItems(mostUsedItems, railGuide, guideShowAll);
   // A pin is the member's own choice, so the guided onboarding view never
-  // holds it back (gate final on).
+  // holds it back.
   const guidedPinned = pinnedItems;
   const shortcutModifier = shortcutModifierLabel();
 
@@ -1043,9 +1187,6 @@ export function DesktopRail({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const itemForRenderMode = (item) => desktopMode && item.key === "tasks"
-    ? { ...item, labelKey: "desktopRail.work" }
-    : item;
   const switchFromRail = (key) => {
     const requestedHat = hatRows.find((hat) => hat.key === key);
     if (!requestedHat) return;
@@ -1060,7 +1201,7 @@ export function DesktopRail({
       id: requestId,
       key,
       path: requestedHat.path,
-      items: shortcutItemsForHat(key, onAsk, dues, demoNavigation),
+      items: shortcutItemsForHat(key, onAsk, dues, demoNavigation, workspaceScope),
       accepted: null,
       acknowledged: false,
     };
@@ -1106,6 +1247,7 @@ export function DesktopRail({
     setCollapsed(next);
     storeCollapse(collapseStorage, collapseKey, next);
   };
+  // Strip first, then the list, in the keyboard order and on screen.
   // Desktop and tablet shells hide each desk's header Ask Union Ground
   // button because this rail is the Compass entry. Member already renders
   // it once, inside Me. Every staff hat needs the same control here.
@@ -1145,15 +1287,25 @@ export function DesktopRail({
               line appears only when the organization's own name is known. The
               organization's union logo, when its catalog placement gives one,
               leads the line as the organization's own mark. */}
-          {roleLabel
-            ? orgLine(t("shell.orgLineRole", { organization: organizationName, role: roleLabel }))
-            : knownOrganizationName && orgLine(t("shell.orgLine", { organization: knownOrganizationName }))}
-          {roleLabelKey && (
+          {knownOrganizationName && orgLine(t("shell.orgLine", { organization: knownOrganizationName }))}
+          {activeRoleLabel && (showDeskMenu && !compact ? (
+            <CompactHatChooser
+              variant="name"
+              items={deskMenuRows}
+              active={activeHat}
+              onSwitch={switchDesk}
+              dismissVersion={shortcutNavigationVersion}
+              menuLabel={deskMenuLabel}
+              triggerLabel={deskTriggerLabel}
+              activeLabel={t("shell.workingAs", { role: activeRoleLabel })}
+              roleKey={activeHat}
+            />
+          ) : (
             <span className="desktop-rail__role" data-role={activeHat}>
               <span className="desktop-rail__role-mark" aria-hidden="true" />
-              {t("shell.workingAs", { role: t(roleLabelKey) })}
+              {t("shell.workingAs", { role: activeRoleLabel })}
             </span>
-          )}
+          ))}
         </div>
         {onNotifications && (
           <button
@@ -1181,6 +1333,7 @@ export function DesktopRail({
           aria-expanded={chapterFlyout.open ? "true" : "false"}
           aria-controls={chapterFlyout.open ? chapterFlyout.controlsId : undefined}
           aria-label={compact ? chaptersName : undefined}
+          title={compact ? undefined : chapterFlyout.current.name}
           {...chaptersTooltip.controlProps}
           onClick={chapterFlyout.onToggle}
         >
@@ -1192,16 +1345,18 @@ export function DesktopRail({
           {chaptersTooltip.tooltip}
         </button>
       )}
+      {showDeskMenu && compact && (
+        <CompactHatChooser variant="desk" items={deskMenuRows} active={activeHat} onSwitch={switchDesk} menuLabel={deskMenuLabel} triggerLabel={deskTriggerLabel ?? deskMenuLabel} dismissVersion={shortcutNavigationVersion} />
+      )}
       <div className="desktop-rail__items" ref={itemsListRef}>
-        {deskEntrances.length > 0 && !showHatSwitcher && (
-          <>
-            <span className="desktop-rail__grouplabel">{t("shell.groupDesks")}</span>
-            {(memberRail ? [] : [{ key: "today", labelKey: "demo.hatMember", path: "/m" }]).concat(
-              deskEntrances.map((plane) => ({ key: plane.key, viewKey: plane.view ?? plane.key, labelKey: plane.labelKey, path: plane.path })),
-            ).map((item) => (
-              <RailLink key={`desk-${item.key}`} item={item} active={active} activeSection={activeSection} onSection={setActiveSection} onNavigate={onNavigate} compact={compact} />
-            ))}
-          </>
+        {/* A chapter office (Secretary, Records, Treasurer) opens only
+            its record page, so its rail keeps that page; the desk switch
+            under the name is the way back to Member. */}
+        {officeHatRail && (
+          <span className="desktop-rail__grouplabel">{t("desktopRail.groupOffice")}</span>
+        )}
+        {officeHatRail && (
+          <RailLink item={{ key: `office-${activeHat}`, viewKey: "hub", labelKey: `access.role.${activeHat}`, path: "/m/organize/record" }} active={active} activeSection={activeSection} onSection={setActiveSection} onNavigate={onNavigate} compact={compact} />
         )}
         {/* Each hat keeps its owned functions. Authorized member work links
             are repeated in the Work group by the Desktop rail contract; a
@@ -1241,15 +1396,28 @@ export function DesktopRail({
             {/* Design file groups: Steward / Casework / Field / Admin /
                 Leadership, then Workspace. Destinations stay the backed
                 Purple set; only the section labels change. */}
-            {staffRailGroups(activePlane.key, activePlaneItems, active).map((group) => (
-              <Fragment key={group.labelKey}>
-                <span className="desktop-rail__grouplabel">{t(group.labelKey)}</span>
-                {group.items.map((item) => {
-                  const renderedItem = itemForRenderMode(item);
-                  return <RailLink key={item.key} item={renderedItem} active={active} activeSection={activeSection} onSection={setActiveSection} onNavigate={onNavigate} badge={badgeByKey[item.key] ?? null} badgeDetail={badgeDetailByKey[item.key] ?? null} pill={item.key === "tasks" || item.key === activeHat} shortcutNumber={shortcutNumberByKey.get(item.key) ?? null} shortcutModifier={shortcutModifier} compact={compact} />;
-                })}
+            {staffRailGroups(activePlane.key, activePlaneItems).map((group) => {
+              // Folded, a group still shows the row of the page that is open
+              // and every row with a count, and the folded rail shows every
+              // row's icon.
+              const shut = !compact && foldedGroups.has(group.key);
+              const rows = shut ? group.items.filter((item) => isCurrentRailRow(item, active, activeSection) || badgeByKey[item.key] > 0) : group.items;
+              return (
+              <Fragment key={group.key}>
+                {compact ? <span className="desktop-rail__grouplabel">{t(group.labelKey)}</span> : (
+                  <span className="desktop-rail__grouplabel desktop-rail__grouplabel--toggle">
+                    <button type="button" className="desktop-rail__grouptoggle" aria-expanded={!shut} onClick={() => toggleGroup(group.key)}>
+                      <span>{t(group.labelKey)}</span>
+                      <ChevronDown className="desktop-rail__groupcaret" size={14} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </span>
+                )}
+                {rows.map((item) => (
+                  <RailLink key={item.key} item={item} active={active} activeSection={activeSection} onSection={setActiveSection} onNavigate={onNavigate} badge={badgeByKey[item.key] ?? null} badgeDetail={badgeDetailByKey[item.key] ?? null} pill={item.key === "tasks" || item.key === activeHat} shortcutNumber={shortcutNumberByKey.get(item.key) ?? null} shortcutModifier={shortcutModifier} compact={compact} />
+                ))}
               </Fragment>
-            ))}
+              );
+            })}
           </>
         )}
         {memberRail && (
@@ -1285,14 +1453,14 @@ export function DesktopRail({
           key advertised here. It sits below the scrolling list rather than
           pinned inside it, so no row or group heading is ever hidden under
           it; the foot wrapper keeps the rail's row styling. */}
-      <div className="desktop-rail__items desktop-rail__items--foot">
+      {!usesFernLayout(workspaceTheme) && <div className="desktop-rail__items desktop-rail__items--foot">
         <button type="button" className="desktop-rail__row desktop-rail__palette" aria-label={paletteLabel} {...paletteTooltip.controlProps} aria-haspopup="dialog" aria-keyshortcuts={keyboardShortcutsOn ? "Control+K Meta+K" : undefined} title={!compact && keyboardShortcutsOn ? `${paletteLabel} · Ctrl/⌘+K` : undefined} onClick={() => openCommandPalette()}>
           <span className="desktop-rail__ic" aria-hidden="true"><RailIcon name={railIconName("command-palette")} /></span>
           <span className="desktop-rail__label">{paletteLabel}</span>{" "}
           {keyboardShortcutsOn && <ShortcutHint keys={`${shortcutModifier}+K`} />}
           {paletteTooltip.tooltip}
         </button>
-      </div>
+      </div>}
       {showHatSwitcher && compact && (
         <CompactHatChooser items={hatRows} active={activeHat} onSwitch={switchFromRail} dismissVersion={shortcutNavigationVersion} onFocusedUnmount={requestHatSwitcherFocusHandoff} />
       )}

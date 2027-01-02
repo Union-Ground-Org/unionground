@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PublicInterestStopConfirmView } from "../src/views/PublicInterestStopConfirmView.jsx";
+import { PublicInterestStopConfirmView, STOP_CONFIRMED_KEY } from "../src/views/PublicInterestStopConfirmView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25): the emailed single-use link lands on /stop-updates, which scrubs
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+// the emailed single-use link lands on /stop-updates, which scrubs
 // its fragment, posts the token once and never claims a stop it did not get.
 // A shape-valid, obviously non-secret token: 43 URL-safe characters.
 const TOKEN = "stop-confirm-proof-".padEnd(43, "x");
@@ -58,6 +58,32 @@ describe("fragment-only public-interest stop confirmation view", () => {
     expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe("/stop-updates");
   });
 
+  // REQ-UG-LOVABLE-PUBLIC-SITE-BATCH-B-PORT-20261103 (WEB-PUB-18): the
+  // server answers the same for a used and an expired link, so the page names
+  // both outcomes instead of telling someone whose click worked that nothing
+  // changed, and offers a fresh link directly.
+  it("reads an unknown, expired or used link as unavailable without claiming nothing changed", async () => {
+    const fetcher = vi.fn().mockResolvedValue(response({ error: "confirmation-unavailable" }, 410));
+    renderView({ fetcher });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("no longer available");
+    expect(alert).toHaveTextContent("If you already confirmed with this link, your public updates are stopped");
+    expect(alert).toHaveTextContent("Otherwise it expired 24 hours after it was sent and nothing was changed");
+    expect(alert).not.toHaveTextContent("Nothing was changed");
+    await waitFor(() => expect(alert).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Send me a new link" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(window.sessionStorage.getItem(STOP_CONFIRMED_KEY)).toBeNull();
+  });
+
+  it("offers a retry when the confirmation request itself fails", async () => {
+    const fetcher = vi.fn().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(response({ confirmed: true }));
+    renderView({ fetcher });
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't confirm your request");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Public updates stopped"));
+  });
+
   it("explains the two outcomes for an expired or used link without implying the earlier confirmation failed", async () => {
     const fetcher = vi.fn().mockResolvedValue(response({ error: "confirmation-unavailable" }, 410));
     renderView({ fetcher });
@@ -81,7 +107,7 @@ describe("fragment-only public-interest stop confirmation view", () => {
     const confirmation = await screen.findByRole("status");
     expect(confirmation).toHaveTextContent("Check your email to confirm");
     expect(confirmation).toHaveTextContent("nothing changes until you do");
-    expect(confirmation).toHaveFocus();
+    await waitFor(() => expect(confirmation).toHaveFocus());
     expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/public-interest-stop", expect.objectContaining({
       method: "POST",
       cache: "no-store",

@@ -6,11 +6,13 @@
 // speaks both languages.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { guideEngineCatalogue } from "../src/lib/i18n/guideEngine.js";
+import { catalogue } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { plan } from "../src/features/onboardingGuideEngine/engine.js";
+import { StaffPracticeExercise } from "../src/features/onboardingGuideEngine/GuidePracticeExercise.jsx";
 import { renderGuideCopy } from "../src/features/onboardingGuideEngine/memberAdapter.js";
 import {
   SHARED_STAFF_FEATURES,
@@ -24,14 +26,19 @@ import {
   heldStaffRoles,
   roleSwitchStepId,
   staffFeatureGuides,
+  staffGuideFor,
   withStaffGuideActions,
 } from "../src/features/onboardingGuideEngine/staffGuides.js";
 import { STAFF_GUIDE_RPCS, completeStaffOnboardingStep, markStaffOnboardingStep, readStaffOnboardingGuide, useStaffOnboardingGuide } from "../src/features/onboardingGuideEngine/staffGuideAdapter.js";
 import { StaffFeatureGuide, StaffGuideList } from "../src/features/onboardingGuideEngine/StaffGuides.jsx";
+import { staffGuidePracticeHref } from "../src/lib/demoGuideEntry.js";
 import { STAFF_ROLE_NAVIGATION } from "../src/lib/staffNavigation.js";
 import { TAB_PAGE_GROUPS } from "../src/lib/workspacePages.js";
 import { CHAPTER_SETUP_CHANGED_EVENT, CHAPTER_SETUP_UNDO_KINDS, announceChapterSetupAfter, announceChapterSetupChanged } from "../src/lib/onboardingGuide.js";
 import { announceLearningUndone, useLearningUndone } from "../src/features/learningPeriod/undoneSignal.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const MIGRATION = readFileSync(resolve(process.cwd(), "supabase/migrations/20261030010000_staff_onboarding_guides.sql"), "utf8");
 // The step allowlist as last defined (REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109 added the units steps).
@@ -44,6 +51,77 @@ const at = (minutes) => new Date(Date.UTC(2026, 9, 29, 16, minutes)).toISOString
 const payload = (roles, steps = []) => ({ state: "active", organizationId: ORG, roles, steps });
 const steward = [{ role: "steward", scope: "organization" }];
 const en = (entry) => renderGuideCopy("en", entry);
+
+it.each([
+  ["en", /Worker requests.*Practice in demo/i, /Practice in demo/i],
+  ["es", /Solicitudes de trabajadores.*Practicar en la demo/i, /Practicar en la demo/i],
+])("opens staff list and inline practice in a new SAMPLE tab without marking progress (%s)", (locale, rowLabel, cardLabel) => {
+  const guides = staffFeatureGuides({ payload: payload(steward), hat: "steward", path: "/m/steward/requests" }).view;
+  const open = vi.fn();
+  const primary = vi.fn();
+  const practiceHrefFor = (stepId) => staffGuidePracticeHref(stepId, locale);
+  render(<LanguageProvider lang={locale}>
+    <StaffGuideList guides={guides} onOpen={open} practiceHrefFor={practiceHrefFor} />
+    <StaffFeatureGuide guides={guides} onPrimary={primary} practiceHrefFor={practiceHrefFor} />
+  </LanguageProvider>);
+  const path = `https://unionground.invalid/m?practice=staff-steward.casework&lang=${locale}`;
+  const rowLink = screen.getByRole("link", { name: rowLabel });
+  const card = within(document.querySelector('[data-guide-surface="staff-feature-guide"]'));
+  const cardLink = card.getByRole("link", { name: cardLabel });
+  for (const link of [rowLink, cardLink]) {
+    expect(link).toHaveAttribute("href", path);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    fireEvent.click(link);
+  }
+  expect(open).not.toHaveBeenCalled();
+  expect(primary).not.toHaveBeenCalled();
+  // #12945 (U03-R2-2): inside the row, the practice line is drawn as a link
+  // (its own class, an external-link icon), not as a second bold heading.
+  const practice = rowLink.querySelector(".member-guide-list__practice");
+  expect(practice).toHaveTextContent(cardLabel);
+  expect(practice.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+});
+
+// Pin the forbidden action in each language independently of the guide's copy keys.
+const forbiddenPracticeChoices = [
+  ["steward.casework", "Promise an outcome, a date or money.", "Prometer un resultado, una fecha o dinero."],
+  ["steward.messages", "Share an issue with anyone who isn't on it.", "Compartir un asunto con alguien que no está en él."],
+  ["coordinator.casework", "Open issues from other campaigns.", "Abrir asuntos de otras campañas."],
+  ["coordinator.messages", "Post issue details in channels or group messages.", "Publicar detalles de asuntos en canales o mensajes de grupo."],
+  ["advisor.chapter-health", "See numbers for groups smaller than 25 workers.", "Ver cifras de grupos de menos de 25 trabajadores."],
+  ["advisor.messages", "Contact a worker about an issue a committee member hasn't shared.", "Contactar a un trabajador por un asunto que nadie con el rol de miembro del comité te ha compartido."],
+  ["admin.people", "Change someone's role without a request on record.", "Cambiar el rol de alguien sin una solicitud registrada."],
+  ["admin.units", "Leave a committee member on the campaign's starting unit once you have created your own units.", "Dejar a cualquier miembro del comité en la unidad inicial de la campaña cuando ya creaste tus propias unidades."],
+  ["admin.messages", "Read what's inside issues.", "Leer lo que hay dentro de los asuntos."],
+  ["vp.leadership", "See how any person voted. You see turnout only.", "Ver cómo votó una persona. Solo ves la participación."],
+  ["vp.units", "Create units or make someone a committee member. Your Admin does that.", "Crear unidades o nombrar a alguien miembro del comité. Eso lo hace tu Administrador/a."],
+  ["vp.messages", "Tell workers how to vote in a turnout reminder.", "Decir a los trabajadores cómo votar en un recordatorio de participación."],
+  ...STAFF_GUIDE_ROLES.map((role) => [`${role}.settings`, "Share your sign-in with a coworker.", "Compartir tus datos de acceso con un compañero de trabajo."]),
+];
+
+it.each([
+  ["en", 1, /^Try another choice\./, /^Practice complete\./],
+  ["es", 2, /^Prueba con otra opción\./, /^Práctica completada\./],
+])("rejects a forbidden action in every staff practice (%s)", (locale, labelColumn, retry, complete) => {
+  const launchable = STAFF_GUIDE_STEP_IDS.filter((id) => staffGuidePracticeHref(id, locale));
+  expect(forbiddenPracticeChoices.map(([id]) => id).sort()).toEqual(launchable.sort());
+  for (const row of forbiddenPracticeChoices) {
+    const [role, feature] = row[0].split(".");
+    const { container, unmount } = render(<LanguageProvider lang={locale}>
+      <StaffPracticeExercise guide={staffGuideFor(role, feature)} />
+    </LanguageProvider>);
+    const exercise = within(container);
+    const buttons = exercise.getAllByRole("button");
+    expect(buttons, row[0]).toHaveLength(2);
+    const forbidden = exercise.getByRole("button", { name: row[labelColumn] });
+    fireEvent.click(forbidden);
+    expect(exercise.getByText(SPOKEN), row[0]).toHaveTextContent(retry);
+    fireEvent.click(buttons.find((button) => button !== forbidden));
+    expect(exercise.getByText(SPOKEN), row[0]).toHaveTextContent(complete);
+    unmount();
+  }
+});
 
 describe("staff feature guides: who gets them", () => {
   it("shows nothing until read, when off, for a worker, and for a hat the server does not confirm", () => {
@@ -59,7 +137,7 @@ describe("staff feature guides: who gets them", () => {
     expect(view.items.map((item) => item.feature)).toEqual(["casework", "messages", "settings"]);
   });
 
-  it("starts a new committee worker with Issue work next and the ring at 0 of 3 (s-new)", () => {
+  it("starts a new committee worker with Member requests next and the ring at 0 of 3 (s-new)", () => {
     const { view, why } = staffFeatureGuides({ payload: payload(steward), hat: "steward", path: "/m/steward" });
     expect(view.next.feature).toBe("casework");
     expect(en(view.ring)).toBe("0 of 3 feature guides done");
@@ -127,10 +205,10 @@ describe("staff feature guides: progress", () => {
     expect(en(asAdvisor.ring)).toBe("1 of 3 feature guides done");
     // The first switch into a hat says so; later switches carry the note.
     expect(asAdvisor.firstSwitch).toBe(true);
-    expect(en(asAdvisor.note)).toBe("You're now working as Campaign Advisor");
+    expect(en(asAdvisor.note)).toBe("You're now working as Advisor");
     const later = staffFeatureGuides({ payload: payload(roles, [{ stepId: roleSwitchStepId("advisor"), seenAt: at(1) }]), hat: "advisor" }).view;
     expect(later.firstSwitch).toBe(false);
-    expect(en(later.note)).toBe("Working as Campaign Advisor · 3 guides left");
+    expect(en(later.note)).toBe("Working as Advisor · 3 guides left");
   });
 
   it("never mixes in the worker checklist: it is its own group with the worker's own counts (s-staff-member-plan)", () => {
@@ -332,11 +410,11 @@ describe("staff feature guides: the campaign's units", () => {
     expect(none.done).toBe(false);
     expect(none.parts.map((part) => [part.id, part.done, part.path, en(part.status)])).toEqual([
       ["create", false, "/m/admin/organization", "Units so far: 0"],
-      ["assign", false, "/m/organize/record", "0 of 3 committee members are in one of your units"],
+      ["assign", false, "/m/organize/record", "0 of 3 Committee members are in one of your units"],
     ]);
     const some = parts({ units: 2, stewards: 3, stewardsWithoutUnit: 1 });
     expect([some.done, some.parts.map((part) => part.done)]).toEqual([false, [true, false]]);
-    expect(en(some.parts[1].status)).toBe("2 of 3 committee members are in one of your units");
+    expect(en(some.parts[1].status)).toBe("2 of 3 Committee members are in one of your units");
     // Units but no stewards yet: every steward (none) has one.
     expect(parts({ units: 1, stewards: 0, stewardsWithoutUnit: 0 }).done).toBe(true);
     // No units: not done even with no stewards.
@@ -357,7 +435,7 @@ describe("staff feature guides: the campaign's units", () => {
     expect(item.path).toBe("/m/organize/record");
     expect(en(item.firstLabel)).toBe("See how your campaign's units are set up");
     expect(item.parts.map((part) => [en(part.label), part.path])).toEqual([["Your campaign's units", "/m/organize/record"], ["Committee members in your units", "/m/organize/record"]]);
-    expect(en(item.lines[0].neverDo[0])).toBe("Create units or make someone a committee member. Your Campaign Administrator does that.");
+    expect(en(item.lines[0].neverDo[0])).toBe("Create units or make someone a committee member. Your Admin does that.");
   });
 });
 
@@ -369,8 +447,8 @@ describe("staff feature guides: copy", () => {
 
   it("has every line in English and Spanish", () => {
     for (const key of [...STAFF_GUIDE_ROLES.flatMap(keysOf), ...shellKeys, ...unitKeys]) {
-      expect(guideEngineCatalogue.en[key], key).toEqual(expect.any(String));
-      expect(guideEngineCatalogue.es[key], key).toEqual(expect.any(String));
+      expect(catalogue.en[key], key).toEqual(expect.any(String));
+      expect(catalogue.es[key], key).toEqual(expect.any(String));
     }
   });
 
@@ -378,12 +456,39 @@ describe("staff feature guides: copy", () => {
     for (const role of STAFF_GUIDE_ROLES) expect(guideEngineCatalogue.en[`guideEngine.sf.ask.${role}`]).toMatch(/^your /);
     expect(SHARED_STAFF_FEATURES).toEqual(["messages", "settings"]);
   });
+
+
+  it.each([
+    ["steward", "es", ["Solicitudes de trabajadores", "Mensajes del comité", "Ajustes"]],
+    ["coordinator", "en", ["Active issues", "Messages", "Settings"]],
+    ["vp", "en", ["Needs exec attention"]],
+    ["vp", "es", ["Requiere atención ejecutiva"]],
+    ["admin", "en", ["Organization roles & access"]],
+    ["admin", "es", ["Roles y acceso de la organización"]],
+  ])("names the %s destinations as the rail does in %s", (hat, lang, names) => {
+    const view = staffFeatureGuides({ payload: payload([{ role: hat, scope: "campaign" }]), hat }).view;
+    render(<LanguageProvider lang={lang}><StaffGuideList guides={view} /></LanguageProvider>);
+    for (const name of names) expect(screen.getByText(name, { exact: true })).toBeVisible();
+  });
 });
 
 describe("staff feature guides on screen", () => {
   const renderEn = (node) => render(<LanguageProvider lang="en">{node}</LanguageProvider>);
 
-
+  it("lists the hat's guides with the ring, Next first, done ones folded, and the member steps apart", () => {
+    const view = staffFeatureGuides({ payload: payload(steward, [{ stepId: "steward.settings", completedAt: at(2) }]), hat: "steward", memberPlan: { completed: 1, total: 6 } }).view;
+    const onOpen = vi.fn();
+    renderEn(<StaffGuideList guides={view} onOpen={onOpen} />);
+    expect(screen.getByRole("heading", { name: "Your feature guides" })).toBeTruthy();
+    expect(screen.getByText("1 of 3 feature guides done")).toBeTruthy();
+    expect(screen.getByText("Next")).toBeTruthy();
+    expect(screen.getByText("Take a worker request")).toBeTruthy();
+    expect(screen.getByText("Worker steps (1 of 6)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done (1)" }));
+    expect(screen.getByRole("button", { name: /Settings/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Worker requests/ }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ stepId: "steward.casework" }));
+  });
 
   // B-52 (#9525, site audit of Nov 22, 2026): on the Advisor's Chapter health
   // page the guide card printed "About Chapter health" and then an h2
@@ -413,9 +518,9 @@ describe("staff feature guides on screen", () => {
 
 
   it.each([
-    ["en", "Committee member", "Campaign lead", "Campaign chair", "Reply to a message"],
-    ["es", "Miembro del comité", "Líder de la campaña", "Presidencia de campaña", "Responde un mensaje"],
-  ])("names campaign access in shared guides and keeps the Campaign chair hat name (%s)", (lang, stewardLabel, chapterLeadLabel, presidentLabel, action) => {
+    ["en", "Committee member", "Campaign chair", "Campaign chair", "Reply to a message"],
+    ["es", "Miembro del comité", "Presidencia de campaña", "Presidencia de campaña", "Responde un mensaje"],
+  ])("names campaign access Campaign chair in shared guides, one title per role (#14826 area 1) (%s)", (lang, stewardLabel, chapterLeadLabel, presidentLabel, action) => {
     const roles = [{ role: "steward", scope: "organization" }, { role: "vp", scope: "chapter" }];
     const view = staffFeatureGuides({ payload: payload(roles), hat: "vp", path: "/m/messages" }).view;
     render(<LanguageProvider lang={lang}><StaffFeatureGuide guides={view} /></LanguageProvider>);
@@ -427,12 +532,14 @@ describe("staff feature guides on screen", () => {
     expect(renderGuideCopy(lang, view.roleLabel)).toBe(chapterLeadLabel);
     expect(renderGuideCopy(lang, view.note)).toContain(chapterLeadLabel);
     expect(renderGuideCopy(lang, { key: "demo.hatVp" })).toBe(presidentLabel);
-    expect(screen.queryByText(presidentLabel)).toBeNull();
+    // The chapter role keeps its own guide key, even where its words now equal the hat's.
+    expect(view.roleLabel).toMatchObject({ key: "guideEngine.role.vpChapter" });
+    expect(view.showing.roleChip).toMatchObject({ key: "guideEngine.role.vpChapter" });
     expect(screen.getByRole("button", { name: action })).toBeTruthy();
   });
 });
 
-// REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109, gate round 1 (stage 196):
+// REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109:
 // the units step's facts belong to the selected chapter, and setup writes
 // make the guide read them again.
 describe("units step stays with its campaign and follows setup writes", () => {
@@ -476,7 +583,7 @@ describe("units step stays with its campaign and follows setup writes", () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
-  // Final review r4s1: a steward removed or granted through the admin role
+  // A steward removed or granted through the admin role
   // and membership paths changes the units step's facts as well.
   it("announces a campaign setup change after a role or membership write succeeds, never after one that fails", async () => {
     const heard = vi.fn();

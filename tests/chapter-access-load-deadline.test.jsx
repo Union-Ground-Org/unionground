@@ -14,6 +14,9 @@ import { ChapterOfficePanel } from "../src/features/chapterAccess/ChapterOfficeP
 import { DraftSharingPanel } from "../src/features/chapterAccess/DraftSharingPanel.jsx";
 import { UnitSettingsPanel } from "../src/features/chapterAccess/UnitSettingsPanel.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 vi.mock("../src/lib/chapterAccessApi.js", async (original) => ({ ...(await original()), createChapterAccessApi: (client) => client?.access || null }));
 vi.mock("../src/lib/unitSettings.js", async (original) => ({ ...(await original()), createUnitSettingsApi: (client) => client?.unitSettings || null }));
 vi.mock("../src/lib/memberApi.js", () => ({ listMyMemberNotices: vi.fn(), getMemberNoticeReceipts: vi.fn(), listAnnouncementDrafts: vi.fn(), resolveAnnouncementDraft: vi.fn() }));
@@ -28,7 +31,7 @@ async function pastDeadline() {
   await act(async () => { await vi.advanceTimersByTimeAsync(SHELL_LOAD_DEADLINE_MS + 1); });
 }
 
-describe("a chapter access read that never answers", () => {
+describe("a campaign access read that never answers", () => {
   for (const lang of ["en", "es"]) {
     it(`ends the draft sharing panel's loading line in a failure with Try again (${lang})`, async () => {
       const sharing = vi.fn(never).mockImplementationOnce(never).mockResolvedValue([]);
@@ -40,7 +43,7 @@ describe("a chapter access read that never answers", () => {
       fireEvent.click(screen.getByRole("button", { name: translate(lang, "access.retry") }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(sharing).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole("status")).toHaveTextContent(translate(lang, "access.shareNoSteward"));
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(translate(lang, "access.shareNoSteward"));
     });
   }
 

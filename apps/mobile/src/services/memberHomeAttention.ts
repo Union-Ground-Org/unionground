@@ -10,9 +10,11 @@
 // it reads the open chapter tasks assigned to the member too, so Home never
 // says caught up while one is overdue or nearly due.
 
-import type { Session } from '@supabase/supabase-js';
+import type { Session, SupabaseClient } from '@supabase/supabase-js';
 
+import { quotedFilterValue } from '../../../../src/features/unionCatalog/registryQuery.js';
 import { isFeatureEnabled } from '../lib/featureSwitches';
+import { positiveTaskNumber } from '../lib/taskDiscussions';
 import {
   WHAT_MATTERS_SWITCH,
   whatMattersSurveys,
@@ -34,8 +36,8 @@ const TASK_WINDOW = 200;
 
 export async function loadWhatMattersSwitch(session: Session): Promise<boolean> {
   const { data, error } = await createCapturedSessionRpcClient(session).rpc('get_member_organization_configuration');
-  // Unknown configuration keeps the registered default (on).
-  if (error) return true;
+  // Home keeps what it last knew (on at first) and reads again.
+  if (error) throw error;
   return isFeatureEnabled(data, WHAT_MATTERS_SWITCH, true);
 }
 
@@ -55,40 +57,41 @@ function rows<T>(data: unknown): T[] {
   return Array.isArray(data) ? data as T[] : [];
 }
 
-type EventRow = {
-  id: unknown;
-  title: unknown;
-  starts_at: unknown;
-  chapter_id: unknown;
-  is_public_across_agencies: unknown;
-  cancelled_at: unknown;
-};
+type EventRow = { id: unknown; title: unknown; starts_at: unknown; chapter_id: unknown; is_public_across_agencies: unknown };
+
+// Home is narrower than the authorized Events directory. Scope the read
+// before limiting; otherwise unrelated events can fill the bounded window.
+export async function readUpcomingHomeEvents(client: SupabaseClient, { chapterID, nowMs, days, limit }: {
+  chapterID: string | null; nowMs: number; days: number; limit: number;
+}) {
+  const query = client.from('member_events')
+    .select('id,title,starts_at,chapter_id,is_public_across_agencies')
+    .gte('starts_at', new Date(nowMs).toISOString())
+    .lte('starts_at', new Date(nowMs + days * DAY_MS).toISOString())
+    .is('cancelled_at', null);
+  // Chapter IDs are text. Quote the literal inside PostgREST's OR grammar,
+  // then let the client encode the query string.
+  const relevant = chapterID === null ? query
+    : query.or(`chapter_id.eq.${quotedFilterValue(chapterID)},chapter_id.is.null,is_public_across_agencies.eq.true`);
+  const { data, error }: { data: unknown; error: unknown } = await relevant
+    .order('starts_at', { ascending: true }).order('id', { ascending: true }).limit(limit);
+  if (error) throw error;
+  return rows<EventRow>(data).flatMap((row) => (
+    typeof row.id === 'string' && typeof row.title === 'string' && typeof row.starts_at === 'string'
+      && (chapterID === null || row.chapter_id == null || row.chapter_id === chapterID || row.is_public_across_agencies === true)
+      ? [{ id: row.id, title: row.title, startsAt: row.starts_at }]
+      : []
+  ));
+}
 
 export async function loadWhatMattersEvents(userID: string, chapterID: string | null, nowMs: number = Date.now()): Promise<WhatMattersEvent[]> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
-  const from = new Date(nowMs).toISOString();
-  const to = new Date(nowMs + EVENT_HORIZON_DAYS * DAY_MS).toISOString();
-  const eventsResult = await supabase.from('member_events')
-    .select('id,title,starts_at,chapter_id,is_public_across_agencies,cancelled_at')
-    .gte('starts_at', from)
-    .lte('starts_at', to)
-    .is('cancelled_at', null)
-    .order('starts_at', { ascending: true })
-    .limit(20);
-  if (eventsResult.error) throw eventsResult.error;
-  // Same Home relevance as the web feed: the member's chapter plus events
-  // published across every agency, never the regional directory.
-  const events = rows<EventRow>(eventsResult.data).flatMap((value) => (
-    typeof value.id === 'string' && typeof value.title === 'string' && typeof value.starts_at === 'string'
-      && (!chapterID || value.chapter_id == null || value.chapter_id === chapterID || value.is_public_across_agencies === true)
-      ? [{ id: value.id, title: value.title, startsAt: value.starts_at }]
-      : []
-  ));
+  const events = await readUpcomingHomeEvents(supabase, { chapterID, nowMs, days: EVENT_HORIZON_DAYS, limit: 20 });
   if (events.length === 0) return [];
   // Explicit self-scope: staff-role accounts can read wider RSVP rows, and the
   // member's own Home must never count someone else's answer.
-  const rsvpResult = await supabase.from('member_event_rsvps')
+  const rsvpResult: { data: unknown; error: unknown } = await supabase.from('member_event_rsvps')
     .select('event_id,status')
     .eq('user_id', userID)
     .in('event_id', events.map((row) => row.id));
@@ -131,7 +134,7 @@ export async function loadWhatMattersNotices(userID: string): Promise<WhatMatter
   return notices.map((row) => ({ ...row, unread: !read.has(row.id) }));
 }
 
-type TaskRow = { id: unknown; title: unknown; status: unknown; due_date: unknown };
+type TaskRow = { id: unknown; title: unknown; status: unknown; due_date: unknown; task_number: unknown };
 
 // The member's own open tasks in their selected chapter: primary assignee or
 // co-assignee (chapter_task_assignments), read through the chapter board
@@ -160,16 +163,21 @@ export async function loadWhatMattersTasks(userID: string, chapterID: string | n
   ));
   const owners = [`assignee_id.eq.${userID}`, ...(assigned.length ? [`id.in.(${assigned.join(',')})`] : [])].join(',');
   const tasksResult = await supabase.from('chapter_tasks')
-    .select('id,title,status,due_date')
+    .select('id,title,status,due_date,task_number')
     .eq('chapter_id', chapterID)
     .neq('status', 'done')
     .or(owners)
     .order('due_date', { ascending: true, nullsFirst: false })
     .limit(TASK_WINDOW);
   if (tasksResult.error) throw tasksResult.error;
-  return rows<TaskRow>(tasksResult.data).flatMap((value) => (
-    typeof value.id === 'string' && value.status !== 'done'
-      ? [{ id: value.id, title: typeof value.title === 'string' ? value.title : '', dueDate: typeof value.due_date === 'string' ? value.due_date : null }]
-      : []
-  ));
+  return rows<TaskRow>(tasksResult.data).flatMap((value) => {
+    if (typeof value.id !== 'string' || value.status === 'done') return [];
+    const taskNumber = positiveTaskNumber(value.task_number);
+    return [{
+      id: value.id,
+      title: typeof value.title === 'string' ? value.title : '',
+      dueDate: typeof value.due_date === 'string' ? value.due_date : null,
+      ...(taskNumber === null ? {} : { taskNumber }),
+    }];
+  });
 }

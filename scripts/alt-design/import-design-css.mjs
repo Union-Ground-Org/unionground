@@ -19,9 +19,8 @@
 //     Sans and Spline Sans Mono from /assets (src/styles.css:1-24) and the
 //     export inlines them as data URIs (2 MB of the 2.1 MB file).
 //
-// Usage: node scripts/alt-design/import-design-css.mjs <export.html> [out.css]
-// The default output is src/alt/styles/design.css. Re-run it whenever the owner
-// exports a newer revision; review the diff like any other stylesheet change.
+// Usage: node scripts/alt-design/import-design-css.mjs <export.html> <new-out.css>
+// Compare the new output with the hand-maintained stylesheet before merging rules.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -176,12 +175,12 @@ export function importDesignCss(htmlPath) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [, , input, output = "src/alt/styles/design.css"] = process.argv;
-  if (!input) {
-    console.error("usage: node scripts/alt-design/import-design-css.mjs <export.html> [out.css]");
+  const [, , input, output] = process.argv;
+  if (!input || !output) {
+    console.error("usage: node scripts/alt-design/import-design-css.mjs <export.html> <new-out.css>");
     process.exit(2);
   }
   const css = importDesignCss(resolve(input));
-  writeFileSync(resolve(output), css);
+  writeFileSync(resolve(output), css, { flag: "wx" });
   console.log(`wrote ${output} (${css.length} bytes)`);
 }

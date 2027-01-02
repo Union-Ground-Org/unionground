@@ -12,6 +12,8 @@ export type DraftContext = {
   organizationRoles?: readonly string[];
   chosenStaffRole?: string | null;
   assuranceUnavailable?: boolean;
+  /** The code is asked for in a session that was open: the same login goes on after it (#17411). */
+  secondStepNeeded?: boolean;
   refreshing?: boolean;
   resumeDraftReads?: ResumeDraftReads;
 };
@@ -37,7 +39,7 @@ export function resumeDraftOwnerFacts(context: DraftContext, previous: ResumeDra
   const scope = resumeDraftScopeOf(context);
   const reads = context.resumeDraftReads;
   const unresolved = !resumeDraftReadsConfirmed(context);
-  const checking = context.mode === 'booting' || (context.mode === 'mfaRequired' && context.assuranceUnavailable === true)
+  const checking = context.mode === 'booting' || (context.mode === 'mfaRequired' && (context.assuranceUnavailable === true || context.secondStepNeeded === true))
     || (context.mode === 'authenticated' && (context.dashboard === null || unresolved));
   const checkingSamePerson = checking && person !== null && person === previous?.person;
   const chapter = chapterOf(context);
@@ -48,6 +50,8 @@ export function resumeDraftOwnerFacts(context: DraftContext, previous: ResumeDra
   const knownScopeChange = (organizationConfirmed && context.organizationID !== null && boundOrganization !== null && context.organizationID !== boundOrganization)
     || (chapterConfirmed && chapter !== null && boundChapter !== null && chapter !== boundChapter)
     || (reads?.memberships === true && chapter === null && boundChapter !== null)
-    || (reads !== undefined && organizationConfirmed && context.organizationID === null && boundOrganization !== null);
+    // Only once the check is over: until then the provider names no
+    // organization at all, also after its reads are confirmed (#16042).
+    || (reads !== undefined && !checking && organizationConfirmed && context.organizationID === null && boundOrganization !== null);
   return { person, scope, organization: context.organizationID, chapter, checking, checkingSamePerson, knownScopeChange };
 }

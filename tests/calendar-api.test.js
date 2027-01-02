@@ -75,7 +75,7 @@ describe("calendar feed API", () => {
   });
 
   // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030.
-  it("adds the owner's private dates beside the events, and streams them even when there are no events", async () => {
+  it("adds the owner's private dates beside the events, and streams them even when there are no meetings", async () => {
     global.fetch = serviceOnlyRpc("service-role-test-key", {
       valid: true,
       events: null,

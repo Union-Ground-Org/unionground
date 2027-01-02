@@ -1,3 +1,4 @@
+import { unreadDirectProviderFixture } from '../testing/unreadDirectProviderFixture';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 import type { MobileStaffScope } from '../services/supabase';
 import * as resume from '../services/sessionResume';
+import * as teardown from '../services/accountLocalTeardown';
 import * as identity from '../lib/accountSessionIdentity';
 import * as lineage from '../lib/sessionLineage';
 import * as completion from '../lib/signInCompletion';
@@ -21,12 +23,20 @@ import * as privacy from '../lib/appStatePrivacyCover';
 import * as unavailable from '../lib/sessionUnavailableCopy';
 import * as offlinePolicy from '../lib/offlineAvailability';
 import * as resumeDraftHolder from '../lib/resumeDraftHolder';
+import * as typedTextStore from '../lib/typedTextStore';
 import * as readRefusal from '../lib/readRefusal';
 import * as readDeadline from '../lib/readDeadline';
 import type { useApp } from './AppProvider';
 import * as resumeDraftOwnership from '../lib/resumeDraftOwnership';
 import { useSessionCheckRecovery } from './useSessionCheckRecovery';
 import { useSharedDemoVisit } from './useSharedDemoVisit';
+import * as conversationUnread from '../lib/conversationUnread';
+import * as stewardDirectInbox from '../services/stewardDirectInbox';
+import * as unreadDirect from '../features/useUnreadDirectConversations';
+import { useDashboardReading, useFailedReadRetry } from '../lib/workspaceReading';
+
+const unreadReads = vi.hoisted(() => vi.fn());
+vi.mock('../services/unreadDirectConversations', () => ({ loadUnreadDirectConversations: unreadReads }));
 
 const native = vi.hoisted(() => ({
   platform: 'android', currentState: 'active',
@@ -67,7 +77,10 @@ type HarnessOptions = {
   conversations?: unknown[];
   activateOfflineScope?: () => Promise<unknown>;
   refusalEpoch?: () => number;
+  // Runs the real check for new messages, every 30 seconds, over this read.
+  messageCheck?: () => Promise<unknown[]>;
   offline?: OfflineModule;
+  accountLedger?: { demo: boolean; values: Map<string, string> };
 };
 
 type OfflineModule = Pick<typeof import('../services/offlineAvailability'),
@@ -147,16 +160,23 @@ function harness(options: HarnessOptions = {}) {
     'purgeAttachmentCache', 'purgeAttachmentCacheForSessionLoss', 'purgeAttachmentCacheForSignOut',
     'saveBiometricLockPreference', 'preparePendingSharedAttachmentUploadForSessionEstablishment',
     'preparePendingSharedAttachmentUploadForSessionLoss', 'discardAllPendingSharedAttachments',
-    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember',
+    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember', 'openBlockedPeople',
     'syncNativePushRegistration', 'clearLocalNotificationPreference',
     'clearNativePushPreferenceForSignOut', 'recordLifecycleEvent', 'resetPreviewHandoffs',
   ].map(name => [name, ok]));
   noIO.activateOfflineScope = activateOfflineScope;
   noIO.retryPendingOfflineSignOutCleanup = retryOfflineCleanup;
+  const ledger = options.accountLedger;
+  const readLedger = vi.fn(async (key: string) => ledger?.values.get(key) ?? null);
+  const writeLedger = vi.fn(async (key: string, value: string) => { ledger?.values.set(key, value); });
+  const purgeCaptures = vi.fn(async (_userID: string) => undefined);
   const modules: Record<string, object> = {
+    '../features/useUnreadDirectConversations': unreadDirectProviderFixture,
     react: React, 'react-native': reactNative,
     'expo-crypto': { randomUUID: () => 'test-id' },
-    'expo-secure-store': { getItemAsync: async () => null, setItemAsync: ok },
+    'expo-secure-store': { getItemAsync: readLedger, setItemAsync: writeLedger },
+    '../lib/deviceStoreSpace': { inStoreDemoSpace: () => ledger?.demo === true },
+    '../services/quickCapture': { purgeQuickCaptureForUser: purgeCaptures },
     '../services/sessionResume': resume,
     '../lib/accountSessionIdentity': identity,
     '../lib/sessionLineage': lineage,
@@ -167,6 +187,7 @@ function harness(options: HarnessOptions = {}) {
     '../lib/appStatePrivacyCover': privacy,
     '../lib/sessionUnavailableCopy': unavailable,
     '../lib/resumeDraftHolder': resumeDraftHolder,
+    '../lib/typedTextStore': typedTextStore,
     '../lib/resumeDraftOwnership': resumeDraftOwnership,
     '../lib/readRefusal': readRefusal,
     '../lib/readDeadline': readDeadline,
@@ -180,7 +201,7 @@ function harness(options: HarnessOptions = {}) {
     '../lib/lowDataPolicy': { pollIntervalMsFor: () => 120_000 },
     '../services/lowData': { ...noIO, startLowDataMonitoring: () => stop },
     '../services/authRefreshLifecycle': { startSupabaseAuthRefreshLifecycle: () => stop },
-    '../services/accountLocalTeardown': { createAccountLocalTeardown: () => ({ retry: async () => true, request: async () => true }) },
+    '../services/accountLocalTeardown': ledger ? teardown : { createAccountLocalTeardown: () => ({ retry: async () => true, request: async () => true }) },
     '../services/secureShareIntake': {
       ...noIO, ShareIntakeError: class extends Error {}, captureSecureShareCleanupBoundary: () => ({}),
       isSecureShareStagingCleanupRequired: () => false, subscribeSecureShareStagingCleanup: () => stop,
@@ -205,7 +226,7 @@ function harness(options: HarnessOptions = {}) {
       loadMobileDuesContext: loadDuesContext, readPersistedMobileSession: async () => server.session,
       clearCapturedMobileSessionLocally: async () => true,
     },
-    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: loadRunsDues },
+    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: loadRunsDues, loadMobileOrganizationDuesStanding: async () => ({ runsDues: await loadRunsDues(), nextDueOn: null }) },
     '../services/sampleSession': { isLiveSampleBackend: () => false, sampleHatForSession: () => null },
     '../lib/storeDemo': { isStoreDemo: () => false, endStoreDemo: async () => undefined },
     '../lib/conversationUnread': { conversationUnreadStore: { reset, publish: reset, conversations: () => [] },
@@ -215,11 +236,21 @@ function harness(options: HarnessOptions = {}) {
     ...(options.activateOfflineScope || options.offline ? { '../services/offlineAvailability': {
       ...noIO, ...options.offline, ...(options.activateOfflineScope ? { activateOfflineScope: options.activateOfflineScope } : {}),
     } } : {}),
-    '../data/liveChannels': { liveChannelStore: { resetForSession: resetChannels } },
+    '../data/liveChannels': { liveChannelStore: { resetForSession: resetChannels, bindOpenChapter: () => () => undefined, openChapterPublished: () => undefined } },
     '../services/nativeAuth': { runNativeSignIn, enrollNativeSecurityKey: ok },
     '../services/homeWidgets': { purgeHomeWidgets, suspendHomeWidgets: ok },
     '../lib/noBackendMode': { noBackendMode: () => 'signedOut' },
   };
+  if (options.messageCheck) {
+    modules['../lib/conversationUnread'] = conversationUnread;
+    modules['../features/useUnreadDirectConversations'] = unreadDirect;
+    modules['../lib/lowDataPolicy'] = { pollIntervalMsFor: () => 30_000 };
+    modules['../services/stewardDirectInbox'] = stewardDirectInbox;
+    Object.assign(modules['../services/supabase']!, {
+      loadConversationSummaries: options.messageCheck,
+      setNotificationReadState: async (_writer: unknown, _userID: string, id: string, read: boolean) => ({ id, readAt: read ? '2026-12-24T12:00:00Z' : null }),
+    });
+  }
   const exports: Record<string, unknown> = {};
   runInNewContext(compiled, {
     exports, React, setTimeout, clearTimeout, setInterval, clearInterval, Date, console,
@@ -240,6 +271,7 @@ function harness(options: HarnessOptions = {}) {
   return { provider, Probe, server, refreshSession, getUser, loadDashboard, loadMemberships, loadStaffScope, activateOfflineScope, sessionNeedsMfa, setMobileChapterPin, switchMobileChapter,
     loadDuesContext, loadRunsDues, retryOfflineCleanup, channelRows, resetChannels, verifyMfaCode, runNativeSignIn, purgeHomeWidgets,
     snapshot: () => snapshot!, authEvent: (event: string, next: Session | null) => authEvent(event, next),
+    readLedger, writeLedger, purgeCaptures,
     finishOldCheck: () => oldChecks[0]!(false),
   };
 }
@@ -253,6 +285,49 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+
+const membershipRefreshes: ('refresh' | 'refreshChapterMemberships')[] = ['refresh', 'refreshChapterMemberships'];
+it.each(membershipRefreshes)('releases a stalled campaign switch on successful %s and retires a later hold on unmount', async (refresh) => {
+  const f = harness();
+  f.sessionNeedsMfa.mockResolvedValue(false);
+  f.server.available = true;
+  const sessionID = lineage.sessionIDFromAccessToken(f.server.session.access_token);
+  const switching = () => resumeDraftHolder.resumeDraftChapterSwitch('a', sessionID).pending;
+  await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe))));
+  await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+  let finishOld!: () => void;
+  let finishNew!: () => void;
+  f.switchMobileChapter.mockImplementationOnce(() => new Promise<void>((resolve) => { finishOld = resolve; }))
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { finishNew = resolve; }));
+  let old!: Promise<void>;
+  await act(async () => { old = f.snapshot().switchChapter('chapter-b'); });
+  expect(switching()).toBe(true);
+  await act(async () => { await f.snapshot()[refresh](); });
+  expect(switching()).toBe(false);
+  expect(f.snapshot().resumeDraftReads?.memberships).toBe(true);
+  let next!: Promise<void>;
+  await act(async () => { next = f.snapshot().switchChapter('chapter-c'); });
+  expect(switching()).toBe(true);
+  await act(async () => { root.render(null); });
+  expect(switching()).toBe(false);
+  await act(async () => { finishOld(); finishNew(); await Promise.all([old, next]); });
+  expect(switching()).toBe(false);
+});
+
+it('leaves Production account cleanup pending when a store demo starts signed out', async () => {
+  const memberKey = 'org.unionground.app.account-signout-cleanup.v1';
+  const values = new Map([[memberKey, '["member-account"]']]);
+  const f = harness({ accountLedger: { demo: true, values } });
+  await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe))));
+  await act(async () => { f.authEvent('INITIAL_SESSION', null); await vi.advanceTimersByTimeAsync(0); });
+
+  expect(f.snapshot().mode).toBe('signedOut');
+  expect(f.readLedger).toHaveBeenCalled();
+  expect(f.readLedger).not.toHaveBeenCalledWith(memberKey);
+  expect(f.writeLedger).not.toHaveBeenCalled();
+  expect(f.purgeCaptures).not.toHaveBeenCalled();
+  expect(values.get(memberKey)).toBe('["member-account"]');
+});
 
 describe.each(['android', 'ios'])('draft scope input provenance on %s', platform => {
   for (const source of ['staff', 'memberships', 'dashboard', 'rail', 'pin']) {
@@ -270,7 +345,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
         const error = failure === 'authoritative' ? { code: '42501' } : failure === 'bearer' ? { status: 401 } : new Error('Invalid authorization payload');
         const rejectAfter = async () => { await first; throw error; };
         const never = () => new Promise<never>(() => undefined);
-        //  round 1 (r2s2): the stand-in below hands the availability
+        // The stand-in below hands the availability
         // callback first; this proves the availability-false answer ran
         // through it without a throw, not through a rejection.
         let availabilityReported = false;
@@ -300,6 +375,12 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
         expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(true);
         let b!: Promise<void>;
         await act(async () => { b = f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
+        // #14481: a refused membership read triggers shared session revalidation;
+        // keep Auth unavailable here so the refusal fails closed instead of
+        // immediately re-authenticating before the concealment assertions.
+        if ((source === 'rail' || source === 'pin' || source === 'memberships') && (failure === 'authoritative' || failure === 'bearer')) {
+          f.server.available = false;
+        }
         await act(async () => { finish(); await vi.advanceTimersByTimeAsync(0); });
         await act(async () => { await vi.advanceTimersByTimeAsync(readDeadline.READ_DEADLINE_MS); await b; });
         expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
@@ -330,13 +411,32 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
       const oldRefusal = { code: '42501', message: 'Old campaign' };
       await act(async () => { rejectOld(oldRefusal); await vi.advanceTimersByTimeAsync(0); });
       expect(f.snapshot().resumeDraftReads?.staff).toBe(false);
-      expect(retire).not.toHaveBeenCalledWith('a', oldRefusal);
+      expect(retire).not.toHaveBeenCalledWith('a', oldRefusal, 'staff');
       await act(async () => { await vi.advanceTimersByTimeAsync(readDeadline.READ_DEADLINE_MS); await b; });
       const currentRefusal = { code: '42501', message: 'Current campaign' };
       await act(async () => { rejectNew(currentRefusal); await vi.advanceTimersByTimeAsync(0); });
-      expect(retire).toHaveBeenCalledWith('a', currentRefusal);
+      expect(retire).toHaveBeenCalledWith('a', currentRefusal, 'staff');
       expect(resumeDraftHolder.resumeDraftReadsConfirmed(f.snapshot())).toBe(false);
     } finally { retire.mockRestore(); }
+  });
+  it('conceals an owned issue draft through an unrelated dashboard refusal while retiring staff work', async () => {
+    native.platform = platform;
+    const f = harness(); f.sessionNeedsMfa.mockResolvedValue(false); f.server.available = true;
+    await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe))));
+    await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+    const surface = resumeDraftHolder.defineRetainedSurface<{ body: string; unconfirmedKey: string }>('member-case-report-test');
+    const memberKey = resumeDraftHolder.retainedDraftKey(f.snapshot(), surface, 'case-1', 'member-chapter');
+    const staffKey = resumeDraftHolder.retainedDraftKey(f.snapshot(), surface, 'staff', 'chapter');
+    const draft = { body: 'Still held in memory', unconfirmedKey: 'first-request' };
+    expect(resumeDraftHolder.writeRetainedDraft(memberKey, draft)).toBeTruthy();
+    expect(resumeDraftHolder.writeRetainedDraft(staffKey, draft)).toBeTruthy();
+    f.loadDashboard.mockRejectedValueOnce({ status: 403, code: '42501' });
+    await act(async () => { await f.snapshot().refresh(); });
+    expect(resumeDraftHolder.readRetainedDraft(memberKey)).toBeNull();
+    expect(resumeDraftHolder.readRetainedDraft(staffKey)).toBeNull();
+    await act(async () => { await f.snapshot().refresh(); });
+    expect(resumeDraftHolder.readRetainedDraft(memberKey)?.value).toEqual(draft);
+    expect(resumeDraftHolder.readRetainedDraft(staffKey)).toBeNull();
   });
   it('a newer full answer with unavailable staff cannot supersede an older permission refusal', async () => {
     native.platform = platform;
@@ -452,6 +552,9 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
           expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
           if (source !== 'switch') expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(true);
         }
+        if ((source === 'rail' || source === 'pin' || source === 'memberships' || source === 'switch') && readRefusal.isReadRefusal(outcome.error())) {
+          f.server.available = false;
+        }
         await act(async () => { reject(outcome.error()); await pending; await vi.advanceTimersByTimeAsync(0); });
         const concealed = outcome.conceal || source === 'switch';
         expect(resumeDraftHolder.readResumeDraft(key)?.value).toEqual(concealed ? undefined : work);
@@ -460,7 +563,11 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
         if (concealed) expect(resumeDraftHolder.writeResumeDraft(key, work)).toBeNull();
         // A later valid reauthorization can reveal retained work, never a
         // retired attempt. No error is allowed to manufacture a new draft.
-        await act(async () => { await f.snapshot().refresh(); });
+        f.server.available = true;
+        await act(async () => {
+          if (f.snapshot().mode === 'mfaRequired') await f.snapshot().retrySessionAuthentication();
+          else await f.snapshot().refresh();
+        });
         expect(resumeDraftHolder.readResumeDraft(key)?.value).toEqual(outcome.retire ? undefined : work);
       });
     }
@@ -487,7 +594,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(!retire);
   });
   for (const source of ['dashboard', 'memberships', 'staff', 'rail', 'pin']) {
-    //  round 1 (r1s1, r2s1): 'remount' (a render error remounts the
+    //  round 1: 'remount' (a render error remounts the
     // provider and the new instance confirms the same person) and 'new login'
     // (the same person signs out and in again) end the old read's lifetime.
     const guards = [...(source === 'rail' || source === 'pin' ? ['account', 'generation', 'newer membership'] : ['account', 'generation']), 'remount', 'new login'];
@@ -540,7 +647,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
       expect(f.snapshot().session?.user.id).toBe(guard === 'account' ? 'b' : 'a');
     });
   }
-  //  gate final (r3s1, r4s1): a pin write that returns after the provider
+  // A pin write that returns after the provider
   // unmounted, or after its login ended, starts no read and no deadline and
   // leaves the replacement's held draft alone, even when the next answer would
   // have moved the selected chapter.
@@ -643,7 +750,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     expect(resumeDraftHolder.readResumeDraft(key)).toBe(draft);
     expect(f.snapshot().mode).toBe('authenticated');
   });
-  //  round 1 (r1s1): the whole staff-role choice is behind the door. A
+  // The whole staff-role choice is behind the door. A
   // callback of an earlier login saves no role for the current login and so
   // cannot change its draft scope or remove its held drafts.
   it.each(['admin', null])('a stale staff-role choice (%s) from the previous login keeps the new login\'s role and held draft', async staleRole => {
@@ -732,7 +839,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     expect(resumeDraftHolder.readResumeDraft(key)).toBe(draft);
     expect(f.loadDashboard.mock.calls.length).toBe(loads);
   });
-  //  round 1: a read's deadline belongs to its provider and login. After
+  // A read's deadline belongs to its provider and login. After
   // unmount or sign-out it never fires; the read settles only when its own
   // request answers, and that late refusal retires nothing.
   for (const source of ['full', 'rail', 'pin']) {
@@ -777,6 +884,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     let pending!: Promise<unknown>;
     await act(async () => { pending = f.snapshot().refreshChapterMemberships().catch((error: unknown) => error); });
     await act(async () => { await vi.advanceTimersByTimeAsync(readDeadline.READ_DEADLINE_MS); await pending; });
+    if (readRefusal.isReadRefusal(newerError)) f.server.available = false;
     f.loadMemberships.mockRejectedValueOnce(newerError);
     await act(async () => { await expect(f.snapshot().setChapterPinned('chapter-a', true)).rejects.toEqual(newerError); });
     expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(true);
@@ -896,6 +1004,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     let pending!: Promise<void>;
     await act(async () => { pending = f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
     if (refused === 'rail') {
+      f.server.available = false;
       f.loadMemberships.mockRejectedValueOnce({ status: 403 });
       await act(async () => { await expect(f.snapshot().refreshChapterMemberships()).rejects.toEqual({ status: 403 }); });
     }
@@ -1222,7 +1331,8 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
           f.loadStaffScope.mockResolvedValueOnce({ ...staff, organizationID: null });
           f.loadMemberships.mockResolvedValueOnce([{ chapterID: 'chapter-a', organizationID: null, selected: true }]);
         }
-        if (loss === 'assurance') f.sessionNeedsMfa.mockResolvedValueOnce(true);
+        // A code asked for in the same sign-in keeps the work (#17411, chapterListSecondStep.screen.test.tsx).
+        if (loss === 'assurance') { f.sessionNeedsMfa.mockResolvedValueOnce(true); f.server.session = session('a', '33333333-3333-4333-8333-333333333333'); }
         if (loss === 'session') f.server.session = session('b');
         await act(async () => { f.authEvent(loss === 'mode' ? 'SIGNED_OUT' : 'TOKEN_REFRESHED', loss === 'mode' ? null : f.server.session); await vi.advanceTimersByTimeAsync(0); });
       }
@@ -1364,7 +1474,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     const ticket = resumeDraftHolder.writeResumeDraft(key, work, true)!;
     const reads = f.loadMemberships.mock.calls.length;
     await act(async () => { release(); if (fails && stage === 'read') await expect(write).rejects.toEqual({ status: 403 }); else await write; });
-    //  final (r3s1, r4s1): an old login's pin write that returns after
+    // An old login's pin write that returns after
     // the replacement signed in starts no read and arms no deadline (Main read
     // once and published nothing). A read already under way finishes as before.
     expect(f.loadMemberships).toHaveBeenCalledTimes(reads);
@@ -1423,12 +1533,14 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
       const key = resumeDraftHolder.resumeDraftKey(f.snapshot(), 'notice', 'chapter-notices')!;
       const work: resumeDraftHolder.NoticeResumeDraft = { title: 'Refused work', body: 'Unsent', locale: 'en', audienceValue: 'chapter', attempt: null, warning: null };
       const ticket = resumeDraftHolder.writeResumeDraft(key, work, true)!;
+      f.server.available = false;
       f.loadMemberships.mockRejectedValueOnce(refusal);
       await act(async () => { await expect(source === 'rail' ? f.snapshot().refreshChapterMemberships() : f.snapshot().setChapterPinned('chapter-a', true)).rejects.toEqual(refusal); });
       expect(f.snapshot().resumeDraftReads?.memberships).toBe(false);
       expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
       expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(false);
-      await act(async () => { await f.snapshot().refresh(); });
+      f.server.available = true;
+      await act(async () => { await f.snapshot().retrySessionAuthentication(); });
       expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
       expect(resumeDraftHolder.settleResumeDraft(ticket, work)).toBe(false);
     });
@@ -1519,6 +1631,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     f.loadMemberships.mockImplementationOnce(async () => { await pinGate; throw Object.assign(new TypeError('Network request failed'), refused ? { status: 403 } : {}); });
     await act(async () => { pin = f.snapshot().setChapterPinned('chapter-a', true); });
     expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
+    if (refused) f.server.available = false;
     if (latestFirst) {
       await act(async () => { releasePin(); await expect(pin).rejects.toThrow('Network request failed'); });
       await act(async () => { releaseRail(); await expect(rail).rejects.toThrow('Network request failed'); });
@@ -1532,7 +1645,11 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     expect(resumeDraftHolder.resumeDraftIsCurrent(ticket)).toBe(!refused);
     expect(resumeDraftHolder.readResumeDraft(key)).toBeNull();
     expect(resumeDraftHolder.writeResumeDraft(key, work)).toBeNull();
-    await act(async () => { await f.snapshot().refresh(); });
+    f.server.available = true;
+    await act(async () => {
+      if (f.snapshot().mode === 'mfaRequired') await f.snapshot().retrySessionAuthentication();
+      else await f.snapshot().refresh();
+    });
     expect(resumeDraftHolder.readResumeDraft(key)?.value.title).toBe(refused ? undefined : work.title);
   });
   const membershipPair = async (olderSource: string, kind: string, newerSucceeds: boolean, fullPending = false) => {
@@ -1571,6 +1688,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
     });
     await act(async () => { newer = read(olderSource === 'rail' ? 'pin' : 'rail'); });
     const olderDone = () => act(async () => {
+      if (!newerSucceeds && (kind === '403' || kind === '42501')) f.server.available = false;
       releaseOlder();
       if (kind === '403' || kind === '42501') await expect(older).rejects.toEqual(refusal);
       else await older;
@@ -1603,7 +1721,11 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
         if (olderFirst) { await pair.olderDone(); await pair.newerDone(); }
         else { await pair.newerDone(); await pair.olderDone(); }
         pair.retired();
-        await act(async () => { await pair.f.snapshot().refresh(); });
+        pair.f.server.available = true;
+        await act(async () => {
+          if (pair.f.snapshot().mode === 'mfaRequired') await pair.f.snapshot().retrySessionAuthentication();
+          else await pair.f.snapshot().refresh();
+        });
         expect(resumeDraftHolder.readResumeDraft(pair.key)).toBeNull();
       });
       it(`keeps a newer successful answer over a late ${olderSource} ${kind}`, async () => {
@@ -1636,6 +1758,7 @@ describe.each(['android', 'ios'])('draft scope input provenance on %s', platform
       f.loadDashboard.mockImplementationOnce(async id => { await gate; return dashboard(id); });
       let full!: Promise<void>;
       await act(async () => { full = f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
+      f.server.available = false;
       f.loadMemberships.mockRejectedValueOnce(refusal);
       await act(async () => { await expect(source === 'rail' ? f.snapshot().refreshChapterMemberships() : f.snapshot().setChapterPinned('chapter-a', true)).rejects.toEqual(refusal); });
       await act(async () => { release(); await full; });
@@ -2049,6 +2172,80 @@ describe('mounted shared native session outage recovery', () => {
     expect(f.snapshot().dashboard?.member.id).toBe('a');
   });
 
+  it.each(['android', 'ios'])('keeps Spanish cover copy while the same account is rechecked on %s', async platform => {
+    native.platform = platform;
+    const f = harness();
+    f.server.available = true;
+    f.sessionNeedsMfa.mockResolvedValue(false);
+    f.loadDashboard.mockImplementation(async userID => ({
+      member: { id: userID, language: 'es', chapterId: `chapter-${userID}` },
+      conversations: [], notifications: [], cases: [], actionLog: [],
+    }));
+    await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe))));
+    await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+    expect(f.snapshot().memberLanguage).toBe('es');
+
+    let finish!: () => void;
+    f.getUser.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: { user: f.server.session.user }, error: null });
+    }));
+    for (const state of ['background', 'active']) {
+      await act(async () => {
+        native.currentState = state;
+        for (const listener of [...native.listeners]) listener(state);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect(f.snapshot().privacyCovered).toBe(true);
+    expect(f.snapshot().memberLanguage).toBeNull();
+    expect(f.snapshot().dashboard).toBeNull();
+    expect(f.snapshot().privacyCoverLanguage).toBe('es');
+    await act(async () => finish());
+
+    await act(async () => f.authEvent('SIGNED_OUT', null));
+    expect(f.snapshot().privacyCoverLanguage).toBeNull();
+  });
+
+  // #16989: the cover goes when the check gets no answer; the lock page and the
+  // security check under it still have to speak this person's language.
+  it.each(['android', 'ios'])('remembers the language after the recheck runs out of time, for this account only, on %s', async platform => {
+    native.platform = platform;
+    const f = harness();
+    f.server.available = true;
+    f.sessionNeedsMfa.mockResolvedValue(false);
+    f.loadDashboard.mockImplementationOnce(async userID => ({
+      member: { id: userID, language: 'es', chapterId: `chapter-${userID}` },
+      conversations: [], notifications: [], cases: [], actionLog: [],
+    }));
+    await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe))));
+    await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+    expect(f.snapshot().memberLanguage).toBe('es');
+
+    f.getUser.mockImplementation(() => new Promise(() => undefined));
+    for (const state of ['background', 'active']) {
+      await act(async () => {
+        native.currentState = state;
+        for (const listener of [...native.listeners]) listener(state);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect(f.snapshot().privacyCovered).toBe(true);
+    for (let waited = 0; waited < 60_000 && f.snapshot().privacyCovered; waited += 1_000) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    expect(f.snapshot()).toMatchObject({
+      privacyCovered: false, mode: 'mfaRequired', assuranceUnavailable: true,
+      memberLanguage: null, dashboard: null, privacyCoverLanguage: 'es',
+    });
+
+    f.server.session = session('b');
+    await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+    expect(f.snapshot().session?.user.id).toBe('b');
+    expect(f.snapshot().privacyCoverLanguage).not.toBe('es');
+    await act(async () => f.authEvent('SIGNED_OUT', null));
+    expect(f.snapshot().privacyCoverLanguage).toBeNull();
+  });
+
   it.each(['android', 'ios'])('cancels scheduled and late establishment work on unmount on %s', async platform => {
     native.platform = platform;
     const f = harness();
@@ -2078,6 +2275,21 @@ describe('mounted shared native session outage recovery', () => {
     expect(f.loadDashboard).toHaveBeenCalledWith(userID, expect.any(Function), 'automatic', expect.any(Function));
     expect(f.snapshot().dashboard?.member.id).toBe(userID);
     expect(f.snapshot().organizationID).toBe(`org-${userID}`);
+  });
+
+  it('retries an offline account check immediately when connectivity returns in the foreground', async () => {
+    const owner = {};
+    const retry = vi.fn(async () => true);
+    function Probe({ connected }: { connected: boolean }) {
+      useSessionCheckRecovery(true, owner, retry, { connected, offline: true });
+      return null;
+    }
+    await act(async () => root.render(h(Probe, { connected: false })));
+    expect(retry).not.toHaveBeenCalled();
+    await act(async () => root.render(h(Probe, { connected: true })));
+    expect(retry).toHaveBeenCalledOnce();
+    await act(async () => root.render(h(Probe, { connected: true })));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it('admits only one simultaneous manual retry for the exact current session', async () => {
@@ -2137,7 +2349,7 @@ describe('mounted shared native session outage recovery', () => {
   });
 });
 
-// G7-7900 final: a Steward Direct refusal that lands while the
+// A Steward Direct refusal that lands while the
 // dashboard load waits on the offline scope, after its reads resolved, must
 // not let the pre-refusal conversation rows reach the dashboard.
 describe('mounted dashboard load and a Committee Direct refusal', () => {
@@ -2170,5 +2382,153 @@ describe('mounted dashboard load and a Committee Direct refusal', () => {
   it('keeps the rows when no refusal lands', async () => {
     const f = await loadWithHeldOfflineScope(false);
     expect(f.snapshot().dashboard?.conversations).toEqual([privateRow]);
+  });
+});
+
+// BUG-UNIONGROUND-PHONE-MESSAGE-CHECK-MAKES-OTHER-PAGES-READ-AGAIN-20261224:
+// Home and My work read their lists with `useDashboardReading`. The check for
+// new messages must not move it; everything the person does, and every refresh, must.
+describe('the check for new messages and the pages that read their own lists', () => {
+  const row = { id: 'thread-1', title: 'Campaign committee member', initials: 'CS', createdAt: '2026-12-24T10:00:00.000Z', updatedAt: '2026-12-24T10:00:00.000Z', unreadCount: 0, latestMessage: 'See you at noon' };
+  const news = { ...row, updatedAt: '2026-12-24T11:00:00.000Z', unreadCount: 1, latestMessage: 'The meeting moved' };
+  const CHECK = 30_000;
+
+  async function open(options: { failing?: boolean; server?: unknown[]; steward?: boolean } = {}) {
+    let server: unknown[] = options.server ?? [row];
+    let pageReads = 0;
+    const check = vi.fn(async () => structuredClone(server));
+    const readUnread = async () => {
+      const rows = (structuredClone(server) as typeof row[]).filter((item) => item.unreadCount > 0);
+      return { rows, total: rows.length, complete: true };
+    };
+    unreadReads.mockReset().mockImplementation(readUnread);
+    const f = harness({ messageCheck: check, conversations: [row] });
+    f.loadDashboard.mockImplementation(async (userID: string) => ({
+      member: { id: userID, language: 'en', chapterId: `chapter-${userID}` }, conversations: structuredClone(server),
+      notifications: [{ id: 'notice-1', readAt: null }], cases: [], actionLog: [],
+    } as never));
+    if (options.steward) f.loadStaffScope.mockResolvedValue({ organizationID: 'org-a', roles: ['steward'], chapterRoles: [], staffAuthorized: true } as never);
+    f.sessionNeedsMfa.mockResolvedValue(false);
+    f.server.available = true;
+    function Page() {
+      const reading = useDashboardReading(f.provider.useApp().dashboard);
+      const again = useFailedReadRetry(options.failing ?? false);
+      React.useEffect(() => { if (reading) pageReads += 1; }, [reading, again]);
+      return null;
+    }
+    await act(async () => root.render(h(f.provider.AppProvider, null, h(f.Probe), h(Page))));
+    await act(async () => { f.authEvent('SIGNED_IN', f.server.session); await vi.advanceTimersByTimeAsync(0); });
+    expect(f.snapshot().mode).toBe('authenticated');
+    const wait = async (checks: number) => { for (let i = 0; i < checks; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(CHECK); }); };
+    // The count of page reads one action makes.
+    const during = async (action: () => unknown) => {
+      const before = pageReads;
+      await act(async () => { await action(); await vi.advanceTimersByTimeAsync(0); });
+      return pageReads - before;
+    };
+    return { f, check, wait, during, setServer: (next: unknown[]) => { server = next; }, pageReads: () => pageReads, readUnread };
+  }
+
+  it('reads nothing but the conversations over ten checks without news', async () => {
+    const p = await open();
+    expect(p.pageReads()).toBe(1);
+    const dashboard = p.f.snapshot().dashboard;
+    const unread = unreadReads.mock.calls.length;
+    await p.wait(10);
+    expect(p.check).toHaveBeenCalledTimes(10);
+    expect(p.pageReads()).toBe(1);
+    expect(unreadReads).toHaveBeenCalledTimes(unread);
+    expect(p.f.loadDashboard).toHaveBeenCalledOnce();
+    expect(p.f.snapshot().dashboard).toBe(dashboard);
+  });
+
+  // A Steward's Home reads a member's urgent alerts when the dashboard is
+  // replaced (#16076), so an alert appears on an open Home within one check.
+  it('goes on replacing a committee member’s dashboard with each check, without the pages reading again', async () => {
+    const p = await open({ steward: true });
+    await p.wait(1);
+    const pages = p.pageReads();
+    for (let check = 0; check < 5; check += 1) {
+      const before = p.f.snapshot().dashboard;
+      await p.wait(1);
+      expect(p.f.snapshot().dashboard).not.toBe(before);
+    }
+    expect(p.pageReads()).toBe(pages);
+  });
+
+  it('shows a new message with the next check, on the badge and in the list, without the pages reading again', async () => {
+    const p = await open();
+    await p.wait(2);
+    p.setServer([news]);
+    await p.wait(1);
+    expect(p.f.snapshot().dashboard?.conversations).toEqual([news]);
+    expect(p.f.snapshot().unreadDirect).toMatchObject({ status: 'ready', total: 1 });
+    expect(conversationUnread.conversationUnreadStore.conversations()).toEqual([news]);
+    expect(p.pageReads()).toBe(1);
+    // Read on another phone: the mark goes with the next check too.
+    p.setServer([{ ...news, unreadCount: 0 }]);
+    await p.wait(1);
+    expect(conversationUnread.conversationUnreadStore.conversations()).toEqual([{ ...news, unreadCount: 0 }]);
+    expect(p.f.snapshot().unreadDirect.total).toBe(0);
+  });
+
+  it('keeps an unread conversation older than the newest ones on the badge, and drops it once it is read elsewhere', async () => {
+    const p = await open();
+    const older = { ...news, id: 'thread-old', updatedAt: '2025-01-01T10:00:00.000Z' };
+    unreadReads.mockResolvedValue({ rows: [older], total: 1, complete: true });
+    await act(async () => { await p.f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
+    const badge = () => (conversationUnread.conversationUnreadStore.conversations() ?? []).filter((item) => item.unreadCount > 0).map((item) => item.id);
+    expect(badge()).toEqual(['thread-old']);
+    await p.wait(2);
+    expect(badge()).toEqual(['thread-old']);
+    unreadReads.mockImplementation(p.readUnread);
+    await p.wait(1);
+    expect(badge()).toEqual([]);
+  });
+
+  it('reads the unread conversations again after a failed reading', async () => {
+    const p = await open({ server: [news] });
+    unreadReads.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { await p.f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
+    expect(p.f.snapshot().unreadDirect.status).toBe('failed');
+    await p.wait(1);
+    expect(p.f.snapshot().unreadDirect).toMatchObject({ status: 'ready', total: 1 });
+  });
+
+  it('lets a page whose own read failed try again with each check that comes back', async () => {
+    const p = await open({ failing: true });
+    await p.wait(1);
+    expect(p.pageReads()).toBe(2);
+    p.check.mockRejectedValueOnce(new Error('offline'));
+    await p.wait(1);
+    expect(p.pageReads()).toBe(2);
+    await p.wait(1);
+    expect(p.pageReads()).toBe(3);
+  });
+
+  it('reads again on a refresh, a return to the app, another chapter and another role', async () => {
+    const p = await open();
+    await p.wait(2);
+    expect(await p.during(() => p.f.snapshot().refresh('user-refresh'))).toBe(1);
+    expect(await p.during(async () => {
+      native.currentState = 'background';
+      for (const listener of [...native.listeners]) listener('background');
+      native.currentState = 'active';
+      for (const listener of [...native.listeners]) listener('active');
+      await vi.advanceTimersByTimeAsync(1_000);
+    })).toBeGreaterThanOrEqual(1);
+    expect(p.f.snapshot().mode).toBe('authenticated');
+    p.f.loadMemberships.mockResolvedValue([{ chapterID: 'chapter-b', organizationID: 'org-a', selected: true }]);
+    expect(await p.during(() => p.f.snapshot().switchChapter('chapter-b'))).toBeGreaterThanOrEqual(1);
+    p.f.loadStaffScope.mockResolvedValue({ organizationID: 'org-a', roles: ['steward', 'admin'], chapterRoles: [], staffAuthorized: true } as never);
+    await act(async () => { await p.f.snapshot().refresh(); await vi.advanceTimersByTimeAsync(0); });
+    expect(await p.during(() => p.f.snapshot().chooseStaffRole('steward'))).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reads again after the person marks a notice read', async () => {
+    const p = await open();
+    expect(await p.during(() => p.f.snapshot().setNotificationRead('notice-1', true))).toBe(1);
+    await p.wait(3);
+    expect(p.pageReads()).toBe(2);
   });
 });

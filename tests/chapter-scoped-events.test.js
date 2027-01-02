@@ -73,7 +73,7 @@ describe("chapter-scoped events migration", () => {
       .toBeLessThan(policy.indexOf("or coalesce(member_events.is_public_across_agencies"));
   });
 
-  it("scopes the live member RSVP and check-in child reads through their parent event", () => {
+  it("scopes the live member RSVP and check-in child reads through their parent meeting", () => {
     for (const name of ["member_event_rsvps_select_own", "member_event_checkins_select_own"]) {
       const policy = latestPolicy(name);
       expect(policy).toContain("(select auth.uid()) = user_id");
@@ -108,9 +108,14 @@ describe("chapter-scoped events migration", () => {
     }
   });
 
-  it("keeps live scanning on the steward's own chapter instead of cross-agency event visibility", () => {
+  it("keeps live scanning on the staff member's own chapter instead of cross-agency event visibility", () => {
     const body = latestFunction("public.scan_event_checkin(p_event_id text, p_token text)");
     expect(body).toContain("member_has_role(array['steward'])");
+    expect(body).toContain("private.event_checkin_staff(caller_chapter) is not true");
+    const staff = latestFunction("private.event_checkin_staff(p_chapter_id text)");
+    expect(staff).toContain("private.current_member_chapter() is not distinct from p_chapter_id");
+    expect(staff).toContain("member_has_role(array['advisor', 'admin'])");
+    expect(staff).toContain("member_has_role(array['steward']) and exists");
     expect(body).toContain("caller uuid := (select auth.uid())");
     expect(body).toContain("for update of e");
     const eventRead = body.slice(
@@ -141,12 +146,16 @@ describe("chapter-scoped events migration", () => {
     expect(body).toContain("'isPublic', p_is_public");
     expect(body).toContain("'isPublicAcrossAgencies', p_is_public_across_agencies");
     expect(body).not.toContain("p_chapter_id");
-    expect(body).toContain("recipient.chapter_id = caller_chapter");
-    expect(body).toContain("recipient_chapter.region = publisher_chapter.region");
-    expect(body).toContain("p_is_public_across_agencies");
+    // #16077: the notice follows the chapters somebody belongs to, not the one they have open.
+    expect(body).toContain("private.announce_new_event(p_id, caller)");
+    const audience = latestFunction("private.notice_send_list(p_send private.notice_sends)");
+    expect(audience).toContain("publisher_chapter.id = ev.chapter_id");
+    expect(audience).toContain("recipient_chapter.id = publisher_chapter.id");
+    expect(audience).toContain("recipient_chapter.region = publisher_chapter.region");
+    expect(audience).toContain("or ev.is_public_across_agencies");
   });
 
-  it("limits live admin listing and updates to the caller chapter", () => {
+  it("limits live admin listing and updates to the caller campaign", () => {
     for (const signature of [
       "public.get_admin_events()",
       "public.update_member_event(p_id text, p_title text default null, p_starts_at timestamptz default null, p_location text default null, p_summary text default null, p_check_in_code text default null, p_is_public boolean default null, p_is_public_across_agencies boolean default null)",
@@ -158,7 +167,7 @@ describe("chapter-scoped events migration", () => {
     }
   });
 
-  it("binds live cancel, restore, and delete to the staff caller's current chapter", () => {
+  it("binds live cancel, restore, and delete to the staff caller's current campaign", () => {
     for (const signature of [
       "public.cancel_member_event(p_id text, p_reason text default null)",
       "public.restore_member_event(p_id text)",

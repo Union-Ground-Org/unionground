@@ -158,7 +158,10 @@ describe("workload submit draft survives tab switches", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit to secure ledger" }));
 
     await waitFor(() => expect(onLogWork).toHaveBeenCalledTimes(1));
-    expect(noteField()).toHaveValue("");
+    // #14701: the call starts at once on submit; the form clears only after
+    // its promise resolves, which a loaded runner can delay past the line
+    // above. Wait for the clear itself.
+    await waitFor(() => expect(noteField()).toHaveValue(""));
     expect(priorityValue()).toHaveTextContent("0");
     expect(screen.getByRole("button", { name: "Full-time" })).toHaveAttribute("aria-pressed", "true");
   });

@@ -207,6 +207,41 @@ describe("CR-106/CR-107 operations web wiring", () => {
     });
   });
 
+  // Record 15136: the ledger reader takes no period. Its first page starts at
+  // the end of the To day, and rows before the From day leave the page.
+  it("bounds the ledger source by the From and To dates", async () => {
+    const calls = [];
+    const rows = [
+      { id: "e3", occurredAt: "2026-09-02T20:00:00.000Z" },
+      { id: "e2", occurredAt: "2026-09-01T05:00:00.000Z" },
+      { id: "e1", occurredAt: "2026-08-31T23:00:00.000Z" },
+    ];
+    const client = { rpc: async (name, args) => { calls.push([name, args]); return { data: rows, error: null }; } };
+    const session = buildMi1FeatureActor({
+      userId: "admin-a",
+      organizationId: ORG,
+      roles: ["admin"],
+      mfaSatisfied: true,
+      selectedHat: "admin",
+    });
+    const result = await createOperationsApi(client).listAudit(session, {
+      since: "2026-09-01T04:00:00.000Z",
+      until: "2026-09-03T03:59:59.999Z",
+      limit: 3,
+    });
+    expect(calls[0]).toEqual(["list_organization_audit_ledger", {
+      p_limit: 3,
+      p_before: "2026-09-03T03:59:59.999Z",
+      p_before_id: null,
+      p_domain: null,
+      p_action: null,
+    }]);
+    expect(result).toEqual({ state: "ready", events: rows.slice(0, 2), hasOlder: false });
+    // A full page wholly inside the period still offers the older page.
+    const inside = { rpc: async () => ({ data: rows.slice(0, 2), error: null }) };
+    expect((await createOperationsApi(inside).listAudit(session, { since: "2026-09-01T04:00:00.000Z", limit: 2 })).hasOlder).toBe(true);
+  });
+
   it("drops job-health rows outside the selected organization", async () => {
     const session = buildMi1FeatureActor({
       userId: "admin-a",

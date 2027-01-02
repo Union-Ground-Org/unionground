@@ -1,7 +1,7 @@
 import { AUTOMATION_TRIGGER_METADATA, LEGACY_AUTOMATION_CAPABILITIES, automationThreshold, normalizeAutomationCapabilities, validateAutomationDefinitionSpec } from "./capabilities.js";
-import { automationAccess } from "./access.js";
+import { automationAccess, isUuid } from "./access.js";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export { isUuid };
 
 export const AUTOMATION_OPERATOR_ROLES = Object.freeze(["admin", "vp"]);
 export const AUTOMATION_TRIGGERS = Object.freeze(AUTOMATION_TRIGGER_METADATA.map((row) => row.id));
@@ -26,8 +26,10 @@ export const AUTOMATION_RPCS = Object.freeze({
   getControlRoom: "get_organization_automation_control_room",
   getWorkspace: "mi1_get_automation_workspace",
   getRoutingRules: "mi1_get_automation_routing_rules",
+  listArchivedRoutingRules: "mi1_list_archived_automation_routing_rules",
   saveRoutingRule: "mi1_save_automation_routing_rule",
   deleteRoutingRule: "mi1_delete_automation_routing_rule",
+  restoreRoutingRule: "mi1_restore_automation_routing_rule",
   getOpportunities: "mi1_get_automation_opportunities",
   // saveDefinition (the schemaVersion-1 writer) and previewRun outlived the
   // deleted LegacyAutomationControlRoom on purpose
@@ -56,9 +58,6 @@ export const AUTOMATION_RPCS = Object.freeze({
   rollbackRun: "rollback_organization_automation_run",
 });
 
-export function isUuid(value) {
-  return typeof value === "string" && UUID.test(value);
-}
 
 export function authorizeAutomationControl(session = {}) {
   const access = automationAccess(session);
@@ -265,6 +264,28 @@ export function normalizeAutomationRoutingRules(payload) {
   const rules = payload.rules.map(normalizeAutomationRoutingRule);
   if (rules.some((row) => !row)) return null;
   return Object.freeze({ enabled: payload.enabled, canManage: payload.canManage, rules: Object.freeze(rules) });
+}
+
+export function normalizeArchivedAutomationRoutingRules(payload) {
+  if (!payload || !Array.isArray(payload.rules) || payload.rules.length > 50
+    || typeof payload.hasMore !== "boolean") return null;
+  const rules = payload.rules.map((row) => {
+    const normalized = normalizeAutomationRoutingRule(row);
+    if (!normalized || typeof row.archivedAt !== "string" || !Number.isFinite(Date.parse(row.archivedAt))) return null;
+    return Object.freeze({ ...normalized, archivedAt: row.archivedAt });
+  });
+  if (rules.some((row) => !row)) return null;
+  const nextBefore = payload.nextBefore ?? null;
+  const nextBeforeId = payload.nextBeforeId ?? null;
+  if (payload.hasMore && (typeof nextBefore !== "string" || !Number.isFinite(Date.parse(nextBefore)) || !isUuid(nextBeforeId))) {
+    return null;
+  }
+  return Object.freeze({
+    rules: Object.freeze(rules),
+    hasMore: payload.hasMore,
+    nextBefore: payload.hasMore ? nextBefore : null,
+    nextBeforeId: payload.hasMore ? nextBeforeId : null,
+  });
 }
 
 export function validRoutingRuleDraft(draft = {}) {

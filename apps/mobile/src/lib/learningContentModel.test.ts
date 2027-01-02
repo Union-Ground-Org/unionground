@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 import * as shared from '../../../../src/features/learningContent/model.js';
@@ -14,7 +13,6 @@ import {
   learningPublicationIssues,
   msUntilNextLocalDay,
   normalizeLearningItem,
-  parseLearningLocalDateTime,
   planLearningHomeLoad,
   validateLearningItem,
   type LearningDraftForm,
@@ -191,15 +189,7 @@ describe('Next storage key', () => {
   });
 });
 
-describe('typed schedule input', () => {
-  it('parses a device-local date and 24-hour time strictly', () => {
-    expect(parseLearningLocalDateTime('2026-10-01', '09:30')?.getTime()).toBe(new Date(2026, 9, 1, 9, 30).getTime());
-    expect(parseLearningLocalDateTime(' 2026-10-01 ', '9:05')?.getMinutes()).toBe(5);
-    for (const [date, time] of [['2026-02-31', '09:00'], ['2026-13-01', '09:00'], ['2026-10-01', '24:00'], ['10/01/2026', '09:00'], ['2026-10-01', '9am'], ['', '']]) {
-      expect(parseLearningLocalDateTime(date ?? '', time ?? '')).toBeNull();
-    }
-  });
-
+describe('the next day', () => {
   it('counts down to the next local midnight', () => {
     expect(msUntilNextLocalDay(new Date(2026, 8, 28, 23, 59, 0))).toBe(60_000);
     expect(msUntilNextLocalDay(new Date(2026, 8, 28, 23, 59, 59, 900))).toBe(1_000);
@@ -227,11 +217,4 @@ describe('Home load plan', () => {
     expect(planLearningHomeLoad(cached, policy({ version: '2:0:0:false' }))).toMatchObject({ clear: true, load: true });
     expect(planLearningHomeLoad(cached, policy({ quotesEnabled: false }))).toMatchObject({ clear: true, load: true, kind: 'mini_lesson' });
   });
-});
-
-it('refuses a spring-forward schedule in the actual Eastern time zone', () => {
-  const moduleUrl = new URL('./learningContentModel.ts', import.meta.url).href;
-  const code = 'import {parseLearningLocalDateTime as parse} from '+JSON.stringify(moduleUrl)+'; console.log(JSON.stringify([parse("2027-03-14","02:30"),parse("2027-03-14","03:30")?.getHours()]));';
-  const observed = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: {...process.env,TZ:'America/New_York'}, encoding:'utf8' });
-  expect(JSON.parse(observed)).toEqual([null,3]);
 });

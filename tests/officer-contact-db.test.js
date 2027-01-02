@@ -222,7 +222,7 @@ live("officer contact on a disposable database", () => {
       expect(stored.rows[0].n).toBe(0);
 
       // A restricted PIN session steps up before messaging an officer or
-      // publishing contact details (gate r2s1).
+      // publishing contact details.
       const pinSession = randomUUID();
       await client.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [pinSession, member]);
       await client.query("insert into private.member_pin_sessions(session_id,user_id) values ($1,$2)", [pinSession, member]);

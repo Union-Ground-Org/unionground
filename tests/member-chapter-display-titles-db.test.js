@@ -2,7 +2,7 @@
 //
 // BUG-UG-INVITE-STARTING-ACCESS-NO-OFFICER-TITLES-20261003
 //
-// Owner decision, October 4, 2026: officer titles are a display title plus
+// Officer titles are a display title plus
 // separately assigned access. 20261004050000 adds a display-only title to a
 // chapter membership that an admin of that chapter sets; a title must grant
 // nothing. Two fictional tenants; every refusal has an allowed control; every
@@ -55,6 +55,9 @@ describe("member chapter display titles (static)", () => {
     expect([...mentions].sort()).toEqual([
       "private.account_lifecycle_export_member_chapter_memberships",
       "private.chapter_leadership_people",
+      // #16465 tells an official channel post from a member's, for a reader who
+      // blocked its author. It gives nobody access to anything.
+      "private.holds_chapter_office",
       // Learning-period undo state and its reversal of the setter's own
       // change (#6946); neither decides access.
       "private.learning_membership_state",
@@ -62,6 +65,9 @@ describe("member chapter display titles (static)", () => {
       "public.export_member_directory_csv",
       "public.get_admin_member_directory",
       "public.get_chapter_leadership",
+      // #15899 shows the same officer display title in a covered chapter's
+      // leadership list for its Regional rep; access comes from chapter scope.
+      "public.get_region_chapter_officers",
       // #7666 shows it beside a cross-chapter peer's name; the access level decides.
       "public.list_cross_chapter_peers",
       "public.set_member_chapter_display_title",

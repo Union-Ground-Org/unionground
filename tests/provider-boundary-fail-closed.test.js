@@ -160,7 +160,7 @@ async function runEveryHandler(api) {
 }
 
 // Deployment markers beyond VERCEL, VERCEL_ENV, VERCEL_TARGET_ENV and
-// VERCEL_URL (#101 final review A-F01 / FB-01): each one alone, with the
+// VERCEL_URL (#101): each one alone, with the
 // primary four absent, keeps the loopback seam shut under every kind of local
 // evidence. VERCEL_FUTURE_MARKER stands for a variable Vercel adds later.
 const EXTRA_DEPLOYMENT_MARKERS = [
@@ -452,8 +452,8 @@ describe("operator tools refuse every unapproved backend through the same rule",
 
 // The form-filing concurrency proof checked that its database was the owned
 // disposable stack but sent its service key to whatever SUPABASE_URL named,
-// including from the cleanup it runs after a failure (#101 final review
-// FB-02). Here PostgreSQL is simulated as unavailable, so the proof fails and
+// including from the cleanup it runs after a failure (#101).
+// Here PostgreSQL is simulated as unavailable, so the proof fails and
 // runs that cleanup, and fetch is intercepted.
 describe("the form-filing concurrency proof sends its service key only to the paired disposable API", () => {
   const DISPOSABLE_DB = "postgresql://postgres:synthetic@127.0.0.1:55999/postgres";

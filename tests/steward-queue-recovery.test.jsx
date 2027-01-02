@@ -10,7 +10,7 @@ const queues = [
   { key: "requests", rows: "queue", api: "loadRequests", toolbar: "Filter worker requests", chip: "Open", params: { status: "open", search: "", sort: "newest" }, defaults: { status: "all", search: "", sort: "newest" } },
   { key: "forms", rows: "formsInbox", api: "loadForms", toolbar: "Filter forms", chip: "Submitted", params: { status: "submitted", search: "", sort: "oldest" }, defaults: { status: "all", search: "", sort: "oldest" } },
   { key: "threads", rows: "threads", api: "loadThreads", toolbar: "Filter conversations", chip: "Awaiting reply", params: { filter: "awaiting", search: "" }, defaults: { filter: "all", search: "" } },
-  { key: "broadcasts", rows: "broadcasts", api: "loadBroadcasts", toolbar: "Filter broadcasts", chip: "Active", params: { filter: "active", search: "" }, defaults: { filter: "all", search: "" } },
+  { key: "broadcasts", rows: "broadcasts", api: "loadBroadcasts", toolbar: "Filter broadcasts", chip: "Archived", defaultChip: "Active", params: { filter: "retracted", search: "" }, defaults: { filter: "all", search: "" } },
 ];
 function deferred() {
   let resolve;
@@ -83,7 +83,7 @@ describe.each(queues)("$key queue recovery", (queue) => {
     api[queue.api].mockReturnValueOnce(filtered.promise).mockReturnValueOnce(defaults.promise);
     fireEvent.click(within(toolbar).getByRole("button", { name: queue.chip }));
     await act(async () => filtered.resolve(page("Filtered member")));
-    fireEvent.click(within(toolbar).getByRole("button", { name: "All" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: queue.defaultChip ?? "All" }));
     expect(api[queue.api]).toHaveBeenCalledTimes(2);
     expect(api[queue.api]).toHaveBeenLastCalledWith({ ...queue.defaults, cursor: null });
     await act(async () => defaults.resolve(page("Default member")));
@@ -102,7 +102,7 @@ describe.each(queues)("$key queue recovery", (queue) => {
     api[queue.api].mockReturnValueOnce(filtered.promise).mockReturnValueOnce(defaults.promise).mockReturnValueOnce(again.promise);
     fireEvent.click(within(toolbar).getByRole("button", { name: queue.chip }));
     await act(async () => filtered.resolve(page("Filtered member")));
-    fireEvent.click(within(toolbar).getByRole("button", { name: "All" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: queue.defaultChip ?? "All" }));
     await act(async () => defaults.resolve(page("Default member")));
     const nextDesk = deferred();
     rerender(view({ ...api, loadDesk: vi.fn(() => nextDesk.promise) }));

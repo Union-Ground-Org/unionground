@@ -10,7 +10,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { createRequestGeneration } from '../lib/requestGeneration';
 import { createAccountSessionIdentity } from '../lib/accountSessionIdentity';
-import { isAuthoritativeReadRefusal } from '../lib/readRefusal';
+import { isAuthoritativeReadRefusal, isSecondStepNeeded } from '../lib/readRefusal';
 import { resumeDraftOwnerFacts, type ResumeDraftReads } from '../lib/resumeDraftOwnership';
 import { noteResumeDraftReadFailure } from '../lib/resumeDraftHolder';
 
@@ -51,7 +51,7 @@ describe('confirmed census continuation families', () => {
     const ports={mode:'authenticated',dashboard:{member:{id:'A'}},session:{user:{id:'A'}},providerMounted:{current:true},membershipScopeChanged,
       currentReadChapter:()=> 'chapter-a',captureAccountSessionGuard:()=>()=>true,profileSaveOwnership,
       updateMemberProfile:()=>held.promise,setDashboard,setMemberLanguage:language,haptics:{success:vi.fn()},sampleHat:null,
-      isAuthoritativeReadRefusal,settledMembershipAt:{current:0},retireRefusedResumeDraftScope:vi.fn(),
+      isAuthoritativeReadRefusal,isSecondStepNeeded,settledMembershipAt:{current:0},retireRefusedResumeDraftScope:vi.fn(),
       setResumeDraftReads:(update:(value:ResumeDraftReads)=>ResumeDraftReads)=>{reads=update(reads);const facts=resumeDraftOwnerFacts(context(),profileSaveOwnership.current.owner);profileSaveOwnership.current={owner:facts.checkingSamePerson&&!facts.knownScopeChange?profileSaveOwnership.current.owner:facts,available:!facts.checking};},
     };
     const pending=callback('../state/AppProvider.tsx','AppProvider','saveProfile',ports)(field==='name'?{fullName:'Saved name'}:{language:'es'});
@@ -64,7 +64,7 @@ describe('confirmed census continuation families', () => {
     const close=vi.fn(),notice=vi.fn();
     await callback('../../app/(tabs)/account.tsx','AccountScreenContent','submitProfile',{
       profileBusy:false,languageBusy:false,dashboard:{member:{language:'en'}},memberLanguage:'en',session:{user:{id:'A'}},firstName:'Saved',fullName:'Saved Name',
-      captureAccountSessionGuard:()=>()=>true,saveProfile:async()=>proof,setProfileBusy:vi.fn(),setProfileError:notice,setEditingProfile:close,t:(s:string)=>s,BUSINESS_SAVED_STALE,
+      captureAccountSessionGuard:()=>()=>true,saveProfile:async()=>proof,setProfileBusy:vi.fn(),setProfileError:notice,setEditingProfile:close,pressProfile:()=>(_said:string,draw:()=>void)=>{draw();return true;},t:(s:string)=>s,BUSINESS_SAVED_STALE,
     })();
     expect(close).not.toHaveBeenCalled();expect(notice).toHaveBeenCalledWith(BUSINESS_SAVED_STALE);
   });
@@ -143,9 +143,11 @@ describe('confirmed census continuation families', () => {
       const held = deferred(); const requests = createRequestGeneration(); const message = vi.fn(); const refresh = vi.fn(); const announce = vi.fn();
       const action = callback('./NativeLearningPeriod.tsx', name === 'undo' ? 'NativePracticeHistory' : 'NativeLearningPeriodCard', name, {
         requests, writer: { check: async () => 'current' }, api: { start: () => held.promise, endEarly: () => held.promise, undo: () => held.promise }, length: 14,
+        lostEnd: null, setLostEnd: vi.fn(), accept: vi.fn(), reads: { current: 1 }, lostUndo: { current: null }, writeWasNotAnswered: () => refused, notRunning: () => false, sharedDemoRefusal: () => false,
         entries: [], undoChain: () => [], setBusy: vi.fn(), setFailed: message, setMessage: message, setConfirmEnd: vi.fn(),
         setRefusals: vi.fn(), setConfirmId: vi.fn(), announceLearningUndone: announce, undoRefusalReason: () => 'failed',
-        t: (key: string) => key, formatPeriodWhen: () => 'Friday', organizationControlFailure: () => 'failed',
+        t: (key: string) => key, viewerZone: 'America/New_York', formatNativeLearningPeriodWhen: () => 'Friday', organizationControlFailure: () => 'failed',
+        nativeUi: { language: 'en' }, ui: (key: string) => key,
         refresh, load: refresh, onChanged: refresh,
       });
       const pending = action({ id: 'entry', version: 1, actionKind: 'task_edit' }); requests.dispose();

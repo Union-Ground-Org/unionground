@@ -1,4 +1,6 @@
 import { stubSessionWriter } from '../apps/mobile/src/testing/stubSessionWriter';
+// The alert lines wait for the page in front; the root tests have no router package.
+vi.mock("expo-router/build/react-navigation/core/NavigationContext", async () => ({ NavigationContext: (await import("react")).createContext(null) }));
 vi.mock('react', async () => await import('react'));
 import { configure, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -14,6 +16,8 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock('@expo/vector-icons', () => ({Ionicons:({name})=><i data-icon={name}/>}));
 vi.mock('expo-router', () => ({ Redirect:()=>null, useLocalSearchParams:()=>({id:'thread-quiet'}), useRouter:()=>({push:vi.fn()}) }));
+// #12970: the channel screen reads the bottom safe-area inset for its open position (#12957).
+vi.mock('react-native-safe-area-context', () => ({useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('react-native', () => {
  const Host = ({children, accessibilityLabel}) => <div aria-label={accessibilityLabel}>{children}</div>;
  return {
@@ -29,7 +33,7 @@ vi.mock('../apps/mobile/src/features/SavedPulseCharts', () => ({LiveChartMessage
 vi.mock('../apps/mobile/src/components/PinnedHeader', () => ({PinnedHeaderScreen:({children})=><div>{children}</div>,useScreenNameAlreadySpoken:(text)=>({duplicate:mock.duplicate && text==='quiet',hiddenProps:{}})}));
 vi.mock('../apps/mobile/src/components/ui', () => {
  const Host = ({children}) => <div>{children}</div>;
- return {
+ return { useOutcomeAnnouncement: () => undefined,
   Avatar:()=>null, Body:Host, StateMessage:({title})=><p>{title}</p>,
   Notice:({children})=><p role="alert">{children}</p>,
   Button:({label,onPress,busy})=><button aria-busy={busy ? 'true' : undefined} disabled={busy} onClick={onPress}>{label}</button>,
@@ -44,13 +48,21 @@ vi.mock('../apps/mobile/src/components/WorkflowActions', () => ({WorkflowMessage
 vi.mock('../apps/mobile/src/components/MessageReactions', () => ({AddReactionChip:()=>null,MessageReactionButton:()=>null,MessageReactionPicker:()=>null}));
 vi.mock('../apps/mobile/src/components/NativeMessageActions', () => ({NativeMessageActions:()=>null}));
 vi.mock('../apps/mobile/src/components/ChannelPollCard', () => ({ChannelPollCard:()=>null}));
+vi.mock('../apps/mobile/src/components/ChannelPostModerationSheet', () => ({RemoveOwnPostSheet:()=>null,RemoveChannelPostSheet:()=>null,ReportChannelPostSheet:()=>null,RemovedChannelPostView:()=>null,RemovedTopicTitleNote:()=>null}));
 vi.mock('../apps/mobile/src/components/MessageReplies', () => ({MessageReplies:()=>null,ParentMessageControl:()=>null,ReplyCountControl:()=>null,useMessageReplyCounts:()=>({})}));
 vi.mock('../apps/mobile/src/components/ChannelControls', () => ({
  CHANNEL_BODY_LINE_HEIGHT:21, ChannelHighlightedBody:({body})=><p>{body}</p>, ChannelSettingsPanel:()=>null, MentionPickerPanel:()=>null, channelHasAnyControl:()=>false,
 }));
 vi.mock('../apps/mobile/src/data/channelControls', () => ({channelControlsApi:{}, useChannelControls:()=>({controls:{switches:{}},live:false,applySetting:vi.fn()})}));
-vi.mock('../apps/mobile/src/lib/announce', () => ({announceForAccessibility:vi.fn()}));
+vi.mock('../apps/mobile/src/lib/announce', () => ({
+  announceForAccessibility: vi.fn(),
+  useAccessibilityAnnouncementQueue: () => () => {},
+}));
 vi.mock('../apps/mobile/src/services/supabase', () => ({captureSessionWriter: () => stubSessionWriter(() => (null)),getSupabaseClient:()=>null}));
+// The list a phone keeps needs its secure storage, which root CI does not install.
+vi.mock('../apps/mobile/src/services/blockedPeopleStore', () => ({
+ onBlockedPeopleUnion:()=>()=>{}, readBlockedPeople:async()=>null, keepBlockedPeople:async()=>{}, changeBlockedPerson:async()=>{},
+}));
 vi.mock('../apps/mobile/src/services/haptics', () => ({haptics:{impact:vi.fn(),select:vi.fn()}}));
 vi.mock('../apps/mobile/src/theme/ThemeProvider', () => ({useTheme:()=>({})}));
 vi.mock('../apps/mobile/src/state/AppProvider', () => ({useApp:()=>({memberLanguage:mock.language,mode:mock.mode,session:mock.session,dashboard:null,previewHat:null,authorizedRoles:[],organizationID:'tamarack'})}));

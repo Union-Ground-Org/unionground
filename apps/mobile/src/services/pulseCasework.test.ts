@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('./supabase', () => ({ createCapturedSessionRpcClient: vi.fn() }));
 import { loadPulseCasework, type CaseworkRpc } from './pulseCasework';
+import { CASEWORK_WITHHELD } from '../lib/pulseCasework';
 
 function client(answers: Record<string, { data: unknown; error: unknown }>) {
   const calls: [string, Record<string, unknown>][] = [];
@@ -13,7 +14,7 @@ describe('Issue work chart loader', () => {
     const server = client({ get_pulse_open_overdue: { data: { state: 'withheld' }, error: null } });
     const cards = await loadPulseCasework(server.rpc, ['ready:open-overdue', 'fixed:membership', 'ready:notice-reach'], 'chapter-a', new AbortController().signal);
     expect(server.calls).toEqual([['get_pulse_open_overdue', { p_chapter_id: 'chapter-a' }]]);
-    expect(cards.map((card) => [card.id, card.message])).toEqual([['ready:open-overdue', 'Withheld: a group of people behind these figures is too small to share safely.']]);
+    expect(cards.map((card) => [card.id, card.message])).toEqual([['ready:open-overdue', CASEWORK_WITHHELD]]);
     expect(await loadPulseCasework(server.rpc, ['fixed:membership'], 'chapter-a', new AbortController().signal)).toEqual([]);
   });
 
@@ -28,7 +29,7 @@ describe('Issue work chart loader', () => {
     const cards = await loadPulseCasework(server.rpc, ['ready:casework', 'ready:days-to-resolve'], 'chapter-a', new AbortController().signal);
     expect(cards.map((card) => [card.id, card.unavailable, card.rows.length])).toEqual([['ready:days-to-resolve', true, 0], ['ready:casework', true, 0]]);
     const aborted = new AbortController(); aborted.abort();
-    const late = client({ get_pulse_open_overdue: { data: { state: 'ready', open: 30, overdue: 0, resolvedThisMonth: 0 }, error: null } });
+    const late = client({ get_pulse_open_overdue: { data: { state: 'ready', counts: 'members', open: 30, overdue: 0, resolvedThisMonth: 0 }, error: null } });
     expect((await loadPulseCasework(late.rpc, ['ready:open-overdue'], 'chapter-a', aborted.signal))[0]).toMatchObject({ unavailable: true, rows: [] });
   });
 });

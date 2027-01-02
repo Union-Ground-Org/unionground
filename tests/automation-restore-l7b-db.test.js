@@ -171,6 +171,55 @@ live("pre-meeting minutes notice", () => {
     });
   });
 
+  it("tells nobody early of another meeting when the notice is moved while it is going out (#16097)", async () => {
+    await withFixture(async (client, ids, { as, asScheduler, one }) => {
+      const record = await minutes(client, ids, as, { title: "Moved minutes", visibility: "chapter", action: "publish" });
+      const first = await meeting(client, ids, asScheduler, { startsIn: "2 hours" });
+      const later = await meeting(client, ids, asScheduler, { startsIn: "21 days" });
+      const waiting = async () => {
+        await asScheduler();
+        return one("select (select count(*)::int from private.notice_sends where source_kind='minutes' and source_id=$1) sends, (select count(*)::int from private.notice_misses where send_kind='minutes' and source_id=$1) misses", [record.id]);
+      };
+      const save = async (event) => {
+        await as(ids.admin);
+        await client.query("select public.save_minutes_pre_event_notice($1,$2,'all_members',3)", [record.id, event]);
+      };
+      await save(first);
+      // It is on its way: the rest waits, and one person was passed over.
+      await asScheduler();
+      await client.query("insert into private.notice_sends(source_kind,source_id,notice,organization_id) values('minutes',$1,'pre_event',$2)", [record.id, ids.org]);
+      await client.query("insert into private.notice_misses(send_kind,source_id,notice,organization_id,user_id,reason,next_try_at) values('minutes',$1,'pre_event',$2,$3,'planted',now())", [record.id, ids.org, ids.member]);
+      await save(first); // the same choice again changes nothing
+      expect(await waiting()).toEqual({ sends: 1, misses: 1 });
+      await save(later);
+      expect(await waiting()).toEqual({ sends: 0, misses: 0 });
+      await client.query("select private.dispatch_minutes_pre_event_notices(50)");
+      expect((await one("select count(*)::int n from public.member_notifications where title = 'Meeting materials are ready' and user_id = any($1::uuid[])", [[ids.admin, ids.coordinator, ids.steward, ids.member]])).n).toBe(0);
+      expect(await one("select status, event_id from private.meeting_minutes_event_notices where record_id=$1", [record.id])).toEqual({ status: "scheduled", event_id: later });
+    });
+  });
+
+  it("refuses another time or audience for the same meeting once somebody has been told (#16097)", async () => {
+    await withFixture(async (client, ids, { as, asScheduler, refused, one }) => {
+      const record = await minutes(client, ids, as, { title: "Half told minutes", visibility: "chapter", action: "publish" });
+      const event = await meeting(client, ids, asScheduler, { startsIn: "2 hours" });
+      const waiting = async () => {
+        await asScheduler();
+        return one("select (select count(*)::int from private.notice_sends where source_kind='minutes' and source_id=$1) sends, (select count(*)::int from private.notice_misses where send_kind='minutes' and source_id=$1) misses, (select hours_before from private.meeting_minutes_event_notices where record_id=$1::uuid) hours", [record.id]);
+      };
+      await as(ids.admin);
+      await client.query("select public.save_minutes_pre_event_notice($1,$2,'all_members',3)", [record.id, event]);
+      await asScheduler();
+      await client.query("insert into private.notice_sends(source_kind,source_id,notice,organization_id,told) values('minutes',$1,'pre_event',$2,1)", [record.id, ids.org]);
+      await client.query("insert into private.notice_misses(send_kind,source_id,notice,organization_id,user_id,reason) values('minutes',$1,'pre_event',$2,$3,'planted')", [record.id, ids.org, ids.member]);
+      for (const [audience, hours] of [["all_members", 1], ["stewards_only", 3]]) {
+        await as(ids.admin);
+        expect(await refused("select public.save_minutes_pre_event_notice($1,$2,$3,$4)", [record.id, event, audience, hours])).toMatchObject({ code: "22023", message: "this notice was already sent for that meeting" });
+        expect(await waiting()).toEqual({ sends: 1, misses: 1, hours: 3 });
+      }
+    });
+  });
+
   it("refuses members, other chapters' meetings and a switched-off organization, and expires instead of announcing a started meeting", async () => {
     await withFixture(async (client, ids, { as, asScheduler, refused, one, setSwitch }) => {
       const record = await minutes(client, ids, as);

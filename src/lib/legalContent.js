@@ -18,4 +18,4 @@ export const PRIVACY_EFFECTIVE_DATE = null;
 // sha256 prefix over every legal.* / landing.interestConsent /
 // landing.aiDisclosure catalog line in both locales. Recompute (the failing
 // test prints instructions) and move the date forward in the same commit.
-export const LEGAL_COPY_FINGERPRINT = "13f8885a3bc517e3";
+export const LEGAL_COPY_FINGERPRINT = "ca3d79b0871784a1";

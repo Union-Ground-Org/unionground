@@ -1,12 +1,12 @@
 import { homeTakeoverCatalogueSpanish } from "./locales/es/namespaces/homeTakeover.js";
-// Member Home takeover for the newest unread steward message and broadcast
-// (REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001), split out of the
+// Member Home takeover for the newest unread steward message and broadcast, split out of the
 // src/lib/i18n.js barrel like getApp.js. This file is the ONLY declaration of
 // every `homeTakeover.` key and of this record's `settings.def.` keys; the
-// barrel spreads it back into `catalogue`, so `t()` is unchanged.
+// barrel spreads it back into `catalogue`, so `t` is unchanged.
 export const homeTakeoverCatalogue = {
   en: {
     "homeTakeover.region": "Unread updates",
+    "homeTakeover.loadFailed": "We couldn't load unread updates.",
     "homeTakeover.messageEyebrow": "Message from a committee member",
     "homeTakeover.messageFrom": "{name} wrote to you",
     "homeTakeover.messageFromSteward": "A committee member wrote to you",

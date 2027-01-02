@@ -1,8 +1,8 @@
 import { homeNudgesCatalogueSpanish } from "./locales/es/namespaces/homeNudges.js";
-// Member Home nudges (REQ-UG-HOME-NUDGES-20261001), split out of the
+// Member Home nudges, split out of the
 // src/lib/i18n.js barrel like getApp.js. This file is the ONLY declaration of
 // every `homeNudge.` key and of this record's `settings.def.` keys; the barrel
-// spreads it back into `catalogue`, so `t()` is unchanged.
+// spreads it back into `catalogue`, so `t` is unchanged.
 export const homeNudgesCatalogue = {
   en: {
     "homeNudge.onboardingTitle": "Complete your onboarding",

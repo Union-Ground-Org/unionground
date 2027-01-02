@@ -1,0 +1,138 @@
+.sg-app[data-fern-layout] [data-fern-coordination].coord-desk {
+  min-width: 0;
+  padding: clamp(12px, 2.5vw, 28px);
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] > :is(.coord-header, .phead) {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] #coordination-title {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] > .coord-header :is(.coord-eyebrow, .phead__eyebrow, .phead__sub, .coord-intro) {
+  color: var(--sg-light-brand-tint-2);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-tabs {
+  flex-wrap: wrap;
+  padding: 16px 0;
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-tabs > :is(.workspace-routed-tab, button) {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 8px 13px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-tabs > :is(.workspace-routed-tab, button)[aria-selected="true"] {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-layout[data-fern-coordination-full] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-section-head {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-fern-records {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-fern-records > strong {
+  font: 800 22px/1.1 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] :is(.coord-card, .coord-form, .coord-table-card, .coord-state) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  column-gap: clamp(12px, 2vw, 20px);
+}
+
+/* Rows of cards keep the workspace layout's spacing as the card's bottom margin (the
+   cards share subgrid rows, see organizationCoordination.css). */
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-grid > .coord-card {
+  margin-bottom: clamp(12px, 2vw, 20px);
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-card__more { min-height: 48px; }
+
+/* Only the kind badge takes the brand tint; the
+   status is a toned chip (components/chip.css). */
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-badge {
+  color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-tint);
+}
+.sg-app[data-fern-layout] [data-fern-coordination] :is(.coord-badge, .coord-status) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-button { min-height: 48px; }
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-form .coord-form-feedback__error { color: var(--sg-light-danger); }
+
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-button:focus-visible,
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-tabs > :is(.workspace-routed-tab, button):focus-visible,
+.sg-app[data-fern-layout] [data-fern-coordination] .coord-form label > :is(input, select, textarea):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-coordination] .coord-card { animation: fern-coordination-rise 220ms ease-out backwards; }
+  .sg-app[data-fern-layout] [data-fern-coordination] .coord-card:nth-child(2n) { animation-delay: 35ms; }
+}
+
+@keyframes fern-coordination-rise {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}

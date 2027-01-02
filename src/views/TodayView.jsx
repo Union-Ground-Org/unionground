@@ -1,34 +1,52 @@
-import { quorumTurnoutText } from "../lib/quorumTurnout.js";
-import { eventDisplayDate, eventModelLabels } from "../lib/eventModel.js";
+import { eventDisplayDate, isUpcomingMemberEvent } from "../lib/eventModel.js";
+import { memberEventTimingLabel } from "../lib/memberEventTiming.js";
 import { useId, useMemo, useRef, useState } from "react";
-import {
-  BookOpenCheck, CalendarDays, ChartNoAxesColumnIncreasing, Compass,
-  Flag, FolderKanban, ListChecks, Mail, Megaphone, Network, Phone, Search,
-  TimerReset, UserRoundSearch, Vote,
-} from "lucide-react";
+import { BookOpenCheck, Flag, CalendarDays, ChartNoAxesColumnIncreasing, Compass, FolderKanban, ListChecks, Mail, Megaphone, Network, Phone, Search, TimerReset, UserRoundSearch, Vote } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { localeFor } from "../lib/i18n.js";
+import { localeFor, t as translate } from "../lib/i18n.js";
+import { formatCalendarDay, formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { wallClockMillis } from "../lib/zoneTime.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
-import { HomeGuidanceSlot } from "../features/memberHome/ChoosePasswordCard.jsx";
-import { currentHomeFeed, homeRelevantEvents, HOME_FEED_PAGE } from "../lib/homeFeed.js";
+import { currentHomeFeed, homeEventWhen, homeRelevantEvents, homeViewerTimeZone, HOME_FEED_PAGE } from "../lib/homeFeed.js";
+import { useGroupTimeZones } from "../lib/groupTimeZones.js";
+import { BallotReceiptsReadError, EventsReadError, OrganizationSurveysReadError } from "../components/SnapshotReadError.jsx";
 import { WhatMattersNowCard } from "../features/memberHome/WhatMattersNowCard.jsx";
-import { taskKey } from "../lib/kanban.js";
+import { taskKey, taskStatusLabel } from "../lib/kanban.js";
+import { HomeGuidanceSlot } from "../features/memberHome/ChoosePasswordCard.jsx";
 import { HomeNudgeSlot } from "../features/memberHome/HomeNudgeSlot.jsx";
-import { homeEmptyStewardKey, stewardContactChannels } from "../lib/stewardConversations.js";
+import { homeEmptyStewardKey, stewardContactChannels, stewardsForViewer } from "../lib/stewardConversations.js";
+import { FIND_STEWARD_ID } from "../lib/homeStewardShortcut.js";
 import { SetupTwoStepNotice } from "../features/orgSetup/SetupTwoStepNotice.jsx";
 import { WelcomeBackScreen, useWelcomeBack } from "../features/memberHome/WelcomeBack.jsx";
 import { LearningHomeCard } from "../features/learningContent/LearningHomeCard.jsx";
 import { HomeTakeover } from "../features/memberHome/HomeTakeover.jsx";
 import "./homeStewardRoster.css";
 import { IssueSignalBanner } from "../features/issueIntelligence/IssueSignals.jsx";
-import { homeGreetingKey } from "../lib/homeGreeting.js";
 import { voiceAvailabilityLabel } from "../lib/voiceAvailability.js";
 import { highestOfficeKey } from "../lib/staffPlaneStyles.js";
-import { seededRoleLine } from "../lib/seededLabels.js";
 import { campaignStageLabel } from "../lib/lifecycleMetrics.js";
+import { seededRoleLine } from "../lib/seededLabels.js";
+import { homeGreetingKey } from "../lib/homeGreeting.js";
+import { quorumTurnoutText } from "../lib/quorumTurnout.js";
+import { FernHomeActions, FernHomeHeading, NextDeadlineCard, fernHomeParts } from "../features/memberHome/FernHome.jsx";
+import { PersistentHomeBoard } from "../features/memberHome/StaffHomeBoard.jsx";
+import { useHomeLayout } from "../features/memberHome/useHomeLayout.js";
+import { HOME_DEFAULT_ORDER } from "../lib/homeLayout.js";
+import { ProfilePhoto } from "../features/profilePhoto/ProfilePhoto.jsx";
 
-// Union Ground marks a campaign pulse with a flag and carries organizing
-// meetings as plan items too.
+
+// A free-text profile can keep an office name from either language. Match
+// complete titles only; the Spanish display catalogue may not be loaded in English.
+const PROFILE_OFFICE_ALIASES = {
+  "demo.hatAdmin": ["Administrator", "Administrador", "Administrador/a", "Administradora"],
+  "demo.hatVp": ["Presidente", "Presidente/a", "Presidenta"],
+  "demo.hatCoordinator": ["Coordinator", "Coordinador", "Coordinadora", "Coordinadora de quejas", "Coordinador/a de quejas"],
+  "demo.hatAdvisor": ["Asesor", "Asesor/a", "Asesora"],
+  "demo.hatSteward": ["Delegado", "Delegado/a", "Delegada"],
+  "access.role.secretary": ["Secretario/a", "Secretario", "Secretaria"],
+  "access.role.records": ["Solo registros"],
+  "access.role.treasurer": ["Tesorero/a", "Tesorero", "Tesorera"],
+};
 const PLAN_ICON_BY_KIND = { ballot: Vote, pulse: Flag, lesson: BookOpenCheck, meeting: CalendarDays };
 
 function PlanKindIcon({ kind, size = 18 }) {
@@ -47,20 +65,14 @@ export function greetingKeyForHour(hour) {
   return "today.greetingEvening";
 }
 
-// One label for both event shapes in the data: fallback's member event carries
-// dateLabel/timeLabel, staff-authored events carry startsLabel.
-function eventWhen(event, lang) {
-  if (event.eventKind || event.endsAt) return eventModelLabels(event, lang).startsLabel;
-  return event.startsLabel ?? [event.dateLabel, event.timeLabel].filter(Boolean).join(" · ");
-}
-
 // The design's Coming-up date badge (18 / JUN). Staff events carry a raw
 // startsAt; the demo fallback rows carry only "Jul 30"-style labels, so the
 // label is the fallback parse rather than an invented date.
-function eventBadge(event, lang) {
+function eventBadge(event, lang, viewerZone) {
   if (event.startsAt || event.eventDate) {
     const date = eventDisplayDate(event);
-    return { day: String(date.getDate()), month: date.toLocaleDateString(localeFor(lang), { month: "short" }) };
+    const timeZone = event.eventDate ? undefined : viewerZone;
+    return { day: date.toLocaleDateString(localeFor(lang), { timeZone, day: "numeric" }), month: date.toLocaleDateString(localeFor(lang), { timeZone, month: "short" }) };
   }
   const [month, day] = String(event.dateLabel || "").split(" ");
   return day ? { day, month } : null;
@@ -104,47 +116,48 @@ export function myOpenTasks(tasks, memberId) {
     });
 }
 
-// The feed's icon per row kind — the same lucide language the rest of Home
-// speaks (megaphone broadcasts, calendar events, ballot votes).
+// Keep the newest twenty entries visible until the member explicitly opens
+// the remaining current updates. The disclosure stays keyboard accessible.
 function HomeFeedSection({ data, onOpenMessages }) {
   const { t, lang } = useLang();
+  const viewerZone = homeViewerTimeZone(useGroupTimeZones()?.zones, data.member?.chapterId);
   const feed = useMemo(() => currentHomeFeed(data), [data]);
-  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const listId = useId();
+  const visible = showAll ? feed.length : HOME_FEED_PAGE;
   if (feed.length === 0) return null;
-  const thisYear = new Date().getFullYear();
-  const dateLabel = (at) => {
-    const date = new Date(at);
-    return date.toLocaleDateString(localeFor(lang), {
-      month: "short", day: "numeric", ...(date.getFullYear() !== thisYear ? { year: "numeric" } : {}),
-    });
-  };
   return (
     <section className="home-feed" aria-label={t("today.feedTitle")}>
       <div className="home-section-label">{t("today.feedTitle")}</div>
       <div className="home-rows" id={listId}>
-        {(expanded ? feed : feed.slice(0, HOME_FEED_PAGE)).map((item) => {
-          const Row = onOpenMessages ? "button" : "div";
-          const meta = [dateLabel(item.at), t("today.feedBroadcast"), item.body].filter(Boolean).join(" · ");
+        {feed.slice(0, visible).map((item) => {
+          const open = onOpenMessages ?? null;
+          const Row = open ? "button" : "div";
+          const meta = [
+            formatGroupMoment(item.at, lang, viewerZone),
+            t("today.feedBroadcast"),
+            item.body,
+          ].filter(Boolean).join(" · ");
           return (
-            <Row className="home-row" key={item.id} {...(onOpenMessages ? { type: "button", onClick: onOpenMessages } : {})}>
-              <span className="home-row__icon" aria-hidden="true"><Megaphone size={18} /></span>
+            <Row className="home-row" key={item.id} {...(open ? { type: "button", onClick: open } : {})}>
+              <span className="home-row__icon" aria-hidden="true">{<Megaphone size={18} />}</span>
               <span className="home-row__copy"><strong>{item.title}</strong><small>{meta}</small></span>
-              {onOpenMessages && <span className="home-row__chev" aria-hidden="true">›</span>}
+              {open && <span className="home-row__chev" aria-hidden="true">›</span>}
             </Row>
           );
         })}
       </div>
-      {feed.length > HOME_FEED_PAGE && (
-        <button type="button" className="home-feed__more" aria-controls={listId} aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-          {expanded ? t("today.feedShowRecent") : t("today.feedShowAll", { count: feed.length })}
-        </button>
-      )}
+      {/* The button says how many more it shows; "Show all (25)"
+          under twenty rows read as if nothing was left to show. */}
+      {feed.length > HOME_FEED_PAGE && <button type="button" className="dialog-secondary"
+        aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)}>
+        {showAll ? t("today.feedShowRecent") : t("today.feedShowMore", { more: feed.length - HOME_FEED_PAGE, total: feed.length })}
+      </button>}
     </section>
   );
 }
 
-// Find my steward / Contact my steward (owner order 2026-09-22). This is the
+// Find my steward / Contact my steward. This is the
 // member's entry to representation, so it renders identically on desktop and
 // phone — a desktop-only card would recreate exactly the dead end the record
 // describes.
@@ -158,30 +171,35 @@ function HomeFeedSection({ data, onOpenMessages }) {
 // phone a steward has not published themselves, so the in-app conversation is
 // the only affordance until a steward writes their own preference.
 //
-// BUG-UG-WEB-HOME-STEWARD-LIST-UNCAPPED-20261002: Home shows the first
+// Home shows the first
 // STEWARD_HOME_CAP rows of the roster, so its height no longer grows with the
 // chapter. "See all N" opens the whole roster in place (the roster is already
 // loaded, so every steward stays reachable) and "Show fewer" closes it again.
+//
+// The card applies the guide's availability rule (stewardsForViewer),
+// so when nobody could receive a steward message it names nobody and points
+// to the chapter's officers instead.
 const STEWARD_HOME_CAP = 3;
 
-function StewardCard({ stewards, emptyKey = "today.findStewardEmpty", onContactSteward, onOpenOrgStructure }) {
+function StewardCard({ emptyKey, stewards, viewerId = null, messageAvailable = null, onContactSteward, onOpenOrgStructure, fern = false }) {
   const { t } = useLang();
   const listId = useId();
   const [showAll, setShowAll] = useState(false);
-  const list = Array.isArray(stewards) ? stewards : [];
+  const { others: list, self, unavailable } = stewardsForViewer(stewards, viewerId, messageAvailable);
   const capped = list.length > STEWARD_HOME_CAP;
   const shown = capped && !showAll ? list.slice(0, STEWARD_HOME_CAP) : list;
   return (
-    <section className="home-card home-steward" aria-labelledby="home-steward-title">
+    <section className="home-card home-steward" id={FIND_STEWARD_ID} tabIndex={-1} aria-labelledby="home-steward-title">
       <header className="home-steward__head">
         <span className="home-steward__icon" aria-hidden="true"><UserRoundSearch size={18} /></span>
         <div>
-          <h2 id="home-steward-title">{t("today.findSteward")}</h2>
+          {fern && list.length > 0 ? <span className="fern-home-team__label">{t("fernHome.team")}</span> : null}
+          <h2 id="home-steward-title">{t("nav.findSteward")}</h2>
           <p>{t("today.findStewardSub")}</p>
         </div>
       </header>
       {list.length === 0 ? (
-        <p className="home-steward__empty">{t(emptyKey)}</p>
+        <p className="home-steward__empty" role="status">{t(unavailable ? "today.findStewardUnavailable" : self ? "today.findStewardOnlySelf" : emptyKey)}</p>
       ) : (
         <div className="home-steward__list" id={listId}>
           {shown.map((steward) => {
@@ -193,6 +211,11 @@ function StewardCard({ stewards, emptyKey = "today.findStewardEmpty", onContactS
             ].filter(Boolean).join(" · ");
             return (
               <article className="home-steward__row" key={steward.id}>
+                  <ProfilePhoto userId={steward.id} name={steward.name}>
+                    <span className={fern ? "fern-home-avatar" : "profile-photo__initials"} aria-hidden="true">
+                      {name.trim().split(/\s+/u).slice(0, 2).map((part) => part[0]).join("")}
+                    </span>
+                  </ProfilePhoto>
                 <span className="home-steward__copy">
                   <strong>{name}</strong>
                   <small>{meta}</small>
@@ -247,6 +270,9 @@ function StewardCard({ stewards, emptyKey = "today.findStewardEmpty", onContactS
 // learningContent carries the governed quote/mini-lesson card's App wiring
 // (session client, session, selected organization and chapter, language).
 // Absent, Home renders no card.
+// Weekly actions exclude closed ballots and pulses at the call site. The remaining
+// closed rows are still capped to this week, with the existing history
+// fallback and Show all for non-ballot items.
 export const WEEK_ACTIONS_CLOSED_ROWS = 3;
 export const WEEK_ACTIONS_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 export function weekActionRows(planItems, now = Date.now()) {
@@ -262,19 +288,46 @@ export function weekActionRows(planItems, now = Date.now()) {
   return [...open, ...shownClosed];
 }
 
-export function TodayView({ data, desktop = false, campaign = null, onOpenCampaign, compassPins = null, onboardingHud = null, choosePassword = null, homeGuides = null, onPlanAction, onAssistant, onRewards, onOpenReports, onOpenSearch, onOpenEvents, onOpenWorkload, onOpenCases, onOpenMessages, onContactSteward, onOpenOrgStructure, learningContent = null, homeTakeover = null, welcomeBack = null, homeNudges = null, issueSignals = null, onSwitchHat = null }) {
+const NO_CASES = [];
+export function TodayView({ data: snapshot, campaign = null, onOpenCampaign, stewardMessageAvailable = null, orgSetup = null, retrySnapshot = null, desktop = false, fern = false, compassPins = null, onboardingHud = null, homeGuides = null, sessionRestricted = false, onPlanAction, onAssistant, onRewards, onOpenReports, onOpenSearch, onOpenEvents, onOpenWorkload, onOpenCases, onOpenMessages, onOpenVoting, onOpenNotices, stewardDeadlines = null, onContactSteward, onOpenOrgStructure, onSwitchHat = null, learningContent = null, homeTakeover = null, welcomeBack = null, homeNudges = null, choosePassword = null, issueSignals = null, homeLayoutApi = null, memberVitalsApi }) {
+  // Hide cached case inputs immediately when a session is restricted.
+  const cases = sessionRestricted ? null : snapshot.cases ?? NO_CASES;
+  const data = useMemo(() => sessionRestricted ? { ...snapshot, cases: [], conversations: [], metrics: { ...snapshot.metrics, openCases: 0 } }
+    : cases === snapshot.cases || !snapshot.cases ? snapshot : { ...snapshot, cases }, [cases, snapshot, sessionRestricted]);
   const { t, lang } = useLang();
   const { member, planItems } = data;
+  const zones = useGroupTimeZones()?.zones;
+  const eventViewerZone = homeViewerTimeZone(zones, member.chapterId);
   const actionPlanItems = planItems.filter((item) => !item.closed || (item.kind !== "ballot" && item.kind !== "pulse"));
+  const planItemMeta = (item) => {
+    if (item.kind !== "ballot") return item.meta;
+    const closing = formatGroupMoment(item.closesAt, lang, item.timeZone);
+    if (!closing) return t(item.closed ? "data.closed" : "date.open");
+    return `${t("date.closes", { date: closing })}${item.closed ? ` · ${t("data.closed")}` : ""}`;
+  };
   const [showAllActions, setShowAllActions] = useState(false);
+  // The announcement Home's lead is showing, so the
+  // the workspace layout Announcement card shows the newest one the lead is not.
+  const [leadBroadcastId, setLeadBroadcastId] = useState(null);
   const actionsListId = useId();
   const [laterDismissed, setLaterDismissed] = useDeviceParityState("today.laterDismissed", false);
   const [myTasksExpanded, setMyTasksExpanded] = useState(false);
   const myTasksListId = useId();
   const myTasksRef = useRef(null);
-  // REQ-UG-REACTIVATION-WELCOME-BACK-20261001: after a long absence the
+  // Union Ground has no points economy: Home shows no points, tier or streak.
+  const receiptsError = data.ballotReceiptsUnavailable && <section className="home-card">
+    <BallotReceiptsReadError retrySnapshot={retrySnapshot} />
+  </section>;
+  const organizationSurveysError = data.organizationSurveysUnavailable && <section className="home-card">
+    <OrganizationSurveysReadError retrySnapshot={retrySnapshot} />
+  </section>;
+  const voiceAvailability = voiceAvailabilityLabel(planItems, t, data.organizationSurveys, undefined,
+    { ballotsUnavailable: data.ballotReceiptsUnavailable });
+  // After a long absence the
   // first Home of the session is one calm welcome-back screen instead of the
   // full dashboard. The server decides; the member can go straight on.
+  // The person's own card order (one read per Home load).
+  const homeLayout = useHomeLayout(homeLayoutApi);
   const welcome = useWelcomeBack({ data, transport: learningContent });
   if (welcome.show) {
     return (
@@ -282,7 +335,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
         <WelcomeBackScreen
           data={data}
           onDismiss={welcome.dismiss}
-          onOpenUpdates={welcomeBack?.onOpenUpdates ?? onOpenMessages ?? null}
+          onOpenActivity={welcomeBack?.onOpenActivity ?? null}
           onVote={onPlanAction ?? null}
           onOpenEvents={onOpenEvents ?? null}
           onOpenCase={onOpenCases ? (caseId) => onOpenCases(caseId) : null}
@@ -297,15 +350,24 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
   // phone greeting read the SAME instant, so they can never disagree about
   // which day it is at a midnight render.
   const now = new Date();
-  const todayLabel = now.toLocaleDateString(localeFor(lang), { weekday: "long", month: "long", day: "numeric" });
+  const greetingZone = zones?.released ? eventViewerZone : null;
+  const todayLabel = now.toLocaleDateString(localeFor(lang), {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    ...(greetingZone ? { timeZone: greetingZone } : {}),
+  });
   const officeKey = highestOfficeKey(member, data.roles);
+  // A staff office paused for two-step sign-in is named as paused, never as
+  // an active role; the notice below links to the Security setup.
   const rolesPaused = data.staffMfa?.blocked === true && data.staffMfa?.holdsStaffRole === true;
-  const office = officeKey ? t(officeKey) : null;
-  const officeLabel = office && rolesPaused ? `${office} (${t("today.rolePaused")})` : office;
+  const officeName = officeKey ? t(officeKey) : null;
+  const officeLabel = officeName ? `${officeName}${rolesPaused ? ` (${t("today.rolePaused")})` : ""}` : null;
   const [profileRole, ...profileDetails] = (member.roleLine ?? "").split(" · ");
-  const adminLabels = ["Admin", "Administrator", "Administrador", "Administrador/a", "Administradora"];
-  const duplicatesOffice = office && (profileRole.trim() === office
-    || (officeKey === "demo.hatAdmin" && adminLabels.includes(profileRole.trim())));
+  const profileTitle = profileRole.trim();
+  const duplicatesOffice = officeKey && (profileTitle === officeName
+    || profileTitle === translate("en", officeKey)
+    || PROFILE_OFFICE_ALIASES[officeKey]?.includes(profileTitle));
   const profileLine = duplicatesOffice ? profileDetails.join(" · ") : seededRoleLine(member.roleLine, t);
   const chapterName = member.chapterName?.trim();
   const identityLabels = [
@@ -313,7 +375,9 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
     profileLine,
     member.chapterId && chapterName && chapterName !== member.chapterId ? t("today.chapterContext", { chapter: chapterName }) : null,
   ].filter((label) => label?.trim());
-  const greetingKey = greetingKeyForHour(now.getHours());
+  const viewerWall = greetingZone ? wallClockMillis(now, greetingZone) : null;
+  const greetingKey = greetingKeyForHour(viewerWall != null ? new Date(viewerWall).getUTCHours() : now.getHours());
+
 
   // The ballots behind the design's card set. Hero = first still-open, not-yet
   // voted ballot; the second dark card is the next open ballot, else an open
@@ -329,32 +393,24 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
   const quorumPct = quorumBallot ? Math.min(100, Math.round((quorumBallot.quorum.totalVotes / quorumBallot.quorum.quorumTarget) * 100)) : 0;
 
   // Everything not already surfaced by a dark card or the receipt card lands
-  // in "Next 2 minutes". A
-  // "Later"-dismissed second vote falls back into this list rather than
-  // vanishing from the screen entirely.
+  // in "Next 2 minutes". A "Later"-dismissed second vote falls back into
+  // this list rather than vanishing from the screen entirely.
   const quickItems = actionPlanItems.filter((item) => item !== heroBallot && (item !== secondVote || laterDismissed) && item !== receiptBallot);
   const activeCase = (data.cases ?? []).find((item) => item.status === "active") ?? null;
+  const activeCaseSummary = activeCase
+    ? [activeCase.reference, activeCase.deadline].filter(Boolean).join(" · ")
+    : "";
   // The paired desktop/phone page must expose the same event content. The
   // previous 4-vs-3 display caps made the fourth real event desktop-only.
   // The member loader now returns the whole chapter archive so the Events
   // screen can show attendance history, so "Coming up" has to drop the rows
   // it flags as past — an already-held meeting is not something coming up.
-  const comingUp = homeRelevantEvents(data).filter((item) => item.isPast !== true);
-  const coverage = campaign && campaign.eligibleEstimate
-    ? Math.round((campaign.contactedCount / campaign.eligibleEstimate) * 100)
-    : null;
-  // Union Ground has no points economy, so the
-  // overview counts organizing work only — never points, tiers, or streaks.
-  const overviewTiles = [
-    { key: "cases", value: data.metrics.openCases, label: t("today.openIssues") },
-    coverage === null
-      ? { key: "committee", value: data.metrics.resolvedCases, label: t("today.committeeReady") }
-      : { key: "coverage", value: `${coverage}%`, label: t("today.contactCoverage") },
-  ];
+  const comingUp = homeRelevantEvents(data).filter((item) => isUpcomingMemberEvent(item, now.getTime()));
+  const upcomingEventDetails = (event) => [homeEventWhen(event, lang, eventViewerZone, zones), memberEventTimingLabel(event, now.getTime(), t), event.location]
+    .filter(Boolean).join(" · ");
 
-  // Union Ground's voluntary-participation card and the campaign card that
-  // opens the Organize plane. Both render on desktop and phone (content
-  // parity); the campaign card only when the worker belongs to a campaign.
+  // Taking part is voluntary and never scored; the campaign card opens the
+  // Organize plane, only when the worker belongs to a campaign.
   const participationCard = (
     <section className="week-hero" aria-labelledby="voluntary-participation-title">
       <div className="week-hero__copy">
@@ -381,7 +437,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
 
   const heroVoteCard = heroBallot && (
     <article className="home-vote-hero" aria-label={heroBallot.title}>
-      <div className="home-vote-hero__tag"><span className="home-live-dot" aria-hidden="true" /><span>{t("today.liveTag")} · {heroBallot.meta} · {t("today.details")} ›</span></div>
+      <div className="home-vote-hero__tag"><span className="home-live-dot" aria-hidden="true" /><span>{t("today.liveTag")} · {planItemMeta(heroBallot)} · {t("today.details")} ›</span></div>
       <h2>{heroBallot.title}</h2>
       {heroBallot.quorum?.quorumTarget ? (
         <p className="home-vote-hero__meta">
@@ -411,7 +467,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
 
   const secondVoteCard = secondVote && !laterDismissed && (
     <article className="home-vote-hero home-vote-hero--second" aria-label={secondVote.title}>
-      <div className="home-vote-hero__tag"><span className="home-vote-hero__badge">{t(secondVote.kind === "pulse" ? "today.openSurvey" : "today.openVote")}</span><span className="home-vote-hero__tagmeta">{t(secondVote.kind === "pulse" ? "voting.surveysKicker" : "today.chapterVote")} · {secondVote.meta}</span></div>
+      <div className="home-vote-hero__tag"><span className="home-vote-hero__badge">{t(secondVote.kind === "pulse" ? "today.openSurvey" : "today.openVote")}</span><span className="home-vote-hero__tagmeta">{t(secondVote.kind === "pulse" ? "voting.surveysKicker" : "today.chapterVote")} · {planItemMeta(secondVote)}</span></div>
       <h2>{secondVote.title}</h2>
       <div className="home-vote-hero__row">
         <button className="home-vote-hero__cta" type="button" onClick={() => onPlanAction(secondVote)}>{t(secondVote.kind === "pulse" ? "dialogs.submitAnswer" : "today.castMyVote")}</button>
@@ -421,7 +477,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
   );
 
   const quorumCard = quorumBallot && (
-    <button className="home-quorum" type="button" onClick={() => onPlanAction(quorumBallot)} aria-label={`${t("today.chapterQuorum")} — ${quorumBallot.quorum.totalVotes} / ${quorumBallot.quorum.quorumTarget}`}>
+    <button className="home-quorum" type="button" onClick={() => onPlanAction(quorumBallot)}>
       <span className="home-quorum__top"><strong>{t("today.chapterQuorum")} <i aria-hidden="true">›</i></strong><b>{quorumBallot.quorum.totalVotes} / {quorumBallot.quorum.quorumTarget}</b></span>
       <span className="home-quorum__track" aria-hidden="true"><span style={{ width: `${quorumPct}%` }} /></span>
       <small>{quorumLeft > 0 ? t("today.quorumMore", { count: quorumLeft }) : t("today.quorumReached")}</small>
@@ -438,7 +494,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
   const visibleMyTasks = myTasksExpanded ? myTasks : myTasks.slice(0, MY_TASK_LIMIT);
   const myTasksCanExpand = myTasks.length > MY_TASK_LIMIT;
   const myTasksCard = myTasks.length > 0 && (
-    <section ref={myTasksRef} tabIndex={-1} className="home-card home-mytasks" aria-label={t("today.myTasks")}>
+    <section className="home-card home-mytasks" aria-label={t("today.myTasks")} ref={myTasksRef} tabIndex={-1}>
       <h2>{t("today.myTasks")}</h2>
       <p className="home-mytasks__summary" aria-live="polite">
         {t("today.myTasksSummary", { visible: visibleMyTasks.length, count: myTasks.length })}
@@ -446,12 +502,10 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
       <div className="home-mytasks__list" id={myTasksListId}>
         {visibleMyTasks.map((task) => {
           const key = taskKey(task, member.chapterId);
-          const due = task.dueDate
-            ? new Date(`${task.dueDate}T00:00:00`).toLocaleDateString(localeFor(lang), { month: "short", day: "numeric" })
-            : null;
+          const due = formatCalendarDay(task.dueDate, lang) || null;
           const meta = [
             key,
-            t(`tasks.status.${task.status}`),
+            taskStatusLabel(t, task.status),
             due ? t("today.myTasksDue", { date: due }) : null,
           ].filter(Boolean).join(" · ");
           return (
@@ -485,55 +539,100 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
     </section>
   );
 
-  // REQ-UG-MEMBER-WHAT-MATTERS-NOW-20261001: one ranked next action per
-  // visit, the same on desktop and phone. A case action opens that case.
+  // One ranked next action per
+  // visit, the same on desktop and phone. A case action opens that case; an
+  // assigned task opens Home's own "Assigned to you" list.
   const whatMattersCard = (
     <WhatMattersNowCard
       data={data}
       onOpenCase={onOpenCases ? (caseId) => onOpenCases(caseId) : null}
+      onMessageSteward={onOpenMessages ?? null}
       onVote={onPlanAction ?? null}
       onOpenEvents={onOpenEvents ? () => onOpenEvents() : null}
-      onOpenNotices={homeTakeover?.onOpenBroadcast ?? onOpenMessages}
-      onOpenTasks={myTasks.length ? (taskId) => {
-        if (!visibleMyTasks.some((task) => String(task.id) === taskId)) setMyTasksExpanded(true);
+      onOpenNotices={homeTakeover?.onOpenBroadcast ?? onOpenMessages ?? null}
+      onOpenTasks={myTasks.length ? () => {
         myTasksRef.current?.scrollIntoView?.({ block: "start" });
-        myTasksRef.current?.focus({ preventScroll: true });
+        myTasksRef.current?.focus?.({ preventScroll: true });
       } : null}
       onOpenStewardDesk={onSwitchHat ? () => onSwitchHat("steward") : null}
+      orgSetup={orgSetup}
+      retrySnapshot={retrySnapshot}
+      onOpenOrgSetup={onSwitchHat ? () => onSwitchHat("admin") : null}
     />
   );
-  // REQ-UG-HOME-NUDGES-20261001: at most one nudge (onboarding, then
+  // At most one nudge (onboarding, then
   // passkey), never during the welcome tour, the same on desktop and phone.
-  const guidance = (
-    <HomeGuidanceSlot choosePassword={choosePassword} onboardingHud={onboardingHud}>
-      {homeNudges ? <HomeNudgeSlot data={data} transport={learningContent} {...homeNudges} /> : null}
-    </HomeGuidanceSlot>
-  );
+  const regularNudge = homeNudges ? <HomeNudgeSlot data={data} transport={learningContent} {...homeNudges} /> : null;
+  const nudgeSlot = <HomeGuidanceSlot choosePassword={choosePassword} onboardingHud={onboardingHud}>{regularNudge}</HomeGuidanceSlot>;
 
   // One compact card, the same on desktop and phone (content parity).
   const learningCard = learningContent ? <LearningHomeCard {...learningContent} /> : null;
 
-  const stewardCard = (
+  const stewardCard = sessionRestricted ? null : (
     <StewardCard
-      // A member with no campaign, or an admin who can name one, gets the step
-      // that applies to them instead of the generic empty line.
+      fern={fern}
       emptyKey={homeEmptyStewardKey(data, "today.findStewardEmpty")}
       stewards={data.chapterStewards}
+      viewerId={data.member?.id ?? null}
+      messageAvailable={stewardMessageAvailable}
       onContactSteward={onContactSteward}
       onOpenOrgStructure={onOpenOrgStructure}
     />
   );
 
+  const firstContact = fern && !sessionRestricted && onContactSteward
+    ? stewardsForViewer(data.chapterStewards, member.id, stewardMessageAvailable).others[0] : null;
+  const fernHeading = fern && (
+    <FernHomeHeading title={t(desktop ? homeGreetingKey(data) : greetingKey, { name: member.firstName })}
+      subtitle={<><p className="today-identity">{[todayLabel, ...identityLabels].join(" · ")}</p><p>{voiceAvailability}</p></>}>
+      <FernHomeActions ballot={data.ballotReceiptsUnavailable ? null : openBallots.find((item) => !item.participated)} onPlanAction={onPlanAction}
+        onContact={firstContact ? () => onContactSteward(firstContact) : null} />
+      {!desktop && onOpenReports ? <button className="fern-home-pill" type="button" onClick={onOpenReports}>
+        <ChartNoAxesColumnIncreasing size={16} aria-hidden="true" />{t("today.myReports")}
+      </button> : null}
+      {onOpenSearch ? <button className="fern-home-pill" type="button" onClick={onOpenSearch}>
+        <Search size={16} aria-hidden="true" />{t("today.searchLocal")}
+      </button> : null}
+    </FernHomeHeading>
+  );
+  const fernParts = fern ? fernHomeParts({ data, sessionRestricted, showRewards: true, leadBroadcastId,
+    roster: stewardCard, onPlanAction, onOpenVoting, onOpenCase: onOpenCases, onOpenNotices, onRewards, onRetryHome: retrySnapshot,
+    onOpenEvents, vitalsApi: memberVitalsApi,
+    onOpenAnnouncement: homeTakeover?.onOpenBroadcast ? (broadcast) => homeTakeover.onOpenBroadcast(broadcast.id) : null }, t) : {};
+  // The the workspace layout dashboard's parts, each its own card. In four columns the
+  // week and the stewards are half width and the rest a quarter, except the
+  // next deadline, which takes the whole row there; in two columns it is one column.
+  const fernCards = [
+    { key: "week", size: "half", node: fernParts.week },
+    { key: "announcement", size: "quarter", node: fernParts.announcement },
+    { key: "ballots", size: "quarter", node: fernParts.ballots },
+    { key: "deadline", size: "row", node: fernParts.deadline },
+  ];
+  // The stewards card keeps its own state (a photo being opened, the whole
+  // roster shown), it lives in a host that
+  // moves when Home's rearranging controls arrive instead of being drawn
+  // afresh; a tap made before that step is no longer lost.
+  const persistentCards = [fern
+    ? { key: "team", size: "half", node: fernParts.team }
+    : { key: "steward", size: desktop ? "half" : undefined, node: stewardCard },
+  // Reads its policy and its item on mount: drawn afresh when the board starts
+  // to rearrange, it left the page until both were answered a second time.
+  { key: "learning", size: desktop ? "half" : undefined, node: learningCard }];
+  // Under the steward hat, the next step deadline on the cases they handle.
+  const stewardDeadline = !fern && stewardDeadlines ? <NextDeadlineCard cases={stewardDeadlines.cases} unavailable={stewardDeadlines.unavailable}
+    memberTimeZone={data.member?.timeZone} onOpenCase={onOpenCases} onRetry={retrySnapshot} /> : null;
   const parityActions = (onAssistant || onOpenWorkload || (activeCase && onOpenCases)) && (
     <section className="home-card home-parity-actions" aria-label={t("today.nextTwo")}>
       {onOpenWorkload && (
         <button className="home-row" type="button" onClick={onOpenWorkload}>
           <span className="home-row__icon" aria-hidden="true"><TimerReset size={18} /></span>
           <span className="home-row__copy"><strong>{t("today.logWorkload")}</strong><small>{t("today.logWorkloadSub")}</small></span>
+          
+          <span className="home-row__chev" aria-hidden="true">›</span>
         </button>
       )}
       {onAssistant && (
-        <button className="home-row home-row--compass" type="button" onClick={onAssistant}>
+        <button className="home-row" type="button" onClick={onAssistant}>
           <span className="home-row__icon" aria-hidden="true"><Compass size={18} /></span>
           <span className="home-row__copy"><strong>{t("today.askCompass")}</strong><small>{t("today.askCompassSub")}</small></span>
           <span className="home-row__chev" aria-hidden="true">›</span>
@@ -542,7 +641,7 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
       {activeCase && onOpenCases && (
         <button className="home-row" type="button" onClick={onOpenCases}>
           <span className="home-row__icon" aria-hidden="true"><FolderKanban size={18} /></span>
-          <span className="home-row__copy"><strong>{t("today.checkCase")}</strong><small>{[activeCase.reference, activeCase.deadline].filter(Boolean).join(" · ")}</small></span>
+          <span className="home-row__copy"><strong>{t("today.checkCase")}</strong><small>{activeCaseSummary}</small></span>
           <i className="home-row__alert" aria-hidden="true" />
         </button>
       )}
@@ -550,88 +649,66 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
   );
 
   // ---- Desktop: the prototype's dashboard canvas ----
+  // One ordered list of cards (HomeBoard), in the person's own order
+  // when they have one. The heading, notices and read errors stay above it.
   if (desktop) {
     const openVote = heroBallot;
-    const weeklyRows = weekActionRows(actionPlanItems, now.getTime());
-    return (
-      <div className="screen screen--today home home--desktop">
-        <header className="home-ph">
-          <div>
-            <h1>{t(homeGreetingKey(data), { name: member.firstName })}</h1>
-            <p className="today-identity">{[todayLabel, ...identityLabels].join(" · ")}</p>
-            <p className="today-identity">{voiceAvailabilityLabel(planItems, t, data.organizationSurveys)}</p>
-          </div>
-          {onOpenSearch && <button className="home-search" type="button" onClick={onOpenSearch}><Search size={16} aria-hidden="true" />{t("today.searchLocal")}</button>}
-        </header>
-        <SetupTwoStepNotice staffMfa={data.staffMfa} home />
-        {/* REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001 */}
-        {homeTakeover && <HomeTakeover data={data} transport={learningContent} {...homeTakeover} />}
-        {issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="today" />}
-        {compassPins}
-
-        <section className="home-mobile-overview" aria-label={t("today.participationEyebrow")}>
-          {overviewTiles.map((tile) => <article className="home-tile" key={tile.key}><strong>{tile.value}</strong><span>{tile.label}</span></article>)}
-        </section>
-        {campaignCard}
-        {participationCard}
-        {whatMattersCard}
-
-        <div className={weeklyRows.length > 0 ? "home-grid" : undefined}>
-          {weeklyRows.length > 0 && (
-            <section className="home-card home-actions" aria-label={t("today.weekActions")}>
+    const weeklyRows = weekActionRows(actionPlanItems);
+    const hasWeeklyRows = weeklyRows.length > 0;
+    const weekActionsCard = hasWeeklyRows && (
+      <section className="home-card home-actions" aria-label={t("today.weekActions")}>
               <header className="home-actions__head">
                 <h2>{t("today.weekActions")}</h2>
               </header>
               <div id={actionsListId}>
-                {(showAllActions ? actionPlanItems : weeklyRows).map((item) => (
-                  <article className="home-action-row" key={item.id}>
-                    <span className="home-action-row__icon" aria-hidden="true"><PlanKindIcon kind={item.kind} /></span>
-                    <div>
-                      <strong className={item.closed ? "home-action-row--done" : undefined}>{item.title}</strong>
-                      <small>{item.meta}</small>
-                      {item.quorum?.quorumTarget ? <small className="plan-row__quorum">{t("today.quorumVoted", { votes: item.quorum.totalVotes, target: item.quorum.quorumTarget })}</small> : null}
-                      {item.receiptCode ? <small className="plan-row__receipt">{t("today.receipt", { code: item.receiptCode })}</small> : null}
-                    </div>
-                    <button className="home-action-row__cta" type="button" disabled={Boolean(item.closed)} onClick={() => onPlanAction(item)}>{item.kind === "ballot" && item.receiptCode ? t("data.voted") : item.action} ›</button>
-                  </article>
-                ))}
+                {(showAllActions ? actionPlanItems : weeklyRows).map((item) => {
+                  const action = item.kind === "ballot" && item.receiptCode ? t("data.voted") : item.action;
+                  return (
+                    <article className="home-action-row" key={item.id}>
+                      <span className="home-action-row__icon" aria-hidden="true"><PlanKindIcon kind={item.kind} /></span>
+                      <div>
+                        <strong className={item.closed ? "home-action-row--done" : undefined}>{item.title}</strong>
+                        <small>{planItemMeta(item)}</small>
+                        {item.quorum?.quorumTarget ? <small className="plan-row__quorum">{quorumTurnoutText(t, item.quorum)}</small> : null}
+                        {item.receiptCode ? <small className="plan-row__receipt">{t("today.receipt", { code: item.receiptCode })}</small> : null}
+                      </div>
+                      
+                      {/* blocked-control: a closed item's row says Closed in its meta line beside this button, and its name says it too. */}
+                      <button className="home-action-row__cta" type="button" disabled={Boolean(item.closed)} aria-label={[t("today.namedAction", { action, title: item.title }), item.closed ? t("data.closed") : null].filter(Boolean).join(", ")} onClick={() => onPlanAction(item)}>{action} <span aria-hidden="true">›</span></button>
+                    </article>
+                  );
+                })}
               </div>
-              {!showAllActions && actionPlanItems.length > weeklyRows.length && (
+              {!showAllActions && actionPlanItems.length > weeklyRows.length ? (
                 <button type="button" className="dialog-secondary" aria-expanded={false} aria-controls={actionsListId} onClick={() => setShowAllActions(true)}>
-                  {t("today.feedShowAll", { count: actionPlanItems.length })}
+                  {t("today.feedShowMore", { more: actionPlanItems.length - weeklyRows.length, total: actionPlanItems.length })}
                 </button>
-              )}
+              ) : null}
             </section>
-          )}
-
-          <aside className="home-side" aria-label={t("today.comingUp")}>
-            {openVote && (
-              <section className="home-card home-vote" aria-label={t("today.openVote")}>
-                <div className="home-vote__head"><Vote size={17} aria-hidden="true" /><strong>{t("today.openVote")}</strong><span className="home-vote__closes">{openVote.meta}</span></div>
+    );
+    const openVoteCard = openVote && (
+      <section className="home-card home-vote" aria-label={t("today.openVote")}>
+                <div className="home-vote__head"><Vote size={17} aria-hidden="true" /><strong>{t("today.openVote")}</strong><span className="home-vote__closes">{planItemMeta(openVote)}</span></div>
                 <h2>{openVote.title}</h2>
                 <div className="home-vote__row">
                   <button className="home-vote__cta" type="button" onClick={() => onPlanAction(openVote)}>{t("today.castVote")}</button>
                   <button className="home-vote__alt" type="button" onClick={() => onPlanAction(openVote)}>{t("today.readSummary")}</button>
                 </div>
-                {openVote.quorum?.quorumTarget ? <p className="home-vote__caption">{t("today.quorumVoted", { votes: openVote.quorum.totalVotes, target: openVote.quorum.quorumTarget })} · {t("today.tapForDetails")} ›</p> : null}
+                {openVote.quorum?.quorumTarget ? <p className="home-vote__caption">{quorumTurnoutText(t, openVote.quorum)} · {t("today.tapForDetails")} ›</p> : null}
               </section>
-            )}
-            {receiptCard}
-            {guidance}
-            {learningCard}
-            {stewardCard}
-            {myTasksCard}
-            {comingUp.length > 0 && (
-              <section className="home-card home-coming">
+    );
+    const comingUpCard = (comingUp.length > 0 || data.eventsUnavailable) && (
+      <section className="home-card home-coming">
                 <h2>{t("today.comingUp")}</h2>
+                {data.eventsUnavailable && <EventsReadError retrySnapshot={retrySnapshot} />}
                 <div className="home-coming__list">
                   {comingUp.map((event) => {
-                    const badge = eventBadge(event, lang);
+                    const badge = eventBadge(event, lang, eventViewerZone);
                     const Row = onOpenEvents ? "button" : "div";
                     return (
                       <Row className="home-event" key={event.id} {...(onOpenEvents ? { type: "button", onClick: onOpenEvents } : {})}>
                         <span className="home-event__badge" aria-hidden="true">{badge ? <><b>{badge.day}</b><small>{badge.month}</small></> : <CalendarDays size={18} />}</span>
-                        <span className="home-event__copy"><strong>{event.title}</strong><small>{eventWhen(event, lang)}{event.location ? ` · ${event.location}` : ""}</small></span>
+                        <span className="home-event__copy"><strong>{event.title}</strong><small>{upcomingEventDetails(event)}</small></span>
                         <span className="home-event__chev" aria-hidden="true">›</span>
                       </Row>
                     );
@@ -639,73 +716,67 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
                 </div>
                 {onOpenEvents && <button className="home-allevents" type="button" onClick={onOpenEvents}>{t("today.allEvents")} ›</button>}
               </section>
-            )}
-          </aside>
-        </div>
-        {parityActions}
-        <HomeFeedSection data={data} onOpenMessages={onOpenMessages} />
+    );
+    return (
+      <div className={`screen screen--today home home--desktop`}>
+        {fernHeading || <header className="home-ph">
+          <div>
+            <h1>{t(homeGreetingKey(data), { name: member.firstName })}</h1>
+            <p className="today-identity">{[todayLabel, ...identityLabels].join(" · ")}</p>
+            <p className="today-identity">{voiceAvailability}</p>
+          </div>
+          {onOpenSearch && <button className="home-search" type="button" onClick={onOpenSearch}><Search size={16} aria-hidden="true" />{t("today.searchLocal")}</button>}
+        </header>}
+        <SetupTwoStepNotice staffMfa={data.staffMfa} home />
+        {!sessionRestricted && homeTakeover && <HomeTakeover data={data} transport={learningContent} {...homeTakeover} onShownBroadcastChange={setLeadBroadcastId} />}
+        {issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="today" />}
+        {compassPins}
+        {campaignCard}
+        {participationCard}
+        {receiptsError}
+        {organizationSurveysError}
+        <PersistentHomeBoard fern={fern} layout={homeLayout} defaultOrder={HOME_DEFAULT_ORDER.desktop} cards={persistentCards} inlineCards={[
+          { key: "overview", size: "wide", node: fern ? fernParts.overview : null },
+          { key: "steward-deadline", size: "quarter", node: stewardDeadline },
+          ...fernCards,
+          { key: "what-matters", size: "wide", node: whatMattersCard },
+          { key: "week-actions", size: "half", node: weekActionsCard },
+          { key: "vote", size: "half", node: openVoteCard },
+          { key: "receipt", size: "half", node: receiptCard },
+          { key: "nudges", size: "half", node: nudgeSlot },
+          { key: "tasks", size: "half", node: myTasksCard },
+          { key: "coming-up", size: "half", node: comingUpCard },
+          { key: "next-steps", size: "wide", node: parityActions },
+          { key: "feed", size: "wide", node: <HomeFeedSection data={data} onOpenMessages={onOpenMessages} /> },
+        ]} />
         {homeGuides}
       </div>
     );
   }
 
   // ---- Phone: the prototype's native mobile Home ----
-  return (
-    <div className="screen screen--today home">
-      {/* No .home-topbar here: the logo, organization-and-role line, steward hat
-          pill, bell and avatar are the SHELL's global mobile top bar now, and
-          the prototype's mpg.home page content (line 522 ff.) starts straight
-          at the date line + greeting — everything below is page content. */}
-      <SetupTwoStepNotice staffMfa={data.staffMfa} home />
-      {compassPins}
-      <div className="home-greet">
-        <span className="home-date">{todayLabel}</span>
-        <h1>{t(greetingKey, { name: member.firstName })} 👋</h1>
-        <p>{[t("today.greetSub"), ...identityLabels].join(" · ")}</p>
-        <p>{voiceAvailabilityLabel(planItems, t, data.organizationSurveys)}</p>
-        <div className="home-chips">
-          {onOpenReports && <button className="home-chip home-chip--dark" type="button" onClick={onOpenReports}><ChartNoAxesColumnIncreasing size={16} aria-hidden="true" /> {t("today.myReports")}</button>}
-          {onOpenSearch && <button className="home-chip" type="button" onClick={onOpenSearch}><Search size={16} aria-hidden="true" /> {t("today.searchLocal")}</button>}
-        </div>
-      </div>
-      {/* REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001 */}
-      {homeTakeover && <HomeTakeover data={data} transport={learningContent} {...homeTakeover} />}
-
-      <section className="home-mobile-overview" aria-label={t("today.participationEyebrow")}>
-        {overviewTiles.map((tile) => <article className="home-tile" key={tile.key}><strong>{tile.value}</strong><span>{tile.label}</span></article>)}
-      </section>
-
-      {campaignCard}
-      {participationCard}
-      {whatMattersCard}
-      {issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="today" />}
-      {heroVoteCard}
-      {receiptCard}
-      {secondVoteCard}
-      {quorumCard}
-      {/* BUG-UG-PHONE-WEB-HOME-HIDES-ONBOARDING-GUIDE-20261018: the
-          onboarding guide card rides in the prompt slot, as on desktop (the
-          server already suppresses the onboarding nudge while the guide is
-          active). */}
-      {guidance}
-      {learningCard}
-      {stewardCard}
-      {myTasksCard}
-
-      {(quickItems.length > 0 || onAssistant || (activeCase && onOpenCases) || onOpenWorkload) && (
-        <section aria-label={t("today.nextTwo")}>
+  // The same ordered card list, one column; a long press on a card's
+  // handle starts a drag, so scrolling never moves a card.
+  const overviewCard = fern ? fernParts.overview : null;
+  const nextStepsCard = (quickItems.length > 0 || onAssistant || (activeCase && onOpenCases) || onOpenWorkload) && (
+    <section aria-label={t("today.nextTwo")}>
           <div className="home-section-label">{t("today.nextTwo")}</div>
           <div className="home-rows">
             {onOpenWorkload && (
               <button className="home-row" type="button" onClick={onOpenWorkload}>
                 <span className="home-row__icon" aria-hidden="true"><TimerReset size={18} /></span>
                 <span className="home-row__copy"><strong>{t("today.logWorkload")}</strong><small>{t("today.logWorkloadSub")}</small></span>
+                
               </button>
             )}
             {quickItems.map((item) => (
+              // blocked-control: a closed item's row says Closed in the meta line inside this button.
               <button className="home-row" type="button" key={item.id} disabled={Boolean(item.closed)} onClick={() => onPlanAction(item)}>
                 <span className="home-row__icon" aria-hidden="true"><PlanKindIcon kind={item.kind} /></span>
-                <span className="home-row__copy"><strong>{item.title}</strong>{" "}<small>{item.kind === "ballot" && item.receiptCode ? t("data.voted") : item.meta}</small></span>
+                <span className="home-row__copy">
+                  <strong>{item.title}</strong>{" "}
+                  <small>{item.kind === "ballot" && item.receiptCode ? t("data.voted") : planItemMeta(item)}</small>
+                </span>
                 <span className="home-row__chev" aria-hidden="true">›</span>
               </button>
             ))}
@@ -719,24 +790,24 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
             {activeCase && onOpenCases && (
               <button className="home-row" type="button" onClick={onOpenCases}>
                 <span className="home-row__icon" aria-hidden="true"><FolderKanban size={18} /></span>
-                <span className="home-row__copy"><strong>{t("today.checkCase")}</strong><small>{[activeCase.reference, activeCase.deadline].filter(Boolean).join(" · ")}</small></span>
+                <span className="home-row__copy"><strong>{t("today.checkCase")}</strong><small>{activeCaseSummary}</small></span>
                 <i className="home-row__alert" aria-hidden="true" />
               </button>
             )}
           </div>
         </section>
-      )}
-
-      {comingUp.length > 0 && (
-        <section aria-label={t("today.thisWeek")}>
+  );
+  const thisWeekCard = (comingUp.length > 0 || data.eventsUnavailable) && (
+    <section aria-label={t("today.thisWeek")}>
           <div className="home-section-label">{t("today.thisWeek")}</div>
+          {data.eventsUnavailable && <EventsReadError retrySnapshot={retrySnapshot} />}
           <div className="home-rows">
             {comingUp.map((event) => {
               const Row = onOpenEvents ? "button" : "div";
               return (
                 <Row className="home-row" key={event.id} {...(onOpenEvents ? { type: "button", onClick: onOpenEvents } : {})}>
                   <span className="home-row__icon" aria-hidden="true"><CalendarDays size={18} /></span>
-                  <span className="home-row__copy"><strong>{event.title}</strong><small>{eventWhen(event, lang)}{event.location ? ` · ${event.location}` : ""}</small></span>
+                  <span className="home-row__copy"><strong>{event.title}</strong><small>{upcomingEventDetails(event)}</small></span>
                   {event.rsvpStatus === "going" && <span className="home-row__rsvp">{t("today.rsvpd")} ✓</span>}
                   <span className="home-row__chev" aria-hidden="true">›</span>
                 </Row>
@@ -744,9 +815,49 @@ export function TodayView({ data, desktop = false, campaign = null, onOpenCampai
             })}
           </div>
         </section>
-      )}
-
-      <HomeFeedSection data={data} onOpenMessages={onOpenMessages} />
+  );
+  return (
+    <div className={`screen screen--today home`}>
+      {/* No .home-topbar here: the logo, organization-and-role line, steward hat
+          pill, bell and avatar are the SHELL's global mobile top bar now, and
+          the prototype's mpg.home page content (line 522 ff.) starts straight
+          at the date line + greeting — everything below is page content. */}
+      <SetupTwoStepNotice staffMfa={data.staffMfa} home />
+      {compassPins}
+      {fernHeading || <div className="home-greet">
+        <span className="home-date">{todayLabel}</span>
+        <h1>{t(greetingKey, { name: member.firstName })} 👋</h1>
+        <p>{[t("today.greetSub"), ...identityLabels].join(" · ")}</p>
+        <p>{voiceAvailability}</p>
+        <div className="home-chips">
+          {onOpenReports && <button className="home-chip home-chip--dark" type="button" onClick={onOpenReports}><ChartNoAxesColumnIncreasing size={16} aria-hidden="true" /> {t("today.myReports")}</button>}
+          {onOpenSearch && <button className="home-chip" type="button" onClick={onOpenSearch}><Search size={16} aria-hidden="true" /> {t("today.searchLocal")}</button>}
+        </div>
+      </div>}
+      {!sessionRestricted && homeTakeover && <HomeTakeover data={data} transport={learningContent} {...homeTakeover} onShownBroadcastChange={setLeadBroadcastId} />}
+      {issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="today" />}
+      {receiptsError}
+      {organizationSurveysError}
+      {/* The greeting and what is waiting today come first on a phone. */}
+      {campaignCard}
+      {participationCard}
+      {/* All Home layouts coordinate password, guide and ordinary nudges in
+          the nudges card, including guide states the server does not suppress. */}
+      <PersistentHomeBoard fern={fern} layout={homeLayout} defaultOrder={HOME_DEFAULT_ORDER.phone} cards={persistentCards} inlineCards={[
+        { key: "steward-deadline", node: stewardDeadline },
+        { key: "overview", node: overviewCard },
+        ...fernCards,
+        { key: "what-matters", node: whatMattersCard },
+        { key: "vote", node: heroVoteCard },
+        { key: "receipt", node: receiptCard },
+        { key: "second-vote", node: secondVoteCard },
+        { key: "quorum", node: !fern && quorumCard },
+        { key: "nudges", node: nudgeSlot },
+        { key: "tasks", node: myTasksCard },
+        { key: "next-steps", node: nextStepsCard },
+        { key: "coming-up", node: thisWeekCard },
+        { key: "feed", node: <HomeFeedSection data={data} onOpenMessages={onOpenMessages} /> },
+      ]} />
       {homeGuides}
     </div>
   );

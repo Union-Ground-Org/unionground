@@ -22,9 +22,12 @@ export const STAFF_PLANES = [
   { key: "vp", labelKey: "demo.hatVp", view: "vp", path: "/m/vp" },
 ];
 
+export function workspaceBasePath(view) {
+  return STAFF_PLANES.find((plane) => plane.view === view)?.path ?? `/m/${view}`;
+}
+
 // Staff TOOLS are not planes: they carry no hat and no role of their own, they
-// are shared desks any staff plane can open. Tasks is the first one (owner
-// decision, 2026-07-27: work coordination is staff-only). It behaves like a
+// are shared desks any staff plane can open. Tasks is the first one (work coordination is staff-only). It behaves like a
 // plane in the one way that matters to layout — desktop width, member bottom
 // nav hidden — and unlike a plane in that it is entered from a plane rather
 // than from the switcher.
@@ -44,11 +47,12 @@ export const STAFF_TOOLS = [
   { key: "integrations", labelKey: "nav.integrations", view: "integrations", path: "/m/integrations", allowedHats: ["admin", "vp"] },
 ];
 
-// Any of the five roles may open a staff tool. This is the list App checks
+// An authorized role may open a staff tool. This is the list App checks
 // before rendering one; a member with no role is redirected to /m.
 // The organize plane is excluded: its key is a hat, not a role, and opening
-// the shared staff tools to organizers is an owner decision not yet taken.
-export const STAFF_TOOL_ROLES = STAFF_PLANES.filter((plane) => !plane.roles).map((plane) => plane.key);
+// the shared staff tools to organizers is not decided yet.
+export const STAFF_DESK_ROLES = STAFF_PLANES.filter((plane) => !plane.roles).map((plane) => plane.key);
+export const STAFF_TOOL_ROLES = STAFF_DESK_ROLES;
 
 export function staffToolAllowsHat(view, hat) {
   const tool = STAFF_TOOLS.find((entry) => entry.view === view);

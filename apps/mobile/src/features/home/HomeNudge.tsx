@@ -1,6 +1,6 @@
 // REQ-UG-HOME-NUDGES-20261001, native half: at most one Home nudge
 // (onboarding first, then the Union Ground starting list for an organization
-// with no checklist of its own, then passkey), never during the guided first
+// with no checklist of its own), never during the guided first
 // run (the server folds 's onboarding guide into its answer), with Not
 // now. Opening the starting list retires its card on this phone.
 
@@ -9,52 +9,53 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
-import { chooseHomeNudge, type HomeNudgeHistory, type HomeNudgeServer } from '../../lib/nudgesShared';
+import { Body, Card, Heading, Notice } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
+import { nativeHomeNudgeCopy } from '../../lib/nativeHomeCopy';
+import { chooseHomeNudge, type HomeNudgeHistory } from '../../lib/nudgesShared';
+import { isAuthoritativeReadRefusal } from '../../lib/readRefusal';
+import { withReadDeadline } from '../../lib/readDeadline';
+import { useNativeUi } from '../../lib/useNativeUi';
 import { haptics } from '../../services/haptics';
-import { dismissHomeNudge, loadHomeNudges, markHomeNudgeShown, readHomeNudgeHistory } from '../../services/homeNudges';
+import { dismissHomeNudge, loadHomeNudges, markHomeNudgeShown, readHomeNudgeHistory, type HomeNudgeRead } from '../../services/homeNudges';
 import { useApp } from '../../state/AppProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { spacing } from '../../theme/tokens';
 
-const PASSKEY_DELAY_MS = 10 * 60 * 1000;
-
 export function HomeNudge() {
+  const { language, t } = useNativeUi();
   const router = useRouter();
   const theme = useTheme();
   const { mode, session } = useApp();
   const userID = mode === 'authenticated' ? session?.user.id ?? null : null;
-  const [server, setServer] = useState<HomeNudgeServer | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ session: typeof session; attempt: number; value: HomeNudgeRead | null; failed: boolean } | null>(null);
+  const currentRead = userID && read?.session === session ? read : null;
+  const server = currentRead?.value ?? null;
   const [history, setHistory] = useState<HomeNudgeHistory>({});
-  const hasPasskey = null;
-  const [now, setNow] = useState(() => Date.now());
   const signedInAt = Date.parse(session?.user.last_sign_in_at ?? '');
 
   useEffect(() => {
-    if (!userID || !session) { setServer(null); return undefined; }
+    if (!userID || !session) { setRead(null); return undefined; }
     let active = true;
-    void loadHomeNudges(session).then((value) => { if (active) setServer(value); }).catch(() => { if (active) setServer(null); });
+    const settle = (value: HomeNudgeRead | null, failed: boolean) => {
+      if (active) setRead({ session, attempt, value, failed });
+    };
+    void loadHomeNudges(session)
+      .then((value) => settle(value, false))
+      .catch((error: unknown) => settle(null, !isAuthoritativeReadRefusal(error)));
     void readHomeNudgeHistory(userID).then((value) => { if (active) setHistory(value); });
     return () => { active = false; };
-  }, [userID, session]);
-
-  useEffect(() => {
-    if (!Number.isFinite(signedInAt)) return undefined;
-    const wait = signedInAt + PASSKEY_DELAY_MS - Date.now();
-    if (wait <= 0) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), wait + 1);
-    return () => clearTimeout(timer);
-  }, [signedInAt]);
+  }, [userID, session, attempt]);
 
   const nudge = chooseHomeNudge({
     server,
     welcomeTourActive: false,
-    // Union Ground offers no passkey sign-in, so only the onboarding nudge runs.
     passkeySupported: false,
-    hasPasskey,
+    hasPasskey: null,
     signedInAt: Number.isFinite(signedInAt) ? signedInAt : null,
     history,
-    now: Math.max(now, Date.now()),
+    now: Date.now(),
   });
 
   useEffect(() => {
@@ -62,8 +63,20 @@ export function HomeNudge() {
     void markHomeNudgeShown(userID, nudge.kind);
   }, [nudge?.kind, userID]);
 
-  if (!nudge || !userID) return null;
-  const onboarding = nudge.kind === 'onboarding';
+  const copyForLanguage = nativeHomeNudgeCopy[language];
+  const message = currentRead?.failed ? copyForLanguage.loadFailed
+    : server?.starterFailed && !server.guidedFirstRun && nudge?.kind !== 'onboarding' && !Number.isFinite(history.starter?.dismissedAt)
+      ? copyForLanguage.starterLoadFailed : null;
+  const readWarning = (text: string, busy: boolean, onRetry: () => void) => (
+    <Card>
+      <Notice>{text}</Notice>
+      <Button label={t('Try again')} variant="secondary" busy={busy} onPress={onRetry} />
+    </Card>
+  );
+  const warnings = <>
+    {message && readWarning(message, currentRead?.attempt !== attempt, () => setAttempt((value) => value + 1))}
+  </>;
+  if (!nudge || nudge.kind === 'passkey' || !userID) return warnings;
   const starter = nudge.kind === 'starter';
   const retire = () => {
     setHistory((current) => ({ ...current, [nudge.kind]: { ...(current[nudge.kind] ?? {}), dismissedAt: Date.now() } }));
@@ -75,25 +88,20 @@ export function HomeNudge() {
   };
   const copy = starter
     ? {
-        title: 'New here? Start with these 4 steps',
-        body: 'Your campaign has not added its own onboarding checklist yet, so here is where most new workers start.',
-        action: 'See the 4 steps',
+        title: t('New here? Start with these 4 steps'),
+        body: t('Your campaign has not added its own onboarding checklist yet, so here is where most new workers start.'),
+        action: t('See the 4 steps'),
       }
-    : onboarding
-      ? {
-          title: 'Complete your onboarding',
-          body: `Step ${nudge.completed + 1} of ${nudge.total}. Pick up your checklist where you left off.`,
-          action: 'Continue onboarding',
-        }
-      : {
-          title: 'Sign in faster with a passkey',
-          body: 'Use Face ID, Touch ID or a security key instead of typing your password.',
-          action: 'Add a passkey',
-        };
+    : {
+        title: t('Complete your onboarding'),
+        body: t('Step {step} of {total}. Pick up your checklist where you left off.', { step: nudge.completed + 1, total: nudge.total }),
+        action: t('Continue onboarding'),
+      };
   return (
+    <>{warnings}
     <Card>
       <View style={styles.head}>
-        <Ionicons name={starter || onboarding ? 'list-outline' : 'key-outline'} size={18} color={theme.primary} accessibilityElementsHidden />
+        <Ionicons name={'list-outline'} size={18} color={theme.primary} accessibilityElementsHidden />
         <Heading level={3}>{copy.title}</Heading>
       </View>
       <Body muted>{copy.body}</Body>
@@ -102,12 +110,13 @@ export function HomeNudge() {
           label={copy.action}
           onPress={() => {
             if (starter) retire();
-            router.push((starter || onboarding ? '/feature/member-support?source=onboarding' : '/account') as never);
+            router.push('/feature/member-support?source=onboarding' as never);
           }}
         />
-        <Button label="Not now" variant="secondary" onPress={notNow} />
+        <Button label={t('Not now')} variant="secondary" onPress={notNow} />
       </View>
     </Card>
+    </>
   );
 }
 

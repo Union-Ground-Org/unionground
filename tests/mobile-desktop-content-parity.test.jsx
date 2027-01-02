@@ -2,6 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { CasesView } from "../src/views/CasesView.jsx";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { RightsView } from "../src/views/RightsView.jsx";
@@ -57,9 +58,7 @@ describe("mobile and desktop page content parity", () => {
       // Past rows are asserted absent from BOTH layouts below, so dropping
       // them can never become a phone-vs-desktop parity hole.
       ...fallbackData.events.filter((event) => event.isPast !== true).map((event) => event.title),
-      // Union Ground's organizing overview tiles (no points economy).
-      "Open issues",
-      "Committee ready",
+      // Home's own lines (no points economy).
       "Worker-led participation",
       "View contributions",
       "Log this week's caseload",
@@ -212,6 +211,57 @@ describe("mobile and desktop page content parity", () => {
     }, recentAsks.map((thread) => thread.title));
   });
 
+  it.each([
+    ["en", "This list shows up to 4 of your most recent asks."],
+    ["es", "Esta lista muestra hasta 4 de tus preguntas más recientes."],
+  ])("explains the recent asks window in both Be heard layouts (%s)", (lang, limit) => {
+    const threads = Array.from({ length: 5 }, (_, id) => ({
+      id, title: `Question ${id + 1}`, updated_at: "2026-08-12T14:00:00Z",
+    }));
+    for (const desktop of [false, true]) {
+      const view = render(<LanguageProvider lang={lang}><VoiceView desktop={desktop} threads={threads} /></LanguageProvider>);
+      const note = view.getByText(limit);
+      expect(note).toBeVisible();
+      expect(note.compareDocumentPosition(view.getByText("Question 1")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(view.getByText("Question 4")).toBeVisible();
+      expect(view.queryByText("Question 5")).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it.each([
+    ["en", "Last activity Aug 12, 2026, 10:00 AM EDT", "Last activity Jan 15, 2026, 9:00 AM EST"],
+    ["es", "Última actividad 12 ago 2026, 10:00 a. m. EDT", "Última actividad 15 ene 2026, 9:00 a. m. EST"],
+  ])("shows recent ask times in the group's zone in both Be heard layouts (%s)", (lang, updatedLabel, createdLabel) => {
+    const threads = [
+      { id: "updated", title: "Updated question", created_at: "2026-08-10T15:00:00Z", updated_at: "2026-08-12T14:00:00Z" },
+      { id: "created", title: "Original question", created_at: "2026-01-15T14:00:00Z" },
+    ];
+    for (const desktop of [false, true]) {
+      const view = render(<LanguageProvider lang={lang}><VoiceView desktop={desktop} threads={threads} /></LanguageProvider>);
+      expect(view.getByText(updatedLabel)).toBeVisible();
+      expect(view.getByText(createdLabel)).toBeVisible();
+      view.unmount();
+    }
+  });
+
+
+  it("heads the Fern Voice workspace with the displayed recent asks count", () => {
+    const threads = Array.from({ length: 5 }, (_, id) => ({
+      id, title: `Fixture ask ${id + 1}`, updated_at: "2026-08-12T14:00:00Z",
+    }));
+    const view = render(
+      <LanguageProvider lang="es">
+        <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+          <VoiceView desktop threads={threads} onMessageSteward={noop} />
+        </WorkspaceThemeContext.Provider>
+      </LanguageProvider>,
+    );
+    expect(view.getByText("Preguntas recientes mostradas (hasta 4)").nextElementSibling).toHaveTextContent("4");
+    expect(view.getByText("Fixture ask 4")).toBeVisible();
+    expect(view.queryByText("Fixture ask 5")).not.toBeInTheDocument();
+  });
+
   it("keeps channels, direct messages and announcements in both Messages layouts", () => {
     const topics = (fallbackData.product?.spaces || []).flatMap((space) => space.threads || []);
     expectBoth(MessagesView, {
@@ -224,7 +274,8 @@ describe("mobile and desktop page content parity", () => {
       onOpenRights: noop,
     }, [
       ...topics.map((item) => item.title),
-      ...fallbackData.conversations.map((item) => item.sender),
+      // The stored system title "Chapter steward" shows as its label (#14849).
+      ...fallbackData.conversations.map((item) => (item.sender === "Chapter steward" ? "Campaign committee member" : item.sender)),
       ...fallbackData.broadcasts.slice(0, 5).map((item) => item.title),
     ]);
   });

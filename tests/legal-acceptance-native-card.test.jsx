@@ -3,9 +3,17 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { currentLegalVersions } from '../src/lib/legalInstruments.js';
 import { PORTAL_ORIGIN } from './helpers/fictional-provider.js';
 
-const state = vi.hoisted(() => ({ open: vi.fn(), load: vi.fn(), record: vi.fn() }));
+const state = vi.hoisted(() => ({ open: vi.fn(), load: vi.fn(), record: vi.fn(), announce: vi.fn() }));
+// The phone's own packages are not installed here, so the shared announcement
+// is stood in for: each answer of the card, once.
+vi.mock('../apps/mobile/src/lib/useAlertAnnouncement', async () => {
+  const { useEffect } = await import('react');
+  return { useAlertAnnouncement: (message, attempt) => { useEffect(() => { if (message) state.announce(message); }, [message, attempt]); } };
+});
 vi.mock('react-native', () => ({
+  AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
   Linking: { openURL: state.open },
+  Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }),
   StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
   View: ({ children }) => <div>{children}</div>,
   Modal: ({ children, visible }) => (visible ? <div role="dialog">{children}</div> : null),
@@ -21,8 +29,11 @@ vi.mock('../apps/mobile/src/components/ui', () => ({
   Button: ({ label, onPress, disabled }) => <button onClick={onPress} disabled={disabled}>{label}</button>,
 }));
 vi.mock('../apps/mobile/src/theme/ThemeProvider', () => ({ useTheme: () => ({ primary: '#561b46' }) }));
-// The age box's state-change sentence speaks through the app's announcement queue .
-vi.mock('../apps/mobile/src/lib/announce', () => ({ useAccessibilityAnnouncementQueue: () => () => () => {} }));
+// The age box's state-change sentence speaks through the app's announcement queue (#9458).
+vi.mock('../apps/mobile/src/lib/announce', () => ({
+  useAccessibilityAnnouncementQueue: () => () => () => {},
+  queueAccessibilityAnnouncement: state.announce,
+}));
 vi.mock('../apps/mobile/src/services/legalAcceptance', () => ({ loadLegalAcceptance: state.load, recordLegalAcceptance: state.record }));
 // Union Ground publishes no legal site yet, so the shipped build links
 // nowhere; a fictional site origin exercises the link behaviour.
@@ -50,7 +61,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   state.load.mockResolvedValue({ versions: {} });
   state.open.mockResolvedValue(undefined);
-  state.record.mockResolvedValue(true);
+  state.record.mockResolvedValue('recorded');
 });
 
 it('opens every versioned instrument and changelog, preserving consent and recording nothing while reading', async () => {
@@ -72,6 +83,7 @@ it('opens every versioned instrument and changelog, preserving consent and recor
   fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Choose the state where you live and check both boxes');
   expect(state.record).not.toHaveBeenCalled();
+  expect(state.announce).toHaveBeenCalledExactlyOnceWith(screen.getByRole('alert').textContent);
   expect(screen.getAllByRole('checkbox')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'State where you live: Choose your state' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Louisiana' }));
@@ -83,8 +95,9 @@ it('opens every versioned instrument and changelog, preserving consent and recor
   const band = screen.getByRole('checkbox', { name: "I'm 13 or older, and if I'm under 18, my organization authorized this account." });
   expect(band).toHaveAttribute('aria-checked', 'false');
   fireEvent.click(band);
+  state.load.mockResolvedValue({ versions: currentLegalVersions() });
   fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
-  await waitFor(() => expect(state.record).toHaveBeenCalledWith(currentLegalVersions(), 'outside-us', true, acceptanceSession));
+  await waitFor(() => expect(state.record).toHaveBeenCalledWith(currentLegalVersions(), 'outside-us', true, acceptanceSession, expect.any(Function)));
 });
 
 it('announces an opening failure and permits retry without recording acceptance', async () => {
@@ -105,4 +118,16 @@ it('bounds the state list between the heading and Cancel so it scrolls on a phon
   const dialog = screen.getByRole('dialog');
   expect(dialog.querySelector('[data-testid="region-list"]').getAttribute('data-flex')).toBe('1');
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+});
+
+it('renders the legal card, state picker and age attestation in Spanish', async () => {
+  render(<LegalAcceptanceCard language="es" />);
+  expect(await screen.findByText('Acepta los términos vigentes de Union Ground')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Privacidad — versión/ })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'He leído la versión vigente y la acepto.' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Estado donde vives: Elige tu estado' }));
+  expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: 'Fuera de Estados Unidos' }));
+  expect(screen.getByRole('checkbox', { name: 'Tengo 13 años o más y, si soy menor de 18, mi organización autorizó esta cuenta.' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Aceptar y continuar' })).toBeInTheDocument();
 });

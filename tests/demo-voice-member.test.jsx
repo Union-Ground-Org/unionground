@@ -87,7 +87,7 @@ describe("SAMPLE member Voice parity", () => {
       .getAllByRole("radio")
       .forEach((control) => expect(control).toBeDisabled());
     expect(
-      within(survey).getByLabelText("Anything else the chapter should know?"),
+      within(survey).getByLabelText("Anything else the campaign should know?"),
     ).toBeDisabled();
     expect(
       within(survey).getByRole("button", { name: "Back" }),
@@ -95,7 +95,7 @@ describe("SAMPLE member Voice parity", () => {
 
     fireEvent.click(within(survey).getByLabelText("No"));
     fireEvent.change(
-      within(survey).getByLabelText("Anything else the chapter should know?"),
+      within(survey).getByLabelText("Anything else the campaign should know?"),
       { target: { value: "Changed after submit." } },
     );
     expect(readStored().quarterly.answers).toEqual(submittedAnswers);
@@ -304,7 +304,7 @@ describe("SAMPLE member Voice parity", () => {
     expect(screen.getByLabelText("Sí")).toBeChecked();
   });
 
-  it("supports pulse dismissal, Q&A search and voting, and owned-question deletion", () => {
+  it("supports pulse dismissal, Q&A search and voting, and archiving and restoring an owned question", () => {
     render(<DemoVoiceMember />);
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(
@@ -318,7 +318,7 @@ describe("SAMPLE member Voice parity", () => {
     });
     const firstWeekly = within(weekly)
       .getByRole("heading", {
-        name: "Which shift needs a steward walk-through next?",
+        name: "Which shift needs a committee walk-through next?",
       })
       .closest("article");
     const support = within(firstWeekly).getByRole("button", {
@@ -372,12 +372,18 @@ describe("SAMPLE member Voice parity", () => {
     ).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(within(owned).getByRole("button", { name: "Edit" }));
     fireEvent.click(within(owned).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(within(owned).getByRole("button", { name: "Delete" }));
-    expect(
-      screen.queryByRole("heading", {
-        name: "How do I document a denied break?",
-      }),
-    ).not.toBeInTheDocument();
+    fireEvent.click(within(owned).getByRole("button", { name: "Archive question" }));
+    fireEvent.click(within(owned).getByRole("button", { name: "Cancel" }));
+    expect(owned).toBeInTheDocument();
+    fireEvent.click(within(owned).getByRole("button", { name: "Archive question" }));
+    fireEvent.click(within(owned).getByRole("button", { name: "Archive this question" }));
+    expect(owned).not.toBeInTheDocument();
+    expect(voiceLiveRegion()).toHaveTextContent("Question archived.");
+    fireEvent.click(screen.getByText("Archived questions", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore question: How do I document a denied break?" }));
+    const restored = screen.getByRole("heading", { name: "How do I document a denied break?" }).closest("article");
+    expect(within(restored).getByText("I also save the posted schedule when it changes.")).toBeVisible();
+    expect(voiceLiveRegion()).toHaveTextContent("Question restored.");
   });
 
   // UX-UG-VOICE-QA-SEARCH-EMPTY-RESULTS-BLANK-SILENT-20260920.
@@ -471,7 +477,7 @@ describe("SAMPLE member Voice parity", () => {
     });
     const article = within(weekly)
       .getByRole("heading", {
-        name: "Which shift needs a steward walk-through next?",
+        name: "Which shift needs a committee walk-through next?",
       })
       .closest("article");
     fireEvent.click(within(article).getByRole("button", { name: /Support · 18/ }));
@@ -586,7 +592,7 @@ describe("SAMPLE member Voice parity", () => {
 
     const priorities = screen.getByRole("region", { name: "Priorities" });
     const priorityGroup = within(priorities).getByRole("group", {
-      name: "Which issues should the chapter prioritize? Required",
+      name: "Which issues should the campaign prioritize? Required",
     });
     expect(
       within(priorityGroup).getByRole("checkbox", { name: "Staffing" }),
@@ -607,7 +613,7 @@ describe("SAMPLE member Voice parity", () => {
     expect(within(followUp).getByRole("radio", { name: "Yes" })).toBeRequired();
     expect(within(followUp).getByRole("radio", { name: "No" })).toBeRequired();
     const note = within(followUp).getByRole("textbox", {
-      name: "Anything else the chapter should know?",
+      name: "Anything else the campaign should know?",
     });
     expect(note).not.toBeRequired();
     expect(note.closest("label").querySelector("[aria-hidden='true']")).toBeNull();
@@ -638,7 +644,7 @@ describe("SAMPLE member Voice parity", () => {
     const priorities = screen.getByRole("region", { name: "Prioridades" });
     expect(
       within(priorities).getByRole("group", {
-        name: "¿Qué asuntos debería priorizar el capítulo? Obligatoria",
+        name: "¿Qué asuntos debería priorizar la campaña? Obligatoria",
       }),
     ).toBeInTheDocument();
     expect(
@@ -657,7 +663,7 @@ describe("SAMPLE member Voice parity", () => {
     expect(within(followUp).getByRole("radio", { name: "Sí" })).toBeRequired();
     expect(
       within(followUp).getByRole("textbox", {
-        name: "¿Hay algo más que el capítulo deba saber?",
+        name: "¿Hay algo más que la campaña deba saber?",
       }),
     ).not.toBeRequired();
   });
@@ -678,19 +684,19 @@ describe("SAMPLE member Voice parity", () => {
     });
     expect(
       within(weekly).getByRole("heading", {
-        name: "¿Qué turno necesita un recorrido del delegado a continuación?",
+        name: "¿Qué turno necesita un recorrido del comité a continuación?",
       }),
     ).toBeInTheDocument();
     expect(within(weekly).getByText("Día · Tarde · Noche")).toBeInTheDocument();
     expect(
       within(weekly).getByRole("heading", {
-        name: "¿Debería el capítulo publicar un resumen mensual de dotación?",
+        name: "¿Debería la campaña publicar un resumen mensual de dotación?",
       }),
     ).toBeInTheDocument();
     expect(within(weekly).getByText("Sí · No · Discutir primero")).toBeInTheDocument();
     expect(
       within(weekly).getByRole("heading", {
-        name: "¿Qué capacitación ayudaría más a los nuevos delegados?",
+        name: "¿Qué capacitación ayudaría más a los nuevos integrantes del comité?",
       }),
     ).toBeInTheDocument();
     expect(
@@ -714,7 +720,7 @@ describe("SAMPLE member Voice parity", () => {
       within(ownedEs).getByText("También guardo el horario publicado cuando cambia."),
     ).toBeInTheDocument();
     expect(within(ownedEs).getByRole("button", { name: "Editar" })).toBeInTheDocument();
-    expect(within(ownedEs).getByRole("button", { name: "Eliminar" })).toBeInTheDocument();
+    expect(within(ownedEs).getByRole("button", { name: "Archivar pregunta" })).toBeInTheDocument();
     expect(
       within(ownedEs).getByRole("button", { name: "Respuesta aceptada" }),
     ).toBeInTheDocument();
@@ -726,17 +732,17 @@ describe("SAMPLE member Voice parity", () => {
       .getByRole("heading", { name: "¿Dónde encuentro la rotación de horas extra?" })
       .closest("article");
     expect(
-      within(otherEs).getByText("¿Hay una copia actual para el capítulo?"),
+      within(otherEs).getByText("¿Hay una copia actual para la campaña?"),
     ).toBeInTheDocument();
     expect(
       within(otherEs).getByText(
-        "La copia más reciente está en el Hub del capítulo, bajo Registros laborales.",
+        "La copia más reciente está en Mi campaña, bajo Registros laborales.",
       ),
     ).toBeInTheDocument();
     expect(within(otherEs).getByText("Tú")).toBeInTheDocument();
     expect(within(otherEs).queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
     expect(
-      within(otherEs).queryByRole("button", { name: "Eliminar" }),
+      within(otherEs).queryByRole("button", { name: "Archivar pregunta" }),
     ).not.toBeInTheDocument();
     expect(
       within(otherEs).queryByRole("button", { name: "Aceptar respuesta" }),
@@ -785,13 +791,13 @@ describe("SAMPLE member Voice parity", () => {
     });
     expect(
       within(weeklyEn).getByRole("heading", {
-        name: "Which shift needs a steward walk-through next?",
+        name: "Which shift needs a committee walk-through next?",
       }),
     ).toBeInTheDocument();
     expect(within(weeklyEn).getByText("Day · Evening · Overnight")).toBeInTheDocument();
     expect(
       within(weeklyEn).getByRole("heading", {
-        name: "Should the chapter publish a monthly staffing snapshot?",
+        name: "Should the campaign publish a monthly staffing snapshot?",
       }),
     ).toBeInTheDocument();
     expect(
@@ -799,7 +805,7 @@ describe("SAMPLE member Voice parity", () => {
     ).toBeInTheDocument();
     expect(
       within(weeklyEn).getByRole("heading", {
-        name: "What training would help new stewards most?",
+        name: "What training would help new committee members most?",
       }),
     ).toBeInTheDocument();
     expect(
@@ -823,7 +829,7 @@ describe("SAMPLE member Voice parity", () => {
       within(ownedEn).getByText("I also save the posted schedule when it changes."),
     ).toBeInTheDocument();
     expect(within(ownedEn).getByRole("button", { name: "Edit" })).toBeInTheDocument();
-    expect(within(ownedEn).getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(within(ownedEn).getByRole("button", { name: "Archive question" })).toBeInTheDocument();
     expect(
       within(ownedEn).getByRole("button", { name: "Accepted answer" }),
     ).toBeInTheDocument();
@@ -835,17 +841,17 @@ describe("SAMPLE member Voice parity", () => {
       .getByRole("heading", { name: "Where can I find the overtime rotation?" })
       .closest("article");
     expect(
-      within(otherEn).getByText("Is there one current copy for the chapter?"),
+      within(otherEn).getByText("Is there one current copy for the campaign?"),
     ).toBeInTheDocument();
     expect(
       within(otherEn).getByText(
-        "The latest copy is in Chapter hub under Workplace records.",
+        "The latest copy is in My campaign, under Workplace records.",
       ),
     ).toBeInTheDocument();
     expect(within(otherEn).getByText("You")).toBeInTheDocument();
     expect(within(otherEn).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(
-      within(otherEn).queryByRole("button", { name: "Delete" }),
+      within(otherEn).queryByRole("button", { name: "Archive question" }),
     ).not.toBeInTheDocument();
     expect(
       within(otherEn).queryByRole("button", { name: "Accept answer" }),

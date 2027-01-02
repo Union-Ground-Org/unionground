@@ -8,8 +8,10 @@ export const workloadStrings = {
   "workload.tab.stats": "Stats",
   "workload.tab.reminders": "Reminders",
   "workload.submitFailed": "That entry could not be saved. Check History before you try again; a failed try does not count toward today's limit.",
+  "workload.leaveEntry": "your workload entry",
   "workload.hoursInvalid": "Enter hours from 0 to 24, in quarter hours.",
   "workload.workedOnFuture": "Day worked can't be after today.",
+  "workload.clockUnavailable": "Your group's time zone is not available yet.",
   "workload.hoursLine": "{hours} h",
   "workload.workedOnLine": "Worked {date}",
   "workload.workedHelp": "Optional. They stay on your own entry so you can log each shift.",
@@ -23,12 +25,26 @@ export const workloadStrings = {
   "workload.logAnother": "Log another ({remaining} of 3 left today)",
   "workload.limitNote": "Limit: 3 logs per day.",
   "workload.trendingUp": "TRENDING UP",
+  "workload.histTitleOne": "1 submission — yours alone; nobody else can see this list.",
   "workload.histTitle": "{count} submissions — yours alone; nobody else can see this list.",
-  // UX-UG-WORKLOAD-HISTORY-EMPTY-STATE-REUSES-COUNTER-COPY-20260920: the
+  "workload.histReceipt": "Receipt #{code}",
+  "workload.historyMoreInfo": "The CSV includes the entries shown here. Load older entries to include them.",
+  "workload.historyLoadOlder": "Load older entries",
+  "workload.historyLoading": "Loading older entries…",
+  "workload.historyRetry": "Retry loading older entries",
+  "workload.historyOffline": "You’re offline. Reconnect to load older entries.",
+  "workload.historyTimeout": "The request for older entries timed out. Try again.",
+  "workload.historyFailed": "The service didn’t return the older entries. Try again.",
+  // The
   // empty History tab has its own sentence instead of "0 submissions".
+  "workload.remindersReadOnly": "You can view this schedule but cannot save reminders here.",
+  "workload.unitNeeded": "Choose a unit and wait for its settings to load before editing.",
+  "workload.noMatches": "No entries match these filters. Change a filter to download your log.",
   "workload.histEmpty": "No submissions yet. Once you log work, it shows up here — yours alone; nobody else can see this list.",
   "workload.downloadCsv": "Download CSV",
   "workload.statsTitle": "Anonymized collective stats",
+  "workload.adjusted": "Adjusted period: {start} to {end} · {band} contributors. Excluded from comparisons and forecasts.",
+  "workload.historyUnavailable": "Report history is unavailable while a new reporting period is established.",
   "workload.statsSub": "{count} · zero identifying data leaves the ledger",
   "workload.statsPeriod": "Previous full quarter {period} · latest log per worker",
   "workload.notEnough": "Not enough submissions yet — collective stats appear once at least 25 workers have logged.",
@@ -71,7 +87,7 @@ export const workloadStrings = {
   "workload.fullTime": "Full-time",
   "workload.partTime": "Part-time",
   "workload.ptHours": "Part-time hours",
-  // UX-UG-WORKLOAD-STATS-TILES-LOCALE-NUMBER-FORMAT-20260920: the Stats
+  // The Stats
   // summary tiles carry their unit and the spacing before it here, so the
   // view never glues an English mark onto a localised number. English keeps
   // the mark tight against the value; Spanish takes a space below.
@@ -111,6 +127,8 @@ export const workloadStrings = {
   // Accessible names for the count steppers: the visible label is the count
   // category, so each button interpolates it to stay distinguishable.
   "workload.stepper.decrease": "Decrease {label}",
+  "workload.stepper.maximum": "Maximum",
+  "workload.stepper.minimum": "Minimum",
   "workload.stepper.increase": "Increase {label}",
   "workload.categories": "Workload categories",
   "mwl.avgOt": "Avg OT / week",
@@ -138,7 +156,6 @@ export const workloadStrings = {
   "mwl.notePlaceholder": "Describe any relevant pressures, incidents, or context for this period…",
   "mwl.perCategory": "Per-category load",
   "mwl.protectBody": "Unlogged hours are invisible to the campaign. Logging your workplace conditions builds the collective record for fair staffing — and protects you at review time.",
-  "mwl.sub": "Log your caseload · anonymized collective stats · evidence for fair staffing",
   "mwl.weeklyCases": "{n} issues",
   "mwl.weeklyManual": "or manual entry",
   "mwl.weeklyTitle": "Weekly issues assigned",

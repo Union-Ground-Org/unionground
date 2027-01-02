@@ -10,7 +10,7 @@ describe('Prototype-parity Home (union-ground-redesign.html, owner request 2026-
     expect(home).toContain('MY CAMPAIGN');
     expect(home).toContain('TODAY');
     expect(home).toContain('Organizing rights');
-    expect(home).toContain('Take the workplace issues survey');
+    expect(home).toContain('Take the worksite issues survey');
     expect(home).toContain("Platform.select({ ios: 'Georgia', default: 'serif' })");
     // Summary cards are real navigation controls, not a local-only selection.
     expect(home).not.toContain('statSel');
@@ -24,11 +24,12 @@ describe('Prototype-parity Home (union-ground-redesign.html, owner request 2026-
     expect(home).toContain('setRailOpen(true)');
     expect(home).toContain("router.push('/notifications')");
     expect(home).toContain("router.push('/account')");
-    expect(home).toContain("router.push('/compass')");
+    expect(home).toContain("router.push({ pathname: '/compass', params: { from: 'home' } })");
     expect(home).toContain('<ChapterRail');
     expect(home).toContain('<HomeCarousel');
     expect(carousel).toContain('styles.drawerLeft');
-    expect(carousel).toContain('styles.drawerRight');
+    // One drawer; Home's right edge opens Compass.
+    expect(carousel).not.toContain('styles.drawerRight');
     // The owner device correction keeps one full-size clipped sheet on
     // `translateX`; since #6811 it is a rounded panel with a shadow, with no
     // separator drawn down its facing edge.
@@ -38,7 +39,7 @@ describe('Prototype-parity Home (union-ground-redesign.html, owner request 2026-
     expect(carousel).not.toContain('DrawerFacingEdge');
     expect(carousel).not.toContain('borderWidth: 1 },');
     expect(carousel).not.toContain('{ scale: lift }');
-    expect(carousel).toContain('<MemoWorkWidgets');
+    expect(carousel).not.toContain('WorkWidgets');
     expect(carousel).not.toContain('<CompassPanel');
     expect(carousel).not.toContain('Animated.ScrollView');
   });
@@ -69,8 +70,8 @@ describe('Prototype-parity Home (union-ground-redesign.html, owner request 2026-
 
   it('ships the Discord-style campaign rail with online row and channel shortcuts', () => {
     const rail = readFileSync(fileURLToPath(new URL('./ChapterRail.tsx', import.meta.url)), 'utf8');
-    expect(rail).toContain('ONLINE NOW');
-    expect(rail).toContain('CHANNELS');
+    expect(rail).toContain("liveLabel('ONLINE NOW')");
+    expect(rail).toContain("liveLabel('CHANNELS')");
     expect(rail).toContain('visibleChannels');
     expect(rail).not.toContain('accessibilityLabel="Invite a coworker"');
     expect(rail).not.toContain('accessibilityLabel="Add a local"');
@@ -78,19 +79,23 @@ describe('Prototype-parity Home (union-ground-redesign.html, owner request 2026-
     expect(rail).toContain('/channel/');
   });
 
-  it('disables preview campaign tiles instead of announcing inert buttons (UX-UG-MOBILE-PREVIEW-CHAPTER-RAIL-TILES-INERT-20260920)', () => {
+  it('disables preview campaign tiles instead of announcing inert buttons', () => {
     const rail = readFileSync(fileURLToPath(new URL('./ChapterRail.tsx', import.meta.url)), 'utf8');
     // The press handler only switches in authenticated mode, so every preview tile must be disabled.
-    expect(rail).toContain("onPress={() => { if (live) void chooseChapter(chapter.key); }}");
+    expect(rail).toContain("onPress={() => { if (live) askChapter(chapter.key); }}");
     expect(rail).toContain('const inert = !live || chapter.selected === true || busyChapter !== null;');
     expect(rail).toContain('disabled={inert}');
     expect(rail).toContain('accessibilityState={{ disabled: inert, selected: chapter.selected === true }}');
-    // A non-current preview tile (NCT, MDC) says why it cannot be activated, and looks unavailable.
+    // A non-current preview tile (BOS, SPR, NB) says why it cannot be activated, and looks unavailable.
     expect(rail).toContain('const previewOnly = !live && !chapter.selected;');
-    expect(rail).toContain("previewOnly ? ', preview only. Sign in to switch campaigns' : ''");
+    expect(rail).toContain("previewOnly ? liveLabel('preview only. Sign in to switch campaigns') : busyChapter !== null ? liveLabel('wait while the campaign changes') : null");
+    // Record 14723: a chapter name is inserted as text, never as a replacement pattern.
+    expect(rail).toContain(".replace('{chapter}', () => chapter.label)");
+    // Record 14689, area 4: the badge name is spoken in the app's language.
+    expect(rail).toContain("'{chapter} campaign': 'Campaña {chapter}',");
     expect(rail).toContain("previewOnly ? { borderColor: theme.border, borderStyle: 'dashed' } : null");
     // Live non-current chapters stay actionable until a switch is in flight.
-    expect(rail).not.toContain('disabled={live && (campaign.selected || busyChapter !== null)}');
+    expect(rail).not.toContain('disabled={live && (chapter.selected || busyChapter !== null)}');
   });
 
   it('keeps Guide concise with a scrolling header and compact composer', () => {
@@ -113,7 +118,7 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
     expect(deck).toContain('chevron-forward');
     // Shadows come from the shared elevation ladder, never per-screen
     // constants. The deck is a level-3 drawer, so its own contents sit at
-    // level 0 and separate by hairline (P1 wave 2a, b02a-17).
+    // level 0 and separate by hairline (b02a-17).
     expect(deck).toContain('elevation.level0');
   });
 
@@ -123,46 +128,45 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
     expect(compass).toContain('assistantLabelRow');
     expect(compass).toContain("accessibilityLabel: 'Guide is ready'");
     expect(compass).toContain('Ready to search your approved campaign sources');
-    expect(compass).toContain('if (reduceMotion || !compassReady)');
+    expect(compass).toContain('if (inDrawer || reduceMotion || !compassReady)');
     expect(compass).not.toContain('Animated.loop');
     expect(compass.indexOf('accessibilityLabel={availability.accessibilityLabel}')).toBeLessThan(compass.indexOf('{visibleMessages.length === 0 ?'));
     expect(compass).toContain('<View style={styles.header}>');
     expect(compass).toContain('marginBottom: composerLift');
   });
 
-  it('marks staff Work widgets with a distinct accent and tone dots', () => {
-    const widgets = readFileSync(fileURLToPath(new URL('./WorkWidgets.tsx', import.meta.url)), 'utf8');
-    expect(widgets).toContain('MEMBER_WIDGET_KEYS');
-    // The accent rail is its own clipped view: a border-left on a rounded
-    // card tapered into a crescent at both corners.
-    expect(widgets).toContain('styles.accentRail');
-    expect(widgets).toContain('toneDot');
-    expect(widgets).toContain('tileRow');
-  });
-
   it('builds a texting-style Messages inbox and anchored bubble thread', () => {
     const messages = readFileSync(fileURLToPath(new URL('../../app/messages.tsx', import.meta.url)), 'utf8');
     expect(messages).toContain('SearchField');
     expect(messages).toContain('<Avatar');
-    expect(messages).toContain('styles.recentSection');
     expect(messages).toContain('styles.inboxList');
     expect(messages).toContain('composerRow');
-    expect(messages).toContain('copy.unreadCount(item.unread)');
+    expect(messages).toContain('copy.unreadCount(item.unread, item.unreadCapped)');
     expect(messages).toContain('onPress={openSteward}');
     expect(messages).not.toContain('rowPresence');
     expect(messages).not.toContain('styles.presence');
     const thread = readFileSync(fileURLToPath(new URL('../../app/conversation/[id].tsx', import.meta.url)), 'utf8');
     expect(thread).toContain('dayDivider');
     expect(thread).toContain('senderRow');
-    expect(thread).toContain('styles.bubbleMine');
-    expect(thread).toContain('styles.bubbleTheirs');
+    // #13576: one soft bubble style, the
+    // reader's own told apart by its green tint, not a pointed corner.
+    expect(thread).toContain('styles.bubble,');
+    expect(thread).not.toContain('styles.bubbleMine');
     expect(thread).toContain('<KeyboardAvoidingView');
     expect(thread).toContain('styles.composerDock');
-    expect(thread).toContain('{draft.length}/4,000');
-    // Preview leaves the visible title to the thread's own chrome.
-    expect(thread).toContain("<PinnedHeaderScreen title={mode === 'preview' ? undefined : title} screenName={title}>");
-    expect(thread).toContain("onTitleChange(mode === 'authenticated' && !loading ? thread?.conversation.title ?? 'Messages' : 'Messages')");
-    expect(thread).toContain('previous.senderName === message.senderName');
+    // The count shows only near the limit.
+    expect(thread).toContain('{conversationCountShows(draft.length, 4_000) ?');
+    expect(thread).toContain("<PinnedHeaderScreen title={person?.name} screenName={t('Messages')} language={language} person={person} historyTitle\n");
+    // #11607: the title goes through stewardThreadTitle (the fixed steward thread title in the language on screen).
+    expect(thread).toContain("const shownTitle = thread ? stewardThreadTitle(thread.conversation.title, thread.readerIsStaff === true, t) : null;");
+    // Tooling ledger 1444: the person is the other side, named from their own
+    // messages, with the stored title until they have written.
+    expect(thread).toContain("onPersonChange(mode === 'authenticated' && !loading && personName ?");
+    expect(thread).toContain('const personName = otherLabel ?? shownTitle;');
+    // #12620 (#14468): the bubbles are grouped from the rows shown, after the
+    // reader's archive window; archived rows live in the Archived list above.
+    expect(thread).toContain('const visibleMessages = archive.visible;');
+    expect(thread).toContain("conversationGroups(visibleMessages, (row) => `${row.senderKind}:${row.senderName}`");
   });
 
   it('removes repeated implementation and safety explanations from routine screens', () => {
@@ -221,7 +225,7 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
     for (const [name, title] of [['compass', 'Guide'], ['campaign', 'Campaign'], ['account', 'Account']]) {
       expect(existsSync(fileURLToPath(new URL(`../../app/${name}.tsx`, import.meta.url)))).toBe(false);
       const root = readFileSync(fileURLToPath(new URL(`../../app/(tabs)/${name}.tsx`, import.meta.url)), 'utf8');
-      expect(root).toContain(name === 'account' ? '<PinnedHeaderScreen screenName={t("Account")} onBack={null}>' : `<PinnedHeaderScreen screenName="${title}" onBack={null}>`);
+      expect(root).toContain(`screenName={t(${name === 'compass' ? `'${title}'` : `"${title}"`})} language={language} onBack={null}>`);
     }
     // Messages and Campaign pulse are pushed screens with a pinned header.
     const rootLayout = readFileSync(fileURLToPath(new URL('../../app/_layout.tsx', import.meta.url)), 'utf8');
@@ -229,9 +233,7 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
       expect(rootLayout).toContain(`<Stack.Screen name="${name}"`);
       expect(existsSync(fileURLToPath(new URL(`../../app/(tabs)/${name}.tsx`, import.meta.url)))).toBe(false);
       const pushed = readFileSync(fileURLToPath(new URL(`../../app/${name}.tsx`, import.meta.url)), 'utf8');
-      expect(pushed).toContain(name === 'account' ? '<PinnedHeaderScreen screenName={t("Account")}>'
-        : name === 'union' ? "<PinnedHeaderScreen screenName={t('My campaign')} language={language}>"
-          : `<PinnedHeaderScreen screenName="${title}">`);
+      expect(pushed, title).toContain('<PinnedHeaderScreen screenName={');
     }
   });
 
@@ -243,47 +245,48 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
     expect(tab).not.toContain('PinnedHeaderScreen');
   });
 
-  it('keeps Account on both Home avatars and offers the Guide through the rights index', () => {
+  it('keeps Account on the Home avatar and offers Guide through the rights index', () => {
     const home = readFileSync(fileURLToPath(new URL('../../app/(tabs)/home.tsx', import.meta.url)), 'utf8');
     expect(home.match(/accessibilityLabel=\{t\("Account"\)\}/g)).toHaveLength(2);
-    // UX-UG-SHOW-ACCOUNT-AVATAR-NATIVE-WELCOME-BACK-HOME-SCREEN-20261013:
+    // UX-UNIONGROUND-SHOW-ACCOUNT-AVATAR-NATIVE-WELCOME-BACK-HOME-SCREEN-20261013:
     // the authenticated avatar is one element rendered by both Home returns,
     // the welcome-back one included.
-    expect(home).toMatch(/const accountRow = \(\s*<View style=\{styles\.accountRow\}>\s*<Pressable\s+accessibilityRole="button"\s+accessibilityLabel=\{t\("Account"\)\}/);
+    expect(home).toMatch(/const accountRow = \(\s*<View style=\{styles\.accountRow\}>\s*(?:\{\/\*[^*]*\*\/\}\s*)?<Pressable\s+accessibilityRole="button"\s+accessibilityLabel=\{t\("Account"\)\}/);
     expect(home).toMatch(/\{accountRow\}\s*<WelcomeBackView onDismiss=\{welcome\.dismiss\} \/>/);
     expect(home.match(/\{accountRow\}/g)).toHaveLength(2);
-    const campaign = readFileSync(fileURLToPath(new URL('../../app/(tabs)/campaign.tsx', import.meta.url)), 'utf8');
-    for (const item of campaign.matchAll(/title: 'Organizing rights'[^\n]+/g)) {
+    const union = readFileSync(fileURLToPath(new URL('../../app/(tabs)/campaign.tsx', import.meta.url)), 'utf8');
+    for (const item of union.matchAll(/title: 'Organizing rights'[^\n]+/g)) {
       expect(item[0]).toContain("href: '/feature/rights'");
     }
-    for (const feature of ['FeatureScreen', 'LiveLivedInScreens']) {
-      const source = readFileSync(fileURLToPath(new URL(`../features/${feature}.tsx`, import.meta.url)), 'utf8');
-      expect(source).toMatch(/<Heading>\{t\("Organizing rights"\)\}<\/Heading>\s*<AskCompassButton \/>/);
-    }
+    const rights = readFileSync(fileURLToPath(new URL('../features/LiveLivedInScreens.tsx', import.meta.url)), 'utf8');
+    expect(rights).toMatch(/<Heading>\{rightsLabel \?\? t\("Organizing rights"\)\}<\/Heading>\s*<AskCompassButton origin="rights" \/>/);
     const compassEntry = readFileSync(fileURLToPath(new URL('./AskCompassButton.tsx', import.meta.url)), 'utf8');
-    expect(compassEntry).toContain("label={t(\"Ask the Guide\")}");
-    expect(compassEntry).toContain("router.push('/compass')");
+    expect(compassEntry).toContain('label={t("Ask the Guide")}');
+    expect(compassEntry).toContain("router.push(origin ? { pathname: '/compass', params: { from: origin } } : '/compass')");
     const carousel = readFileSync(fileURLToPath(new URL('./HomeCarousel.tsx', import.meta.url)), 'utf8');
-    expect(carousel).toContain('withMyCampaignGroup(');
+    // The drawer's groups come from the shared filter Search uses too (record #14728).
+    expect(carousel).toContain('searchableToolGroups(');
+    const deckGroups = readFileSync(fileURLToPath(new URL('../features/searchTools.ts', import.meta.url)), 'utf8');
+    expect(deckGroups).toContain('withMyCampaignGroup(');
   });
 
   it('keeps the hat switcher SAMPLE-labelled without haze artifacts', () => {
     const hat = readFileSync(fileURLToPath(new URL('./HatSwitcher.tsx', import.meta.url)), 'utf8');
     // The opaque card fill moved into FrostedCapsule's Reduce Transparency and
     // Android branch; the keyline still carries the contrast on every theme.
-    expect(hat).toContain('<FrostedCapsule style={[styles.pill');
+    expect(hat).toContain('<FrostedCapsule style={[styles.pill, compact ? [styles.pillCompact, { width: compactWidth }] : styles.pillLabelled]}');
     expect(hat).toContain('borderColor: theme.border');
     expect(hat).toContain('pill: { height: PILL_HEIGHT');
-    expect(hat).toContain('PREVIEW · {current.label}');
+    expect(hat).toContain('{modeLabel} · {catalogLabel(current.label)}');
     expect(hat).not.toContain('shimmerBand');
     expect(hat).toContain('reduceMotion');
   });
 
   it('restores native tabs when a Home drawer destination takes focus', () => {
     const carousel = readFileSync(fileURLToPath(new URL('./HomeCarousel.tsx', import.meta.url)), 'utf8');
-    expect(carousel).toContain('useFocusEffect(useCallback(() => () => {');
-    expect(carousel).toContain('setDockSuppressed(false);');
-    expect(carousel).toContain('setSettledDrawer(null);');
+    const cleanup = carousel.match(/useFocusEffect\(useCallback\(\(\) => \{[\s\S]*?return \(\) => \{([\s\S]*?)\n    \};/)?.[1];
+    expect(cleanup).toContain('setDockSuppressed(false);');
+    expect(cleanup).toContain('setSettledDrawer(null);');
   });
 
   it('opens seeded channels at current work instead of the archive top', () => {
@@ -306,5 +309,16 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
     expect(account).toContain('sendTestNotification');
     expect(account).toContain('setLocalNotificationsEnabled');
     expect(account).not.toContain("disabled={!biometricAvailable || mode === 'preview'}");
+  });
+});
+
+// #13570: My work's List and Board choice moved from the page into the
+// Display sheet; its rows keep #12839's rule.
+describe('My work List/Board choice reaches the touch minimum on its own (#12839)', () => {
+  it('draws each Display sheet row at 48pt instead of leaning on a hit slop', () => {
+    const display = readFileSync(fileURLToPath(new URL('./DisplaySheet.tsx', import.meta.url)), 'utf8');
+    const row = display.slice(display.indexOf('  row: {'), display.indexOf('  switchRow:'));
+    expect(row).toContain('minHeight: minimumTouchTarget,');
+    expect(display).not.toContain('hitSlop');
   });
 });

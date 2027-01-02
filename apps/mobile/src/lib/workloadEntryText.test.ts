@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { workloadChoiceText } from './workloadEntryText';
+import { workloadChoiceText, workloadDayWorkedFirst } from './workloadEntryText';
 
 // Ledger 485: an admin-written choice shows with its underscores read as
 // spaces only when no other choice of the same field then reads the same, so
@@ -24,5 +24,18 @@ describe('workload choice text', () => {
     const employment = { key: 'employment', options: ['full_time', 'part_time'] };
     expect(workloadChoiceText(employment, 'full_time')).toBe('Full-time');
     expect(workloadChoiceText(employment, 'part_time', 'es')).toBe('Tiempo parcial');
+  });
+});
+
+// Day worked first, the rest in the organization's own order.
+describe('workload field order', () => {
+  it('moves the day worked to the top and keeps every other field in place', () => {
+    const fields = ['priority', 'pending', 'todos', 'referrals', 'workedOn', 'note'].map((key) => ({ key }));
+    expect(workloadDayWorkedFirst(fields).map(({ key }) => key)).toEqual(['workedOn', 'priority', 'pending', 'todos', 'referrals', 'note']);
+  });
+
+  it('leaves a form without a day worked as it is', () => {
+    const fields = ['priority', 'note'].map((key) => ({ key }));
+    expect(workloadDayWorkedFirst(fields)).toEqual(fields);
   });
 });

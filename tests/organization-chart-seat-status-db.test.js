@@ -42,10 +42,10 @@ live('seat status: editor-only writes, tenant boundary, reset on content change,
              ($4,$8,null,'union','role',null,'Foreign seat',false,null,null,$9,$9)`,
     [unionRoot, seat, agencyNode, foreignNode, org, chapter, admin, foreignOrg, foreignAdmin]);
 
-    const as = async (user, session, sql, params) => {
+    const as = async (user, session, sql, params, aal = 'aal2') => {
       await c.query('savepoint rpc_call');
       try {
-        await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: user, session_id: session, role: 'authenticated', aal: 'aal2' })]);
+        await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: user, session_id: session, role: 'authenticated', aal })]);
         await c.query('set local role authenticated');
         const result = (await c.query(sql, params)).rows[0]?.r;
         await c.query('reset role');
@@ -65,6 +65,10 @@ live('seat status: editor-only writes, tenant boundary, reset on content change,
     // Every existing and imported seat starts unconfirmed: nothing confirmed it.
     expect(await row(seat)).toEqual({ seat_status: 'unconfirmed', reviewed: null, vacant: false });
 
+    await expect(as(admin, adminSession, "select public.set_organization_chart_seat_status('admin',$1,'confirmed',false) as r",
+      [unionRoot], 'aal1')).rejects.toMatchObject({ code: '42501' });
+    await expect(as(member, memberSession, 'select public.get_member_organization_structure() as r', [], 'aal1'))
+      .rejects.toMatchObject({ code: '42501' });
     // A member holds no editor hat and cannot claim one.
     await expect(setStatus(member, memberSession, 'admin', seat, 'confirmed', false)).rejects.toMatchObject({ code: '42501' });
     await expect(setStatus(member, memberSession, 'member', seat, 'confirmed', false)).rejects.toMatchObject({ code: '42501' });
@@ -119,6 +123,50 @@ live('seat status: editor-only writes, tenant boundary, reset on content change,
     await setStatus(admin, adminSession, 'admin', seat, 'stale', false);
     await c.query('update public.organization_chart_nodes set vacant = true where id=$1', [seat]);
     expect(await row(seat)).toEqual({ seat_status: 'unconfirmed', reviewed: null, vacant: true });
+
+    // #9446: pin the two RPC clocks in this rolled-back transaction. The
+    // organization-wide seat must not use the reader's chapter or session.
+    const clocks = (await c.query(`select pg_get_functiondef(p.oid) as body
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where (n.nspname = 'public' and p.proname in ('set_organization_chart_seat_status', 'get_member_organization_structure'))
+         or (n.nspname = 'private' and p.proname = 'organization_chart_effective_seat_status')`)).rows;
+    await c.query("set local time zone 'Pacific/Honolulu'");
+    await c.query("update public.chapters set time_zone='Europe/Berlin' where id=$1", [chapter]);
+    const zones = ['Asia/Tokyo', 'America/Los_Angeles', 'America/Phoenix', 'America/New_York', 'Europe/Berlin',
+      'Asia/Kolkata', 'Asia/Kathmandu', 'Australia/Sydney', 'Australia/Lord_Howe', 'Pacific/Chatham'];
+    const failures = [];
+    for (const released of [false, true]) {
+      if (released) await c.query("update public.platform_setting_definitions set release_at=null where key='features.governance.group_time_zones'");
+      for (const at of ['2026-03-08T15:00Z', '2026-11-01T06:30Z']) {
+        for (const { body } of clocks) await c.query(body.replace(/\b(?:pg_catalog\.)?now\(\)/giu, `('${at}'::timestamptz)`));
+        for (const zone of zones) {
+          await c.query('update public.organizations set time_zone=$1 where id=$2', [zone, org]);
+          const { local, eastern } = (await c.query(`select ($1::timestamptz at time zone $2)::date::text as local,
+            ($1::timestamptz at time zone 'America/New_York')::date::text as eastern`, [at, released ? zone : 'America/New_York'])).rows[0];
+          const wide = await setStatus(admin, adminSession, 'admin', unionRoot, 'confirmed', false);
+          const scoped = await setStatus(admin, adminSession, 'admin', seat, 'confirmed', false);
+          expect(scoped.seatStatusReviewedOn).toBe(eastern);
+          expect((await row(unionRoot)).reviewed).toBe(wide.seatStatusReviewedOn);
+          const observed = [wide.seatStatusReviewedOn];
+          for (const days of [365, 366]) {
+            await c.query("select set_config('union_ground.chart_seat_review',$1,true)", [unionRoot]);
+            const reviewed = (await c.query(`update public.organization_chart_nodes set seat_status_reviewed_on=$1::date-$2::int
+              where id=$3 returning seat_status_reviewed_on::text as day`, [local, days, unionRoot])).rows[0].day;
+            await c.query("select set_config('union_ground.chart_seat_review','',true)");
+            const view = await as(member, memberSession, 'select public.get_member_organization_structure() as r', []);
+            const visible = view.charts.flatMap(chart => chart.nodes);
+            expect(visible.map(node => node.id).sort()).toEqual([unionRoot, seat, agencyNode].sort());
+            const current = visible.find(node => node.id === unionRoot);
+            expect(current.seatStatusReviewedOn).toBe(reviewed);
+            observed.push(current.seatStatus);
+          }
+          if (observed[0] !== local || observed[1] !== 'confirmed' || observed[2] !== 'stale') {
+            failures.push({ released, at, zone, local, observed });
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
   } finally {
     await c.query('rollback');
     await c.end();

@@ -10,7 +10,7 @@ import { WorkloadConfiguredHistory } from "../src/components/WorkloadConfiguredH
 import { configuredWorkloadCsv, defaultWorkloadDefinition } from "../src/lib/workloadConfiguration.js";
 
 const RAW = /\b(full_time|part_time|sick_leave|annual_leave|lwop|fmla|admin_leave|comp_time|planned|unplanned|logged|true|false)\b/;
-const ENGLISH_DEFAULTS = /\b(Workload log|Employment|Leave timing|Note|Leave|count|hours|Yes|Logged|Full-time|Sick|Planned)\b/;
+const ENGLISH_DEFAULTS = /\b(Work(?:load|place) log|Employment|Leave timing|Note|Leave|count|hours|Yes|Logged|Full-time|Sick|Planned)\b/;
 const configuration = () => ({ organizationId: "fictional-tamarack", version: 1, definition: defaultWorkloadDefinition() });
 const entry = () => ({
   id: "entry-one", receipt: "R-1", dateLabel: "Nov 3", createdAt: "2026-11-03T12:00:00Z", status: "logged",
@@ -37,9 +37,9 @@ describe("configured workload form uses catalogue text for original fields", () 
       expect(optionTexts(status)).toEqual([lang === "en" ? "Logged" : "Registrado"]);
       if (lang === "es") {
         expect(container.textContent).not.toMatch(ENGLISH_DEFAULTS);
-        for (const text of ["Registro de carga de trabajo", "Empleo", "Licencia", "Momento de la licencia", "Nota", "(cantidad)", "(horas)"]) expect(container.textContent).toContain(text);
+        for (const text of ["Registro del centro de trabajo", "Empleo", "Licencia", "Momento de la licencia", "Nota", "(cantidad)", "(horas)"]) expect(container.textContent).toContain(text);
       } else {
-        for (const text of ["Workload log", "Employment", "Leave timing", "Note", "(count)", "(hours)"]) expect(container.textContent).toContain(text);
+        for (const text of ["Workplace log", "Employment", "Leave timing", "Note", "(count)", "(hours)"]) expect(container.textContent).toContain(text);
       }
     });
 
@@ -61,6 +61,19 @@ describe("configured workload form uses catalogue text for original fields", () 
   it("keeps stored codes in the CSV export", () => {
     const csv = configuredWorkloadCsv([entry()]);
     for (const code of ['"logged"', '"full_time"', '"sick_leave"', '"planned"', '"true"', '"Employment"', '"hours"']) expect(csv).toContain(code);
+  });
+
+  it.each([
+    ["en", "Hours worked", "hours", "14.75", "7.25"],
+    ["es", "Horas trabajadas", "horas", "14,75", "7,25"],
+  ])("formats fractional history totals and entries for %s", (lang, label, unit, total, logged) => {
+    const entries = [7.25, 7.5].map((hoursWorked, index) => ({
+      ...entry(), id: `decimal-${index}`, receipt: `D-${index}`, values: { hoursWorked },
+    }));
+    mount(lang, <WorkloadConfiguredHistory entries={entries} />);
+    expect(screen.getByRole("listitem")).toHaveTextContent(`${label}: ${total} ${unit}`);
+    expect(within(screen.getAllByRole("article")[0]).getByText(logged)).toBeVisible();
+    expect(configuredWorkloadCsv(entries)).toContain('"7.25"');
   });
 
   it("shows admin-written labels, choices and statuses exactly as typed", () => {

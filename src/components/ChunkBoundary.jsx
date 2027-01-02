@@ -107,3 +107,36 @@ export class ChunkBoundary extends Component {
     return this.props.children;
   }
 }
+
+// An optional piece of the signed-in shell (the
+// command palette, the chapter flyout, the desktop rail) loads in its own
+// chunk. One whose chunk will not load (offline, or a deploy renamed it) is
+// left out, showing `fallback` (nothing by default), so losing it never takes
+// the whole member app down; `onFail(part)` lets the shell offer a retry. It
+// never reloads by itself: once the page has drawn, the reload claim is
+// cleared, so a piece that stays broken would reload the page again and again.
+// A render crash is not a load failure: it goes on to the boundary above, as
+// it did before these pieces had their own chunks.
+export class OptionalPartBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    if (!isChunkLoadError(error)) return;
+    captureViewError(error);
+    this.props.onFail?.(this.props.part);
+  }
+
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    if (!isChunkLoadError(error)) throw error;
+    return this.props.fallback ?? null;
+  }
+}

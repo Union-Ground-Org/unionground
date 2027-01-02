@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #9481 gate round 1 (r1s1, r2s1): React Native's Pressable lets an explicit
+// #9481: React Native's Pressable lets an explicit
 // `disabled` prop replace accessibilityState.disabled, so a blocked button that
 // passed disabled={false} was announced as enabled. This suite runs the shared
 // Button through the real PressableScale and React Native 0.86's own

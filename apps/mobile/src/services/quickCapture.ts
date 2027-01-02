@@ -10,6 +10,8 @@ export type QuickNote = {
   voiceUri: string | null;
   voiceDurationMs: number | null;
   createdAt: string;
+  archivedAt?: string;
+  archivedBy?: string | null;
 };
 
 export type QuickTask = {
@@ -17,13 +19,20 @@ export type QuickTask = {
   title: string;
   done: boolean;
   createdAt: string;
+  archivedAt?: string;
+  archivedBy?: string | null;
 };
+
+export type QuickNoteLists = { active: QuickNote[]; archived: QuickNote[] };
+export type QuickTaskLists = { active: QuickTask[]; archived: QuickTask[] };
 
 // SecureStore values are capped near 2 KB on iOS, so notes and tasks each
 // live in their own item behind a small id index.
 const STORE_PREFIX = 'org.unionground.app.quickcapture.v1';
 export const MAX_QUICK_NOTES = 12;
 export const MAX_QUICK_TASKS = 20;
+// Forty UUIDs fit in one SecureStore value with room below 2 KB.
+const CAPTURE_IDS_PER_PAGE = 40;
 export const QUICK_NOTE_BODY_LIMIT = 600;
 export const QUICK_TASK_TITLE_LIMIT = 120;
 
@@ -57,6 +66,81 @@ function taskIndexKey(scope: string) {
 
 function taskKey(scope: string, id: string) {
   return `${STORE_PREFIX}.${scope}.tasks.${id}`;
+}
+
+type CaptureIndexSlot = 'a' | 'b';
+type CaptureIndexHead = { slot: CaptureIndexSlot; pages: number };
+
+function captureIndexPage(indexKey: string, slot: CaptureIndexSlot, page: number) {
+  return `${indexKey}.${slot}.${page}`;
+}
+
+function captureIndexHighWaterKey(indexKey: string) {
+  return `${indexKey}.highwater`;
+}
+
+async function readCaptureIndexHead(indexKey: string): Promise<string[] | CaptureIndexHead> {
+  const raw = await SecureStore.getItemAsync(indexKey);
+  if (!raw) return [];
+  const value: unknown = JSON.parse(raw);
+  if (Array.isArray(value)) return parseIndexIds(value);
+  if (value && typeof value === 'object' && 'slot' in value && 'pages' in value
+    && (value.slot === 'a' || value.slot === 'b')
+    && typeof value.pages === 'number' && Number.isSafeInteger(value.pages) && value.pages >= 0) {
+    return { slot: value.slot, pages: value.pages };
+  }
+  throw new Error('Quick-capture index is unreadable.');
+}
+
+async function readCaptureIndex(indexKey: string): Promise<string[]> {
+  const head = await readCaptureIndexHead(indexKey);
+  if (Array.isArray(head)) return head;
+  const ids: string[] = [];
+  for (let page = 0; page < head.pages; page += 1) {
+    const raw = await SecureStore.getItemAsync(captureIndexPage(indexKey, head.slot, page));
+    if (!raw) throw new Error('Quick-capture index page is missing.');
+    ids.push(...parseIndexIds(JSON.parse(raw) as unknown));
+  }
+  return ids;
+}
+
+async function readCaptureIndexHighWater(indexKey: string): Promise<number> {
+  const raw = await SecureStore.getItemAsync(captureIndexHighWaterKey(indexKey));
+  const pages = Number(raw ?? 0);
+  if (!Number.isSafeInteger(pages) || pages < 0) throw new Error('Quick-capture cleanup index is unreadable.');
+  return pages;
+}
+
+async function writeCaptureIndex(indexKey: string, ids: string[]): Promise<void> {
+  const head = await readCaptureIndexHead(indexKey);
+  if (Array.isArray(head) && ids.length <= CAPTURE_IDS_PER_PAGE) {
+    await SecureStore.setItemAsync(indexKey, JSON.stringify(ids));
+    return;
+  }
+  // Keep the published index readable until all pages of its replacement
+  // exist. Record the cleanup range before writing either slot's pages.
+  const slot = !Array.isArray(head) && head.slot === 'a' ? 'b' : 'a';
+  const pages = Math.ceil(ids.length / CAPTURE_IDS_PER_PAGE);
+  if (pages > await readCaptureIndexHighWater(indexKey)) {
+    await SecureStore.setItemAsync(captureIndexHighWaterKey(indexKey), String(pages));
+  }
+  for (let page = 0; page < pages; page += 1) {
+    const start = page * CAPTURE_IDS_PER_PAGE;
+    await SecureStore.setItemAsync(captureIndexPage(indexKey, slot, page), JSON.stringify(ids.slice(start, start + CAPTURE_IDS_PER_PAGE)));
+  }
+  await SecureStore.setItemAsync(indexKey, JSON.stringify({ slot, pages }));
+}
+
+async function purgeCaptureIndex(indexKey: string): Promise<void> {
+  const pages = await readCaptureIndexHighWater(indexKey);
+  // The capture items are already gone. Drop the published head before removing
+  // pages so a failed page deletion can be retried from the cleanup range.
+  await SecureStore.deleteItemAsync(indexKey);
+  for (let page = 0; page < pages; page += 1) {
+    await SecureStore.deleteItemAsync(captureIndexPage(indexKey, 'a', page));
+    await SecureStore.deleteItemAsync(captureIndexPage(indexKey, 'b', page));
+  }
+  await SecureStore.deleteItemAsync(captureIndexHighWaterKey(indexKey));
 }
 
 // SecureStore cannot enumerate its own keys, and one member captures under a
@@ -182,7 +266,9 @@ function isQuickNote(value: unknown): value is QuickNote {
     && typeof note.body === 'string'
     && (note.voiceUri === null || typeof note.voiceUri === 'string')
     && (note.voiceDurationMs === null || typeof note.voiceDurationMs === 'number')
-    && typeof note.createdAt === 'string';
+    && typeof note.createdAt === 'string'
+    && (note.archivedAt === undefined || typeof note.archivedAt === 'string')
+    && (note.archivedBy === undefined || note.archivedBy === null || typeof note.archivedBy === 'string');
 }
 
 function isQuickTask(value: unknown): value is QuickTask {
@@ -191,13 +277,36 @@ function isQuickTask(value: unknown): value is QuickTask {
   return typeof task.id === 'string'
     && typeof task.title === 'string'
     && typeof task.done === 'boolean'
-    && typeof task.createdAt === 'string';
+    && typeof task.createdAt === 'string'
+    && (task.archivedAt === undefined || typeof task.archivedAt === 'string')
+    && (task.archivedBy === undefined || task.archivedBy === null || typeof task.archivedBy === 'string');
+}
+
+async function readSavedQuickNotes(scope: string): Promise<QuickNote[]> {
+  const ids = await readCaptureIndex(noteIndexKey(scope));
+  return Promise.all(ids.map(async (id) => {
+    const raw = await SecureStore.getItemAsync(noteKey(scope, id));
+    const entry: unknown = raw ? JSON.parse(raw) : null;
+    if (!isQuickNote(entry) || entry.id !== id) throw new Error('Saved quick note is unreadable.');
+    return entry;
+  }));
+}
+
+function quickNoteLists(notes: QuickNote[]): QuickNoteLists {
+  return {
+    active: notes.filter((note) => !note.archivedAt),
+    archived: notes.filter((note) => Boolean(note.archivedAt)),
+  };
 }
 
 export async function loadQuickNotes(scope: string): Promise<QuickNote[]> {
-  const ids = await readStringArray(noteIndexKey(scope));
+  const ids = await readCaptureIndex(noteIndexKey(scope)).catch(() => []); // swallow-ok: preserve the legacy best-effort view; mutation reads stay strict.
   const entries = await Promise.all(ids.map((id) => readJson(noteKey(scope, id))));
-  return entries.filter(isQuickNote);
+  return entries.filter(isQuickNote).filter((note) => !note.archivedAt);
+}
+
+export function loadQuickNoteLists(scope: string): Promise<QuickNoteLists> {
+  return serializedPerScope(scope, async () => quickNoteLists(await readSavedQuickNotes(scope)));
 }
 
 export function addQuickNote(
@@ -213,9 +322,9 @@ export function addQuickNote(
       voiceDurationMs: input.voiceDurationMs,
       createdAt: new Date().toISOString(),
     };
-    const existing = await loadQuickNotes(scope);
+    const existing = await readSavedQuickNotes(scope);
     // Refuse before any write: nothing saved is ever deleted to make room.
-    if (existing.length >= MAX_QUICK_NOTES) throw new QuickCaptureFullError('notes');
+    if (quickNoteLists(existing).active.length >= MAX_QUICK_NOTES) throw new QuickCaptureFullError('notes');
     const next = [note, ...existing];
     // Register cleanup before writing private bytes. A failed visible-index
     // write must leave the rejected capture discoverable without showing it
@@ -224,41 +333,98 @@ export function addQuickNote(
     const pending = await readPurgeIndex(pendingKey);
     await SecureStore.setItemAsync(pendingKey, JSON.stringify([...pending, note.id]));
     await SecureStore.setItemAsync(noteKey(scope, note.id), JSON.stringify(note));
-    await SecureStore.setItemAsync(noteIndexKey(scope), JSON.stringify(next.map((entry) => entry.id)));
+    await writeCaptureIndex(noteIndexKey(scope), next.map((entry) => entry.id));
     // The visible index now owns this note. Failure to remove its redundant
     // cleanup reference is harmless; sign-out deduplicates both indexes.
     await (pending.length
       ? SecureStore.setItemAsync(pendingKey, JSON.stringify(pending))
       : SecureStore.deleteItemAsync(pendingKey)).catch(() => undefined);
-    return next;
+    return quickNoteLists(next).active;
   });
 }
 
-export function removeQuickNote(scope: string, id: string): Promise<QuickNote[]> {
+export function setQuickNoteArchived(scope: string, id: string, archived: boolean): Promise<QuickNoteLists> {
   return serializedPerScope(scope, async () => {
-    const existing = await loadQuickNotes(scope);
-    const removed = existing.find((entry) => entry.id === id) ?? null;
-    const next = existing.filter((entry) => entry.id !== id);
-    await SecureStore.setItemAsync(noteIndexKey(scope), JSON.stringify(next.map((entry) => entry.id)));
-    await SecureStore.deleteItemAsync(noteKey(scope, id)).catch(() => undefined);
-    await deleteVoiceRecording(removed?.voiceUri ?? null);
-    return next;
+    const saved = await readSavedQuickNotes(scope);
+    const current = saved.find((note) => note.id === id);
+    if (!current) throw new Error('Saved quick note is unavailable.');
+    const lists = quickNoteLists(saved);
+    if (Boolean(current.archivedAt) === archived) return lists;
+    if (!archived && lists.active.length >= MAX_QUICK_NOTES) throw new QuickCaptureFullError('notes');
+    const next = { ...current };
+    if (archived) {
+      next.archivedAt = new Date().toISOString();
+      next.archivedBy = accountForScope(scope);
+    } else {
+      delete next.archivedAt;
+      delete next.archivedBy;
+    }
+    await SecureStore.setItemAsync(noteKey(scope, id), JSON.stringify(next));
+    return quickNoteLists(saved.map((note) => note.id === id ? next : note));
   });
 }
 
 export async function loadQuickTasks(scope: string): Promise<QuickTask[]> {
-  const ids = await readStringArray(taskIndexKey(scope));
+  const ids = await readCaptureIndex(taskIndexKey(scope)).catch(() => []); // swallow-ok: preserve the legacy best-effort view; mutation reads stay strict.
   const entries = await Promise.all(ids.map((id) => readJson(taskKey(scope, id))));
-  return entries.filter(isQuickTask);
+  return entries.filter(isQuickTask).filter((task) => !task.archivedAt);
 }
 
-export function saveQuickTasks(scope: string, tasks: QuickTask[]): Promise<void> {
+// A failed read must not look like a missing saved task when a write rewrites
+// the shared index. Keep the existing tolerant single-list reader for callers
+// that use it as a best-effort view.
+async function readSavedQuickTasks(scope: string): Promise<QuickTask[]> {
+  const ids = await readCaptureIndex(taskIndexKey(scope));
+  return Promise.all(ids.map(async (id) => {
+    const raw = await SecureStore.getItemAsync(taskKey(scope, id));
+    const entry: unknown = raw ? JSON.parse(raw) : null;
+    if (!isQuickTask(entry) || entry.id !== id) throw new Error('Saved quick task is unreadable.');
+    return entry;
+  }));
+}
+
+function quickTaskLists(tasks: QuickTask[]): QuickTaskLists {
+  return {
+    active: tasks.filter((task) => !task.archivedAt),
+    archived: tasks.filter((task) => Boolean(task.archivedAt)),
+  };
+}
+
+export async function loadQuickTaskLists(scope: string): Promise<QuickTaskLists> {
+  return serializedPerScope(scope, async () => quickTaskLists(await readSavedQuickTasks(scope)));
+}
+
+export function setQuickTaskArchived(scope: string, id: string, archived: boolean): Promise<QuickTaskLists> {
   return serializedPerScope(scope, async () => {
+    const saved = await readSavedQuickTasks(scope);
+    const current = saved.find((task) => task.id === id);
+    if (!current) throw new Error('Saved quick task is unavailable.');
+    const lists = quickTaskLists(saved);
+    if (Boolean(current.archivedAt) === archived) return lists;
+    if (!archived && lists.active.length >= MAX_QUICK_TASKS) throw new QuickCaptureFullError('tasks');
+    const next = { ...current };
+    if (archived) {
+      next.archivedAt = new Date().toISOString();
+      next.archivedBy = accountForScope(scope);
+    } else {
+      delete next.archivedAt;
+      delete next.archivedBy;
+    }
+    await SecureStore.setItemAsync(taskKey(scope, id), JSON.stringify(next));
+    return quickTaskLists(saved.map((task) => task.id === id ? next : task));
+  });
+}
+
+export function saveQuickTasks(scope: string, tasks: QuickTask[] | ((active: QuickTask[]) => QuickTask[])): Promise<QuickTaskLists> {
+  return serializedPerScope(scope, async () => {
+    const previous = await readSavedQuickTasks(scope);
+    const { active, archived } = quickTaskLists(previous);
+    const requested = typeof tasks === 'function' ? tasks(active) : tasks;
+    const nextActive = requested.filter((task) => !archived.some((entry) => entry.id === task.id));
     // A list past the limit is refused whole, never trimmed from its end.
-    if (tasks.length > MAX_QUICK_TASKS) throw new QuickCaptureFullError('tasks');
+    if (nextActive.length > MAX_QUICK_TASKS) throw new QuickCaptureFullError('tasks');
+    const next = [...nextActive, ...archived];
     await registerScope(scope);
-    const next = tasks;
-    const previous = await loadQuickTasks(scope);
     const previousById = new Map(previous.map((task) => [task.id, JSON.stringify(task)]));
     // Item and index writes propagate failures so callers can surface them;
     // only the cleanup of already-unreferenced items stays best-effort. On
@@ -271,7 +437,9 @@ export function saveQuickTasks(scope: string, tasks: QuickTask[]): Promise<void>
     });
     try {
       await Promise.all(writes);
-      await SecureStore.setItemAsync(taskIndexKey(scope), JSON.stringify(next.map((task) => task.id)));
+      if (next.length !== previous.length || next.some((task, index) => task.id !== previous[index]?.id)) {
+        await writeCaptureIndex(taskIndexKey(scope), next.map((task) => task.id));
+      }
     } catch (error) {
       await Promise.allSettled(writes);
       await Promise.all(next.map((task) => {
@@ -287,13 +455,17 @@ export function saveQuickTasks(scope: string, tasks: QuickTask[]): Promise<void>
     }
     const removed = previous.filter((task) => !next.some((kept) => kept.id === task.id));
     await Promise.all(removed.map((task) => SecureStore.deleteItemAsync(taskKey(scope, task.id)).catch(() => undefined)));
+    return quickTaskLists(next);
   });
 }
 
 async function readPurgeIndex(key: string): Promise<string[]> {
   const raw = await SecureStore.getItemAsync(key);
   if (!raw) return [];
-  const value: unknown = JSON.parse(raw);
+  return parseIndexIds(JSON.parse(raw) as unknown);
+}
+
+function parseIndexIds(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((entry: unknown) => typeof entry !== 'string')) {
     throw new Error('Quick-capture cleanup index is unreadable.');
   }
@@ -302,10 +474,10 @@ async function readPurgeIndex(key: string): Promise<string[]> {
 
 async function purgeScope(scope: string, isCurrent: () => boolean): Promise<void> {
   const noteIds = [...new Set([
-    ...await readPurgeIndex(noteIndexKey(scope)),
+    ...await readCaptureIndex(noteIndexKey(scope)),
     ...await readPurgeIndex(pendingNoteIndexKey(scope)),
   ])];
-  const taskIds = await readPurgeIndex(taskIndexKey(scope));
+  const taskIds = await readCaptureIndex(taskIndexKey(scope));
   const notes = await Promise.all(noteIds.map((id) => SecureStore.getItemAsync(noteKey(scope, id))));
   if (!isCurrent()) throw new Error('Account changed during local cleanup.');
   // Remove voice files first. Keep their source records/indexes if a file
@@ -330,9 +502,9 @@ async function purgeScope(scope: string, isCurrent: () => boolean): Promise<void
   ]);
   if (results.some((result) => result.status === 'rejected')) throw new Error('Quick-capture cleanup is pending.');
   if (!isCurrent()) throw new Error('Account changed during local cleanup.');
-  await SecureStore.deleteItemAsync(noteIndexKey(scope));
+  await purgeCaptureIndex(noteIndexKey(scope));
   await SecureStore.deleteItemAsync(pendingNoteIndexKey(scope));
-  await SecureStore.deleteItemAsync(taskIndexKey(scope));
+  await purgeCaptureIndex(taskIndexKey(scope));
   await SecureStore.deleteItemAsync(`${STORE_PREFIX}.${scope}.organization`);
 }
 

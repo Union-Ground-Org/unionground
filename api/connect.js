@@ -1,7 +1,7 @@
 import { createCipheriv, createHmac, randomBytes } from "node:crypto";
-import { isIP } from "node:net";
 import { CRON_SECRET_MIN_LENGTH, json, unionGroundProvider, supabaseRpc } from "./_lib/http.js";
 import { validateUnionGroundAppUrl } from "../src/lib/providerContract.js";
+import { requestNetworkBucket } from "./_lib/networkAddress.js";
 import { usableSecret } from "./_lib/secretStrength.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -94,8 +94,8 @@ export default async function handler(request, response) {
     json(response, 400, { error: "invalid-request" });
     return;
   }
-  const remoteAddress = clientAddress(request);
-  if (!remoteAddress) {
+  const network = requestNetworkBucket(request);
+  if (!network) {
     json(response, 503, { error: "request-source-unavailable" });
     return;
   }
@@ -115,7 +115,7 @@ export default async function handler(request, response) {
     .digest("hex");
   const sourceHour = submittedAt.toISOString().slice(0, 13);
   const ipHash = createHmac("sha256", rateKey)
-    .update(`${sourceHour}|${remoteAddress}`)
+    .update(`${sourceHour}|${network}`)
     .digest("hex");
   const iv = randomBytes(12);
   const aad = Buffer.from(`${requestId}|${config.keyVersion}`, "utf8");
@@ -284,14 +284,6 @@ function validatePayload(body) {
     safeToContact: true,
     voicemailAllowed: contactMethod === "phone" && body.voicemailAllowed,
   };
-}
-
-function clientAddress(request) {
-  const forwarded = header(request, "x-forwarded-for");
-  const value = String(forwarded || request.socket?.remoteAddress || "")
-    .split(",")[0]
-    .trim();
-  return isIP(value) ? value.toLowerCase() : "";
 }
 
 function header(request, name) {

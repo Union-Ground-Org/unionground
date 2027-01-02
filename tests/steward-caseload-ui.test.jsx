@@ -1,16 +1,24 @@
 // Caseload UI (UB-CASE-05): the steward desk renders its assigned cases as a
-// list/queue with a read-only detail dialog. The panel must distinguish the
+// list/queue with a detail dialog. The panel must distinguish the
 // three honest states — rows, genuinely empty, and UNAVAILABLE — because "no
 // cases assigned" as the face of a failed read is exactly the silent lie the
 // loader's caseloadUnavailable flag exists to prevent.
+import { answerCaseMove, MOVE_OUTCOME } from "./helpers/answer-case-move.js";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DesktopRail } from "../src/components/DesktopRail.jsx";
+import { STAFF_PLANES } from "../src/lib/staffPlanes.js";
 import { StewardView } from "../src/views/StewardView.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { canWriteAssignedStewardCaseFiles } from "../src/lib/memberApi.js";
 
 // The shared case list persists its filter state in the URL; every test
 // starts from a clean query so one test's facet choice cannot leak into the
 // next render.
-afterEach(() => { window.history.replaceState({}, "", "/m/steward"); });
+afterEach(() => {
+  vi.useRealTimers();
+  window.history.replaceState({}, "", "/m/steward");
+});
 
 const baseDesk = {
   caseload: [],
@@ -28,7 +36,7 @@ const baseDesk = {
 const caseload = [
   {
     id: "case-1", subjectUserId: "member-renata", memberName: "Renata Cole", memberInitials: "RC", reference: "GRV-2026-014",
-    title: "Mandated overtime without notice", caseType: "Grievance", articles: "Art. 21 §3",
+    title: "Mandated overtime without notice", caseType: "Issue", articles: "Art. 21 §3",
     step: "Step 2", status: "active", deadline: "2026-08-15", updatedAt: "2026-08-05T12:00:00Z",
     assignedAt: "2026-08-01T09:00:00Z", coordinatorName: "Dana Ortiz",
     updates: [{ id: "u-1", body: "HR acknowledged the filing.", createdAt: "2026-08-04T10:00:00Z" }],
@@ -36,7 +44,7 @@ const caseload = [
   },
   {
     id: "case-2", subjectUserId: "member-devon", memberName: "Devon Pratt", memberInitials: "DP", reference: "GRV-2026-009",
-    title: "Denied schedule accommodation", caseType: "Grievance", articles: "",
+    title: "Denied schedule accommodation", caseType: "Issue", articles: "",
     step: "Resolved", status: "resolved", deadline: null, updatedAt: "2026-07-28T12:00:00Z",
     assignedAt: "2026-07-20T09:00:00Z", coordinatorName: null, updates: [], updatesTotal: 0,
   },
@@ -55,7 +63,121 @@ function renderDesk(desk) {
   return render(<StewardView data={{ member: { initials: "SO" } }} api={makeApi(desk)} onNotice={() => {}} />);
 }
 
+const deadlineCases = [
+  { ...caseload[0], id: "clock-later", reference: "GRV-DEADLINE-3", deadline: "2026-11-26",
+    nextDeadline: { kind: "case", dueOn: "2026-11-26", timeZone: "Pacific/Honolulu" } },
+  { ...caseload[0], id: "undated", reference: "GRV-DEADLINE-4", deadline: null, nextDeadline: null },
+  { ...caseload[0], id: "clock-sooner", reference: "GRV-DEADLINE-2", deadline: "2026-12-15",
+    nextDeadline: { kind: "step", label: "Step 1 — Site director", dueOn: "2026-11-25", timeZone: "Pacific/Honolulu" } },
+  { ...caseload[0], id: "clock-only", reference: "GRV-DEADLINE-1", deadline: null,
+    nextDeadline: { kind: "step", label: "Step 2", dueOn: "2026-11-24", timeZone: "Pacific/Honolulu" } },
+];
+
+// #14709: archiving a document holds the case files panel's write lock until
+// its whole chain settles: removeCaseFile, the list refresh, the access record
+// and the caseload reload. The list shows "Loading" as soon as the refresh
+// starts, so "Steward.txt is gone" is true while the lock is still held. An
+// Upload pressed then is refused (its button is aria-disabled) and nothing is
+// sent, so "Archive Evidence.txt" never appears. On a loaded runner, or a fast
+// one where staging the file beats the archive chain, that is what happened.
+// The test now waits for the lock to be released before it picks and uploads,
+// and waits for the upload's own chain to settle (the panel's "done" stage),
+// each with an explicit allowance instead of findBy's default one second.
+const UPLOAD_SETTLE_WAIT = { timeout: 20_000 };
+
 describe("steward caseload panel", () => {
+  it("keeps the files readable before the hosted database has the steward write permission", async () => {
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "PGRST202" } });
+    const api = {
+      ...makeApi({ ...baseDesk, caseload }),
+      loadCaseFiles: vi.fn().mockResolvedValue([{ id: "own", uploadedBy: "steward", filename: "Evidence.txt", sizeBytes: 9 }]),
+      canWriteCaseFiles: (id) => canWriteAssignedStewardCaseFiles({ rpc }, id),
+      removeCaseFile: vi.fn(),
+    };
+    render(<StewardView data={{ member: { id: "steward", initials: "SO" } }} api={api} onNotice={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /GRV-2026-014/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(/adding or archiving is not available/i)).toBeVisible();
+    expect(await dialog.findByRole("button", { name: "Open: Evidence.txt" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Archive Evidence.txt" })).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText("Add a document")).not.toBeInTheDocument();
+  });
+
+  it("sorts the same chosen deadlines that the window facet counts in their saved zones", async () => {
+    vi.setSystemTime(new Date("2026-11-25T01:00:00Z"));
+    renderDesk({ ...baseDesk, caseload: deadlineCases });
+    await screen.findByText("GRV-DEADLINE-1");
+    const panel = within(document.getElementById("steward-caseload"));
+    const refs = () => panel.getAllByText(/^GRV-DEADLINE-/).map((node) => node.textContent);
+    expect.soft(refs()).toEqual(["GRV-DEADLINE-1", "GRV-DEADLINE-2", "GRV-DEADLINE-3", "GRV-DEADLINE-4"]);
+    const window = panel.getByLabelText("Deadline window");
+    fireEvent.change(window, { target: { value: "7d" } });
+    // It is still Nov 24 in the clock's saved zone, so the clock-only case
+    // is due today there and belongs in this window.
+    expect.soft(refs()).toEqual(["GRV-DEADLINE-1", "GRV-DEADLINE-2", "GRV-DEADLINE-3"]);
+    fireEvent.change(window, { target: { value: "none" } });
+    expect(refs()).toEqual(["GRV-DEADLINE-4"]);
+  });
+
+  it.each([
+    ["en", "Deadline", "Deadline window", "Overdue", "Due in 7 days", "Due in 30 days",
+      ["Nov 16, 2026", "Nov 22, 2026", "Dec 2, 2026", "Dec 15, 2026"]],
+    ["es", "Plazo", "Ventana de plazo", "Vencido", "Vence en 7 días", "Vence en 30 días",
+      ["16 nov 2026", "22 nov 2026", "2 dic 2026", "15 dic 2026"]],
+  ])("keeps finished dates visible without treating them as urgent in %s", async (
+    lang, deadlineColumn, windowLabel, overdue, week, month, finishedLabels,
+  ) => {
+    vi.setSystemTime(new Date("2026-11-26T15:00:00Z"));
+    const cases = [
+      ["FINISHED-1", "resolved", "Intake", "2026-11-16"],
+      ["ACTIVE-2", "active", "Step 3", "2026-12-01"],
+      ["FINISHED-2", "resolved", "Intake", "2026-11-22"],
+      ["FINISHED-3", "closed", "Closed", "2026-12-02"],
+      ["ACTIVE-3", "active", "Step 3", "2026-12-12"],
+      ["FINISHED-4", "resolved", "Closed", "2026-12-15"],
+      ["ACTIVE-1", "active", "Intake", "2026-11-24"],
+    ].map(([reference, status, step, dueOn]) => ({
+      ...caseload[0], id: reference, reference, status, step, deadline: dueOn,
+      nextDeadline: { kind: "case", dueOn, timeZone: "America/New_York" },
+    }));
+    render(<LanguageProvider lang={lang}>
+      <StewardView data={{ member: { initials: "SO" } }} api={makeApi({ ...baseDesk, caseload: cases })} onNotice={() => {}} />
+    </LanguageProvider>);
+    await screen.findByText("ACTIVE-1");
+    const panel = within(document.getElementById("steward-caseload"));
+    const refs = () => panel.getAllByText(/^(ACTIVE|FINISHED)-/).map((node) => node.textContent);
+    const finished = ["FINISHED-1", "FINISHED-2", "FINISHED-3", "FINISHED-4"];
+    for (const [index, reference] of finished.entries()) {
+      const row = within(panel.getByText(reference).closest("tr"));
+      expect.soft(row.getByText(finishedLabels[index])).toBeVisible();
+      expect.soft(row.queryByText(overdue)).not.toBeInTheDocument();
+    }
+    expect.soft(within(panel.getByText("ACTIVE-1").closest("tr")).getByText(overdue)).toBeVisible();
+    expect.soft(refs()).toEqual(["ACTIVE-1", "ACTIVE-2", "ACTIVE-3", ...finished]);
+    fireEvent.click(within(panel.getByRole("columnheader", { name: new RegExp(deadlineColumn) })).getByRole("button"));
+    expect.soft(refs()).toEqual(["ACTIVE-3", "ACTIVE-2", "ACTIVE-1", ...finished]);
+
+    const windowSelect = panel.getByLabelText(windowLabel);
+    const options = () => within(windowSelect).getAllByRole("option").slice(1).map((option) => option.textContent);
+    expect.soft(options()).toEqual([`${overdue} (1)`, `${week} (1)`, `${month} (1)`]);
+    for (const [index, value] of ["overdue", "7d", "30d"].entries()) {
+      fireEvent.change(windowSelect, { target: { value } });
+      expect.soft(refs()).toEqual([`ACTIVE-${index + 1}`]);
+    }
+  });
+
+  // Ledger 1570, #13812: when some step deadlines could
+  // not be read, the desk says so instead of looking complete.
+  it("says when some step deadlines could not be loaded, and not otherwise", async () => {
+    const shown = renderDesk({ ...baseDesk, caseload, caseClocksUnavailable: true });
+    expect(await screen.findByText("Your issues")).toBeInTheDocument();
+    expect(within(document.getElementById("steward-caseload")).getByText("Some step deadlines could not be loaded, so those issues show their own deadline instead. Reload the desk to retry.")).toBeInTheDocument();
+    shown.unmount();
+    renderDesk({ ...baseDesk, caseload });
+    expect(await screen.findByText("Your issues")).toBeInTheDocument();
+    expect(document.querySelector("[data-case-clocks-unavailable]")).toBeNull();
+  });
+
   it("lists assigned cases with member, reference, status, and deadline", async () => {
     renderDesk({ ...baseDesk, caseload });
     expect(await screen.findByText("Your issues")).toBeInTheDocument();
@@ -68,8 +190,8 @@ describe("steward caseload panel", () => {
     expect(panel.getByText("Resolved", { selector: ".gq-status" })).toBeInTheDocument();
     // Localized deadline cell: the dated case names its date, the undated
     // one says so instead of inventing a date.
-    expect(panel.getByText("Deadline Aug 15")).toBeInTheDocument();
-    expect(panel.getByText("No deadline")).toBeInTheDocument();
+    expect(panel.getByText("Aug 15, 2026", { selector: ".gq-due__primary" })).toBeInTheDocument();
+    expect(panel.getByText("No open deadline recorded")).toBeInTheDocument();
   });
 
   // Lane 5.6 wires the shared bulk bar into the caseload. casework_apply_macro
@@ -87,7 +209,7 @@ describe("steward caseload panel", () => {
     await screen.findByText("Renata Cole");
     const panel = within(document.getElementById("steward-caseload"));
     // The bar only offers actions once something is ticked.
-    fireEvent.click(panel.getByRole("checkbox", { name: "Select issue GRV-2026-014" }));
+    fireEvent.click(await panel.findByRole("checkbox", { name: "Select issue GRV-2026-014" }));
     const actions = await panel.findByRole("group", { name: "Bulk actions" });
     expect(within(actions).getByRole("button", { name: "Set status" })).toBeInTheDocument();
     // Union Ground issues have no grievance steps: no bulk Advance step,
@@ -115,7 +237,7 @@ describe("steward caseload panel", () => {
   });
 
   // The procedure board is left out: Union Ground issues have no
-  // grievance steps to deal cards into (owner decision, 2026-10-13). The list
+  // grievance steps to deal cards into. The list
   // is the only layout, with no layout toggle and no step columns.
   it("offers no procedure board, layout toggle, or step columns", async () => {
     const api = makeApi({ ...baseDesk, caseload });
@@ -161,7 +283,7 @@ describe("steward caseload panel", () => {
     fireEvent.click(await screen.findByRole("button", { name: /GRV-2026-014/ }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText("GRV-2026-014 — Mandated overtime without notice")).toBeInTheDocument();
-    expect(dialog.getByText("Grievance")).toBeInTheDocument();
+    expect(dialog.getByText("Issue")).toBeInTheDocument();
     expect(dialog.getByText("Dana Ortiz")).toBeInTheDocument();
     // Union Ground issues carry no grievance step or contract article, so
     // neither is a fact on the record even when the row still carries them.

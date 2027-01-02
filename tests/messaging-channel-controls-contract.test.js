@@ -99,7 +99,7 @@ describe("server-side authorization", () => {
   it.each(MEMBER_RPCS)("%s is a definer RPC executable by authenticated only, MFA-gated, switch-enforced", (name, args, key) => {
     const fn = body(name);
     expect(fn).toContain("security definer");
-    expect(fn).toContain("set search_path = ''");
+    expect(fn).toMatch(/set search_path (?:=|to) ''/);
     expect(fn).toContain("private.mfa_satisfied()");
     if (key) expect(fn, `${name} must read ${key} server-side`).toContain(`'${key}'`);
     expect(code).toContain(`revoke all on function ${name}(${args}) from public, anon, authenticated, service_role;`);
@@ -141,10 +141,13 @@ describe("server-side authorization", () => {
 });
 
 describe("real notification production through the existing pipeline", () => {
-  it("produces notices from an AFTER INSERT trigger through private.notify_member with the 'messages' kind", () => {
+  it("produces localized messages notices with the source thread through the existing queue trigger", () => {
     expect(code).toMatch(/create trigger chapter_thread_posts_channel_alerts\s+after insert on public\.chapter_thread_posts/);
     const producer = body("private.produce_channel_post_alerts");
-    expect(producer).toContain("private.notify_member(candidate.user_id, 'channel.' || candidate.reason");
+    expect(producer).toContain("insert into public.member_notifications");
+    expect(producer).toContain("copy.key = 'channel.' || candidate.reason");
+    expect(producer).toContain("source_chapter_id, notice_channel_thread_id");
+    expect(producer).toContain("post.chapter_id, post.thread_id");
     expect(producer).toContain("'messages'");
     expect(producer).toContain("private.channel_alert_decision(post.organization_id, post.space_id, candidate.user_id, candidate.reason) <> 'deliver'");
     expect(producer).toContain("private.channel_member_can_read_space(candidate.user_id, post.space_id)");
@@ -157,7 +160,9 @@ describe("real notification production through the existing pipeline", () => {
     const constraint = flat.slice(flat.indexOf("add constraint member_notifications_kind_check"));
     expect(constraint.slice(0, 300)).toContain("'messages'");
     expect(body("private.enqueue_notification_deliveries")).toContain("'appointments', 'workload', 'dues', 'messages'");
-    expect(body("private.enqueue_notification_deliveries")).toContain("pref_value := prefs -> new.kind");
+    const enqueue = body("private.enqueue_notification_deliveries");
+    expect(enqueue).toContain("case when new.kind = 'general' then private.general_notice_outbound_topic(new.copy_key) else new.kind end");
+    expect(enqueue).toContain("pref_value := prefs -> delivery_kind");
     expect(body("private.enqueue_notification_deliveries")).toContain("max_per_recipient_week := private.organization_limit(notification_org, 'limits.notifications.member_weekly_nudges')");
     expect(body("public.expire_notification_deliveries")).toContain("'appointments', 'workload', 'dues', 'messages')");
     // Quiet hours / DND defer at claim time for every non-urgent kind.

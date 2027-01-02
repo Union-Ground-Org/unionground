@@ -183,7 +183,7 @@ describe("publication gate (BUG-UG-BALLOT-RESULTS-NEVER-PUBLISH-AT-CLOSE-2026092
     // must carry that bound, not the older chapter-only predicate.
     expect(tallyCode).toContain("private.can_read_vote_campaign(organization_id, chapter_id)");
     expect(tallyCode).not.toContain(ELIGIBILITY);
-    expect(tallyCode).toContain("from public.member_ballot_choices where ballot_id = ballot.id;");
+    expect(tallyCode).toContain("from public.member_ballot_choices where ballot_id = ballot.id and counts_for_turnout;");
     expect(newestTally.body).toMatch(/security\s+definer/i);
     expect(newestTally.body).toMatch(/set\s+search_path\s+(?:=|to)\s+''/i);
   });
@@ -315,14 +315,14 @@ describe("publication gate (BUG-UG-BALLOT-RESULTS-NEVER-PUBLISH-AT-CLOSE-2026092
     expect(sweep.bodyContains).toContain("bl.campaign_state <> 'draft'");
   });
 
-  it("states the member copy in both locales as publishing when voting closes, not on a staff action", () => {
+  it("states the worker copy in both locales as publishing when voting closes, not on a staff action", () => {
     // English block.
     expect(i18nSrc).toContain("Results publish to every eligible worker when voting closes");
     expect(i18nSrc).toContain("at the scheduled closing time or when staff close the ballot");
     expect(i18nSrc).toContain("Results publish when voting closes");
     // Spanish block.
     expect(i18nSrc).toContain("Los resultados se publican a todos los trabajadores elegibles al cerrar la votación");
-    expect(i18nSrc).toContain("ya sea al pasar la hora programada o si el personal cierra la boleta antes");
+    expect(i18nSrc).toContain("ya sea al pasar la hora programada o si el personal la cierra antes");
     expect(i18nSrc).toContain("Los resultados se publican al cerrar la votación");
     // The old hedged copy is gone from both locales.
     expect(i18nSrc).not.toContain("within 24 hours of polls closing");
@@ -331,7 +331,7 @@ describe("publication gate (BUG-UG-BALLOT-RESULTS-NEVER-PUBLISH-AT-CLOSE-2026092
   });
 });
 
-describe("client: results reach the member only after close", () => {
+describe("client: results reach the worker only after close", () => {
   it("treats the server's options emission as the publication decision, and folds it into closure truth", () => {
     // get_ballot_tally emits options only for closed ballots on database
     // time, so the array's presence is authoritative — no local clock gate in

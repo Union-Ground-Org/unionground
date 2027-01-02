@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { SnapshotReadError } from "../../components/SnapshotReadError.jsx";
 import { CalendarDays, CircleCheck, ClipboardList, FolderKanban, Inbox, ListChecks, Megaphone, TriangleAlert, Vote } from "lucide-react";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { localeFor } from "../../lib/i18n.js";
@@ -38,6 +39,7 @@ const ICONS = {
   unread_notice: Megaphone,
   steward_queue: Inbox,
   caught_up: CircleCheck,
+  read_failed: TriangleAlert,
 };
 
 function shortDate(value, lang) {
@@ -70,7 +72,7 @@ function caseName(t, item) {
 // REQ-UG-MEMBER-WHAT-MATTERS-NOW-20261001: ONE ranked next action per
 // Home visit. The ranking reads only the member's own snapshot; the
 // organization switch (member-visible) decides whether the card appears.
-export function WhatMattersNowCard({ data, onOpenCase, onVote, onOpenEvents, onOpenNotices, onOpenTasks, onOpenStewardDesk }) {
+export function WhatMattersNowCard({ data, onOpenCase, onVote, onOpenEvents, onOpenNotices, onOpenTasks, onOpenStewardDesk, retrySnapshot = null }) {
   const { t, lang } = useLang();
   const titleId = useId();
   // Re-ranks when the calendar day turns, so a mounted Home never shows
@@ -157,6 +159,14 @@ export function WhatMattersNowCard({ data, onOpenCase, onVote, onOpenEvents, onO
     }
   }
 
+  // Keep confirmed actions visible, but never say there is nothing to do when
+  // a read that could hold something has failed. Home names the ballot, event
+  // and survey reads in their own sections; the committee queue is named here.
+  const stewardQueueUnavailable = data?.stewardBadgesUnavailable === true;
+  const caughtUp = kind === "caught_up";
+  if (caughtUp && !stewardQueueUnavailable && (data?.ballotReceiptsUnavailable || data?.eventsUnavailable || data?.organizationSurveysUnavailable)) return null;
+  const showRankedLine = !(caughtUp && stewardQueueUnavailable);
+  if (!showRankedLine) kind = "read_failed";
   const Icon = ICONS[kind] ?? CircleCheck;
   return (
     <section className={`home-card what-matters what-matters--${urgency}`} aria-labelledby={titleId} data-kind={kind}>
@@ -164,9 +174,13 @@ export function WhatMattersNowCard({ data, onOpenCase, onVote, onOpenEvents, onO
         <span className="what-matters__icon" aria-hidden="true"><Icon size={18} /></span>
         <h2 id={titleId}>{t("whatMatters.title")}</h2>
       </header>
-      <p className="what-matters__reason">{reason}</p>
-      <p className="what-matters__line">{line}</p>
-      {meta ? <p className="what-matters__meta">{meta}</p> : null}
+      {showRankedLine && <>
+        <p className="what-matters__reason">{reason}</p>
+        <p className="what-matters__line">{line}</p>
+        {meta ? <p className="what-matters__meta">{meta}</p> : null}
+      </>}
+      {stewardQueueUnavailable && <SnapshotReadError message="whatMatters.stewardQueueLoadFailed"
+        onRetry={retrySnapshot ? () => retrySnapshot("rpc:get_steward_badge_counts") : null} />}
       {action ? <button type="button" className="what-matters__action" onClick={action.run}>{action.label}</button> : null}
     </section>
   );

@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { CaseworkOperationsPanel } from "../src/components/CaseworkOperationsPanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { openCaseToolsTab } from "./helpers/caseToolsTabs.js";
 import { setCaseworkDeadlineStatus } from "../src/lib/caseworkApi.js";
 
 const scope = { id: "case-1", organization_id: "org-1", chapter_id: "ch-1", step: "Intake", status: "active", is_restricted: false };
@@ -34,6 +35,7 @@ function renderPanel(lang, deadlines, extra = {}) {
 }
 
 async function deadlineCenter(name) {
+  await openCaseToolsTab("steps");
   return (await screen.findByRole("heading", { name })).closest("article");
 }
 
@@ -44,9 +46,28 @@ describe("deadline center outcome controls", () => {
     expect(within(center).getByText(/^Reminder /, { selector: "small" })).toBeTruthy();
     expect(within(center).queryByRole("button", { name: "Reopen" })).toBeNull();
     fireEvent.click(within(center).getByRole("button", { name: "Mark met" }));
-    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "met"));
+    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "met", expect.objectContaining({ id: "deadline-1" })));
     fireEvent.click(within(center).getByRole("button", { name: "Waive" }));
-    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "waived"));
+    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "waived", expect.objectContaining({ id: "deadline-1" })));
+  });
+
+  it.each([
+    ["en", "Deadline center", "Keep waived", /^If Union Ground waived this deadline because .* reopens by itself when that applies again\. Keep waived stops that\.$/],
+    ["es", "Centro de plazos", "Mantener dispensado", /^Si Union Ground dispensó este plazo porque .* se reabre solo cuando vuelve a aplicar\. Mantener dispensado lo evita\.$/],
+  ])("lets staff keep a waived filing window waived, and offers it nowhere else, in %s (#15633)", async (lang, heading, keep, hint) => {
+    const window = { kind: "filing", label: "NJ filing window: Labor retaliation", reminder_at: null, reminder_disposition: "expired" };
+    const api = renderPanel(lang, [
+      deadline({ id: "auto", status: "waived", ...window }),
+      deadline({ id: "open", status: "active", ...window }),
+      deadline({ id: "own", status: "waived", kind: "filing", label: "Step 1 filing", reminder_at: null, reminder_disposition: "expired" }),
+      // A person waived the first, and answered Keep waived on the second.
+      deadline({ id: "staff", status: "waived", ...window, reminder_at: "2027-01-02T14:00:00Z", reminder_disposition: null }),
+      deadline({ id: "kept", status: "waived", ...window, reminder_disposition: null }),
+    ]);
+    const center = await deadlineCenter(heading);
+    expect(within(center).getAllByText(hint, { selector: "small" })).toHaveLength(1);
+    fireEvent.click(within(center).getByRole("button", { name: keep }));
+    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledExactlyOnceWith("auto", "waived", expect.objectContaining({ id: "auto" })));
   });
 
   it("lets staff answer a sweep-marked missed deadline and says the reminder was sent, in Spanish", async () => {
@@ -55,7 +76,7 @@ describe("deadline center outcome controls", () => {
     expect(within(center).getByText(/^Recordatorio enviado /, { selector: "small" })).toBeTruthy();
     expect(within(center).getByText(/Incumplido/)).toBeTruthy();
     fireEvent.click(within(center).getByRole("button", { name: "Marcar cumplido" }));
-    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "met"));
+    await waitFor(() => expect(api.setDeadlineStatus).toHaveBeenCalledWith("deadline-1", "met", expect.objectContaining({ id: "deadline-1" })));
     expect(within(center).getByRole("button", { name: "Reabrir" })).toBeTruthy();
   });
 
@@ -63,7 +84,7 @@ describe("deadline center outcome controls", () => {
     const cases = [
       ["expired", "en", "Deadline center", /^Reminder .* not sent: it was out of date when it came due$/],
       ["suppressed", "en", "Deadline center", /^Reminder .* not sent: deadline reminders were switched off$/],
-      ["no_recipient", "es", "Centro de plazos", /^Recordatorio .* no enviado: nadie de la lista podía abrir este caso$/],
+      ["no_recipient", "es", "Centro de plazos", /^Recordatorio .* no enviado: nadie de la lista podía abrir este asunto$/],
     ];
     for (const [disposition, lang, heading, text] of cases) {
       const { unmount } = render(<LanguageProvider lang={lang}><CaseworkOperationsPanel caseId="case-1" api={{

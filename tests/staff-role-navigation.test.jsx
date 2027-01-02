@@ -1,12 +1,12 @@
+import { visibleOrganizationWorkspaceLinks } from "../src/lib/organizationWorkspaceAccess.js";
 import { Component } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
-import { BottomNav, STAFF_PLANE_TABS } from "../src/components/BottomNav.jsx";
 import { DesktopRail } from "../src/components/DesktopRail.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { STAFF_ROLE_NAVIGATION, STAFF_ROLE_SECTION_IDS, staffRailGroups, currentStaffSection, focusStaffSection } from "../src/lib/staffNavigation.js";
+import { STAFF_ROLE_NAVIGATION, STAFF_ROLE_SECTION_IDS, staffRailGroups, currentStaffSection, focusStaffSection, visibleStaffNavigation } from "../src/lib/staffNavigation.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 import { PHONE_HOME_GREETING } from "./helpers/homeGreeting.js";
 
@@ -21,7 +21,7 @@ class HashCrashBoundary extends Component {
     if (this.state.error) {
       return (
         <main role="alert">
-          <h1>Something went wrong</h1>
+          <h1>This screen stopped working</h1>
           <p>{`${this.state.error.name}: ${this.state.error.message}`}</p>
         </main>
       );
@@ -49,6 +49,11 @@ describe("page navigation compatibility", () => {
     window.history.replaceState({}, "", "/m/admin#%zz");
     expect(currentStaffSection()).toBe("");
     expect(staffRailGroups("unknown", [{ key: "desk" }])[0].labelKey).toBe("shell.groupWork");
+    // A desk with no job groups falls back to desk rows, rows on this page and
+    // workspace rows (the merged-coverage ratchet, #13415).
+    expect(staffRailGroups("unknown", [{ key: "desk" }, { key: "messages" }, { key: "notes", sectionId: "unknown-notes" }])
+      .map((group) => [group.key, group.items.map((item) => item.key)]))
+      .toEqual([["desk", ["desk"]], ["pages", ["notes"]], ["workspace", ["messages"]]]);
   });
 
   it.each([false, true])("focuses legacy section targets and respects reduced motion (%s)", (reduced) => {
@@ -80,17 +85,6 @@ describe("page navigation compatibility", () => {
     finally { vi.unstubAllGlobals(); }
   });
 
-  it("leaves modified phone links native and handles the overview destination", () => {
-    window.history.replaceState({}, "", "/m/steward/requests");
-    const navigate = vi.fn();
-    render(<LanguageProvider lang="en"><BottomNav active="steward" tabs={STAFF_ROLE_NAVIGATION.steward} onNavigate={navigate} /></LanguageProvider>);
-    const requests = screen.getByRole("link", { name: "Worker requests" });
-    expect(requests).toHaveAttribute("aria-current", "page");
-    for (const modifier of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) fireEvent.click(requests, { [modifier]: true });
-    expect(navigate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("link", { name: "Issue work" }));
-    expect(navigate).toHaveBeenCalledWith("steward", "/m/steward", undefined);
-  });
 });
 
 afterEach(() => {
@@ -110,9 +104,8 @@ const LEFT_OUT_PATHS = [
 ];
 
 describe("complete staff role navigation contract", () => {
-  it("covers all five hats from one shared desktop/mobile table", () => {
+  it("covers all staff hats from one shared desktop/mobile table", () => {
     expect(Object.keys(STAFF_ROLE_NAVIGATION)).toEqual(["steward", "coordinator", "advisor", "admin", "vp"]);
-    expect(STAFF_PLANE_TABS).toBe(STAFF_ROLE_NAVIGATION);
     expect(Object.fromEntries(Object.entries(STAFF_ROLE_NAVIGATION).map(([role, items]) => [role, items.length])))
       // The full staff table, less what Union Ground leaves out: Contract
       // clauses (every hat), the civic officer desk (every hat but advisor),
@@ -122,7 +115,7 @@ describe("complete staff role navigation contract", () => {
       // procedure settings (coordinator). Advisor, admin and VP keep the pay
       // row (UX-UG-WEB-PAY-CATALOG-PUBLISHER-UNREACHABLE-WRITE-HATS-CANNOT-OPEN-M-PAY-20260921),
       // and admin keeps the organization setup review page.
-      .toEqual({ steward: 24, coordinator: 18, advisor: 19, admin: 43, vp: 23 });
+      .toEqual({ steward: 26, coordinator: 21, advisor: 22, admin: 44, vp: 30 });
 
     for (const [role, items] of Object.entries(STAFF_ROLE_NAVIGATION)) {
       expect(items[0]).toMatchObject({ key: role, viewKey: role, path: `/m/${role}` });
@@ -136,7 +129,7 @@ describe("complete staff role navigation contract", () => {
       expect(items).toContainEqual({ key: "analytics", viewKey: "analytics", labelKey: "nav.analytics", path: "/m/analytics", icon: "📊" });
       expect(items).toContainEqual({ key: "organization-map", viewKey: "organizationMap", labelKey: "nav.organizationMap", path: "/m/organization-map", icon: "◎" });
       expect(items).toContainEqual({ key: "actions", viewKey: "actions", labelKey: "nav.collectiveActions", path: "/m/actions", icon: "✊" });
-      expect(items).toContainEqual({ key: "qa-queue", viewKey: "qaQueue", labelKey: "nav.qaQueue", path: "/m/qa-queue", icon: "❓" });
+      expect(items).toContainEqual({ key: "qa-queue", viewKey: "qaQueue", labelKey: "nav.qaQueue", path: "/m/qa-queue", icon: "❓", alsoCurrentFor: [{ viewKey: "steward", sectionId: "steward-qa" }] });
       expect(items).toContainEqual({ key: "messages", viewKey: "messages", labelKey: "nav.inbox", path: "/m/messages", icon: "💬" });
       expect(items).toContainEqual({ key: "automations", viewKey: "automations", labelKey: "workspace.automations", path: "/m/automations", icon: "⚙" });
       if (role !== "admin") {
@@ -156,26 +149,54 @@ describe("complete staff role navigation contract", () => {
       role,
       items.filter((item) => item.icon !== "◦").map(({ key, icon }) => [key, icon]),
     ]))).toEqual({
-      steward: [["steward", "📁"], ["steward-caseload", "⚖"], ["steward-requests", "📨"], ["steward-appointments", "📅"], ["steward-forms", "🖊"], ["steward-messages", "💬"], ["steward-checkins", "✓"], ["steward-broadcasts", "📣"], ["steward-qa", "❓"], ["messages", "💬"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["automations", "⚙"], ["tasks", "☑"]],
-      coordinator: [["coordinator", "📋"], ["coordinator-cases", "📁"], ["coordinator-deadlines", "⏰"], ["messages", "💬"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["automations", "⚙"], ["tasks", "☑"]],
-      advisor: [["advisor", "🧭"], ["advisor-workload", "⏲"], ["advisor-turnout", "🗳"], ["advisor-risks", "⚠"], ["advisor-leadership", "👥"], ["messages", "💬"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["pay", "💲"], ["automations", "⚙"], ["tasks", "☑"]],
+      steward: [["steward", "📁"], ["steward-caseload", "⚖"], ["steward-requests", "📨"], ["steward-appointments", "📅"], ["steward-forms", "🖊"], ["steward-messages", "💬"], ["steward-checkins", "✓"], ["steward-broadcasts", "📣"], ["steward-qa", "❓"], ["messages", "💬"], ["workload-history", "⏲"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["automations", "⚙"], ["tasks", "☑"]],
+      coordinator: [["coordinator", "📋"], ["coordinator-cases", "📁"], ["coordinator-deadlines", "⏰"], ["chapter-notices", "📣"], ["messages", "💬"], ["workload-history", "⏲"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["automations", "⚙"], ["tasks", "☑"]],
+      advisor: [["advisor", "🧭"], ["advisor-workload", "⏲"], ["advisor-turnout", "🗳"], ["advisor-risks", "⚠"], ["advisor-leadership", "👥"], ["messages", "💬"], ["workload-history", "⏲"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["pay", "💲"], ["automations", "⚙"], ["tasks", "☑"]],
       admin: [["admin", "🛡"], ["admin-access", "👥"], ["admin-mfa", "🔐"], ["admin-events", "📅"], ["admin-form-templates", "🧾"], ["admin-audit", "📋"], ["admin-organization-audit", "📜"], ["admin-job-health", "⏱"], ["messages", "💬"], ["requests", "📨"], ["hub", "⌂"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["integrations", "🔌"], ["pay", "💲"], ["automations", "⚙"], ["tasks", "☑"]],
-      vp: [["vp", "🏛"], ["vp-trend", "📈"], ["vp-attention", "⚖"], ["vp-leadership", "👥"], ["vp-priorities", "🎯"], ["vp-events", "📅"], ["messages", "💬"], ["requests", "📨"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["integrations", "🔌"], ["pay", "💲"], ["automations", "⚙"], ["tasks", "☑"]],
+      vp: [["vp", "🏛"], ["vp-trend", "📈"], ["vp-attention", "⚖"], ["vp-leadership", "👥"], ["vp-priorities", "🎯"], ["vp-events", "📅"], ["messages", "💬"], ["chapter-notices", "📣"], ["workload-history", "⏲"], ["requests", "📨"], ["hub", "⌂"], ["events-desk", "📅"], ["campaigns", "C"], ["coordination", "◎"], ["member-support", "🤝"], ["analytics", "📊"], ["organization-map", "◎"], ["actions", "✊"], ["qa-queue", "❓"], ["integrations", "🔌"], ["pay", "💲"], ["automations", "⚙"], ["tasks", "☑"]],
     });
   });
 
-  it("groups each staff hat rail the way the shared site design does", () => {
-    expect(staffRailGroups("steward", STAFF_ROLE_NAVIGATION.steward).map((group) => [group.labelKey, group.items.map((item) => item.key)])).toEqual([
-      ["shell.groupSteward", ["steward"]],
-      ["workspace.pages", ["steward-caseload", "steward-requests", "steward-appointments", "steward-forms", "steward-messages", "steward-checkins", "steward-broadcasts", "steward-qa", "steward-email-intake", "steward-workload", "steward-casework-hub"]],
-      ["shell.groupWorkspace", ["messages", "hub", "events-desk", "campaigns", "coordination", "member-support", "analytics", "organization-map", "actions", "qa-queue", "automations", "tasks"]],
+  it("groups each staff hat rail by the job, keeping every row once", () => {
+    const shape = (hat) => staffRailGroups(hat, visibleStaffNavigation(STAFF_ROLE_NAVIGATION[hat], false)).map((group) => [group.key, group.labelKey, group.items.map((item) => item.key)]);
+    expect(shape("steward")).toEqual([
+      ["today", "shell.jobToday", ["steward", "steward-requests", "steward-appointments", "messages", "tasks"]],
+      ["cases", "shell.jobCases", ["steward-caseload", "steward-forms", "steward-email-intake", "steward-casework-hub"]],
+      ["members", "shell.jobMembers", ["steward-messages", "steward-broadcasts", "steward-checkins", "qa-queue", "member-support"]],
+      ["chapter", "shell.jobChapter", ["steward-workplace-issues", "events-desk", "campaigns", "actions", "steward-workload", "workload-history"]],
+      ["more", "shell.jobMore", ["hub", "coordination", "analytics", "organization-map", "automations"]],
     ]);
-    expect(staffRailGroups("coordinator", STAFF_ROLE_NAVIGATION.coordinator)[0].labelKey).toBe("shell.groupCasework");
-    expect(staffRailGroups("advisor", STAFF_ROLE_NAVIGATION.advisor)[0].labelKey).toBe("shell.groupField");
-    expect(staffRailGroups("admin", STAFF_ROLE_NAVIGATION.admin)[0].labelKey).toBe("shell.groupAdmin");
-    expect(staffRailGroups("vp", STAFF_ROLE_NAVIGATION.vp)[0].labelKey).toBe("shell.groupLeadership");
-    expect(staffRailGroups("steward", STAFF_ROLE_NAVIGATION.steward, "tasks")[1].labelKey)
-      .toBe("workspace.pages");
+    // Each desk's core tools sit in a named group, never in More.
+    const more = (hat) => shape(hat).find(([key]) => key === "more")?.[2] ?? [];
+    const named = (hat) => shape(hat).filter(([key]) => key !== "more").flatMap(([, , keys]) => keys);
+    for (const [hat, core] of Object.entries({
+      steward: ["messages", "actions", "workload-history"],
+      coordinator: ["messages", "qa-queue"],
+      vp: ["organization-map", "hub", "vp-handshake-documents", "vp-history"],
+      advisor: ["analytics", "organization-map"],
+    })) {
+      for (const key of core) {
+        expect(named(hat), `${hat} ${key}`).toContain(key);
+        expect(more(hat), `${hat} ${key}`).not.toContain(key);
+      }
+    }
+    const firstGroups = {
+      steward: ["shell.jobToday", "steward"],
+      coordinator: ["shell.jobQueue", "coordinator"],
+      advisor: ["shell.jobOverview", "advisor"],
+      admin: ["shell.jobChapterAdmin", "admin"],
+      vp: ["shell.jobOverview", "vp"],
+    };
+    for (const [hat, [labelKey, firstRow]] of Object.entries(firstGroups)) {
+      const items = visibleStaffNavigation(STAFF_ROLE_NAVIGATION[hat], false);
+      const groups = staffRailGroups(hat, items);
+      expect([groups[0].labelKey, groups[0].items[0].key]).toEqual([labelKey, firstRow]);
+      const keys = groups.flatMap((group) => group.items.map((item) => item.key));
+      expect(keys.toSorted()).toEqual(items.map((item) => item.key).toSorted());
+      expect(new Set(groups.map((group) => group.key)).size).toBe(groups.length);
+    }
+    // A desk that does not list a row skips it; an empty group is not drawn.
+    expect(staffRailGroups("coordinator", [{ key: "coordinator" }, { key: "messages" }]).map((group) => group.key)).toEqual(["queue", "chapter"]);
   });
 
   it.each(["desktop", "tablet"])("labels role links as desk destinations from shared Work in %s mode", (renderMode) => {
@@ -197,7 +218,8 @@ describe("complete staff role navigation contract", () => {
       </LanguageProvider>,
     );
 
-    expect(screen.getByText("Pages")).toBeInTheDocument();
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.queryByText("Pages")).not.toBeInTheDocument();
     expect(screen.queryByText("On this page")).not.toBeInTheDocument();
     const requests = screen.getByRole("link", { name: "Worker requests" });
     requests.focus();
@@ -225,7 +247,8 @@ describe("complete staff role navigation contract", () => {
         <section id="steward-requests" tabIndex="-1">Request queue target</section>
       </LanguageProvider>,
     );
-    expect(screen.getByText("Pages")).toBeInTheDocument();
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.queryByText("Pages")).not.toBeInTheDocument();
     expect(screen.queryByText("On this page")).not.toBeInTheDocument();
     expect(screen.queryByText("Desk destinations")).not.toBeInTheDocument();
   });
@@ -240,6 +263,27 @@ describe("complete staff role navigation contract", () => {
     }
   });
 
+  // The President may share chapter documents into an active handshake (the
+  // database admits every chapter staff grant to share_chapter_handshake_document),
+  // so that page is on the President's desk. Binding and connection setup
+  // stay Admin-only: their RPCs admit the admin role alone.
+  it("gives the President the handshake document page, and no Admin-only handshake page", () => {
+    expect(STAFF_ROLE_NAVIGATION.vp).toContainEqual({
+      key: "vp-handshake-documents",
+      sectionId: "vp-handshake-documents",
+      viewKey: "vp",
+      labelKey: "admin.chapterLifecycle.documentsTitle",
+      path: "/m/vp/handshake-documents",
+      icon: "◦",
+    });
+    const vpKeys = STAFF_ROLE_NAVIGATION.vp.map((item) => item.key);
+    expect(vpKeys).not.toContain("vp-chapter-handshake");
+    expect(vpKeys).not.toContain("admin-chapter-handshake");
+    for (const hat of ["steward", "coordinator", "advisor"]) {
+      expect(STAFF_ROLE_NAVIGATION[hat].map((item) => item.key).filter((key) => key.includes("handshake")), hat).toEqual([]);
+    }
+  });
+
   it("gives admins the People waiting page for the platform operator's intake queue", () => {
     expect(STAFF_ROLE_NAVIGATION.admin).toContainEqual({
       key: "admin-people-waiting",
@@ -249,6 +293,27 @@ describe("complete staff role navigation contract", () => {
       path: "/m/admin/people-waiting",
       icon: "◦",
     });
+  });
+
+  // #12804 (U01-43, U01-47): the demo has no public catalog, so Vouch for
+  // chapters was a sentence and a back link. It leaves the demo rail with the
+  // other catalog pages and stays for a live organization.
+  // Guide governance is platform-operator work, and no demo account is an operator.
+  it("leaves the platform operator's pages out of the demo navigation only", () => {
+    const keys = (demoNavigation) => visibleStaffNavigation(STAFF_ROLE_NAVIGATION.admin, demoNavigation).map((item) => item.key);
+    for (const key of ["admin-compass-governance", "admin-people-waiting"]) {
+      expect(keys(false)).toContain(key);
+      expect(keys(true)).not.toContain(key);
+    }
+    expect(keys(true)).toContain("admin-chapter-handshake");
+  });
+
+  it("offers the notice action only after the coordinator audience is confirmed", () => {
+    const link = (scope) => visibleOrganizationWorkspaceLinks(STAFF_ROLE_NAVIGATION.coordinator, scope).find((row) => row.key === "chapter-notices");
+    expect(link(null)).toBeUndefined();
+    expect(link({ hat: "coordinator" })).toBeUndefined();
+    expect(link({ hat: "advisor", coordinatorNotices: true })).toBeUndefined();
+    expect(link({ hat: "coordinator", coordinatorNotices: true })).toMatchObject({ path: "/m/messages?filter=announcement" });
   });
 
   it("gives admins a direct destination for the backed template registry", () => {
@@ -276,26 +341,6 @@ describe("complete staff role navigation contract", () => {
     }
   });
 
-  it("opens a separate page instead of scrolling a same-role dashboard", () => {
-    window.history.replaceState({}, "", "/m/steward");
-    const onNavigate = vi.fn();
-    render(
-      <LanguageProvider lang="en">
-        <BottomNav active="steward" tabs={STAFF_ROLE_NAVIGATION.steward} onNavigate={onNavigate} />
-        <section id="steward-requests" tabIndex="-1">Request queue target</section>
-      </LanguageProvider>,
-    );
-    const target = document.getElementById("steward-requests");
-    target.scrollIntoView = vi.fn();
-
-    fireEvent.click(screen.getByRole("link", { name: "Worker requests" }));
-
-    expect(onNavigate).toHaveBeenCalledWith("steward", "/m/steward/requests", "steward-requests");
-    expect(window.location.pathname).toBe("/m/steward");
-    expect(window.location.hash).toBe("");
-    expect(target.scrollIntoView).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "Worker requests" })).toHaveAttribute("href", "/m/steward/requests");
-  });
 });
 
 describe("staff-section hash decode", () => {
@@ -331,7 +376,7 @@ describe("staff-section hash decode", () => {
           <App />
         </HashCrashBoundary>,
       );
-      expect(screen.queryByRole("heading", { name: "Something went wrong" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "This screen stopped working" })).not.toBeInTheDocument();
       expect(screen.getByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
     },
   );
@@ -345,7 +390,7 @@ describe("staff-section hash decode", () => {
         <App />
       </HashCrashBoundary>,
     );
-    expect(screen.queryByRole("heading", { name: "Something went wrong" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "This screen stopped working" })).not.toBeInTheDocument();
     // This assertion exercises malformed hashes, not lazy bundle latency.
     // Give the Steward import scheduling headroom on a loaded runner.
     expect(await screen.findByRole("heading", { level: 1, name: "Committee desk" }, { timeout: 15_000 })).toBeInTheDocument();

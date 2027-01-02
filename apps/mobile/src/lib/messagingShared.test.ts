@@ -91,7 +91,7 @@ describe('the phone inbox counts through the shared normalizer', () => {
 
   it('counts only rows the contract calls unread', () => {
     const items = buildMessageInbox(conversations, channels);
-    expect(countMessageFilters(items)).toEqual({ all: 4, unread: 2, direct: 2, channel: 2 });
+    expect(countMessageFilters(items)).toEqual({ all: 4, unread: 2, direct: 2, channel: 2, task: 0 });
     expect(nativeInboxUnreadItemCount(conversations, channels)).toBe(2);
     expect(nativeInboxUnreadItemCount(conversations, channels)).toBe(countMessageFilters(items).unread);
   });

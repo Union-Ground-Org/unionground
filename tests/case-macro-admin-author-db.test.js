@@ -3,12 +3,12 @@
 // BUG-UG-CASEWORK-MACRO-ACTIONS-REJECT-ADMIN-AUTHORS-20260921
 //
 // Only an organization admin/VP may author an organization-wide macro, and
-// casework_apply_macro admits them, but its add_note and assign delegates ask
-// for a narrower hat. Against a disposable database this proves that an
-// admin-only or VP-only author's add_note or assign macro is refused before any
-// write with one 42501 naming the coordinator role (never part-way through the
-// batch), that their macros of the other kinds still run, and that a
-// coordinator's macro still goes through the delegates.
+// casework_apply_macro applies one only to cases the caller may work
+// (private.casework_staff_can_change, an earlier access fix
+// ROLES-THAT-CANNOT-OPEN-IT-20261224). Against a disposable database this proves
+// that an admin-only or VP-only author's macro of any kind is refused before any
+// write (never part-way through the batch), and that a coordinator's macro still
+// goes through the delegates.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
@@ -113,18 +113,17 @@ const save = "select public.casework_save_macro(null,null,$1,$2::jsonb,true) val
 
 live("casework macros applied by organization admin/VP authors (disposable database)", () => {
   for (const author of ["admin", "vp"]) {
-    it(`refuses a ${author}-only author's note macro before any write and runs their other macros`, async () => {
+    it(`refuses a ${author}-only author's macros of every kind before any write`, async () => {
       await withFixture(async (client, ids, { as, refused, count }) => {
         const cases = [ids.caseOne, ids.caseTwo];
         await as(ids[author]);
         const noteMacro = (await client.query(save, [`Intake packet ${author}`, NOTE_MACRO])).rows[0].value;
         expect(noteMacro).toMatchObject({ chapterId: null, active: true });
 
-        // One honest refusal naming the role, not 'coordinator role required'
-        // after the first case's alert was already written.
+        // One honest refusal about the selection, before the first case's alert.
         const error = await refused(apply, [noteMacro.id, cases, randomUUID()]);
-        expect(error.code).toBe("42501");
-        expect(error.message).toBe("adding case notes requires the coordinator role");
+        expect(error.code).toBe("P0002");
+        expect(error.message).toBe("case selection is not authorized");
         expect(await count("select count(*)::int n from public.casework_audit_events where case_id = any($1::uuid[])", [cases])).toBe(0);
         expect(await count("select count(*)::int n from public.casework_alerts where case_id = any($1::uuid[])", [cases])).toBe(0);
         expect(await count("select count(*)::int n from public.member_case_updates where case_id = any($1::uuid[])", [cases])).toBe(0);
@@ -135,12 +134,12 @@ live("casework macros applied by organization admin/VP authors (disposable datab
         const direct = await refused("select public.coordinator_add_case_note($1,'Direct note')", [ids.caseOne]);
         expect(direct.code).toBe("42501");
 
-        // The kinds the apply gate already admits them for still run.
+        // Writing the macro is theirs; changing the cases with it is not.
         const otherMacro = (await client.query(save, [`Flag and close ${author}`, OTHER_MACRO])).rows[0].value;
-        const result = (await client.query(apply, [otherMacro.id, cases, randomUUID()])).rows[0].value;
-        expect(result).toMatchObject({ caseCount: 2, actionsApplied: 4, actionsSkipped: 0 });
-        expect(await count("select count(*)::int n from public.casework_alerts where case_id = any($1::uuid[])", [cases])).toBe(2);
-        expect(await count("select count(*)::int n from public.member_cases where id = any($1::uuid[]) and status='resolved'", [cases])).toBe(2);
+        const other = await refused(apply, [otherMacro.id, cases, randomUUID()]);
+        expect(other.code).toBe("P0002");
+        expect(await count("select count(*)::int n from public.casework_alerts where case_id = any($1::uuid[])", [cases])).toBe(0);
+        expect(await count("select count(*)::int n from public.member_cases where id = any($1::uuid[]) and status='resolved'", [cases])).toBe(0);
       });
     }, 60_000);
   }
@@ -154,14 +153,13 @@ live("casework macros applied by organization admin/VP authors (disposable datab
       ]);
       await as(ids.admin);
       const macro = (await client.query(save, ["Handover", assignMacro])).rows[0].value;
-      // assign_member_case scopes its caller with staff_can_see_user(...,
-      // 'coordinator'), so neither hat can assign a case anywhere. The refusal
-      // comes first, not after the first case's alert was written.
+      // Neither hat can assign a case anywhere. The refusal comes first, not
+      // after the first case's alert was written.
       for (const author of ["admin", "vp"]) {
         await as(ids[author]);
         const error = await refused(apply, [macro.id, cases, randomUUID()]);
-        expect(error.code).toBe("42501");
-        expect(error.message).toBe("assigning cases requires the coordinator role");
+        expect(error.code).toBe("P0002");
+        expect(error.message).toBe("case selection is not authorized");
         expect(await count("select count(*)::int n from public.casework_audit_events where case_id = any($1::uuid[])", [cases])).toBe(0);
         expect(await count("select count(*)::int n from public.casework_alerts where case_id = any($1::uuid[])", [cases])).toBe(0);
       }

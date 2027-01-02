@@ -3,7 +3,7 @@
 // every address the same way, and the emailed link requires an authenticator
 // code (or an enrolment) before the new password is saved. English and Spanish.
 import axe from "axe-core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthScreen } from "../src/components/AuthScreen.jsx";
@@ -63,13 +63,14 @@ describe("sign-in screen", () => {
       ["en", "Forgot your password?"],
       ["es", "¿Olvidaste tu contraseña?"],
     ]) {
-      const { unmount } = render(
+      const { container, unmount } = render(
         <LanguageProvider lang={lang}>
           <AuthScreen client={{ auth: {} }} lang={lang} />
         </LanguageProvider>,
       );
       // This edition's sign-in card has no "Sign in with other options"
       // disclosure: the form and the reset link show directly.
+      expect(container.querySelector(".sgauth-site-header .sgauth-brand")).not.toBeNull();
       expect(screen.getByRole("link", { name: link })).toHaveAttribute("href", "/reset-password");
       expect(screen.getByText(t(lang, "auth.recoveryHelp"))).toBeInTheDocument();
       expect(document.body).not.toHaveTextContent(/see your password|ven tu contraseña/i);
@@ -190,12 +191,12 @@ describe("/reset-password request", () => {
     expect(screen.getByRole("heading", { name: "Check your email" })).toBeInTheDocument();
     expect(screen.queryByText(catalogue.en["reset.sentAgain"])).toBeNull();
     expect(screen.getByRole("button", { name: "Send another link to this address" })).toBeEnabled();
-    // Grok R1 P1 on #5529: the refusal is announced and focused where it shows,
+    // #5529: the refusal is announced and focused where it shows,
     // not on the success status block above it.
     const alert = screen.getByRole("alert");
     await waitFor(() => expect(alert).toHaveFocus());
     // Pressing again clears the alert and starts a resend; focus stays on the
-    // busy control, nothing jumps to the status block (Sol R1 P2).
+    // busy control, nothing jumps to the status block.
     const again = screen.getByRole("button", { name: "Send another link to this address" });
     again.focus();
     fireEvent.click(again);
@@ -257,7 +258,7 @@ describe("/reset-password request", () => {
   });
 
   it("resends to the address the accepted request went to, not a draft edited while it was pending", async () => {
-    // Sol R1 P2 on #5529: the form stays editable while the first request is in
+    // #5529: the form stays editable while the first request is in
     // flight, so a resend must post the submitted address.
     let release;
     const fetcher = vi.fn()
@@ -345,7 +346,7 @@ describe("/reset-password link", () => {
     expect(caution).toHaveTextContent(t(lang, "reset.enrollCaution"));
     expect(caution).toHaveTextContent(lang === "en" ? "No phone" : "No tienes teléfono");
     expect(caution).toHaveTextContent(lang === "en" ? "unable to use an authenticator app" : "no puedes usar una app de autenticación");
-    expect(caution).toHaveTextContent(lang === "en" ? "chapter administrator" : "administración de tu capítulo");
+    expect(caution).toHaveTextContent(lang === "en" ? "campaign Admin" : "administración de tu campaña");
     expect(caution).toHaveTextContent(lang === "en" ? "password has not changed yet" : "contraseña todavía no ha cambiado");
     expect(screen.getByRole("button", { name: t(lang, "reset.finishSubmit") })).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(container.querySelector('input[name="code"]'), { target: { value: "123456" } });
@@ -354,7 +355,7 @@ describe("/reset-password link", () => {
     fireEvent.click(screen.getByRole("button", { name: t(lang, "reset.finishSubmit") }));
     const completionKey = sessionsEnded ? "reset.completedBody" : "reset.completedSessionsOpen";
     const completed = await screen.findByText(t(lang, completionKey));
-    expect(completed).toHaveTextContent(lang === "en" ? "Settings > Security > Recovery codes" : "Configuración > Seguridad > Códigos de recuperación");
+    expect(completed).toHaveTextContent(lang === "en" ? "Settings > Security > Recovery codes" : "Ajustes > Seguridad > Códigos de recuperación");
     expect(completed).toHaveTextContent(lang === "en" ? "if your organization allows it" : "si tu organización lo permite");
     for (const key of ["reset.enrollIntro", "reset.enrollCaution", completionKey]) {
       expect(catalogue[lang][key]).toBe(t(lang, key));
@@ -490,6 +491,65 @@ describe("/reset-password link", () => {
     renderReset({ fetcher, readToken: () => TOKEN });
     expect(await screen.findByRole("heading", { name: "This reset link no longer works" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Email me a new link" })).toHaveAttribute("href", "/reset-password");
+  });
+
+  it.each([
+    ["en", false, 400, "code-not-accepted", /That code was not accepted/, "The code field was cleared"],
+    ["es", true, 400, "code-not-accepted", /No se aceptó ese código de recuperación/, "Se borró el campo del código"],
+    ["en", false, 429, "try-later", /Too many attempts/, "The code field was cleared"],
+    ["es", false, 503, "reset-unavailable", /Restablecer la contraseña no está disponible/, "Se borró el campo del código"],
+  ])("explains why an answered password reset refusal clears the code (%s, recovery %s, HTTP %s)", async (lang, useSavedCode, status, error, reason, cleared) => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(200, { mode: "challenge", state: "sealed" }))
+      .mockResolvedValueOnce(reply(status, { error }));
+    const { container } = renderReset({ lang, fetcher, readToken: () => TOKEN });
+    const save = await screen.findByRole("button", { name: t(lang, "reset.finishSubmit") });
+    if (useSavedCode) fireEvent.click(screen.getByRole("button", { name: t(lang, "reset.useRecoveryCode") }));
+    const code = container.querySelector('input[name="code"]');
+    const password = container.querySelector('input[name="password"]');
+    const confirmation = container.querySelector('input[name="passwordConfirm"]');
+    fireEvent.change(code, { target: { value: useSavedCode ? "UG-ABCD-1234-ABCD-1234" : "123456" } });
+    for (const field of [password, confirmation]) fireEvent.change(field, { target: { value: PASSWORD } });
+    fireEvent.click(save);
+    const alert = await screen.findByRole("alert");
+    expect(code).toHaveValue("");
+    expect(password).toHaveValue(PASSWORD);
+    expect(confirmation).toHaveValue(PASSWORD);
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(cleared);
+    expect(save).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    ["en", "123456", "Could not reach Union Ground to confirm that your password changed.", "try signing in with the new password", "The code field was cleared"],
+    ["es", "UG-ABCD-1234-ABCD-1234", "No se pudo conectar con Union Ground para confirmar si tu contraseña cambió.", "intenta iniciar sesión con la contraseña nueva", "Se borró el campo del código"],
+  ])("keeps the code and both passwords when the final reset gets no reply (%s)", async (lang, typedCode, noReply, nextStep, cleared) => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(reply(200, { mode: "challenge", state: "sealed" }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { container } = renderReset({ lang, fetcher, readToken: () => TOKEN });
+    const save = await screen.findByRole("button", { name: t(lang, "reset.finishSubmit") });
+    if (typedCode.length > 6) fireEvent.click(screen.getByRole("button", { name: t(lang, "reset.useRecoveryCode") }));
+    const code = container.querySelector('input[name="code"]');
+    const password = container.querySelector('input[name="password"]');
+    const confirmation = container.querySelector('input[name="passwordConfirm"]');
+    fireEvent.change(code, { target: { value: typedCode } });
+    for (const field of [password, confirmation]) fireEvent.change(field, { target: { value: PASSWORD } });
+    const pending = window.sessionStorage.getItem(PENDING_RESET_KEY);
+    expect(pending).not.toBeNull();
+    fireEvent.click(save);
+    const alert = await screen.findByRole("alert");
+    expect(code).toHaveValue(typedCode);
+    expect(password).toHaveValue(PASSWORD);
+    expect(confirmation).toHaveValue(PASSWORD);
+    expect(alert).toHaveTextContent(noReply);
+    expect(alert).toHaveTextContent(nextStep);
+    expect(alert).not.toHaveTextContent(cleared);
+    await waitFor(() => expect(alert).toHaveFocus());
+    expect(save).not.toHaveAttribute("aria-disabled");
+    expect(sentBody(fetcher, 1)).toEqual({ action: "finish", state: "sealed", code: typedCode, password: PASSWORD });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBe(pending);
   });
 
   it("shows both passwords together, flags a mismatch and keeps save off until they agree", async () => {
@@ -751,13 +811,13 @@ describe("/reset-password with a saved recovery code (BUG-UG-RESET-REFUSES-RECOV
     }
   });
 
-  // Owner decision, November 12, 2026 (step 4, answer b): a founder locked out
+  // A founder locked out
   // alone is not recovered, so enrolment and the one-time code display tell an
   // only administrator that support cannot help and to add a second one.
   it("tells an only administrator at enrolment and code display that nobody, support included, can recover them", () => {
     const expected = {
-      en: [/only administrator/, /not even Union Ground support/, /add a second administrator/i],
-      es: [/único administrador/, /ni siquiera el soporte de Union Ground/, /agrega un segundo administrador/i],
+      en: [/only Admin\b/, /not even Union Ground support/, /add a second Admin\b/i],
+      es: [/única persona con el rol de Administrador\/a/, /ni siquiera el soporte de Union Ground/, /agrega a otra persona como Administrador\/a/i],
     };
     for (const lang of ["en", "es"]) {
       for (const key of ["mfa.enrollCaution", "mfa.recoveryDisplayOnce"]) {
@@ -916,8 +976,8 @@ describe("/reset-password resume (BUG-UG-RESET-LINK-SPENT-ON-PAGE-OPEN-20261018)
     expect(loadPendingReset()).toBeNull();
   });
 
-  // BUG-UG-RESET-PENDING-RECORD-ACCOUNT-BINDING-20261021 (Grok R6 on
-  // #5030): B's begin deletes B's own unverified factor, then B's enrolment
+  // BUG-UG-RESET-PENDING-RECORD-ACCOUNT-BINDING-20261021 (#5030):
+  // B's begin deletes B's own unverified factor, then B's enrolment
   // fails; A's saved enrollment is live and must stay.
   it.each([429, 404, 500, "transport"])("keeps another account's live enrollment when this account's factor is deleted and enrollment fails (%s)", async (failure) => {
     const backend = resetEnrollmentFixture(vi);

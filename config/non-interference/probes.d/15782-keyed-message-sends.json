@@ -1,0 +1,63 @@
+{
+  "note": "#15782: the keyed forms of the message writers. Each probe is the unkeyed form's own reviewed probe with a key nobody has used, so the call sends a new message; the replay under a used key is proven in tests/message-sends-keep-their-key-db.test.js.",
+  "functions": {
+    "schedule_member_message(p_conversation_id uuid, p_body text, p_scheduled_for timestamp with time zone, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A member schedules a message in their own conversation with their steward, four days from now.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_body": "Fictional area D scheduled message",
+        "p_scheduled_for": "@private_controls__remind_at",
+        "p_operation_id": "15782000-0000-4000-8000-000000000007"
+      }
+    },
+    "send_member_message(p_conversation_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A member sends a message in their own conversation with their chapter's stewards.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_body": "Fictional area D message",
+        "p_operation_id": "15782000-0000-4000-8000-000000000001"
+      }
+    },
+    "send_member_resource(p_conversation_id uuid, p_document_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A member shares a published chapter document they can read in their own conversation.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_document_id": "@b30__document",
+        "p_body": "Fictional resource note",
+        "p_operation_id": "15782000-0000-4000-8000-000000000004"
+      }
+    },
+    "send_steward_reply(p_conversation_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: a steward replies in the seeded conversation of a member it serves (a new message; the conversation is touched); the conversation's seeded id comes back.",
+      "arguments": {
+        "p_conversation_id": "@b41__conversation",
+        "p_body": "Fictional batch 41 steward reply",
+        "p_operation_id": "15782000-0000-4000-8000-000000000005"
+      }
+    },
+    "send_steward_resource(p_conversation_id uuid, p_document_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A steward drops a published chapter document into a member's conversation they may write to.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_document_id": "@b8359k__document",
+        "p_body": null,
+        "p_operation_id": "15782000-0000-4000-8000-000000000006"
+      }
+    },
+    "start_member_conversation(p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: A chapter member with no direct conversation yet starts one with their chapter's stewards.",
+      "arguments": {
+        "p_body": "Fictional area D first message",
+        "p_operation_id": "15782000-0000-4000-8000-000000000002"
+      }
+    },
+    "start_member_steward_conversation(p_steward_user_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the form without a key, under a new key: The member starts a conversation with the fresh steward; person id only.",
+      "arguments": {
+        "p_steward_user_id": "c0000000-0000-4000-8000-0000000000a3",
+        "p_body": "Fictional first message",
+        "p_operation_id": "15782000-0000-4000-8000-000000000003"
+      }
+    }
+  }
+}

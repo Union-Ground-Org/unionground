@@ -16,7 +16,9 @@ import {
   importOrganizationStructure,
   setOrganizationCatalogPlacement,
 } from "../src/features/orgSetup/setupApi.js";
+import { t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { OrganizationNameProvider } from "../src/lib/organizationName.js";
 import { WorkspacePages, WorkspaceSection } from "../src/components/WorkspacePages.jsx";
 import { useBusyScope } from "../src/lib/busyWrite.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick, expectPendingFocus } from "./helpers/busyWriteFocus.js";
@@ -71,44 +73,61 @@ function apiFor(client) {
   };
 }
 
-function renderPage({ lang = "en", demo = false, catalog = catalogFake(), auth = fakeClient(importOk), organization = { chapters: [{ name: "Main Chapter" }] }, reload = vi.fn(), onNotice = vi.fn(), navigate = null } = {}) {
+function renderPage({ lang = "en", demo = false, catalog = catalogFake(), auth = fakeClient(importOk), organization = { chapters: [{ name: "main campaign" }] }, organizationName = null, reload = vi.fn(), onNotice = vi.fn(), navigate = null } = {}) {
   const page = (
     <LanguageProvider lang={lang}>
-      <SetupReviewPage
-        api={apiFor(auth)}
-        data={{ member: { organizationId: ORG, fullName: "Example Admin" } }}
-        organization={organization}
-        demo={demo}
-        catalogClient={catalog}
-        reload={reload}
-        onNotice={onNotice}
-      />
+      <OrganizationNameProvider value={organizationName}>
+        <SetupReviewPage
+          api={apiFor(auth)}
+          data={{ member: { organizationId: ORG, fullName: "Example Admin" } }}
+          organization={organization}
+          demo={demo}
+          catalogClient={catalog}
+          reload={reload}
+          onNotice={onNotice}
+        />
+      </OrganizationNameProvider>
     </LanguageProvider>
   );
   const view = render(navigate ? <WorkspacePages view="admin" location="/m/admin/setup-review" hat="admin" navigate={navigate}>{page}</WorkspacePages> : page);
   return { ...view, auth, catalog, reload, onNotice };
 }
 
+it.each([
+  ["en", "Does your campaign have more than one unit?"],
+  ["es", "¿Tu campaña tiene más de una unidad?"],
+])("waits for a known chapter before asking about its units (%s)", async (lang, question) => {
+  const empty = renderPage({ lang, organization: { chapters: [] } });
+  await waitFor(() => expect(empty.catalog.calls.some(([name]) => name === "get_union_catalog_status")).toBe(true));
+  expect(screen.queryByRole("combobox", { name: question })).not.toBeInTheDocument();
+  empty.unmount();
+  const unknown = renderPage({ lang, organization: null });
+  expect(screen.queryByRole("combobox", { name: question })).not.toBeInTheDocument();
+  unknown.unmount();
+  renderPage({ lang });
+  expect(await screen.findByRole("combobox", { name: question })).toBeVisible();
+});
+
 const AUTHORITY = "The members elected me president at the March meeting";
 
 // The attestation starts empty, so every flow that checks or creates states
 // its authority, as a real founder now must.
-function fillAuthority(value = AUTHORITY) {
-  fireEvent.change(screen.getByLabelText("Authority"), { target: { value } });
+function fillAuthority(value = AUTHORITY, lang = "en") {
+  fireEvent.change(screen.getByLabelText(t(lang, "unions.setup.authority")), { target: { value } });
 }
 
-async function startOwn() {
-  fireEvent.click(await screen.findByRole("radio", { name: "Build my own" }));
-  fireEvent.change(screen.getByLabelText("Organization name at the top of your chart"), { target: { value: "Example Workers Local 1" } });
-  fillAuthority();
+async function startOwn(lang = "en") {
+  fireEvent.click(await screen.findByRole("radio", { name: t(lang, "unions.setup.choiceBuildOwn") }));
+  fireEvent.change(screen.getByLabelText(t(lang, "unions.setup.rootName")), { target: { value: "Example Workers Local 1" } });
+  fillAuthority(AUTHORITY, lang);
 }
 
-async function addOwnRow(name, type) {
-  fireEvent.click(screen.getByRole("button", { name: "Add a campaign or office" }));
+async function addOwnRow(name, type, lang = "en") {
+  fireEvent.click(screen.getByRole("button", { name: t(lang, "unions.setup.addRow") }));
   const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: name } });
-  if (type) fireEvent.change(within(dialog).getByLabelText("Type"), { target: { value: type } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+  fireEvent.change(within(dialog).getByLabelText(t(lang, "unions.setup.rowName")), { target: { value: name } });
+  if (type) fireEvent.change(within(dialog).getByLabelText(t(lang, "unions.setup.rowType")), { target: { value: type } });
+  fireEvent.click(within(dialog).getByRole("button", { name: t(lang, "unions.setup.addDialogConfirm") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
@@ -131,12 +150,57 @@ afterEach(() => {
 });
 
 describe("setup review: demo and unavailable states", () => {
+  it.each([
+    ["en", "In Organization & campaigns, add one campaign at a time. In Set up your organization, build or import a structure and review it before creating campaigns."],
+    ["es", "En Organización y campañas, añade una campaña a la vez. En Configura tu organización, prepara o importa una estructura y revísala antes de crear las campañas."],
+  ])("distinguishes setup review from adding a single chapter (%s)", (lang, guidance) => {
+    const { auth } = renderPage({ lang, demo: true, organization: { canCreateChapter: true, chapters: [] } });
+    expect(screen.getByText(guidance)).toBeVisible();
+    expect(auth.calls).toEqual([]);
+  });
+
+  // #12775 (U02-23, U02-30): an empty draft still ends with Check and
+  // Create, disabled with the reason, so Cancel is never the only action.
+  it.each([
+    ["en", "Organization name at the top of your chart", "Check the list", "Create campaigns and offices", "Add a campaign or office", "The demo doesn't check or create campaigns and offices."],
+    ["es", "Nombre de la organización en la parte superior de tu organigrama", "Revisar la lista", "Crear campañas y oficinas", "Agregar una campaña u oficina", "La demostración no revisa ni crea campañas ni oficinas."],
+  ])("prefills the organization name and offers the first step with an empty draft (%s)", (lang, name, check, create, add, reason) => {
+    const { auth } = renderPage({ lang, demo: true, organizationName: "Copperline Library Staff" });
+
+    expect.soft(screen.getByLabelText(name)).toHaveValue("Copperline Library Staff");
+    for (const label of [check, create]) {
+      const button = screen.getByRole("button", { name: label });
+      expect.soft(button).toBeDisabled();
+      expect.soft(button).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByRole("button", { name: add })).toBeEnabled();
+    expect(auth.calls).toEqual([]);
+  });
+
+  it("fills an untouched name when the organization read arrives and preserves a cleared field", () => {
+    const page = (name) => (
+      <LanguageProvider lang="en">
+        <OrganizationNameProvider value={name}>
+          <SetupReviewPage demo />
+        </OrganizationNameProvider>
+      </LanguageProvider>
+    );
+    const { rerender } = render(page(null));
+    const name = screen.getByLabelText("Organization name at the top of your chart");
+    expect(name).toHaveValue("");
+    rerender(page("Copperline Library Staff"));
+    expect(name).toHaveValue("Copperline Library Staff");
+    fireEvent.change(name, { target: { value: "" } });
+    rerender(page("Copperline Library Employees"));
+    expect(name).toHaveValue("");
+  });
+
   it("combines selected public records with creator answers and clears both on an organization switch", async () => {
     const { auth, rerender } = renderPage();
     await startPublic();
     expect(screen.getByText(/Why: bylaws are linked in the public listing/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: /What would help your organization first/ }), { target: { value: "support" } });
-    expect(screen.getByText(/Why: you chose member support/)).toBeInTheDocument();
+    expect(screen.getByText(/Why: you chose worker support/)).toBeInTheDocument();
     expect(importCalls(auth)).toEqual([]);
     rerender(<LanguageProvider lang="en"><SetupReviewPage api={apiFor(auth)} data={{ member: { organizationId: "other-organization" } }} organization={{ chapters: [] }} demo /></LanguageProvider>);
     await waitFor(() => expect(screen.getByRole("combobox", { name: /What would help your organization first/ })).toHaveValue(""));
@@ -152,6 +216,7 @@ describe("setup review: demo and unavailable states", () => {
     await addOwnRow("Harbor Chapter");
     expect(screen.getByRole("button", { name: "Check 1 items" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Create 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create 1" })).toHaveAccessibleDescription("The demo doesn't check or create campaigns and offices.");
     expect(screen.queryByText("Where does your organization belong?")).toBeNull();
     expect(auth.calls).toEqual([]);
     expect(catalog.calls).toEqual([]);
@@ -202,14 +267,18 @@ describe("setup review: an organization that already has chapters", () => {
   // the wizard opened blank although a chapter existed, and presidents feared
   // creating a duplicate.
   it("lists the existing chapters and says that continuing only adds new units", async () => {
-    renderPage({ organization: { chapters: [{ id: "c-1", name: "Main Chapter" }, { id: "c-2", name: "Fleet Maintenance" }] } });
+    renderPage({ organization: { chapters: [{ id: "c-1", name: "main campaign" }, { id: "c-2", name: "Fleet Maintenance" }] } });
     const existing = screen.getByRole("region", { name: "Already in your organization" });
-    expect(within(existing).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Main Chapter", "Fleet Maintenance"]);
-    expect(within(existing).getByText(/Campaigns you add below are created as new campaigns alongside these\. This page doesn't rename or remove these campaigns/)).toBeInTheDocument();
+    expect(within(existing).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["main campaign", "Fleet Maintenance"]);
+    expect(within(existing).getByText(/Campaigns you add below are created as new campaigns alongside these\./)).toBeInTheDocument();
     expect(within(existing).getByText("Existing campaigns: 2").closest("details")).toHaveAttribute("open");
     await startOwn();
     expect(screen.getByText("Nothing new added yet. Add a campaign or office to create it alongside the ones above.")).toBeInTheDocument();
     expect(screen.queryByText("No campaigns yet. Add one to get started.")).toBeNull();
+    // #12777 (U02-R2-8): the count under "Review your structure" says it counts
+    // new chapters, never "0 chapters and offices" below a list of existing ones.
+    expect(screen.getByText("New campaigns and offices: 0")).toBeInTheDocument();
+    expect(screen.queryByText("0 campaigns and offices")).toBeNull();
   });
 
   it("folds a long chapter list so the start choice stays in view", () => {
@@ -225,10 +294,11 @@ describe("setup review: an organization that already has chapters", () => {
     expect(screen.queryByRole("region", { name: "Already in your organization" })).toBeNull();
     await startOwn();
     expect(screen.getByText("No campaigns yet. Add one to get started.")).toBeInTheDocument();
+    expect(screen.getByText("0 campaigns and offices")).toBeInTheDocument();
   });
 
   it("pauses checking and creating when the existing chapters could not be loaded", async () => {
-    // Gate round 2 on: null means get_admin_org_structure
+    // null means get_admin_org_structure
     // failed, not "no chapters", so the payload cannot steer clear of them.
     const { auth } = renderPage({ organization: null });
     expect(screen.getByRole("alert")).toHaveTextContent("We couldn't load the campaigns your organization already has");
@@ -243,9 +313,9 @@ describe("setup review: an organization that already has chapters", () => {
   });
 
   it("shows the existing chapters in Spanish", () => {
-    renderPage({ lang: "es", organization: { chapters: [{ id: "c-1", name: "Main Chapter" }] } });
+    renderPage({ lang: "es", organization: { chapters: [{ id: "c-1", name: "main campaign" }] } });
     const existing = screen.getByRole("region", { name: "Ya están en tu organización" });
-    expect(within(existing).getByText("Main Chapter")).toBeInTheDocument();
+    expect(within(existing).getByText("main campaign")).toBeInTheDocument();
     expect(within(existing).getByText(/Esta página no les cambia el nombre ni las quita/)).toBeInTheDocument();
   });
 });
@@ -287,7 +357,7 @@ describe("setup review: editing", () => {
     await waitFor(() => expect(screen.getAllByLabelText("Name").map(input => input.value)).toEqual([importedName]));
     if (removeImported) {
       fireEvent.click(screen.getByRole("button", { name: `Remove ${importedName}` }));
-      await addOwnRow("Own chapter");
+      await addOwnRow("Own campaign");
     }
     const count = removeImported ? 1 : 2;
     fireEvent.click(screen.getByRole("button", { name: `Check ${count} items` }));
@@ -322,7 +392,7 @@ describe("setup review: editing", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Include officer and board seat outlines (no names)" }));
     if (removeChild) {
       fireEvent.click(screen.getByRole("button", { name: "Remove Child local" }));
-      await addOwnRow("Own chapter");
+      await addOwnRow("Own campaign");
     }
     const count = removeChild ? 1 : 2;
     fireEvent.click(screen.getByRole("button", { name: `Check ${count} items` }));
@@ -330,7 +400,7 @@ describe("setup review: editing", () => {
     const payload = importCalls(auth)[0][1].p_payload;
     const roles = payload.charts.union.nodes.filter(node => node.nodeKind === "role");
     expect(roles.map(node => node.label)).toEqual(removeChild ? [] : ["Child President"]);
-    expect(payload.chapters.map(row => row.name)).toEqual([removeChild ? "Own chapter" : "Child local"]);
+    expect(payload.chapters.map(row => row.name)).toEqual([removeChild ? "Own campaign" : "Child local"]);
     if (!removeChild) {
       const childNode = payload.charts.union.nodes.find(node => node.label === "Child local");
       expect(roles[0].parentKey).toBe(childNode.nodeKey);
@@ -399,7 +469,7 @@ describe("setup review: editing", () => {
     expect(screen.getByRole("group", { name: "Other matches" })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /Example Workers Local 1/ })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Example Workers Local 2" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Nothing was created.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load details for that public record. Choose the record again.");
     expect(screen.getByDisplayValue("Riverbend Chapter")).toBeInTheDocument();
     expect(importCalls(auth)).toHaveLength(0);
   });
@@ -425,15 +495,16 @@ describe("setup review: editing", () => {
 
     await addOwnRow("Harbor Office", "office");
     expect(screen.getByText("Added by you")).toBeInTheDocument();
-    expect(screen.getByText("3 campaigns and offices")).toBeInTheDocument();
+    // The fixture organization already has Main Chapter, so the count is of new rows (#12777).
+    expect(screen.getByText("New campaigns and offices: 3")).toBeInTheDocument();
   });
 
   it("flags a duplicate of an existing chapter and a too-long name, and blocks the check", async () => {
     renderPage();
     await startOwn();
-    await addOwnRow("main chapter");
+    await addOwnRow("main campaign");
     expect(screen.getByText("Another campaign or office already uses this name.")).toBeInTheDocument();
-    fireEvent.change(screen.getByDisplayValue("main chapter"), { target: { value: "L".repeat(121) } });
+    fireEvent.change(screen.getByDisplayValue("main campaign"), { target: { value: "L".repeat(121) } });
     expect(screen.getByText("This name needs to be shorter.")).toBeInTheDocument();
     expect(screen.getByDisplayValue("L".repeat(121))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check 1 items" })).toBeDisabled();
@@ -559,9 +630,20 @@ describe("setup review: dry run and confirm", () => {
     await startOwn();
     await addOwnRow("Harbor Chapter");
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
-    expect(await screen.findByText(/Your admin role needs two-step sign-in/)).toBeInTheDocument();
+    expect(await screen.findByText(/Your admin role needs two-step sign-in\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", "/m/settings/security");
     expect(screen.getByRole("link", { name: "Open Settings" })).not.toHaveAttribute("target");
+  });
+
+  it("does not blame two-step sign-in for an explicit role refusal", async () => {
+    const auth = fakeClient((name) => (name === "import_organization_structure" ? { data: null, error: { code: "42501", message: "not authorized" } } : undefined));
+    renderPage({ auth });
+    await startOwn();
+    await addOwnRow("Harbor Chapter");
+    fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your current access does not allow this setup step.");
+    expect(screen.queryByRole("link", { name: "Open Settings" })).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("Harbor Chapter")).toBeInTheDocument();
   });
 
   it("keeps its own review destination in the plain two-step detour without discarding the draft", async () => {
@@ -573,7 +655,7 @@ describe("setup review: dry run and confirm", () => {
       await startOwn();
       await addOwnRow("Harbor Chapter");
       fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
-      await screen.findByText(/Your admin role needs two-step sign-in/);
+      await screen.findByText(/Your admin role needs two-step sign-in\./);
       const link = screen.getByRole("link", { name: "Open Settings" });
       expect(new URL(link.href).searchParams.get("setupReturnTo")).toBe("/m/admin/setup-review");
       expect(link).not.toHaveAttribute("target");
@@ -585,13 +667,13 @@ describe("setup review: dry run and confirm", () => {
     }
   });
 
-  it("reports an outage as nothing created", async () => {
+  it("names an incomplete structure check without implying a create was attempted", async () => {
     const auth = fakeClient((name) => (name === "import_organization_structure" ? { data: null, error: { code: "500", message: "boom" } } : undefined));
     renderPage({ auth });
     await startOwn();
     await addOwnRow("Harbor Chapter");
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
-    expect(await screen.findByText("Something went wrong. Nothing was created.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not check the structure. Try checking it again.")).toBeInTheDocument();
   });
 
   it("moves focus to the error summary and links each error to its row", async () => {
@@ -670,9 +752,9 @@ describe("setup review: leaving, language and accessibility", () => {
     expect(await screen.findByDisplayValue("Riverbend Chapter")).toHaveAttribute("lang", "en");
     fireEvent.click(screen.getByRole("button", { name: "Agregar una campaña u oficina" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Capítulo del Puerto" } });
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Campaña del Puerto" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Agregar" }));
-    expect(await screen.findByDisplayValue("Capítulo del Puerto")).not.toHaveAttribute("lang");
+    expect(await screen.findByDisplayValue("Campaña del Puerto")).not.toHaveAttribute("lang");
     expect(screen.getByText("Example Workers Local 1", { selector: "span" })).toHaveAttribute("lang", "en");
   });
 
@@ -803,7 +885,7 @@ describe("setup review: review repairs", () => {
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "" } });
     expect(screen.getByLabelText("Your name")).toHaveAccessibleDescription("Enter your name, up to 160 characters.");
     fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "" } });
-    expect(screen.getByLabelText("Authority")).toHaveAccessibleDescription("Say who accepted this, in up to 240 characters.");
+    expect(screen.getByLabelText("Authority")).toHaveAccessibleDescription(/^For example: .* Say who accepted this, in up to 240 characters\.$/);
   });
 
   it("names each row's type control after its row", async () => {
@@ -845,6 +927,27 @@ describe("setup review: review repairs", () => {
     expect(screen.getByRole("button", { name: "Create 1" })).toBeDisabled();
   });
 
+  it.each([
+    ["en", "Could not confirm whether the structure was created. Check Organization & campaigns before trying again."],
+    ["es", "No se pudo confirmar si se creó la estructura. Revisa Organización y campañas antes de volver a intentarlo."],
+  ])("keeps the draft and gives an honest recovery step when the create reply is lost (%s)", async (lang, expected) => {
+    const auth = fakeClient((name, args) => {
+      if (name === "import_organization_structure" && !args.p_dry_run) throw new Error("Lost reply");
+      return importOk(name, args);
+    });
+    const { reload, onNotice } = renderPage({ auth, lang });
+    await startOwn(lang);
+    await addOwnRow("Example Workers Chapter", null, lang);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "unions.setup.dryRunButton", { count: 1 }) }));
+    await screen.findByText(t(lang, "unions.setup.dryRunReady", { count: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "unions.setup.confirmButton", { count: 1 }) }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    expect(screen.getByDisplayValue("Example Workers Chapter")).toBeInTheDocument();
+    expect(importCalls(auth).map(([, args]) => args.p_dry_run)).toEqual([true, false]);
+    expect(reload).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
   it("never shows success for an uncommitted answer with no errors", async () => {
     const auth = fakeClient((name, args) => (name === "import_organization_structure" ? { data: { dryRun: args.p_dry_run, committed: false, warnings: [], errors: [] }, error: null } : undefined));
     const { reload, onNotice } = renderPage({ auth });
@@ -871,7 +974,7 @@ describe("setup review: review repairs", () => {
     fireEvent.click(radio);
     fireEvent.change(screen.getByLabelText("Search the public record by name, local number or city"), { target: { value: "Example" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Nothing was created.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not search the public record. Try your search again.");
     first.unmount();
 
     const profileFails = fakeClient((name) => {
@@ -887,7 +990,7 @@ describe("setup review: review repairs", () => {
     fireEvent.change(screen.getByLabelText("Search the public record by name, local number or city"), { target: { value: "Example" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("radio", { name: /Example Workers Local 1/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Nothing was created.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load details for that public record. Choose the record again.");
   });
 
   it("refuses an over-long root name, keeps a typed root name on pick, and guards leaving after a removal", async () => {
@@ -922,7 +1025,7 @@ describe("setup review: founder authority and handoff", () => {
     fillAuthority("");
     const field = screen.getByLabelText("Authority");
     expect(field).toHaveValue("");
-    expect(field).toHaveAttribute("placeholder", expect.stringMatching(/^For example: /));
+    expect(field).toHaveAccessibleDescription(/^For example: .* Say who accepted this, in up to 240 characters\.$/);
     if (_path === "own") await addOwnRow("Harbor Chapter");
     const check = screen.getByRole("button", { name: /^Check \d+ items$/ });
     expect(check).toBeDisabled();
@@ -942,20 +1045,33 @@ describe("setup review: founder authority and handoff", () => {
     const steps = handoff.getAllByRole("listitem").map((item) => item.textContent);
     expect(steps).toEqual([
       "Invite your president as a member.",
-      "When they have joined, grant them Admin and then President on Organization roles & access. Staff need two-step sign-in, so these roles work for them only after they set up an authenticator app, or while they are signed in with a passkey.",
+      "When they have joined, grant them Admin and then Campaign chair on Organization roles & access. Staff need two-step sign-in, so these roles work for them only after they set up an authenticator app.",
       "Once your president can open Organization roles & access themselves, they remove your Admin role there. Do not remove it yourself first: until they can open that page, you are the only one who can.",
     ]);
     // Conditional, because setup review also runs for organizations that
-    // already have other admins (gate round 1 on).
+    // already have other admins (#4104).
     expect(handoff.getByText(/^If you are this organization's only admin/)).toBeInTheDocument();
     expect(handoff.getByRole("link", { name: "Open Organization roles & access" })).toHaveAttribute("href", "/m/admin/access");
   });
 
-  it("starts the attestation empty in Spanish too", async () => {
-    renderPage({ lang: "es" });
-    fireEvent.click(await screen.findByRole("radio", { name: "Crear la mía desde cero" }));
-    expect(screen.getByLabelText("Autoridad")).toHaveValue("");
-    expect(screen.getByLabelText("Autoridad")).toHaveAttribute("placeholder", expect.stringMatching(/^Por ejemplo: /));
+  it.each([
+    ["en", "Who is confirming this", "Your name", "Authority", "For example: the members elected me president, or the executive board asked me to set this up at its March meeting"],
+    ["es", "Quién confirma esto", "Tu nombre", "Autoridad", "Por ejemplo: los miembros me eligieron para la presidencia, o la junta ejecutiva me pidió configurar esto en su reunión de marzo"],
+  ])("shows the full authority example next to the demo attestation fields (%s)", (lang, legend, name, authority, example) => {
+    const { auth } = renderPage({ lang, demo: true });
+    const attestation = screen.getByRole("group", { name: legend });
+    expect(attestation).toHaveClass("xus-form-group");
+    const group = within(attestation);
+    const field = group.getByRole("textbox", { name: authority });
+    expect(group.getByRole("textbox", { name })).toHaveValue("Example Admin");
+    expect(field).toHaveValue("");
+    expect.soft(group.queryByText(example)).toBeVisible();
+    expect.soft(field).toHaveAccessibleDescription(example);
+    expect.soft(field).not.toHaveAttribute("placeholder");
+    fireEvent.change(field, { target: { value: AUTHORITY } });
+    expect(group.getByText(example)).toBeVisible();
+    expect(field).toHaveAccessibleDescription(example);
+    expect(auth.calls).toEqual([]);
   });
 });
 
@@ -1042,7 +1158,8 @@ describe("setup review: public release repairs", () => {
     await waitFor(() => expect(catalog.calls.filter(([name]) => name === "get_union_catalog_profile")).toHaveLength(2));
     await waitFor(() => expect(screen.queryByText(/The public record was updated while you were reviewing/)).toBeNull());
     await screen.findByText("Your selection is no longer in the public record. Choose public details to import again, or build your own.");
-    expect(screen.getByRole("button", { name: "Create 0" })).toBeDisabled();
+    // #12775: with the list emptied, Create stays, disabled, instead of vanishing.
+    expect(screen.getByRole("button", { name: "Create campaigns and offices" })).toBeDisabled();
     expect(screen.queryByDisplayValue("Riverbend Chapter")).toBeNull();
     expect(screen.queryByText("Ready: 1 items will be created.")).toBeNull();
     expect(importCalls(auth)).toHaveLength(1);
@@ -1225,7 +1342,7 @@ describe("setup review: one step at a time", () => {
     const catalog = catalogFake();
     const page = (organizationId) => (
       <LanguageProvider lang="en">
-        <SetupReviewPage api={apiFor(auth)} data={{ member: { organizationId, fullName: "Example Admin" } }} organization={{ chapters: [{ name: "Main Chapter" }] }} catalogClient={catalog} reload={reload} onNotice={onNotice} />
+        <SetupReviewPage api={apiFor(auth)} data={{ member: { organizationId, fullName: "Example Admin" } }} organization={{ chapters: [{ name: "main campaign" }] }} catalogClient={catalog} reload={reload} onNotice={onNotice} />
       </LanguageProvider>
     );
     const view = render(page(ORG));
@@ -1276,7 +1393,7 @@ describe("setup review: one step at a time", () => {
         <Owner member={{ id: memberId, organizationId }}>{(guard) => view !== "admin" ? <p>Steward desk</p> : (
           <WorkspacePages view="admin" location={location} hat="admin" navigate={vi.fn()}>
             <WorkspaceSection name="admin-setup-review">
-              <SetupReviewPage api={apiFor(auth)} data={{ member: { id: memberId, organizationId, fullName: "Example Admin" } }} organization={{ chapters: [{ name: "Main Chapter" }] }} catalogClient={catalog} reload={reload} onNotice={onNotice} organizationGuard={guard} />
+              <SetupReviewPage api={apiFor(auth)} data={{ member: { id: memberId, organizationId, fullName: "Example Admin" } }} organization={{ chapters: [{ name: "main campaign" }] }} catalogClient={catalog} reload={reload} onNotice={onNotice} organizationGuard={guard} />
             </WorkspaceSection>
           </WorkspacePages>
         )}</Owner>
@@ -1374,11 +1491,11 @@ describe("setup review: one step at a time", () => {
     const original = catalog.rpc.getMockImplementation();
     catalog.rpc.mockImplementation((name, args) => (name === "search_union_catalog" ? Promise.reject(new Error("offline")) : original(name, args)));
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("Something went wrong. Nothing was created.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not search the public record. Try your search again.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check 2 items" }));
     await screen.findByText("Ready: 2 items will be created.");
     expect(importCalls(auth)).toHaveLength(1);
-    expect(screen.getByText("Something went wrong. Nothing was created.")).toBeInTheDocument();
+    expect(screen.getByText("Could not search the public record. Try your search again.")).toBeInTheDocument();
   });
 
   it("checks the draft while a search is still running, and each settles its own control", async () => {

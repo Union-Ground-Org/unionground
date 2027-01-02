@@ -1,3 +1,4 @@
+import { isMemberInvitationSendUnconfirmed } from './memberInvitationOutcome';
 import type { NativeUiKey } from './nativeUiCopy';
 
 // #9369: the own-text view may show only strings the person typed, under a
@@ -7,7 +8,7 @@ import type { NativeUiKey } from './nativeUiCopy';
 // shows nothing.
 export type HeldWorkText = { label: NativeUiKey; lines: readonly string[]; uncertain: boolean };
 // The dispatch state of the entry's companion send record, where a surface
-// keeps one (#9417 gate r1s2/r2s2): pending or attempted shows the
+// keeps one (#9417): pending or attempted shows the
 // uncertainty line; a receipt means the work is not unsent at all.
 export type HeldDispatch = { pending: boolean; attempted: boolean; receipt: boolean };
 export const NO_DISPATCH: HeldDispatch = { pending: false, attempted: false, receipt: false };
@@ -44,13 +45,13 @@ export function heldWorkText(surface: string, value: unknown, pending: boolean, 
       label = 'Unsent reminder';
       lines = text(draft.note);
       break;
-    case 'invitation':
+    case 'invitation': {
       label = 'Unsent invitation';
       lines = [...text(draft.fullName), ...text(draft.email)];
-      // A lost reply settles with the generic 'failed' code; a named server
-      // code (not-permitted, a rate limit) is a known outcome.
-      attempted = record(draft.notice).code === 'failed';
+      const code = record(draft.notice).code;
+      attempted = typeof code === 'string' && isMemberInvitationSendUnconfirmed(code);
       break;
+    }
     case 'channelSettings':
       label = 'Channel keyword';
       lines = text(draft.keyword);

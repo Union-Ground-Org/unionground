@@ -22,6 +22,9 @@ import {
 import { SiteGuideView } from "../src/views/SiteGuideView.jsx";
 import { App } from "../src/App.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const en = (key, vars) => translate("en", key, vars);
 
 function clientFor(payload, saveResult = { data: { saved: true }, error: null }) {
@@ -44,7 +47,14 @@ describe("site guide model", () => {
   it("builds member sections for everyone and a desk section only for roles the account holds", () => {
     expect(siteGuideSectionSkeletons([]).map((section) => section.key)).toEqual(["me", "union", "account"]);
     const staff = siteGuideSectionSkeletons(["admin", "steward", "not-a-role"]);
-    expect(staff.map((section) => section.key)).toEqual(["me", "union", "account", "steward", "admin"]);
+    // #14588: the tablet check-in guide follows the desks for the roles that
+    // can check people in, and only for them.
+    expect(staff.map((section) => section.key)).toEqual(["me", "union", "account", "steward", "admin", "checkin_tablet"]);
+    expect(siteGuideSectionSkeletons(["coordinator", "vp"]).map((section) => section.key)).not.toContain("checkin_tablet");
+    const tablet = buildSiteGuide({ t: en, roles: ["advisor"] }).sections.find((section) => section.key === "checkin_tablet");
+    expect(tablet.steps).toHaveLength(5);
+    expect(tablet.steps.join(" ")).toMatch(/Add to Home Screen.*Guided Access.*screen pinning/s);
+    expect(tablet.destinations.map((item) => item.path)).toEqual(["/m/events-desk"]);
     const account = staff.find((section) => section.key === "account");
     expect(account.destinations.map((item) => item.key)).toEqual(["accessHistory", "settings"]);
     expect(staff.find((section) => section.key === "steward").destinations.length).toBeGreaterThan(0);
@@ -143,7 +153,7 @@ describe("site guide page", () => {
       p_title: "Using Union Ground",
       p_sections: { me: { steps: ["Check counts", "Open cases"] } },
     })));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Site guide saved."));
+    await waitFor(() => expect(screen.getByText(SPOKEN)).toHaveTextContent("Site guide saved."));
 
     vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Edit this guide" }));

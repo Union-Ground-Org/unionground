@@ -87,6 +87,8 @@ vi.mock("../src/lib/legalInstruments.js", async (original) => {
 });
 
 beforeEach(() => {
+  // These workspace ordering checks use the layout without the phone app nudge.
+  vi.stubGlobal("innerWidth", 800);
   vi.stubEnv("MODE", "authenticated-test");
   harness.state.versions = { "terms-of-use": "0.0.0" };
   harness.state.calls = [];
@@ -176,7 +178,7 @@ it("withholds every view until the first acceptance read answers, not only after
 it("keeps the profile dialog (Sign out) reachable from the card", async () => {
   render(<App />);
   const prompt = await screen.findByRole("complementary", { name: "Terms acceptance" });
-  fireEvent.click(within(prompt).getByRole("button", { name: "Profile" }));
+  fireEvent.click(within(prompt).getByRole("button", { name: "Open profile to sign out" }));
   expect(await screen.findByRole("button", { name: /Sign out/ })).toBeInTheDocument();
 });
 
@@ -207,7 +209,7 @@ it("still reads acceptance and asks when the main client connects to another pro
 // from 9:42 to 9:53 AM ET on October 30, 2026 Production served privacy 1.3.0
 // while its database still refused it as "legal versions not current", and
 // every try left the member locked out behind "nothing was stored".
-it("lets the member in, with the real reason, while the database cannot record the versions this site shows", async () => {
+it("lets the worker in, with the real reason, while the database cannot record the versions this site shows", async () => {
   harness.state.failWrite = "pack";
   render(<App />);
   const prompt = await screen.findByRole("complementary", { name: "Terms acceptance" });

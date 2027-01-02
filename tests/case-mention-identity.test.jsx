@@ -19,7 +19,7 @@ function chooseSecond(onSubmit = vi.fn().mockResolvedValue({})) {
 }
 async function submit(onSubmit, body, ids) {
   fireEvent.click(screen.getByRole("button", { name: "coordinator.addNote" }));
-  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("case-a", body, ids));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("case-a", body, ids, expect.any(String)));
 }
 
 describe("case mention recipient identity", () => {

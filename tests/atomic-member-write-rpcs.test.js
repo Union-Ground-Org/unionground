@@ -208,19 +208,18 @@ describe("atomic member write RPCs: error surfaces", () => {
     expect(kase, "no silent clipping of a member's account of an incident").not.toMatch(/pg_catalog\.left\(|substr\(clean_/);
   });
 
-  it("pins the case types to the exact six the intake form offers", async () => {
-    // The intake form's options come from CASE_TYPES in the shared case fields
-    // (REQ-UG-STEWARD-CASEWORK-GAPS-20261030), which the member's form
-    // and the steward's "Open a case for a member" form both render. The list
-    // lives in src/lib/caseRowLine.js since, which also labels case rows.
-    const fields = readFileSync(new URL("../src/lib/caseRowLine.js", import.meta.url), "utf8");
-    const offered = JSON.parse(/export const CASE_TYPES = (\[[^\]]+\]);/.exec(fields)[1]);
-    expect(offered).toEqual(["Discipline", "Scheduling", "Telework", "Safety", "Pay", "Other"]);
-    const intake = readFileSync(new URL("../supabase/migrations/20261030204500_steward_case_intake.sql", import.meta.url), "utf8");
-    expect(intake).toContain("p_case_type not in ('Discipline', 'Scheduling', 'Telework', 'Safety', 'Pay', 'Other')");
-    const kase = fnBody(sql, RPCS[1][0]);
-    expect(kase).toContain("p_case_type not in ('Discipline', 'Scheduling', 'Telework', 'Safety', 'Pay', 'Other')");
-    expect(kase).toContain("raise exception 'invalid case type'");
+  it("offers the starter case types the database seeds for every organization (#9496, #14374)", async () => {
+    // Since #11967 intake accepts the organization's active types from
+    // organization_case_types; STARTER_CASE_TYPES is its starter set (#14374
+    // adds "Account shut off" and "Legal threat" behind a held switch). The
+    // website and the phone take the starter list from src/lib/caseTypes.js,
+    // which must match the keys and labels private.default_organization_case_types seeds.
+    const shared = readFileSync(new URL("../src/lib/caseTypes.js", import.meta.url), "utf8");
+    const offered = JSON.parse(/export const STARTER_CASE_TYPES = Object\.freeze\((\[[^\]]+\])\);/.exec(shared)[1]);
+    expect(offered).toEqual(["Discipline", "Scheduling", "Telework", "Safety", "Pay", "Other", "Account shut off", "Legal threat"]);
+    const catalog = readFileSync(new URL("../supabase/migrations/20261214221500_fight_exploitation_rights_and_casework.sql", import.meta.url), "utf8");
+    for (const key of offered) expect(catalog).toMatch(new RegExp(`\\('${key}', '${key}', '[^']+'\\)`));
+    expect(catalog, "intake accepts the caller's organization's active keys").not.toContain("p_case_type not in ('Discipline'");
   });
 });
 

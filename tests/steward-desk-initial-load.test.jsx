@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadStewardDesk } from "../src/lib/memberApi.js";
 import { StewardView } from "../src/views/StewardView.jsx";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 afterEach(() => { cleanup(); window.history.replaceState({}, "", "/"); });
 
@@ -25,6 +26,24 @@ describe("Committee worker initial overview reads", () => {
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(["get_steward_desk_kpis", "get_steward_chapter_member_count"]);
     expect(from).not.toHaveBeenCalled();
     expect(desk.kpis).toEqual(summary.kpis);
+  });
+
+  it("reads the new caseload and hides the old rows when the chapter changes", async () => {
+    const path = "/m/steward/caseload";
+    window.history.replaceState({}, "", path);
+    const replacement = Promise.withResolvers();
+    const item = { id: "case-a", reference: "GR-A", title: "Prior campaign issue", status: "active", step: "Intake", updates: [] };
+    const loadDesk = vi.fn().mockResolvedValueOnce({ ...summary, caseload: [item] }).mockReturnValueOnce(replacement.promise);
+    const tree = (chapterId) => <WorkspacePages view="steward" hat="steward" location={path} navigate={vi.fn()}>
+      <StewardView data={{ member: { id: "steward-1", chapterId } }} api={{ loadDesk }} onNotice={vi.fn()} />
+    </WorkspacePages>;
+    const view = render(tree("chapter-1"));
+    expect(await screen.findByText("Prior campaign issue")).toBeVisible();
+    view.rerender(tree("chapter-2"));
+    expect(loadDesk).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Prior campaign issue")).not.toBeInTheDocument();
+    await act(async () => { replacement.resolve(summary); });
+    expect(await screen.findByText(/No issues are assigned to you right now/)).toBeVisible();
   });
 
   it("loads a fallback count only after the campaign count fails and keeps unavailable KPIs honest", async () => {
@@ -54,15 +73,116 @@ describe("Committee worker initial overview reads", () => {
     await waitFor(() => expect(screen.queryByText("Read counts for the newest broadcasts could not be loaded.")).toBeNull());
   });
 
+  it("opens an overview next action through the full caseload's existing case link", async () => {
+    window.history.replaceState({}, "", "/m/steward");
+    const navigate = vi.fn(), onNotice = vi.fn();
+    const rpc = vi.fn((name) => Promise.resolve({ data: name === "get_case_queue_next_actions"
+      ? { enabled: true, items: [{ id: "action-a", kind: "deadline_risk", caseId: "case-a", reference: "GR-A", days: 2 }] }
+      : { enabled: false }, error: null }));
+    render(<WorkspacePages view="steward" hat="steward" location="/m/steward" navigate={navigate}>
+      <StewardView data={{ member: {}, events: [] }} api={{ loadDesk: vi.fn().mockResolvedValue(summary) }}
+        onNotice={onNotice} caseSignals={{ client: { rpc }, scopeKey: "desk-a" }} />
+    </WorkspacePages>);
+    fireEvent.click(await screen.findByRole("button", { name: /Open issue.*GR-A/ }));
+    expect(navigate).toHaveBeenCalledWith("steward", "/m/steward/caseload?case=case-a", null, { replace: false });
+    expect(onNotice).not.toHaveBeenCalled();
+  });
 
-  it.each(["case", "thread"])("keeps the complete reader for a direct %s link to the overview", async (target) => {
-    const path = `/m/steward?${target}=record-a`;
+
+  it.each([
+    ["/m/steward", "case"],
+    ["/m/steward", "thread"],
+    ["/m/steward/caseload", "thread"],
+  ])("keeps the complete reader for %s with a direct %s link", async (route, target) => {
+    const path = `${route}?${target}=record-a`;
     window.history.replaceState({}, "", path);
     const loadDesk = vi.fn().mockResolvedValue(summary);
     render(<WorkspacePages view="steward" hat="steward" location={path} navigate={vi.fn()}>
       <StewardView data={{ member: {}, events: [] }} api={{ loadDesk }} onNotice={vi.fn()} />
     </WorkspacePages>);
-    await screen.findByText("7 open requests · 38 worker profiles you can see");
-    expect(loadDesk).toHaveBeenCalledExactlyOnceWith({ overviewOnly: false });
+    if (route === "/m/steward") await screen.findByText("7 open requests · 38 worker profiles you can see");
+    await waitFor(() => expect(loadDesk).toHaveBeenCalledExactlyOnceWith({ overviewOnly: false }));
+  });
+
+  it("opens a direct caseload case from the focused read while the dashboard is pending", async () => {
+    const path = "/m/steward/caseload?case=case-a";
+    window.history.replaceState({}, "", path);
+    const actor = { id: "steward-a" };
+    const item = { id: "case-a", subjectUserId: "member-a", reference: "GR-A", title: "A linked case", status: "active", step: "Intake", updates: [] };
+    const otherReads = Promise.withResolvers();
+    const loadDesk = vi.fn((options) => options.caseloadOnly
+      ? Promise.resolve({ ...summary, caseload: [item] }) : otherReads.promise);
+    const recordAccess = vi.fn().mockResolvedValue({ ok: true });
+    const loadCaseDashboards = vi.fn(() => otherReads.promise);
+    render(<WorkspacePages view="steward" hat="steward" location={path} navigate={vi.fn()}>
+      <StewardView data={{ member: actor, events: [] }} accessActor={actor}
+        api={{ loadDesk, loadCaseDashboards, recordAccess }} onNotice={vi.fn()} />
+    </WorkspacePages>);
+
+    expect(loadDesk).toHaveBeenCalledExactlyOnceWith({ caseloadOnly: true });
+    expect(await screen.findByRole("dialog", { name: "GR-A — A linked case" })).toBeVisible();
+    expect(loadCaseDashboards).toHaveBeenCalledTimes(1);
+    expect(recordAccess).toHaveBeenCalledExactlyOnceWith(actor, {
+      subjectUserId: item.subjectUserId, action: "viewed_case", entityType: "case", entityId: item.id,
+    });
+  });
+
+  it.each([
+    ["en", "/m/steward", "That issue is outside the loaded issue list."],
+    ["es", "/m/steward", "Ese asunto está fuera de los asuntos cargados."],
+    ["en", "/m/steward/caseload", "That issue is outside the loaded issue list."],
+    ["es", "/m/steward/caseload", "Ese asunto está fuera de los asuntos cargados."],
+  ])("explains a missing %s case link at %s once the caseload arrives", async (lang, route, explanation) => {
+    const path = `${route}?case=unloaded-case`;
+    window.history.replaceState({}, "", path);
+    let finishDesk;
+    const loadDesk = vi.fn(() => new Promise((resolve) => { finishDesk = resolve; }));
+    const recordAccess = vi.fn();
+    render(<LanguageProvider lang={lang}>
+      <WorkspacePages view="steward" hat="steward" location={path} navigate={vi.fn()}>
+        <StewardView data={{ member: {}, events: [] }} api={{ loadDesk, recordAccess }} onNotice={vi.fn()} />
+      </WorkspacePages>
+    </LanguageProvider>);
+    const options = route === "/m/steward/caseload" ? { caseloadOnly: true } : { overviewOnly: false };
+    await waitFor(() => expect(loadDesk).toHaveBeenCalledExactlyOnceWith(options));
+    expect(screen.queryByText(explanation)).not.toBeInTheDocument();
+    await act(async () => { finishDesk(summary); });
+    expect(await screen.findByText(explanation)).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(recordAccess).not.toHaveBeenCalled();
+  });
+
+  it("names a failed caseload read at the linked overview instead of saying the case is absent", async () => {
+    const path = "/m/steward?case=unloaded-case";
+    window.history.replaceState({}, "", path);
+    const loadDesk = vi.fn().mockResolvedValue({ ...summary, caseloadUnavailable: true });
+    render(<WorkspacePages view="steward" hat="steward" location={path} navigate={vi.fn()}>
+      <StewardView data={{ member: {}, events: [] }} api={{ loadDesk }} onNotice={vi.fn()} />
+    </WorkspacePages>);
+    expect(await screen.findByText("Your issues could not be loaded right now — reload the desk to retry.")).toBeVisible();
+    expect(screen.queryByText("That issue is outside the loaded issue list.")).not.toBeInTheDocument();
+  });
+
+  it("does not report a followed case link as unavailable after a caseload reload", async () => {
+    const path = "/m/steward/caseload?case=case-a";
+    window.history.replaceState({}, "", path);
+    const item = { id: "case-a", reference: "GR-A", title: "A linked case", status: "active", step: "Intake", updates: [] };
+    const loadDesk = vi.fn().mockResolvedValue({ ...summary, caseload: [item] });
+    const navigate = vi.fn();
+    const onNotice = vi.fn();
+    const tree = (api) => <WorkspacePages view="steward" hat="steward" location={path} navigate={navigate}>
+      <StewardView data={{ member: {}, events: [] }} api={api} onNotice={onNotice} />
+    </WorkspacePages>;
+    const view = render(tree({ loadDesk }));
+    const dialog = await screen.findByRole("dialog", { name: "GR-A — A linked case" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    const nextReader = vi.fn().mockResolvedValue(summary);
+    view.rerender(tree({ loadDesk: nextReader }));
+    await screen.findByText(/No issues are assigned to you right now/);
+    expect(nextReader).toHaveBeenCalledExactlyOnceWith({ caseloadOnly: true });
+    expect(window.location.search).toBe("?case=case-a");
+    expect(screen.queryByText("That issue is outside the loaded issue list.")).not.toBeInTheDocument();
   });
 });

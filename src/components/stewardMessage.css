@@ -1,0 +1,15 @@
+/* One message from a Steward to a person the server names. */
+.steward-message { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--sg-light-line-strong); border-radius: var(--sg-radius-sm); background: var(--sg-light-fill); color: var(--sg-light-ink); }
+.steward-message .steward-message__heading { margin: 0; font-size: 1rem; }
+.steward-message .steward-message__text { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.steward-message .steward-message__form { display: grid; gap: 10px; margin: 0; padding: 0; }
+.steward-message__label { display: grid; gap: 4px; font-size: .875rem; font-weight: 700; }
+.steward-message .steward-message__field { box-sizing: border-box; width: 100%; min-height: 48px; font: inherit; font-weight: 400; }
+.steward-message__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.steward-message .steward-message__action { width: auto; min-height: 48px; margin-top: 0; padding-inline: 16px; text-decoration: none; }
+.group-step { margin-top: 12px; }
+.group-step .group-step__types { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.group-step .group-step__type { display: grid; gap: 10px; }
+.group-step__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.group-step__name { font-size: .875rem; font-weight: 700; }
+.group-step .group-step__kind[aria-checked="true"] { border-color: var(--sg-light-brand); background: var(--sg-light-brand-tint); color: var(--sg-light-on-brand-tint); box-shadow: inset 0 0 0 2px var(--sg-light-brand); }

@@ -1,3 +1,4 @@
+import { APP_LINK_PROTOCOL } from '../lib/appScheme';
 import { parseAppRoute, routerPath, type AppRoute } from '../lib/routes';
 
 export const NATIVE_QUICK_ACTION_IDS = ['home', 'compass', 'messages', 'work'] as const;
@@ -39,7 +40,7 @@ export function nativeQuickActionIDFromSystemPath(value: string): NativeQuickAct
   } catch {
     return null;
   }
-  if (url.protocol !== 'unionground:' || url.hostname !== 'os-quick-action'
+  if (url.protocol !== APP_LINK_PROTOCOL || url.hostname !== 'os-quick-action'
     || url.username || url.password || url.port || url.search || url.hash || /%2f/i.test(url.pathname)) {
     return null;
   }

@@ -31,9 +31,7 @@ const JPEG_QUALITY = 0.82;
 /**
  * A refusal the member can act on, not a scanner detail.
  *
- * `details` is the stable token `rpcErrorText` translates, so the message a
- * member reads comes from the catalogue in their own language rather than from
- * this English fallback.
+ * The token in `details` selects a refusal from the member's language catalogue.
  */
 export class UnsupportedUploadFormatError extends Error {
   constructor() {

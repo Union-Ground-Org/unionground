@@ -140,6 +140,7 @@ COMMIT;\n`, FILE);
   });
 
   it("rejects a role that can append/read history but cannot read post-body state", async () => {
+    const memory = (await db.client.query("show work_mem")).rows[0].work_mem;
     let readHistory = false;
     const client = { query: async (...args) => {
       const result = await db.client.query(...args);
@@ -149,10 +150,14 @@ COMMIT;\n`, FILE);
     await expect(probeHostedMigration(client, "begin;\nset local role hosted_probe_history_writer;\ncommit;\n", FILE))
       .rejects.toMatchObject({ code: "42501", message: "permission denied for table notification_controls" });
     expect(readHistory).toBe(true);
+    expect((await db.client.query("show work_mem")).rows[0].work_mem).toBe(memory);
     expect((await db.client.query("select current_user as role")).rows[0].role).toBe("postgres");
     expect((await db.client.query("select count(*)::int as n from supabase_migrations.schema_migrations")).rows[0].n).toBe(0);
   });
 
+  // Ledger 1261: two full rehearsals (about 5 s each on a loaded workstation)
+  // overran the default 10 s budget, and the abandoned rehearsal left the shared
+  // connection inside a transaction, which then failed the next case with 25001.
   it("rejects a missing state hash or changed rollback digest and leaves the connection usable", async () => {
     for (const fault of ["missing", "changed"]) {
       let reads = 0;
@@ -165,7 +170,7 @@ COMMIT;\n`, FILE);
         .rejects.toThrow(fault === "missing" ? "hosted migration state hash missing" : "hosted migration rollback state mismatch");
       expect((await db.client.query("select 1 as ready")).rows[0].ready).toBe(1);
     }
-  });
+  }, 30_000);
 
   it("rejects a body that leaves a role unable to perform the hosted history append", async () => {
     await expect(probeHostedMigration(db.client, "begin;\nset local role hosted_probe_restricted;\ncommit;\n", FILE))
@@ -190,6 +195,47 @@ COMMIT;\n`, FILE);
       });
     } finally { mocked.mockRestore(); rmSync(workdir, { recursive: true, force: true }); }
   });
+
+  it("runs three catalog-heavy probes without spilling within one child budget, preserving migration memory (ledger 1654)", async () => {
+    const prior = (await db.client.query("show work_mem")).rows[0].work_mem;
+    const tempLimit = (await db.client.query("show temp_file_limit")).rows[0].temp_file_limit;
+    const count = 40;
+    // Wide definitions exercise the materialized catalog spool without making
+    // repeated identifier tokenization dominate the performance measurement.
+    const padding = " ".repeat(100_000);
+    // Fail deterministically on a spilled spool, independently of host speed.
+    // The elapsed bound also covers all three complete probes together.
+    try {
+      await db.client.query("set work_mem='64kB'; set temp_file_limit='0'; create table public.hosted_probe_pressure (id int)");
+      for (let index = 0; index < count; index += 1) {
+        const next = index + 1 < count ? `hosted_probe_pressure_${index + 1}` : "pressure_end";
+        await db.client.query(`create function public.hosted_probe_pressure_${index}() returns int language sql as $pressure$ select 1 /* ${padding} ${next} */ $pressure$`);
+      }
+      await db.client.query(`create function public.hosted_probe_pressure_root() returns trigger language plpgsql as $$
+        begin perform public.hosted_probe_pressure_0(); return new; end $$;
+        create trigger hosted_probe_pressure before insert on public.hosted_probe_pressure
+        for each row execute function public.hosted_probe_pressure_root()`);
+      const started = performance.now();
+      for (let index = 1; index <= 3; index += 1) {
+        await probeHostedMigration(db.client, `begin;
+do $$ begin
+  if current_setting('work_mem') <> '64kB' then raise exception 'hash memory leaked into migration'; end if;
+end $$;
+commit;
+`, `2099010100000${index}_sequential_catalog_probe.sql`);
+        expect((await db.client.query("show work_mem")).rows[0].work_mem).toBe("64kB");
+      }
+      // Three whole probes together stay below half the existing 120 s child cap.
+      expect(performance.now() - started).toBeLessThan(60_000);
+      expect((await db.client.query("select count(*)::int as n from supabase_migrations.schema_migrations")).rows[0].n).toBe(0);
+    } finally {
+      await db.client.query("rollback");
+      await db.client.query("select set_config('temp_file_limit',$1,false)", [tempLimit]);
+      await db.client.query("drop table if exists public.hosted_probe_pressure; drop function if exists public.hosted_probe_pressure_root()");
+      for (let index = 0; index < count; index += 1) await db.client.query(`drop function if exists public.hosted_probe_pressure_${index}()`);
+      await db.client.query("select set_config('work_mem',$1,false)", [prior]);
+    }
+  }, 90_000);
 });
 
 it("refuses transaction escape before issuing any query", async () => {

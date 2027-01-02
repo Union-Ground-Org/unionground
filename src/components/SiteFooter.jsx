@@ -1,5 +1,6 @@
 import { SiteMark } from "./SiteHeader.jsx";
 import { OperatorLink, SourceAttribution } from "./ServiceIdentity.jsx";
+import { SHORT_FOOTER_LINKS, SiteFooterShortNav } from "./SiteFooterShortNav.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { landingChrome } from "../lib/i18n/landingChromeCopy.js";
 import "./siteChrome.css";
@@ -11,11 +12,8 @@ import "./siteChrome.css";
 // (AGPL-3.0); it carries no store badges, company mailboxes or social
 // accounts, because no operator has published any.
 const FOOTER_LINKS = [
+  ...SHORT_FOOTER_LINKS,
   { href: "/about", labelKey: "landing.about" },
-  { href: "/contact", labelKey: "landing.contact" },
-  { href: "/privacy", labelKey: "landing.privacy" },
-  { href: "/terms", labelKey: "landing.terms" },
-  { href: "/accessibility", labelKey: "landing.accessibility" },
   { href: "/ai-disclosure", labelKey: "landing.aiDisclosure" },
   { href: "/retention", labelKey: "landing.retention" },
   { href: "/verify", labelKey: "landing.verify" },
@@ -26,7 +24,6 @@ const FOOTER_GROUPS = [
   { id: "product", labelKey: "footerProduct", hrefs: ["/unions", "/verify"] },
   { id: "legal", labelKey: "footerLegal", hrefs: ["/privacy", "/terms", "/accessibility", "/ai-disclosure", "/retention"] },
 ];
-const SHORT_LINKS = ["/privacy", "/terms", "/accessibility", "/contact"];
 const footerLink = (href) => FOOTER_LINKS.find((link) => link.href === href);
 
 // `legalLink` is one more entry at the end of the Privacy and legal group
@@ -53,9 +50,7 @@ export function SiteFooter({ short = false, badges = false, lang, independence =
             {!short && <p className="site-foot__about">{t("landing.companyBody")}</p>}
           </div>
           {short ? (
-            <nav className="site-foot__short" aria-label={t("landing.footerNavLabel")}>
-              {SHORT_LINKS.map(footerLink).map((link) => <a href={link.href} key={link.href}>{t(link.labelKey)}</a>)}
-            </nav>
+            <SiteFooterShortNav />
           ) : (
             <nav className="site-foot__links" aria-label={t("landing.footerNavLabel")}>
               {FOOTER_GROUPS.map((group) => (
@@ -76,7 +71,7 @@ export function SiteFooter({ short = false, badges = false, lang, independence =
         {children}
         <div className="site-foot__legal">
           {independence && <p>{t("landing.companyIndependence")}</p>}
-          <p>{t("landing.footerLine")}</p>
+          <p>{t("landing.footerLine", { year: new Date().getFullYear() })}</p>
         </div>
       </div>
     </footer>

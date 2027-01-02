@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { workspacePageForLocation } from "./workspacePages.js";
+import { markOwnsLoadDeadline, withLoadDeadline } from "./loadDeadline.js";
 
 // PERF-UG-DEMO-ROLE-SWITCH-STAFF-DESK-READS-START-LATE-20261124 (#9840):
 // after a role switch the Coordinator and Advisor desks used to start their
@@ -32,17 +33,29 @@ export function coordinatorKpisOnly(section, search = "") {
   return section === "coordinator-funnel" && !new URLSearchParams(search).has("case");
 }
 
+export function coordinatorDashboardsOnly(page, search = "") {
+  return page?.group === "coordinator" && page.tab === "dashboards" && !new URLSearchParams(search).has("case");
+}
+
 export function advisorOverviewOnly(section) {
   return ADVISOR_OVERVIEW_SECTIONS.has(section);
 }
 
 export function createDeskPrefetch({ now = () => Date.now(), maxAgeMs = DESK_PREFETCH_MAX_AGE_MS } = {}) {
   const slots = new Map();
+  let dashboardVisit = false;
   const fresh = (slot) => now() - slot.at < maxAgeMs;
   return {
+    setVisit(location) {
+      const { pathname, hash, search } = new URL(location, "https://route.invalid");
+      dashboardVisit = coordinatorDashboardsOnly(workspacePageForLocation(pathname, hash), search);
+    },
     // Starts `read` once per key within a visit; a second start while the
     // first is fresh is ignored. Returns whether it started.
     start(key, read) {
+      // Dashboard aggregates own their read; the queue and KPIs have no
+      // consumer until another tab is opened.
+      if (dashboardVisit && key.startsWith("coordinator:")) return false;
       const slot = slots.get(key);
       if (slot && fresh(slot)) return false;
       let promise;
@@ -52,14 +65,27 @@ export function createDeskPrefetch({ now = () => Date.now(), maxAgeMs = DESK_PRE
       return true;
     },
     // The desk's read for `key`: the started one, once, while fresh; otherwise,
-    // and when the started one failed, `read()` itself.
-    take(key, read) {
+    // and when the started one failed, `read` itself.
+    //
+    // With `deadlineMs` (the Coordinator and Advisor desks, whose useDesk
+    // deadline would otherwise start at this take) the desk waits for
+    // the started read for at most that long, and its own read, when it has
+    // to run, gets a full deadline of its own rather than what is left of the
+    // started read's. The returned read is marked so useDesk adds no clock.
+    take(key, read, { deadlineMs = null } = {}) {
       const slot = slots.get(key);
       slots.delete(key);
-      if (!slot || !fresh(slot)) return read();
-      return slot.promise.catch(() => read());
+      const usable = Boolean(slot && fresh(slot));
+      if (!Number.isFinite(deadlineMs) || deadlineMs <= 0) return usable ? slot.promise.catch(() => read()) : read();
+      const own = () => withLoadDeadline(read, deadlineMs);
+      return markOwnsLoadDeadline(usable
+        ? withLoadDeadline(slot.promise, deadlineMs).catch(() => own())
+        : own());
     },
-    clear() { slots.clear(); },
+    clear() {
+      slots.clear();
+      dashboardVisit = false;
+    },
   };
 }
 
@@ -79,6 +105,7 @@ export function useDeskPrefetchStore() {
 export function useDeskPrefetchVisit(ref, { view, location, hat, authorized, userId, scope }) {
   useEffect(() => {
     const prefetch = ref.current;
+    prefetch.setVisit(location);
     return () => prefetch.clear();
   }, [ref, view, location, hat, authorized, userId, scope]);
 }

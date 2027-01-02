@@ -1,0 +1,13 @@
+{
+  "note": "disclosure-aware campaign poll response writer on the existing open chapter pulse fixture at the default minimum of 25. Rolls back in the proof transaction and matches the legacy response writer's tenant isolation.",
+  "functions": {
+    "submit_disclosed_campaign_pulse_response(p_survey_id text, p_option_id text, p_disclosed_floor integer)": {
+      "reason": "Every authenticated persona answers the existing seeded open chapter pulse with its disclosed default floor of 25. The call rolls back, so each persona inserts cleanly and neighbour data never changes the awarded-points reply.",
+      "arguments": {
+        "p_survey_id": "ni-b36-pulse",
+        "p_option_id": "ni-b36-pulse-yes",
+        "p_disclosed_floor": 25
+      }
+    }
+  }
+}

@@ -41,12 +41,14 @@ describe.each(['ios', 'android'])('native language choice on %s', (platform) => 
     state.sampleHat = 'steward';
     await act(async () => root.render(h(LanguageSettingsCard)));
     expect(container.textContent).toContain(language === 'es'
-      ? 'Elija aquí el idioma de la aplicación. En la demostración, su elección se mantiene al cambiar de rol y se restablece al salir de la demostración o cerrar la aplicación.'
+      ? 'Elige aquí el idioma de la aplicación. En la demostración, tu elección se mantiene al cambiar de rol y se restablece al salir de la demostración o cerrar la aplicación.'
       : 'Choose your app language here. In the demo, your choice follows you between roles and resets when you leave the demo or close the app.');
     expect(container.textContent).not.toContain(t('Choose your app language here. It is saved to your worker profile.'));
     state.sampleHat = null;
     await act(async () => root.render(h(LanguageSettingsCard)));
-    expect(container.textContent).toContain(t('Choose your app language here. It is saved to your worker profile.'));
+    expect(container.textContent).toContain(language === 'es'
+      ? 'Elige aquí el idioma de la aplicación. Se guarda en tu perfil de trabajador.'
+      : 'Choose your app language here. It is saved to your worker profile.');
   });
 
   it.each<BusinessProof>(['unavailable','changed'])('reports saved but refresh needed for an accepted %s outcome',async proof=>{
@@ -102,6 +104,7 @@ describe.each(['ios', 'android'])('native language choice on %s', (platform) => 
     state.available = false;
     await act(async () => root.render(h(LanguageSettingsCard)));
     expect(spanish().disabled).toBe(true);
+    expect(container.textContent).toContain('Account details unavailable');
     await act(async () => spanish().click());
     expect(state.save).not.toHaveBeenCalled();
   });
@@ -111,6 +114,7 @@ describe.each(['ios', 'android'])('native language choice on %s', (platform) => 
     const busy = vi.fn();
     state.save.mockImplementation(async (input: { language: 'en' | 'es' }) => { await pending; state.language = input.language; return 'current'; });
     await act(async () => root.render(h(LanguageSettingsCard, { disabled: true, onBusyChange: busy })));
+    expect(container.textContent).toContain('Saving your profile…');
     await act(async () => spanish().click());
     expect(state.save).not.toHaveBeenCalled();
     await act(async () => root.render(h(LanguageSettingsCard, { onBusyChange: busy })));
@@ -118,6 +122,8 @@ describe.each(['ios', 'android'])('native language choice on %s', (platform) => 
     expect(state.save).toHaveBeenCalledTimes(1);
     expect(Array.from(container.querySelectorAll('button')).every((button) => button.disabled)).toBe(true);
     expect(busy).toHaveBeenCalledExactlyOnceWith(true);
+    expect(container.textContent).not.toContain('Saving your profile…');
+    expect(container.textContent).toContain('Saving your language choice…');
     await act(async () => finish());
     expect(busy.mock.calls).toEqual([[true], [false]]);
     expect(spanish().disabled).toBe(false);

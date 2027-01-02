@@ -25,7 +25,7 @@ describe("issue intelligence projection", () => {
     expect(result.signals[1]).toMatchObject({ confidence: "strong", trend: "rising", evidenceFamilies: ["qa", "messages", "cases", "polls"] });
   });
 
-  it("drops staff fields, unknown families, duplicates and unknown evidence for members", () => {
+  it("drops staff fields, unknown families, duplicates and unknown evidence for workers", () => {
     const result = normalizeIssueSignals({
       enabled: true,
       viewer: "member",
@@ -41,6 +41,20 @@ describe("issue intelligence projection", () => {
     expect(staff.signals[0]).toMatchObject({ confidence: "emerging", trend: "stable", evidenceFamilies: ["kyr"] });
   });
 
+  it("rejects an unknown audience and strips all contributor details even on duplicate pay signals", () => {
+    const offer = { family: "same_shift_pay_spread", threadKey: "Secret", userId: "private", rate: 100,
+      contributors: 11, title: "personal", evidenceFamilies: ["cases"], trend: "rising", confidence: "strong" };
+    const payload = { enabled: true, signals: [offer, null, offer] };
+    expect(normalizeIssueSignals(payload).signals).toEqual([]);
+    expect(normalizeIssueSignals({ ...payload, viewer: "other" }).signals).toEqual([]);
+    expect(normalizeIssueSignals({ ...payload, viewer: "member", signals: offer }).signals).toEqual([]);
+    for (const viewer of ["member", "staff"]) {
+      expect(normalizeIssueSignals({ ...payload, viewer }).signals).toEqual([
+        { family: "same_shift_pay_spread", threadKey: "same-shift-pay-spread", payPattern: true },
+      ]);
+    }
+  });
+
   it("treats a disabled or malformed payload as no signals", () => {
     expect(normalizeIssueSignals({ enabled: false, viewer: "staff", signals: staffPayload.signals })).toEqual({ enabled: false, viewer: "staff", signals: [] });
     expect(normalizeIssueSignals(null).signals).toEqual([]);
@@ -48,6 +62,13 @@ describe("issue intelligence projection", () => {
   });
 
   it("shows worker banners on Home and the rights page only", () => {
+    const { signals } = normalizeIssueSignals({ ...staffPayload, viewer: "member" });
+    expect(signalsForMemberSurface(signals, "today")).toHaveLength(2);
+    expect(signalsForMemberSurface(signals, "rights")).toHaveLength(2);
+    expect(signalsForMemberSurface(signals, "settings")).toHaveLength(0);
+  });
+
+  it("shows member banners on Home and Know your rights only", () => {
     const { signals } = normalizeIssueSignals({ ...staffPayload, viewer: "member" });
     expect(signalsForMemberSurface(signals, "today")).toHaveLength(2);
     expect(signalsForMemberSurface(signals, "rights")).toHaveLength(2);
@@ -77,8 +98,8 @@ describe("issue intelligence recommendations (old output.ts and privacy.ts)", ()
     expect(guidanceRecommendations(retaliation, "member").map((item) => item.kind)).toEqual(["rights_explainer", "report_path", "checklist", "form"]);
   });
 
-  // Union Ground has no contract clauses or articles (owner decision,
-  // 2026-10-13): no guidance points at an article and no destination opens a
+  // Union Ground has no contract clauses or articles:
+  // no guidance points at an article and no destination opens a
   // clauses page, for any signal, viewer or confidence.
   it("never recommends a contract article or a clauses destination", () => {
     expect(ISSUE_DESTINATIONS).not.toHaveProperty("clauses");
@@ -151,9 +172,9 @@ describe("issue intelligence recommendations (old output.ts and privacy.ts)", ()
 
 describe("poll draft hand-off", () => {
   it("round-trips a bounded plain-text question through the campaigns link", () => {
-    const href = issueDraftHref("How confident are you that you know your rights under the current contract?");
+    const href = issueDraftHref("How confident are you that you know your rights to act together with coworkers?");
     expect(href.startsWith("/m/campaigns?issueDraft=")).toBe(true);
-    expect(readIssueDraft(href.slice(href.indexOf("?")))).toBe("How confident are you that you know your rights under the current contract?");
+    expect(readIssueDraft(href.slice(href.indexOf("?")))).toBe("How confident are you that you know your rights to act together with coworkers?");
   });
 
   it("strips markup characters, bounds length and ignores trivial drafts", () => {

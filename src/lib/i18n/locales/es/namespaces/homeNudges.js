@@ -9,7 +9,7 @@ export const homeNudgesCatalogueSpanish = {
   "homeNudge.passkeyBody": "Usa Face ID, Touch ID, Windows Hello o una llave de seguridad en lugar de escribir tu contraseña.",
   "homeNudge.passkeyAction": "Agregar una llave de acceso",
   "homeNudge.passwordTitle": "Elige tu propia contraseña",
-  "homeNudge.passwordBody": "Todavía entras con la contraseña que te enviamos por correo. Elige una que solo tú conozcas en Configuración, en Seguridad.",
+  "homeNudge.passwordBody": "Todavía entras con la contraseña que te enviamos por correo. Elige una que solo tú conozcas en Ajustes, en Seguridad.",
   "homeNudge.passwordAction": "Elegir una contraseña",
   "homeNudge.notNowPassword": "Ahora no: ocultar el recordatorio de contraseña",
   "homeNudge.notNow": "Ahora no",

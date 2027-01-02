@@ -1,5 +1,5 @@
-// BUG-UG-SPACE-MENTION-PICKER-RETURNS-NOBODY-20261006, owner ruling of
-// October 7, 2026 (option 1): list_channel_mention_candidates and its "never a
+// BUG-UG-SPACE-MENTION-PICKER-RETURNS-NOBODY-20261006:
+// list_channel_mention_candidates and its "never a
 // member directory" rule stay as they are. An empty picker says that only people
 // who can read this space appear, and a poster who already manages the space's
 // members (staff, private space: the space card's Manage members gate) is offered
@@ -12,14 +12,14 @@ import { MentionPicker } from "../src/features/messaging/ChannelControls.jsx";
 import { ProductHubView } from "../src/views/ProductHubView.jsx";
 
 const t = (key, vars) => translate("en", key, vars);
-const WHO = "Only people who can read this space appear here.";
-// For a caller without a staff role the server also
+const WHO = "People who can read this space appear here, and Regional reps for this campaign's region, marked name only.";
+// #4073: for a caller without a staff role the server also
 // requires a post in the space or a roster steward seat, so the copy says so.
 // The read requirement covers stewards too, as in
 // list_channel_mention_candidates, so the sentence states it once for both.
 // Round 3: the caller is never listed and a deleted post does not count, so
 // it says "other people" and "with a post in it".
-const WHO_MEMBER = "Only other people who can read this space appear here: those with a post in it, and campaign committee members.";
+const WHO_MEMBER = "Other people who can read this space appear here: those with a post in it, and campaign committee members. Regional reps for this campaign's region appear too, marked name only.";
 
 afterEach(cleanup);
 
@@ -64,17 +64,17 @@ describe("the mention picker with nobody to offer", () => {
   });
 
   it("says it in Spanish", () => {
-    expect(translate("es", "channelControls.mentionWhoAppears")).toBe("Aquí solo aparecen las personas que pueden leer este espacio.");
+    expect(translate("es", "channelControls.mentionWhoAppears")).toBe("Aquí aparecen las personas que pueden leer este espacio y los Representantes regionales de la región de esta campaña, que solo reciben tu nombre y el del canal.");
     expect(translate("es", "channelControls.mentionAddPeople")).toBe("Agregar personas al espacio");
-    expect(translate("es", "channelControls.mentionWhoAppearsMember")).toBe("Aquí solo aparecen otras personas que pueden leer este espacio: quienes tienen una publicación en él y los miembros del comité de la campaña.");
+    expect(translate("es", "channelControls.mentionWhoAppearsMember")).toBe("Aquí aparecen otras personas que pueden leer este espacio: quienes tienen una publicación en él y cada miembro del comité de la campaña. También aparecen los Representantes regionales de la región de esta campaña, que solo reciben tu nombre y el del canal.");
   });
 });
 
 describe("the chapter hub thread", () => {
   const thread = { id: "thread-1", title: "Night crew seniority", kind: "issue", status: "open", space_id: "space-1", posts: [] };
-  function hub({ roles, visibility }) {
+  function hub({ roles, visibility, channelMute = false }) {
     const client = { rpc: vi.fn(async (name) => {
-      if (name === "get_my_channel_controls") return { data: { available: true, organizationId: "org", switches: { mentions: true }, spaces: {} }, error: null };
+      if (name === "get_my_channel_controls") return { data: { available: true, organizationId: "org", switches: { mentions: true, channelMute }, spaces: {} }, error: null };
       if (name === "list_channel_mention_candidates") return { data: [], error: null };
       return { data: null, error: null };
     }) };
@@ -96,6 +96,18 @@ describe("the chapter hub thread", () => {
     return dialog;
   }
 
+  it("opens the current channel’s alerts over a draft and returns to the same reply", async () => {
+    hub({ roles: ["member"], visibility: "chapter", channelMute: true });
+    fireEvent.click(screen.getByRole("button", { name: /Night crew seniority/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Night crew seniority" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Reply" }), { target: { value: "Keep this" } });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Notifications for Night crew" }));
+    const settings = await screen.findByRole("dialog", { name: /Notifications for Night crew/ });
+    fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
+    const back = await screen.findByRole("dialog", { name: "Night crew seniority" });
+    expect(within(back).getByRole("textbox", { name: "Reply" })).toHaveValue("Keep this");
+  });
+
   it("opens the space's existing members control over the thread for staff in a private space, keeping the reply", async () => {
     const onListSpaceMembers = hub({ roles: ["steward"], visibility: "private" });
     const dialog = await openEmptyPicker();
@@ -111,7 +123,7 @@ describe("the chapter hub thread", () => {
 
   it.each([
     ["a member in a private space", ["member"], "private"],
-    ["staff in a chapter-wide space", ["steward"], "chapter"],
+    ["staff in a campaign-wide space", ["steward"], "chapter"],
   ])("offers nothing to add for %s", async (_label, roles, visibility) => {
     hub({ roles, visibility });
     const dialog = await openEmptyPicker(roles.includes("steward") ? WHO : WHO_MEMBER);

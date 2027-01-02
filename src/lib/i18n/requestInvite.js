@@ -5,14 +5,12 @@ import { requestInviteCatalogueSpanish } from "./locales/es/namespaces/requestIn
 // every `requestInvite.` key.
 //
 // Copy rules: never name a real organization, never promise an invitation,
-// and say that the Union Ground team answers by email. The sent state is the
-// whole acknowledgement: (11:28 AM ET), on
-// screen with the response window, no email and nothing stored
-// (REQ-UG-INVITE-REQUEST-ACKNOWLEDGEMENT-20261006).
+// and say that the Union Ground team answers by email. The sent state is the whole
+// acknowledgement: on screen with the response window, no email and nothing stored.
 export const requestInviteCatalogue = {
   en: {
     "requestInvite.link": "Request an invite",
-    // REQ-UG-NAVIGATION-HELP-AND-SETUP-COPY-20261030 (finding 75): on
+    // On
     // the landing page this link sits beside "Request to join", so it is
     // worded apart from it and says what it is for.
     "requestInvite.landingLink": "Request an invite",
@@ -35,6 +33,7 @@ export const requestInviteCatalogue = {
     "requestInvite.sentBody": "The Union Ground team reads every request and replies by email within 3 business days. No confirmation email is sent, so nothing arrives before that reply. If you're invited, the invitation email has a QR code and links for the website and the phone apps.",
     "requestInvite.sentTo": "The reply goes to {email}. If that address is wrong, send the request again with the right one.",
     "requestInvite.invalid": "Check your name, email address and organization, then try again.",
+    "requestInvite.unconfirmed": "We couldn’t confirm that your request reached the team. If you need to follow up, email us at",
     "requestInvite.unavailable": "Requests can't be sent from this site right now. Email us instead:",
     "requestInvite.error": "Your request couldn't be sent. Check your connection and try again.",
     "requestInvite.haveInvitation": "Already invited? Open your invitation email first.",

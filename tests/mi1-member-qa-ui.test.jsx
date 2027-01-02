@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { MemberQaForum } from "../src/features/qa/MemberQaForum.jsx";
 import { OfficerQaQueue } from "../src/features/qa/OfficerQaQueue.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const memberActor = {
   userId: "user-a",
   organizationId: "org-a",
@@ -61,11 +64,28 @@ const repliedQuestion = {
 };
 
 describe("CR-018 Q&A surfaces", () => {
+  it("shows the current result count in Fern and keeps assistive announcements for an empty result", () => {
+    const { rerender } = render(<MemberQaForum fern actor={memberActor} questions={[openQuestion]} />);
+    const count = screen.getByText("1 question shown.");
+    expect(count.closest(".fern-help-hero")).toBeInTheDocument();
+    expect(count).toHaveClass("fern-help-figure");
+    // It speaks when a person searches, not beside the notice of a saved change (#17086).
+    expect(count).not.toHaveAttribute("aria-live");
+    rerender(<MemberQaForum fern actor={memberActor} questions={[]} />);
+    expect(screen.getByText("0 questions shown.")).toHaveClass("sr-only");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "shift" } });
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("0 questions shown.");
+  });
+
   it("delegates search to the server without erasing server-projected reply matches", async () => {
     const onSearch = vi.fn();
     render(<MemberQaForum actor={memberActor} questions={[openQuestion]} onSearch={onSearch} />);
     expect(screen.getByRole("heading", { name: "Worker questions" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Search questions")).toBeInTheDocument();
+    const search = screen.getByLabelText("Search questions");
+    expect(search.closest(".qa-search__search")).toContainElement(screen.getByText("Search questions"));
+    expect(screen.getByLabelText("Sort").closest(".qa-search__sort")).toContainElement(screen.getByText("Sort"));
+    expect(screen.getByRole("button", { name: "All" }).closest(".qa-search__statuses")).toHaveAttribute("role", "group");
+    expect(screen.getByText(openQuestion.title).closest("button")).toHaveClass("qa-result__open");
     fireEvent.change(screen.getByLabelText("Search questions"), { target: { value: "overtime" } });
     expect(screen.getByText("When does overtime start after a forced stay?")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Search questions"), { target: { value: "zzzz" } });
@@ -85,7 +105,8 @@ describe("CR-018 Q&A surfaces", () => {
         onFollowUp={onFollowUp}
       />,
     );
-    expect(screen.getByText(/Official reply/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 }).closest(".qa-detail__question")).toHaveTextContent(repliedQuestion.body);
+    expect(screen.getByText(/Official reply/).closest("li")).toHaveClass("qa-detail__reply");
     expect(screen.getByText("Official replies are posted by the committee.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Accept answer" }));
     await waitFor(() => expect(onAccept).toHaveBeenCalledWith({ questionId: "q-1", replyId: "r-1", accepted: true }));

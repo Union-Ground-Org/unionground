@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import { Alert } from 'react-native';
 import { act, createElement as h, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BackHandler, exposedNames, getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
+import { AccessibilityInfo, BackHandler, exposedNames, getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
 import {
   boot, harnessApp, leaveChapter, leaveOrganization, mfa, otherAccount, refuseRead, restore, signIn, signOut, unconfirmReads, type StaffKind,
 } from '../testing/retainedDraftHarness';
 import { quickCaptureScope } from './quickActions';
+import { nativeUiText } from './nativeUiCopy';
 import { noteResumeDraftReadFailure, retireRefusedResumeDraftScope } from './resumeDraftHolder';
+import { stubSessionWriter } from '../testing/stubSessionWriter';
 
 // #9240 PR A (design R-9240D, section 2): every useRetainedDraft adopter runs
 // the same twelve cases on iPhone and Android, for a chapter officer and a
@@ -32,7 +35,7 @@ const ports = vi.hoisted(() => ({
   writeGate: null as Promise<void> | null,
   failWrites: 0,
   // Invitations: the desk read, the create route and the client's session.
-  rows: [] as { id: string; normalizedEmail: string; fullName: string; status: string }[],
+  rows: [] as { id: string; normalizedEmail: string; fullName: string; chapterId?: string; status: string }[],
   creates: 0,
   routeError: null as null | { status: number; error: string },
   loseNextReply: false,
@@ -50,6 +53,8 @@ const ports = vi.hoisted(() => ({
   // A shorter write deadline for the hung-connection rows only.
   deadlineMs: null as number | null,
   release: vi.fn<(target: unknown) => void>(),
+  // #13600: the bottom bar's Add brings the task row into view, then focuses.
+  bringIntoView: vi.fn<(target: unknown, then?: () => void) => void>((_target, then) => { then?.(); }),
 }));
 
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
@@ -64,7 +69,7 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => `attempt-${Math.random().toString(36).slice(2)}` }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#123456' }) }));
 vi.mock('../services/haptics', () => ({ haptics: { success: vi.fn(async () => undefined), select: vi.fn(), warning: vi.fn(), impact: vi.fn() } }));
-vi.mock('../components/ScreenKeyboardReveal', () => ({ useRevealAboveKeyboard: () => ({ reveal: ports.reveal, release: ports.release }) }));
+vi.mock('../components/ScreenKeyboardReveal', () => ({ useRevealAboveKeyboard: () => ({ reveal: ports.reveal, release: ports.release, bringIntoView: ports.bringIntoView }) }));
 vi.mock('../services/optionalAudio', () => ({ loadAudioModule: () => ports.audio }));
 vi.mock('../services/optionalFileSystem', () => ({ loadFileSystem: () => ({ deleteAsync: async (uri: string) => { ports.deleted.push(uri); } }) }));
 // Quick capture's device store: reads and writes can be held or fail.
@@ -79,23 +84,29 @@ vi.mock('expo-secure-store', () => ({
 }));
 vi.mock('../services/quickCapture', async (original) => {
   const actual = await original<QuickCaptureModule>();
-  return { ...actual, addQuickNote: vi.fn(actual.addQuickNote), saveQuickTasks: vi.fn(actual.saveQuickTasks), createQuickTask: vi.fn(actual.createQuickTask), removeQuickNote: vi.fn(actual.removeQuickNote) };
+  return { ...actual, addQuickNote: vi.fn(actual.addQuickNote), saveQuickTasks: vi.fn(actual.saveQuickTasks), createQuickTask: vi.fn(actual.createQuickTask), setQuickNoteArchived: vi.fn(actual.setQuickNoteArchived) };
 });
 // The invitation desk read and the website's create route, as the server
 // answers them (see chapterInvitations.screen.test.tsx).
+async function invitationRpc(name: string) {
+  if (name === 'get_group_time_zones') return { data: { released: false }, error: null };
+  if (name !== 'get_member_invitations') throw new Error(`Unexpected RPC ${name}`);
+  if (ports.readGate) await ports.readGate;
+  if (ports.deskRefused) return { data: null, error: { code: '42501', message: 'admin role required' } };
+  return { data: { chapter: ports.deskChapter, chapters: ports.chapters, items: ports.rows.map((row) => ({ ...row, chapterName: 'Tamarack Valley Campaign', expiresAt: '2026-11-26T19:00:00Z', acceptedAt: null, revokedAt: null })) }, error: null };
+}
+
 vi.mock('../services/supabase', () => ({
+  loadMobileAdminChapterScope: async () => null,
+  captureSessionWriter: () => stubSessionWriter(() => ({ rpc: invitationRpc })),
   getSupabaseClient: () => ({
-    rpc: async () => {
-      if (ports.readGate) await ports.readGate;
-      if (ports.deskRefused) return { data: null, error: { code: '42501', message: 'admin role required' } };
-      return { data: { chapter: ports.deskChapter, chapters: ports.chapters, items: ports.rows.map((row) => ({ ...row, chapterName: 'Tamarack Valley Campaign', expiresAt: '2026-11-26T19:00:00Z', acceptedAt: null, revokedAt: null })) }, error: null };
-    },
     auth: { getSession: async () => { const id = ports.clientUser(); return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null }, error: null }; } },
   }),
 }));
 vi.mock('../services/privateFileAccess', () => ({ privateFileApiOrigin: () => 'https://sample.unionground.example' }));
 
 const { StaffQuickCapture } = await import('../components/StaffQuickCapture');
+const { plusChoiceHandler } = await import('./plusChooser');
 const { ChapterInvitationsScreen } = await import('../features/ChapterInvitationsScreen');
 const quickCapture = await import('../services/quickCapture');
 const { useApp } = await import('../state/AppProvider');
@@ -394,8 +405,72 @@ async function withRejections(run: () => Promise<void>): Promise<unknown[]> {
   return seen;
 }
 
+it('queues the Quick note limit on iOS only when the draft reaches it', async () => {
+  setPlatform('ios'); signIn('chapter');
+  const announcement = vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+  try {
+    view = await render(h(StaffQuickCapture)); await settle();
+    const note = getExposed(view.container, 'Quick note');
+    await type(note, 'x'.repeat(599));
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    expect(announcement).not.toHaveBeenCalled();
+    await type(note, 'x'.repeat(600));
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    await type(note, 'y'.repeat(600));
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    expect(announcement).toHaveBeenCalledExactlyOnceWith('Limit reached: 600 characters.', { queue: true });
+  } finally {
+    announcement.mockRestore();
+  }
+});
+
 describe.each<'ios' | 'android'>(['ios', 'android'])('adopter specifics on %s', (platform) => {
   beforeEach(() => { setPlatform(platform); signIn('chapter'); });
+
+  it('exposes the visible Quick note limit as the field hint before typing', async () => {
+    const english = platform === 'ios';
+    harnessApp().memberLanguage = english ? 'en' : 'es';
+    view = await render(h(StaffQuickCapture)); await settle();
+    const note = getExposed(view.container, english ? 'Quick note' : 'Nota rápida');
+    const limit = english ? 'Up to 600 characters' : 'Hasta 600 caracteres';
+    expect(note.getAttribute('aria-description')).toBe(limit);
+    expect(text()).toContain(limit);
+  });
+
+  it('counts Quick note characters from the empty draft and after edits below the old threshold', async () => {
+    const english = platform === 'ios';
+    harnessApp().memberLanguage = english ? 'en' : 'es';
+    view = await render(h(StaffQuickCapture)); await settle();
+    const note = getExposed(view.container, english ? 'Quick note' : 'Nota rápida');
+    const count = (used: number) => english ? `${used} of 600 characters` : `${used} de 600 caracteres`;
+    expect(text()).toContain(count(0));
+    await type(note, 'Draft');
+    expect(text()).toContain(count(5));
+    await type(note, 'x'.repeat(600));
+    await type(note, 'x'.repeat(479));
+    expect(text()).toContain(count(479));
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('quick capture shows its note and task limits and reports a full note', async () => {
+    const language = platform === 'ios' ? 'en' : 'es';
+    harnessApp().memberLanguage = language;
+    const t = nativeUiText(language);
+    view = await render(h(StaffQuickCapture)); await settle();
+    const note = getExposed(view.container, t('Quick note'));
+    expect(note.getAttribute('maxlength')).toBe('600');
+    expect(text()).toContain(t('Up to {count} characters', { count: 600 }));
+    expect(text()).toContain(t('Up to {count} characters', { count: 120 }));
+    await type(note, 'x'.repeat(480));
+    expect(text()).toContain(language === 'en' ? '480 of 600 characters' : '480 de 600 caracteres');
+    await type(note, 'x'.repeat(600));
+    expect(getExposed(view.container, t('Limit reached: {max} characters.', { max: 600 })).getAttribute('role')).toBe('alert');
+    const task = getExposed(view.container, t('New task title'));
+    expect(task.getAttribute('maxlength')).toBe('120');
+    expect(task.hasAttribute('aria-description')).toBe(false);
+    await type(task, 'x'.repeat(120));
+    expect(getExposed(view.container, t('Limit reached: {max} characters.', { max: 120 })).getAttribute('role')).toBe('alert');
+  });
 
   it('StaffQuickCapture leaves a task editable when its new task cannot be built', async () => {
     view = await render(h(StaffQuickCapture)); await settle();
@@ -417,9 +492,16 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('adopter specifics on %s', 
     unconfirmReads(); await view.rerender(h(StaffQuickCapture)); await settle();
     expect(control(row === 'note' ? 'Quick note' : 'New task title')).toBeNull();
     if (row === 'note') {
-      vi.mocked(quickCapture.removeQuickNote).mockRejectedValueOnce(new Error('Keychain unavailable'));
-      await press(getExposed(view.container, 'Delete note')); await settle();
-      expect(text()).toContain('The note could not be deleted. Try again.');
+      vi.mocked(quickCapture.setQuickNoteArchived).mockRejectedValueOnce(new Error('Keychain unavailable'));
+      const confirm = vi.spyOn(Alert, 'alert');
+      try {
+        await press(getExposed(view.container, 'Archive note'));
+        await act(async () => { confirm.mock.calls.at(-1)?.[2]?.find((button) => button.text === 'Archive')?.onPress?.(); });
+        await settle();
+        expect(text()).toContain('The note could not be archived. Try again.');
+      } finally {
+        confirm.mockRestore();
+      }
     } else {
       vi.mocked(quickCapture.saveQuickTasks).mockRejectedValueOnce(new Error('Keychain unavailable'));
       await press(getExposed(view.container, 'Saved capture task')); await settle();
@@ -428,6 +510,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('adopter specifics on %s', 
   });
 
   it('ChapterInvitationsScreen keeps the picked campaign after Cancel, as Main did', async () => {
+    signIn('chapter', { extraChapters: ['chapter-b'] });
     ports.chapters = [{ id: 'chapter-a', name: 'Tamarack Valley Campaign' }, { id: 'chapter-b', name: 'Cedar Ridge Campaign' }];
     view = await render(h(InvitationsHost)); await settle();
     await press(getExposed(view.container, 'Cedar Ridge Campaign'));
@@ -445,7 +528,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('adopter specifics on %s', 
   });
 });
 
-// #9375 round 1 (r1s1, r2s1, r1s2, r2s2): an unresolved invitation stays
+// #9375: an unresolved invitation stays
 // unresolved, and a held invitation keeps the chapter it was written for.
 describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invitation on %s', (platform) => {
   const two = [{ id: 'chapter-a', name: 'Tamarack Valley Campaign' }, { id: 'chapter-b', name: 'Cedar Ridge Campaign' }];
@@ -460,9 +543,12 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invi
     await press(getExposed(view.container, 'Send invitation')); await settle();
     expect(text()).toContain('We could not confirm this invitation was sent.');
   }
-  beforeEach(() => { setPlatform(platform); signIn('chapter'); });
+  beforeEach(() => { setPlatform(platform); signIn('chapter', { extraChapters: ['chapter-b'] }); });
 
   it('stays unconfirmed, locked and keyed through a refused retry, a server error and the session check', async () => {
+    const spoken = platform === 'ios'
+      ? vi.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      : vi.spyOn(AccessibilityInfo, 'announceForAccessibility');
     await unconfirmed();
     for (const refusal of [{ status: 429, error: 'rate-limited' }, { status: 503, error: 'service-unavailable' }]) {
       ports.routeError = refusal;
@@ -471,7 +557,9 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invi
       expect(nameField()?.disabled).toBe(true);
       expect(control('Cancel')).not.toBeNull();
     }
-    expect(text()).toContain('The invitation could not be sent. Try again.');
+    const failure = 'The invitation service couldn’t confirm the send. Reopen Invitations to check its status before trying again.';
+    expect(text()).toContain(failure);
+    await vi.waitFor(() => expect(spoken.mock.calls.some((call: readonly unknown[]) => call[0] === failure)).toBe(true));
     boot(); await again(); restore(); await again();
     expect(nameField()?.value).toBe('Robin Fixture');
     expect(nameField()?.disabled).toBe(true);
@@ -490,7 +578,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invi
     ports.chapters = [two[0]!];
     if (how === 'after the session check') { boot(); await again(); restore(); await again(); }
     else { await press(getExposed(view!.container, 'Check the invitations')); await settle(); }
-    expect(text()).toContain('This account cannot invite workers to that campaign.');
+    expect(text()).toContain('The original campaign is no longer listed, so you can’t resend this invitation here.');
     expect(control('Send again')?.getAttribute('aria-disabled')).toBe('true');
     await press(getExposed(view!.container, 'Send again')); await settle();
     expect(ports.creates).toBe(1);
@@ -509,7 +597,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invi
     ports.chapters = [two[0]!];
     restore(); await again();
     expect(nameField()?.value).toBe('Robin Fixture');
-    expect(text()).toContain('This account cannot invite workers to that campaign.');
+    expect(text()).toContain('The selected campaign is no longer listed. Choose another campaign to send this invitation.');
     await press(getExposed(view!.container, 'Send invitation')); await settle();
     expect(ports.creates).toBe(0);
     await press(getExposed(view!.container, 'Tamarack Valley Campaign'));
@@ -519,16 +607,17 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('an unresolved or held invi
   });
 });
 
-// #9375 final (r3s1, r4s1): a draft typed beside the desk's default chapter is
+// #9375: a draft typed beside the desk's default chapter is
 // written for that chapter; a later desk reload with another default (another
 // device switched chapters; Resend reloads the list) never moves it.
 describe.each<'ios' | 'android'>(['ios', 'android'])('a draft typed beside the default campaign on %s', (platform) => {
   const two = [{ id: 'chapter-a', name: 'Tamarack Valley Campaign' }, { id: 'chapter-b', name: 'Cedar Ridge Campaign' }];
-  beforeEach(() => { setPlatform(platform); signIn('chapter'); });
+  beforeEach(() => { setPlatform(platform); signIn('chapter', { extraChapters: ['chapter-b'] }); });
 
   it.each(['still listed', 'no longer listed'])('keeps its campaign through a list reload when that campaign is %s', async (listing) => {
     ports.chapters = two;
-    ports.rows = [{ id: 'inv-saved', normalizedEmail: 'sam.saved@example.org', fullName: 'Sam Saved', status: 'pending' }];
+    // The read names each row's chapter; the list shows the form's chapter.
+    ports.rows = [{ id: 'inv-saved', normalizedEmail: 'sam.saved@example.org', fullName: 'Sam Saved', chapterId: 'chapter-a', status: 'pending' }];
     view = await render(h(InvitationsHost)); await settle();
     await type(getExposed(view.container, 'Full name'), 'Robin Fixture');
     await type(getExposed(view.container, 'Email'), 'robin.fixture@example.org');
@@ -541,12 +630,12 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('a draft typed beside the d
       expect(ports.lastCreate?.chapterId).toBe('chapter-a');
     } else {
       expect(ports.creates).toBe(0);
-      expect(text()).toContain('This account cannot invite workers to that campaign.');
+      expect(text()).toContain('The selected campaign is no longer listed. Choose another campaign to send this invitation.');
     }
   });
 });
 
-// #9399 final (r4s1): while the reads are unconfirmed only the held TEXT
+// #9399: while the reads are unconfirmed only the held TEXT
 // waits. Live state a composer holds besides its text stays operable: a running
 // recorder keeps its status and Stop, a finished take survives and saves when
 // the reads are back, and a focused field releases its keyboard lift.
@@ -670,7 +759,7 @@ describe.each(ADOPTERS)('$name after a failed session read', (adopter) => {
     expect(field(adopter)).not.toBeNull();
   });
 
-  // #9482 round 1: a second press before the busy state draws starts no second refresh.
+  // #9482: a second press before the busy state draws starts no second refresh.
   it('starts one refresh for two quick presses of Try again, and another once it ends', async () => {
     noteResumeDraftReadFailure({ status: 0 }); unconfirmReads();
     const running = gate();
@@ -740,4 +829,12 @@ describe.each(ADOPTERS)('$name after a failed session read', (adopter) => {
     restore(); await show(adopter);
     expect(field(adopter)?.value).toBe(adopter.typed);
   });
+});
+
+// #13581, #13762: the shared chapter quick-add sheet owns the Task choice;
+// device-only personal quick capture never takes or overrides it.
+it('leaves Work Add to the campaign quick-add sheet', async () => {
+  setPlatform('android'); signIn('chapter');
+  view = await render(h(StaffQuickCapture)); await settle();
+  expect(plusChoiceHandler('task')).toBeNull();
 });

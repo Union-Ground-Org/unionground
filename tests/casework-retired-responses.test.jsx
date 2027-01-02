@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { expect, it, vi } from "vitest";
 import { CaseworkOperationsPanel } from "../src/components/CaseworkOperationsPanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { openCaseToolsTab } from "./helpers/caseToolsTabs.js";
 const wrap = node => <LanguageProvider lang="en">{node}</LanguageProvider>;
 
 function deferred() {
@@ -12,10 +13,16 @@ function deferred() {
 
 const panels = [
   {
-    name: "Case tools", Component: CaseworkOperationsPanel, read: "loadCaseworkCase", write: "scoreCase",
-    data: score => ({ scope: { id: "case", step: "Intake", status: "active", is_restricted: false }, strength: [{ score, band: "strong" }], deadlines: [], checklists: [], transitions: [], alerts: [], management: [], retaliation: [], links: [], reminders: [] }),
-    marker: score => new RegExp(`${score}/100`),
-    mutate: () => fireEvent.submit(screen.getByRole("button", { name: "Save strength check" }).closest("form")),
+    // The case tools mount one tab at a time, so the marker is the summary
+    // above the tabs (the next open deadline) and the write is the Overview
+    // tab's rename, both on screen as soon as a case loads.
+    name: "Issue tools", Component: CaseworkOperationsPanel, read: "loadCaseworkCase", write: "renameCase",
+    data: score => ({ scope: { id: "case", step: "Intake", status: "active", is_restricted: false }, strength: [{ score, band: "strong" }], deadlines: [{ id: "deadline", label: `Filing ${score}`, due_at: "2026-10-20T12:00:00Z", status: "active", extensions: [] }], checklists: [], transitions: [], alerts: [], management: [], retaliation: [], links: [], reminders: [] }),
+    marker: score => new RegExp(`Filing ${score}`),
+    mutate: () => {
+      fireEvent.click(screen.getByRole("button", { name: "Change the title" }));
+      fireEvent.submit(screen.getByRole("button", { name: "Rename issue" }).closest("form"));
+    },
     // A write that committed after its case was left (or the panel unmounted)
     // still records its access-history entry through onChanged, once; nothing
     // on screen changes.
@@ -35,8 +42,11 @@ it("keeps current management counts after a retired failure and clears them afte
     loadManagementWindow: vi.fn(([id]) => id === "case-a" ? old.promise : (++currentReads === 1 ? current.promise : refreshed.promise)),
   };
   const view = render(wrap(<CaseworkOperationsPanel caseId="case-a" api={api} />));
+  // The counts are read while the Signals tab shows, and another case starts on Overview.
+  await openCaseToolsTab("signals");
   await waitFor(() => expect(api.loadManagementWindow).toHaveBeenCalledWith(["case-a"], expect.any(Number)));
   view.rerender(wrap(<CaseworkOperationsPanel caseId="case-b" api={api} />));
+  await openCaseToolsTab("signals");
   await waitFor(() => expect(api.loadManagementWindow).toHaveBeenCalledWith(["case-b"], expect.any(Number)));
   await act(async () => current.resolve({ "case-b": 4 }));
   expect(view.container.querySelector(".cwk-management-window")).toHaveTextContent("case-b");
@@ -79,7 +89,7 @@ for (const panel of panels) {
     expect(screen.queryByText(marker(11))).not.toBeInTheDocument();
   });
 
-  it(`${panel.name} ignores a failed read from the previous case`, async () => {
+  it(`${panel.name} ignores a failed read from the previous issue`, async () => {
     const pending = deferred();
     const api = { [read]: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(data(88)) };
     const ready = vi.fn();
@@ -150,16 +160,18 @@ for (const panel of panels) {
 it('CaseworkOperations keeps the selected case when an earlier case response finishes last', async () => {
   let oldReply;
   let newReply;
-  const data = (id, score) => ({ scope: { id, step:'Intake', status:'active', is_restricted:false }, strength:[{score,band:'strong'}], deadlines:[], checklists:[], transitions:[], alerts:[], management:[], retaliation:[], links:[], reminders:[] });
+  const data = (id, score) => ({ scope: { id, step:'Intake', status:'active', is_restricted:false }, strength:[{score,band:'strong'}], deadlines:[{ id:'deadline', label:`Filing ${score}`, due_at:'2026-10-20T12:00:00Z', status:'active', extensions:[] }], checklists:[], transitions:[], alerts:[], management:[], retaliation:[], links:[], reminders:[] });
   const api = { loadCaseworkCase: vi.fn(id => new Promise(resolve => { if (id === 'case-a') oldReply = resolve; else newReply = resolve; })) };
   const view = render(wrap(<CaseworkOperationsPanel caseId="case-a" api={api} />));
   await waitFor(() => expect(api.loadCaseworkCase).toHaveBeenCalledWith('case-a'));
   view.rerender(wrap(<CaseworkOperationsPanel caseId="case-b" api={api} />));
   await waitFor(() => expect(api.loadCaseworkCase).toHaveBeenCalledWith('case-b'));
   await act(async () => newReply(data('case-b',88)));
-  expect(screen.getByText(/88\/100/)).toBeInTheDocument();
+  expect(screen.getByText(/Filing 88/)).toBeInTheDocument();
   await act(async () => oldReply(data('case-a',11)));
-  expect(screen.queryByText(/11\/100/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Filing 11/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Filing 88/)).toBeInTheDocument();
+  await openCaseToolsTab("signals");
   expect(screen.getByText(/88\/100/)).toBeInTheDocument();
 });
 

@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   loadStewardDesk,
+  loadStewardBroadcasts,
   loadStewardRequests,
   loadStewardThreadMessages,
 } from "../src/lib/memberApi.js";
@@ -114,7 +115,7 @@ function deskFixtures({ requests = [requestRow(1)], kpis = { open_requests: 42, 
       list_steward_forms: { data: formRows, error: null },
       get_steward_desk_kpis: { data: [kpis], error: null },
       get_steward_chapter_member_count: { data: 31, error: null },
-      // sol F7: counts come page-scoped from get_broadcast_read_counts_for.
+      // Counts come page-scoped from get_broadcast_read_counts_for.
       get_broadcast_read_counts_for: { data: [{ broadcastId: "b1", readCount: 4 }], error: null },
       list_case_latest_updates: { data: [], error: null },
     },
@@ -122,6 +123,15 @@ function deskFixtures({ requests = [requestRow(1)], kpis = { open_requests: 42, 
 }
 
 describe("loadStewardDesk paged queues", () => {
+  it("keeps the recorded broadcast sender on the initial desk and subsequent pages", async () => {
+    const client = deskClient(deskFixtures());
+    const desk = await loadStewardDesk(client);
+    const page = await loadStewardBroadcasts(client);
+    for (const rows of [desk.broadcasts, page.rows]) {
+      expect(rows.map((row) => row.sender)).toEqual(["Chapter Stewards", "Chapter Stewards"]);
+    }
+  });
+
   it("lands the RPC pages in the desk with camelCase shaping", async () => {
     const desk = await loadStewardDesk(deskClient(deskFixtures()));
     // member_name → memberName, lesson id → label through the catalogue.
@@ -304,6 +314,36 @@ describe("loadStewardThreadMessages", () => {
     const first = await loadStewardThreadMessages(client, "t1");
     expect(first.total).toBe(0);
   });
+
+  // #12666: the page RPC has no edited_at; one bounded read of the page's ids
+  // supplies it for the Edited marker and a staff message's earlier versions.
+  it("adds each edited row's edited_at from one bounded read of the page's ids", async () => {
+    const log = [];
+    const client = {
+      from: (table) => { log.push(["from", [table]]); return recordingChain({ data: [{ id: "m3", edited_at: "2026-08-06T12:30:00Z" }], error: null }, log); },
+      rpc: async () => ({ data: wire, error: null }),
+    };
+    const page = await loadStewardThreadMessages(client, "t1", { limit: 3 });
+    expect(page.messages.map((m) => [m.id, m.edited_at])).toEqual([["m1", null], ["m2", null], ["m3", "2026-08-06T12:30:00Z"]]);
+    expect(log).toEqual([
+      ["from", ["member_messages"]],
+      ["select", ["id, edited_at"]],
+      ["in", ["id", ["m3", "m2", "m1"]]],
+      ["not", ["edited_at", "is", null]],
+      ["limit", [3]],
+    ]);
+  });
+
+  it("keeps the page without markers when the edited_at read fails", async () => {
+    const client = {
+      from: () => recordingChain({ data: null, error: { code: "42501", message: "permission denied" } }, []),
+      rpc: async () => ({ data: wire, error: null }),
+    };
+    const page = await loadStewardThreadMessages(client, "t1", { limit: 3 });
+    expect(page.messages.map((m) => m.edited_at)).toEqual([null, null, null]);
+    const throwing = { from: () => { throw new Error("offline"); }, rpc: async () => ({ data: wire, error: null }) };
+    expect((await loadStewardThreadMessages(throwing, "t1")).messages).toHaveLength(3);
+  });
 });
 
 describe("stewardDeskPaging demo twins", () => {
@@ -373,6 +413,24 @@ describe("stewardDeskPaging demo twins", () => {
     expect(retracted.total).toBe(1);
     const active = pageStewardBroadcasts(rows, { filter: "active" });
     expect(active.rows.map((r) => r.id)).toEqual(["b2"]);
+    expect(pageStewardBroadcasts(rows).rows).toEqual(active.rows);
+  });
+
+  it("searches and pages archived broadcasts without adding matching active notices", () => {
+    const rows = [
+      { id: "a", title: "Meeting", body: "", retracted: false, publishedAt: "2026-08-05T10:00:00Z" },
+      { id: "b", title: "Meeting", body: "", retracted: true, publishedAt: "2026-08-04T10:00:00Z" },
+      { id: "c", title: "Reminder", body: "meeting details", retracted: true, publishedAt: "2026-08-04T10:00:00Z" },
+      { id: "d", title: "Directions", body: null, retracted: true, publishedAt: "2026-08-02T10:00:00Z" },
+    ];
+    const params = { filter: "retracted", search: "meeting", limit: 1 };
+    const first = pageStewardBroadcasts(rows, params);
+    const next = pageStewardBroadcasts(rows, { ...params, cursor: first.nextCursor });
+    expect(first.rows.map((row) => row.id)).toEqual(["c"]);
+    expect(next.rows.map((row) => row.id)).toEqual(["b"]);
+    expect(next.total).toBe(2);
+    const end = pageStewardBroadcasts(rows, { ...params, cursor: next.nextCursor });
+    expect(end).toEqual({ rows: [], nextCursor: null, total: 2 });
   });
 
   it("pageStewardThreadMessages serves chronological windows and walks backward through earlierCursor", () => {

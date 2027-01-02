@@ -69,9 +69,9 @@ const CHAPTER = "retaliation-timing-proof";
 const REFERENCE = "RETALIATION-TIMING-PROOF";
 const TITLES = [
   "A possible retaliation pattern was flagged",
-  "Your steward has been notified",
+  "Your committee member has been notified",
   "Se señaló un posible patrón de represalia",
-  "Se avisó a tu representante",
+  "Se avisó a tu miembro del comité",
 ];
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
@@ -159,8 +159,8 @@ live("retaliation timing detector on a disposable database", () => {
       [ID.org, ID.coordinator, ID.steward],
     );
     // Cases filed 100 days ago (grievance), 40 days ago (another case) and a
-    // Discipline case opened 20 days ago (its filing form carries no incident
-    // date, so the opening day is the adverse date); the unassigned member's
+    // Discipline case opened 20 days ago that holds the same day as its incident
+    // date (#16888: the opening day alone is no date); the unassigned member's
     // case has no steward.
     const cases = [
       [ID.grievance, ID.member, "A", "Scheduling grievance", "Scheduling", 100, ID.steward],
@@ -170,8 +170,9 @@ live("retaliation timing detector on a disposable database", () => {
     ];
     for (const [id, owner, suffix, title, type, daysAgo, steward] of cases) {
       await db.query(
-        `insert into public.member_cases(id, user_id, reference, title, case_type, step, status, steward_user_id, created_at)
-         values ($1, $2, $3, $4, $5, 'Intake', 'active', $6, now() - make_interval(days => $7))`,
+        `insert into public.member_cases(id, user_id, reference, title, case_type, step, status, steward_user_id, created_at, incident_date)
+         values ($1, $2, $3, $4, $5, 'Intake', 'active', $6, now() - make_interval(days => $7),
+           case when $5 = 'Discipline' then current_date - $7::integer end)`,
         [id, owner, `${REFERENCE}-${suffix}`, title, type, steward, daysAgo],
       );
     }
@@ -187,7 +188,7 @@ live("retaliation timing detector on a disposable database", () => {
     await entry(ID.grievance, 150, "discipline", "Verbal counselling before any case was filed");
     await entry(ID.unassignedCase, 40, "retaliation", "Shift moved after the safety complaint");
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -247,7 +248,7 @@ live("retaliation timing detector on a disposable database", () => {
     const staff = (await notices(ID.steward)).filter((row) => !stewardBefore.some((old) => old.id === row.id));
     expect(staff.length).toBeGreaterThanOrEqual(1);
     const member = (await notices(ID.member)).filter((row) => !memberBefore.some((old) => old.id === row.id));
-    expect(member.map((row) => row.title)).toContain("Your steward has been notified");
+    expect(member.map((row) => row.title)).toContain("Your committee member has been notified");
     for (const row of [...staff, ...member]) {
       for (const text of [row.title, row.body]) {
         expect(text).not.toContain(REFERENCE);

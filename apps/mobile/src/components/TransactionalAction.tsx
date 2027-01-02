@@ -12,7 +12,7 @@ import { Button } from './ui';
 import { typeface } from '../theme/typeface';
 
 // The shared transactional primitive adopted as a roll-up in batch B04a and
-// listed as triage P1-5: "spinner-in-owning-control → 44px confirmation row →
+// listed as triage item 5: "spinner-in-owning-control → 44px confirmation row →
 // figure animation → row-insert flash → Reduce Motion instant swap".
 //
 // Every write surface in the app already had a success state; what it did not
@@ -149,17 +149,20 @@ export function useTransactionalEntrance(enabled = true, announcement?: string) 
 }
 
 /** The owning control for a transactional write: spinner in, label unmoved. */
-export function TransactionalButton({ label, action, disabled = false, variant }: {
+export function TransactionalButton({ label, action, disabled = false, disabledReason, variant }: {
   label: string;
   action: TransactionalAction;
   disabled?: boolean;
-  variant?: 'primary' | 'secondary' | 'compass' | 'danger';
+  /** What enables the action, written under it (the shared Button's reason). */
+  disabledReason?: string;
+  variant?: 'primary' | 'secondary' | 'quiet' | 'danger' | 'destructive';
 }) {
   return (
     <Button
       label={label}
       variant={variant}
       disabled={disabled}
+      disabledReason={disabledReason}
       busy={action.busy}
       onPress={action.perform}
     />

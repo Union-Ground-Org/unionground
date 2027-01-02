@@ -2,7 +2,7 @@
 // organization switch features.intelligence.neuro_map hides the Neuro Map tab
 // of the web organization map, and a link that names that tab lands on the
 // first tab that is shown. With the switch on, or never set, nothing changes.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { createOrganizationIntelligenceAdapter } from "../src/features/organizationIntelligence/adapter.js";
@@ -38,7 +38,7 @@ const snapshotSaying = (neuroMapEnabled) => createOrganizationIntelligenceAdapte
   fetchIntelligence: async () => ({ ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, neuroMapEnabled }),
 });
 
-const tabNames = () => screen.getByRole("group", { name: "Structure and relationships" }).textContent;
+const tabNames = () => screen.getByRole("group", { name: "Organization map" }).textContent;
 
 describe("Neuro Map organization switch on the web", () => {
   it("reads only an explicit false as off", () => {
@@ -60,7 +60,10 @@ describe("Neuro Map organization switch on the web", () => {
     expect(screen.queryByRole("link", { name: "Neuro Map" })).toBeNull();
     expect(tabNames()).not.toContain("Neuro Map");
     expect(screen.queryByRole("heading", { name: "Neuro Map" })).toBeNull();
-    expect(screen.getByRole("group", { name: "Agency persisted layout" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Agency", exact: true })).toBeInTheDocument();
+    const agencyChart = screen.getByRole("heading", { name: "Agency", exact: true }).closest("section");
+    fireEvent.click(within(agencyChart).getByRole("button", { name: "Diagram view" }));
+    expect(screen.getByRole("group", { name: "Saved chart layout: Agency" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Organization charts" })).toHaveAttribute("aria-current", "page");
   });
 

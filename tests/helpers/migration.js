@@ -62,12 +62,46 @@ export function findMigrationName(fragment) {
   return findMigration(fragment).name;
 }
 
+// Files that replace a function 20261221067228 installed, and 20261221067271,
+// which stands on the texts of 20261221067266; oldest first. A test that undoes
+// 067228 undoes these before it, newest first, and applies them again after it.
+export function filesOverCaseWords() {
+  return migrationNames().filter((name) => /_(?:repeated_saves_change_nothing|pay_entries_and_filing_deadline_repairs|closing_a_case_tells_both_and_a_missing_deadline_is_listed|with_whom_a_contact_was_and_the_deadline_a_page_saw|president_reviews_and_casework_retry_keys|leadership_and_handoff_rows_name_the_step)\.sql$/.test(name));
+}
+
 export function loadMigrationSql(fragment) {
   return findMigration(fragment).sql;
 }
 
+// The functions a file creates or replaces, comments left out.
+function functionsWritten(sql) {
+  return new Set([...stripSqlComments(sql).matchAll(/create\s+(?:or\s+replace\s+)?function\s+((?:public|private)\.\w+)\s*\(/gi)].map((match) => match[1].toLowerCase()));
+}
+
+// Every later file that writes a function the file `name` wrote, or one that
+// such a file wrote (its undo refuses while that text is changed), oldest first,
+// read from the files themselves: nobody has to add a name, so two
+// branches with such a file never meet on one line. A test that undoes `name`
+// undoes these before it, newest first, and applies them again after it.
+export function filesStandingOn(name) {
+  const chain = functionsWritten(loadMigrationSql(name));
+  return migrationFiles().filter((entry) => {
+    const written = entry.name > name ? [...functionsWritten(entry.sql)] : [];
+    const found = written.some((fn) => chain.has(fn));
+    if (found) written.forEach((fn) => chain.add(fn));
+    return found;
+  }).map((entry) => entry.name);
+}
+
+// The files that stand on 20261221067228. The written list of
+// filesOverCaseWords() above is no longer used; it can go once no open branch
+// adds a name to it.
+export function filesAfterCaseWords() {
+  return filesStandingOn(findMigrationName("case_words_and_changes_ask_who_can_open_the_case"));
+}
+
 // Re-exported, not reimplemented. The scanner moved to scripts/lib/sql-text.mjs
-// on 2026-07-26 after an adversarial review found that verify-migration-history
+// on 2026-07-26 after a review found that verify-migration-history
 // .mjs had been stripping comments with the naive `/--[^\n]*/g` regex this
 // helper's header was written to warn against — two answers to the same
 // question, in the same repo, disagreeing about quoted literals. Callers keep
@@ -120,9 +154,31 @@ function bodyFrom(sql, name, start) {
   return sql.slice(start, closing.index + closing[0].length);
 }
 
+const preparedCache = new WeakMap();
+const latestFnCache = new Map();
+
+function preparedMigration(file) {
+  let prepared = preparedCache.get(file);
+  if (!prepared) {
+    const executable = stripSqlComments(file.sql);
+    prepared = { executable, lower: executable.toLowerCase(), normalized: null };
+    preparedCache.set(file, prepared);
+  }
+  return prepared;
+}
+
+function normalizedMigration(file) {
+  const prepared = preparedMigration(file);
+  if (prepared.normalized === null) {
+    prepared.normalized = prepared.lower.replace(/"/g, "");
+  }
+  return prepared.normalized;
+}
+
 // Last create-or-replace body still live after every later migration. Walk
-// apply order, keep the last file whose executable SQL creates the function,
-// and refuse a catalogue whose last action is a drop with no recreation.
+// reverse apply order (stopping at the newest file whose executable SQL
+// creates or drops the function), and refuse a catalogue whose last action is
+// a drop with no recreation.
 // Classification runs on stripComments output, so a commented drop cannot
 // retire a live definition and a commented create cannot revive it — and the
 // body is cut from that same executable text at the offset the scan selected,
@@ -130,27 +186,32 @@ function bodyFrom(sql, name, start) {
 // migration replaces its own earlier signature (20260826155000 declares
 // create_integration_webhook twice); the first declaration is dead by the end
 // of the file, and the pin has to inspect the one that survives it.
+// Each migration's comment-stripped and lowercased text is cached once per
+// test file so repeated lookups do not re-scan the full migration history.
 export function latestFnBody(name) {
-  let lastSql = null;
-  let lastStart = -1;
-  let lastKind = null;
-  let lastFile = null;
-  for (const file of migrationFiles()) {
-    const executable = stripSqlComments(file.sql);
-    const decisive = lastDecisiveFunctionSite(executable, name);
+  if (latestFnCache.has(name)) {
+    const hit = latestFnCache.get(name);
+    if (hit.error) throw new Error(hit.error);
+    return hit.body;
+  }
+  const files = migrationFiles();
+  for (let i = files.length - 1; i >= 0; i -= 1) {
+    const file = files[i];
+    const { executable, lower } = preparedMigration(file);
+    const decisive = lastDecisiveFunctionSite(executable, lower, name);
     if (!decisive) continue;
-    lastKind = decisive.kind;
-    lastFile = file.name;
-    lastSql = decisive.kind === "create" ? executable : null;
-    lastStart = decisive.start;
+    if (decisive.kind === "drop") {
+      const error = `function ${name} is dropped without recreation in ${file.name}`;
+      latestFnCache.set(name, { error });
+      throw new Error(error);
+    }
+    const body = bodyFrom(executable, name, decisive.start);
+    latestFnCache.set(name, { body });
+    return body;
   }
-  if (lastKind === "drop") {
-    throw new Error(`function ${name} is dropped without recreation in ${lastFile}`);
-  }
-  if (!lastSql) {
-    throw new Error(`function ${name} is not declared in any migration`);
-  }
-  return bodyFrom(lastSql, name, lastStart);
+  const error = `function ${name} is not declared in any migration`;
+  latestFnCache.set(name, { error });
+  throw new Error(error);
 }
 
 // The last statement in `sql` that creates or drops `name`, as
@@ -164,9 +225,8 @@ export function latestFnBody(name) {
 // drops as ordinary references, which silently reported dropped RPCs as live.
 const KEYWORD_LEAD = 48;
 
-function lastDecisiveFunctionSite(sql, name) {
+function lastDecisiveFunctionSite(sql, haystack, name) {
   const wanted = name.replace(/^create\s+(or\s+replace\s+)?/i, "").replace(/^function\s+/i, "").toLowerCase();
-  const haystack = sql.toLowerCase();
   let last = null;
   for (const needle of [wanted, `public.${wanted}`]) {
     for (let at = haystack.indexOf(needle); at > -1; at = haystack.indexOf(needle, at + 1)) {
@@ -208,7 +268,7 @@ const IDENT = "[a-z_][a-z0-9_$]*";
 // schema-qualified so a join alias is never mistaken for a table).
 // Unqualified names are read as public.
 export function migrationObjects(fragment) {
-  const code = stripSqlComments(loadMigrationSql(fragment)).toLowerCase().replace(/"/g, "");
+  const code = normalizedMigration(findMigration(fragment));
   const found = new Set();
   const qualify = (name) => (name.includes(".") ? name : `public.${name}`);
   const patterns = [
@@ -226,18 +286,21 @@ export function migrationObjects(fragment) {
 // without naming it.
 const SCHEMA_WIDE = /\bon\s+all\s+(?:tables|functions|routines|procedures|sequences)\s+in\s+schema\b|\balter\s+default\s+privileges\b|\bdrop\s+schema\b|\balter\s+schema\b|\bdrop\s+owned\b|\breassign\s+owned\b/;
 
-// Which of `objects` the executable part of `sql` names. A qualified object
-// matches either qualified (quoted or not) or bare, because search_path makes
-// a bare reference to a public or private routine resolve to it. Comments are
-// ignored: a migration may DISCUSS an object freely.
-export function sqlObjectsNamed(sql, objects) {
-  const code = stripSqlComments(sql).toLowerCase().replace(/"/g, "");
+function sqlObjectsNamedInNormalized(code, objects) {
   const hits = objects.filter((object) => {
     const bare = object.split(".").pop();
     return new RegExp(`(?<![a-z0-9_$.])(?:${IDENT}\\.)?${bare.replace(/\$/g, "\\$")}(?![a-z0-9_$])`).test(code);
   });
   if (SCHEMA_WIDE.test(code)) hits.push("<schema-wide statement>");
   return hits;
+}
+
+// Which of `objects` the executable part of `sql` names. A qualified object
+// matches either qualified (quoted or not) or bare, because search_path makes
+// a bare reference to a public or private routine resolve to it. Comments are
+// ignored: a migration may DISCUSS an object freely.
+export function sqlObjectsNamed(sql, objects) {
+  return sqlObjectsNamedInNormalized(stripSqlComments(sql).toLowerCase().replace(/"/g, ""), objects);
 }
 
 // [{ name, hits }] for every migration AFTER `name` whose executable SQL names
@@ -247,6 +310,6 @@ export function laterMigrationsNaming(name, objects) {
   const at = files.findIndex((entry) => entry.name === name);
   if (at === -1) throw new Error(`migration ${name} is not present`);
   return files.slice(at + 1)
-    .map((entry) => ({ name: entry.name, hits: sqlObjectsNamed(entry.sql, objects) }))
+    .map((entry) => ({ name: entry.name, hits: sqlObjectsNamedInNormalized(normalizedMigration(entry), objects) }))
     .filter((entry) => entry.hits.length > 0);
 }

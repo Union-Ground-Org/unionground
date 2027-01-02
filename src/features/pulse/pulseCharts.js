@@ -10,8 +10,10 @@
 // 20261103): PULSE_FLOOR is that release floor, for cards and CSV alike, even
 // when an organization has lowered its own limit toward the server's minimum
 // of ten (PULSE_SERVER_MINIMUM, which only checks the read's contract).
-import { csvEscape } from "../../lib/caseExport.js";
+import { csvEscape } from "../../lib/csvEscape.js";
 import { dateTimeFormatCore } from "../../lib/i18n/format.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { BASE_STARTER_CASE_TYPES } from "../../lib/caseTypes.js";
 
 export const PULSE_FLOOR = 25;
 const PULSE_SERVER_MINIMUM = 10;
@@ -19,8 +21,11 @@ const PULSE_MEASURES = Object.freeze(["my_actions", "published_actions", "meetin
 export const PULSE_FORMS = Object.freeze(["bars", "line", "stack", "meter", "table"]);
 export const PULSE_PERIODS = Object.freeze(["3m", "6m", "12m"]);
 const PULSE_BREAKDOWNS = Object.freeze(["month", "meeting", "unit"]);
-export const PULSE_CASE_TYPES = Object.freeze(["Discipline", "Scheduling", "Telework", "Safety", "Pay", "Other"]);
+// Pulse's server-side chart buckets are still the six starter types
+// (a later database slice gives them the organization's catalog).
+export const PULSE_CASE_TYPES = BASE_STARTER_CASE_TYPES;
 const PULSE_SCOPES = Object.freeze(["personal", "chapter", "organization"]);
+// The Regional rep reads Pulse at its region level, read only.
 const PULSE_HATS = Object.freeze(["member", "steward", "coordinator", "advisor", "vp", "president", "secretary", "admin", "treasurer"]);
 
 // Mock E's category chips. Each measure belongs to one, and its series hue
@@ -32,10 +37,16 @@ export const PULSE_MEASURE_CATEGORY = Object.freeze({
   meeting_turnout: "meetings",
   visible_cases: "casework",
 });
-// The app's validated trio, as CSS custom properties (src/sg-tokens.css); the
-// light and dark values are chosen by the workspace theme.
-const PULSE_SERIES = Object.freeze(["var(--chart-series-1)", "var(--chart-series-2)", "var(--chart-series-3)"]);
-export function pulseSeries(measure) {
+// One-based palette positions only. A chart never supplies a CSS value.
+const PULSE_SERIES = Object.freeze([
+  "var(--chart-series-1)", "var(--chart-series-2)", "var(--chart-series-3)",
+  "var(--sg-theme-chart-4)", "var(--sg-theme-chart-5)", "var(--sg-theme-chart-6)",
+]);
+export function validSeries(value) {
+  return Number.isInteger(value) && value >= 1 && value <= PULSE_SERIES.length;
+}
+export function pulseSeries(measure, series) {
+  if (validSeries(series)) return PULSE_SERIES[series - 1];
   return PULSE_SERIES[Math.max(0, PULSE_CATEGORIES.indexOf(PULSE_MEASURE_CATEGORY[measure]))];
 }
 
@@ -50,6 +61,11 @@ function count(value) {
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
 
+// Pulse is read only for a Regional rep; it has no saved charts.
+export function pulseHatReadOnly(hat) {
+  return hat === "regional_rep";
+}
+
 export function pulseHat(value) {
   return PULSE_HATS.includes(value) ? value : "member";
 }
@@ -60,7 +76,7 @@ export function pulseChartSpec(value) {
   const row = object(value);
   if (row.version !== 1 || !PULSE_MEASURES.includes(row.measure) || !PULSE_FORMS.includes(row.form)
     || !PULSE_BREAKDOWNS.includes(row.breakdown) || !PULSE_PERIODS.includes(row.period)
-    || (row.level !== undefined && row.level !== "chapter" && row.level !== "local")) {
+    || (row.level !== undefined && row.level !== "chapter" && row.level !== "local" && row.level !== "region")) {
     throw new Error("Chart specification unavailable.");
   }
   return {
@@ -79,6 +95,20 @@ export function pulseChartSpec(value) {
 // (my_actions) are exempt from the floor exactly as on the server; every other
 // measure shows rows only when the server says the whole cube cleared it, and
 // a returned cell under the floor withholds the card instead of drawing it.
+// A server that counts a meeting once its week has ended says so with
+// finishedWeeks. Its source sentence keeps the words installed apps can
+// translate; here, and on the phones, it says what is counted. Only the sentence
+// itself is changed: a unit's own name may stand before it.
+const STARTED = / that have started\. (?=RSVPs and unrecorded attendance are excluded\.(?: Units use current workplace details [^]*)?$)/;
+// The same for sign-ups to a chapter's actions, which count once their month has
+// ended: finishedMonths.
+const SIGNED_UP = /\. (?=Private drafts, cancelled actions and product analytics are excluded\.(?: Units use current workplace details [^]*)?$)/;
+/** @type {(source: string, finishedWeeks: unknown, finishedMonths?: unknown) => string} */
+export function pulseSourceText(source, finishedWeeks, finishedMonths) {
+  if (finishedMonths === true) return source.replace(SIGNED_UP, " in months that have ended. ");
+  return finishedWeeks === true ? source.replace(STARTED, " in weeks that have ended. ") : source;
+}
+
 export function pulseChartFigures(value, spec) {
   const row = object(value);
   const person = spec?.measure === "my_actions";
@@ -95,7 +125,9 @@ export function pulseChartFigures(value, spec) {
     locked,
     withheld: !unavailable && !locked && withheld,
     unavailable,
-    countedFrom: text(row.countedFrom),
+    countedFrom: pulseSourceText(text(row.countedFrom), row.finishedWeeks, row.finishedMonths),
+    ...(row.finishedWeeks === true ? { finishedWeeks: true } : {}),
+    ...(row.finishedMonths === true ? { finishedMonths: true } : {}),
     rows: unavailable || withheld || locked ? [] : rows,
   };
 }
@@ -104,7 +136,9 @@ export function pulseChartOptions(value) {
   const row = object(value);
   const measures = Array.isArray(row.measures) ? PULSE_MEASURES.filter((measure) => row.measures.includes(measure)) : [];
   if (!measures.length) throw new Error("No chart measures could be verified.");
-  const levels = Array.isArray(row.levels) && row.levels.includes("local") ? ["chapter", "local"] : ["chapter"];
+  const levels = !Array.isArray(row.levels) ? ["chapter"]
+    : row.levels.includes("region") ? ["region"]
+      : row.levels.includes("local") ? ["chapter", "local"] : ["chapter"];
   const units = Array.isArray(row.units)
     ? row.units.map(object).map((unit) => ({ id: text(unit.id), name: text(unit.name), current: unit.current !== false })).filter((unit) => unit.id && unit.name)
     : [];
@@ -127,6 +161,9 @@ export function savedPulseChart(value) {
     title: text(row.title),
     scope: row.scope,
     spec,
+    // This editor replaces the whole spec. Never offer a lossy edit when
+    // a newer reader returns settings this writer does not support.
+    ...(spec && (Object.hasOwn(row.spec, "series") || Object.hasOwn(row.spec, "comparison")) ? { readOnlySpec: true } : {}),
     pinned: row.pinned === true,
     home: row.pinned === true && row.home === true,
     owned: row.owned === true,
@@ -147,7 +184,7 @@ export function savedPulseCharts(value) {
 export function explorerSpec(measure, filters = {}) {
   const spec = { version: 1, measure, breakdown: "month", period: PULSE_PERIODS.includes(filters.period) ? filters.period : "12m", form: "bars" };
   if (measure === "my_actions") return spec;
-  if (filters.level === "local") spec.level = "local";
+  if (filters.level === "local" || filters.level === "region") spec.level = filters.level;
   if (text(filters.unitID)) spec.unitID = filters.unitID;
   return spec;
 }
@@ -168,6 +205,7 @@ export function builderSpec(draft, { hat = "member", options = null } = {}) {
     form: PULSE_FORMS.includes(draft?.form) ? draft.form : "bars",
   };
   if (!person && draft?.level === "local" && options?.levels.includes("local")) spec.level = "local";
+  if (!person && options?.levels.includes("region")) spec.level = "region";
   if (!person && hat === "admin" && text(draft?.unitID) && options?.units.some((unit) => unit.id === draft.unitID)) spec.unitID = draft.unitID;
   if (measure === "visible_cases" && PULSE_CASE_TYPES.includes(draft?.caseType)) spec.caseType = draft.caseType;
   return spec;
@@ -187,9 +225,13 @@ export function latestRow(figures) {
 // CSV of exactly the rows the server cleared. A card that is withheld, locked
 // or unverifiable has no download, and a returned cell under the floor (which
 // pulseChartFigures already withholds) is refused again here.
+export function pulseRowsReleased(figures) {
+  if (!figures || figures.unavailable || figures.locked || figures.withheld) return false;
+  return figures.person || figures.rows.every(({ value }) => value === 0 || value >= Math.max(PULSE_FLOOR, figures.floor));
+}
+
 export function pulseCsv(figures, { labelHeader = "Label", valueHeader = "Count" } = {}) {
-  if (!figures || figures.unavailable || figures.locked || figures.withheld) return null;
-  if (!figures.person && figures.rows.some((row) => row.value > 0 && row.value < Math.max(PULSE_FLOOR, figures.floor))) return null;
+  if (!pulseRowsReleased(figures)) return null;
   return [[labelHeader, valueHeader], ...figures.rows.map((row) => [row.label, String(row.value)])]
     .map((line) => line.map(csvEscape).join(","))
     .join("\r\n") + "\r\n";
@@ -203,7 +245,7 @@ export function pulseCsvFilename(title, now = new Date()) {
 
 export function pulseUpdated(at, lang = "en") {
   if (!(at instanceof Date) || !Number.isFinite(at.getTime())) return null;
-  return dateTimeFormatCore(lang, { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(at);
+  return formatGroupMoment(at, lang);
 }
 
 // "2026-10" reads as "Oct 2026"; any other label (a unit, a meeting) as sent.

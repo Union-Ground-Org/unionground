@@ -1,0 +1,38 @@
+/* The Sankey chart. A lazy sheet: it loads with SankeyChart.jsx's own
+   chunk, never with the first download. Words and numbers are ink on the
+   card's audited pairs (--card-foreground, --muted-foreground) with a card
+   halo where they cross a flow; the groups on the left take the six series
+   colours in order and their flows the same colour. */
+.ug-sankey { display: grid; gap: 10px; min-width: 0; }
+.ug-sankey__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ug-sankey__title { margin: 0; color: var(--card-foreground); font-size: 1.0625rem; font-weight: 650; }
+.ug-sankey__note { margin: 0; color: var(--muted-foreground); font-size: 0.9375rem; line-height: 1.45; }
+.ug-sankey__figure { margin: 0; min-width: 0; }
+.ug-sankey__svg { display: block; width: 100%; max-width: 640px; height: auto; }
+.ug-sankey__flow { fill-opacity: 0.42; }
+.ug-sankey__node--to { fill: var(--muted-foreground); }
+.ug-sankey__s0 { fill: var(--chart-series-1); }
+.ug-sankey__s1 { fill: var(--chart-series-2); }
+.ug-sankey__s2 { fill: var(--chart-series-3); }
+.ug-sankey__s3 { fill: var(--sg-theme-chart-4); }
+.ug-sankey__s4 { fill: var(--sg-theme-chart-5); }
+.ug-sankey__s5 { fill: var(--sg-theme-chart-6); }
+.ug-sankey__label {
+  fill: var(--card-foreground); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round;
+}
+.ug-sankey__hidden { display: grid; gap: 4px; margin: 0; padding-inline-start: 1.25em; color: var(--muted-foreground); font-size: 0.875rem; }
+.ug-sankey__table-wrap { max-width: 100%; overflow-x: auto; }
+.ug-sankey__table { width: 100%; border-collapse: collapse; color: var(--card-foreground); font-size: 0.875rem; }
+.ug-sankey__caption { padding-bottom: 6px; text-align: start; font-weight: 650; }
+.ug-sankey__cell { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: start; }
+.ug-sankey__kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; }
+.ug-sankey__kinds-label { float: left; margin-inline-end: 4px; padding: 0; color: var(--card-foreground); font-size: 0.875rem; font-weight: 600; }
+.ug-sankey__kind {
+  min-height: 44px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--card-foreground); font: inherit; font-size: 0.875rem; cursor: pointer;
+}
+.ug-sankey__kind[aria-pressed="true"] { background: var(--secondary); color: var(--secondary-foreground); border-color: var(--ring); font-weight: 650; }
+.ug-sankey__kind:focus-visible,
+.ug-sankey__table-wrap:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+@media print { .ug-sankey__kinds { display: none; } }

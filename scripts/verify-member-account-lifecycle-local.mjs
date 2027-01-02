@@ -6,6 +6,8 @@ const { Client } = pg;
 const databaseUrl = assertDisposableProofUrl(requireDatabaseUrl("SUPABASE_DB_URL", { aliases: ["DATABASE_URL"] }));
 
 const ids = {
+  organization: "50900000-0000-4000-8000-000000000080",
+  chapter: "account-lifecycle-rollback-proof",
   deleting: "50900000-0000-4000-8000-000000000081",
   remaining: "50900000-0000-4000-8000-000000000082",
   session: "50900000-0000-4000-8000-000000000083",
@@ -15,6 +17,7 @@ const ids = {
   conversation: "50900000-0000-4000-8000-000000000087",
   otherConversation: "50900000-0000-4000-8000-000000000088",
   form: "50900000-0000-4000-8000-000000000089",
+  factor: "50900000-0000-4000-8000-00000000008a",
 };
 
 function assert(value, message) {
@@ -45,21 +48,54 @@ const client = new Client({ connectionString: databaseUrl, application_name: "ac
 try {
   await client.connect();
   await client.query("begin");
+  // The retired legacy chapter 'wor' no longer exists on a fresh schema; use an
+  // owned fictional chapter that the rollback below removes with everything else.
+  await client.query(
+    "insert into public.organizations (id, slug, name) values ($1, 'account-lifecycle-rollback-proof-org', 'Account Lifecycle Rollback Proof Org')",
+    [ids.organization],
+  );
+  await client.query(
+    `insert into public.chapters (id, name, region, order_index, organization_id, slug)
+     values ($1, 'Account Lifecycle Rollback Proof Chapter', 'Local proof', 509, $2, 'account-lifecycle-rollback-proof')`,
+    [ids.chapter, ids.organization],
+  );
   await client.query("insert into auth.users (id, email) values ($1, 'deleting@example.invalid'), ($2, 'remaining@example.invalid')", [ids.deleting, ids.remaining]);
-  await client.query("update public.member_profiles set chapter_id = 'wor' where id in ($1, $2)", [ids.deleting, ids.remaining]);
-  await client.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal2')", [ids.session, ids.deleting]);
+  await client.query("update public.member_profiles set chapter_id = $3 where id in ($1, $2)", [ids.deleting, ids.remaining, ids.chapter]);
+  // A steward of an owned chapter is an active member of its organization and chapter.
+  await client.query("insert into public.organization_memberships (organization_id, user_id, status) values ($1, $2, 'active')", [ids.organization, ids.deleting]);
+  await client.query("insert into public.member_chapter_memberships (user_id, chapter_id, status) values ($1, $2, 'active')", [ids.deleting, ids.chapter]);
+  // Realistic sign-in timestamps: staff need an enrolled verified factor, and a
+  // live session has a creation time (private.mfa_satisfied() requires one). The
+  // session and its TOTP step-up both start 11 minutes ago, so the step-up is stale.
+  await client.query(`
+    insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+    values ($1, $2, 'Account lifecycle proof', 'totp', 'verified', now() - interval '1 day', now() - interval '1 day')
+  `, [ids.factor, ids.deleting]);
+  await client.query(`
+    insert into auth.sessions (id, user_id, aal, created_at, updated_at)
+    values ($1, $2, 'aal2', now() - interval '11 minutes', now() - interval '11 minutes')
+  `, [ids.session, ids.deleting]);
   await client.query(`
     insert into auth.mfa_amr_claims (id, session_id, authentication_method, created_at, updated_at)
     values ($1, $2, 'totp', now() - interval '11 minutes', now() - interval '11 minutes')
   `, [ids.amr, ids.session]);
   const claims = { sub: ids.deleting, aal: "aal2", session_id: ids.session };
-  await client.query("insert into public.member_roles (user_id, role, chapter_id) values ($1, 'steward', 'wor')", [ids.deleting]);
+  await client.query("insert into public.member_roles (user_id, role, chapter_id) values ($1, 'steward', $2)", [ids.deleting, ids.chapter]);
+  // The steward's chapter grant; on an owned chapter it needs a unit
+  // (steward_grant_requires_unit), here the chapter's own default unit.
+  await client.query("insert into public.member_role_chapters (user_id, role, chapter_id) values ($1, 'steward', $2)", [ids.deleting, ids.chapter]);
+  await client.query(`
+    insert into private.chapter_role_scopes (user_id, chapter_id, role, unit_id)
+    select $1, $2, 'steward', unit.id from private.chapter_units unit where unit.chapter_id = $2 and unit.is_default
+  `, [ids.deleting, ids.chapter]);
   await asRole(client, "authenticated", claims);
+  // Chapter records change only through the guarded lifecycle RPC (direct
+  // INSERT fails RLS since 20260830060000); the steward authors it in their session.
   ids.record = (await client.query(`
-    insert into public.chapter_records (record_type, title, body, occurred_at)
-    values ('minutes', 'Chapter record survives', 'chapter-authored-body', now())
-    returning id
-  `)).rows[0].id;
+    select public.save_scoped_institutional_record(
+      null, 'minutes', 'Chapter record survives', 'chapter-authored-body', now(), 'chapter', 'publish'
+    ) as value
+  `)).rows[0].value.id;
   await client.query("reset role");
 
   await client.query(`
@@ -87,8 +123,8 @@ try {
   await client.query(`
     insert into public.member_appointments
       (id, user_id, steward_id, chapter_id, appointment_type, duration_minutes, starts_at, ends_at, routed_via)
-    values ($1, $2, $3, 'wor', 'office_hours', 20, now() + interval '2 days', now() + interval '2 days 20 minutes', 'steward')
-  `, [ids.appointment, ids.remaining, ids.deleting]);
+    values ($1, $2, $3, $4, 'office_hours', 20, now() + interval '2 days', now() + interval '2 days 20 minutes', 'steward')
+  `, [ids.appointment, ids.remaining, ids.deleting, ids.chapter]);
   await client.query("update public.chapter_records set created_by = null where id = $1", [ids.record]);
   assert((await client.query("select created_by from public.chapter_records where id = $1", [ids.record])).rows[0].created_by === ids.deleting,
     "ordinary updates must not detach immutable chapter authorship");

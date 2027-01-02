@@ -2,7 +2,9 @@ import { StrictMode } from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { localeFor, t as translate } from "../src/lib/i18n.js";
+import { organizationTranslator } from "../src/lib/LanguageContext.jsx";
 import { easternDay } from "../src/lib/easternTime.js";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { TasksReport, buildReportCsv, customRangeInverted, windowBounds } from "../src/views/TasksReport.jsx";
 import { MemberApiError } from "../src/lib/memberApiError.js";
 import { loadChapterTaskReport } from "../src/lib/memberApi.js";
@@ -84,10 +86,15 @@ describe("the report view", () => {
     renderReport();
     await screen.findByText("All time");
     const bars = screen.getAllByRole("progressbar");
-    expect(bars).toHaveLength(4);
-    expect(screen.getByRole("progressbar", { name: "2026-06" })).toHaveAttribute("aria-valuemin", "0");
-    expect(screen.getByRole("progressbar", { name: "2026-06" })).toHaveAttribute("aria-valuemax", "4");
-    expect(screen.getByRole("progressbar", { name: "2026-06" })).toHaveAttribute("aria-valuenow", "2");
+    // Two months, two workstreams and, since #12856, one bar per person.
+    expect(bars).toHaveLength(6);
+    // Months read as months, not "2026-06" (UX-UG-AUDIT-WEB-CHARTS-UNFINISHED-20261207).
+    expect(screen.getByRole("progressbar", { name: "Jun 2026" })).toHaveAttribute("aria-valuemin", "0");
+    expect(screen.getByRole("progressbar", { name: "Jun 2026" })).toHaveAttribute("aria-valuemax", "4");
+    expect(screen.getByRole("progressbar", { name: "Jun 2026" })).toHaveAttribute("aria-valuenow", "2");
+    expect(screen.queryByText("2026-06")).toBeNull();
+    expect(screen.getByRole("progressbar", { name: "Priya Shah" })).toHaveAttribute("aria-valuemax", "5");
+    expect(screen.getByRole("progressbar", { name: "Priya Shah" })).toHaveAttribute("aria-valuenow", "4");
     expect(screen.getByRole("progressbar", { name: "Chapter" })).toHaveAttribute("aria-valuemax", "6");
     expect(screen.getByRole("progressbar", { name: "Chapter" })).toHaveAttribute("aria-valuenow", "4");
   });
@@ -95,9 +102,14 @@ describe("the report view", () => {
   it("prints the By-person finished cell from done, not assigned total", async () => {
     renderReport();
     await screen.findByText("All time");
-    const personRow = [...document.querySelectorAll(".tasks-breakdown__row--person")]
-      .find((row) => row.textContent.includes("Priya Shah"));
-    expect(personRow.querySelector("b")).toHaveTextContent("4");
+    const personRows = [...document.querySelectorAll(".tasks-person")].map((cell) => cell.closest(".tasks-breakdown__row"));
+    // Most finished first.
+    // The unassigned group reads "Unassigned" with a neutral mark (#12882, U05-R2-38).
+    expect(personRows.map((row) => row.querySelector("strong").textContent)).toEqual(["Priya Shah", "Unassigned"]);
+    expect(personRows[1].querySelector("i svg")).not.toBeNull();
+    expect(personRows[1]).not.toHaveTextContent("—");
+    expect(personRows[1].querySelector('[role="progressbar"]')).toHaveAttribute("aria-label", "Unassigned");
+    expect(personRows[0].querySelector(":scope > b")).toHaveTextContent("4");
     const chapterRow = [...document.querySelectorAll(".tasks-breakdown__row")]
       .find((row) => row.querySelector("strong")?.textContent === "Chapter");
     expect(chapterRow.querySelector("b")).toHaveTextContent("4");
@@ -119,7 +131,7 @@ describe("the report view", () => {
     await waitFor(() => expect(props.onLoadReport).toHaveBeenLastCalledWith(`${easternDay(new Date()).slice(0, 4)}-01-01`, null));
   });
 
-  // Gate stage 190 (r1s1/r2s1): the server ends the default range on the
+  // The server ends the default range on the
   // Eastern day. At 10:30 PM Eastern on December 31 a UTC device is already
   // in the new year; "This year" must still start on the Eastern year, or the
   // range arrives inverted. "Last quarter" is the Eastern quarter before.
@@ -158,6 +170,64 @@ describe("the report view", () => {
     renderReport({ onLoadReport: vi.fn(async () => empty) });
     expect(await screen.findByText(/Nothing finished through/)).toBeInTheDocument();
     expect(screen.queryByText("Completion by month")).not.toBeInTheDocument();
+  });
+
+  it("keeps the open count but hides the completion breakdowns and export until a task finishes", async () => {
+    renderReport({ onLoadReport: vi.fn(async () => ({
+      ...REPORT,
+      totals: { total: 3, done: 0, open: 3, blocked: 1, overdue: 2, done_late: 0, median_days_to_done: null },
+      byMonth: [],
+      byWorkstream: [{ name: "Organizing", total: 3, done: 0, blocked: 1 }],
+      byPerson: [{ name: "Priya Shah", total: 3, done: 0, overdue: 2 }],
+    })) });
+
+    expect(await screen.findByText("Nothing finished through Jul 28, 2026.")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Completion by month" })).not.toBeInTheDocument();
+    expect(screen.getByText("Still open").parentElement).toHaveTextContent("3");
+    expect.soft(screen.queryByRole("heading", { name: "By workstream" })).not.toBeInTheDocument();
+    expect.soft(screen.queryByRole("heading", { name: "By person" })).not.toBeInTheDocument();
+    expect.soft(screen.queryByRole("button", { name: "Download this report (CSV)" })).not.toBeInTheDocument();
+  });
+
+  it.each(["en", "es"])("hides completion breakdowns and export for an empty custom window (%s)", async (lang) => {
+    const localText = (key, vars) => translate(lang, key, vars);
+    const empty = {
+      ...REPORT,
+      from: "2025-02-01",
+      to: "2025-02-03",
+      totals: { total: 0, done: 0, open: 0, done_late: 0, median_days_to_done: null },
+      deletedCount: 0,
+      byMonth: [],
+      byWorkstream: [],
+      byPerson: [],
+    };
+    const props = renderReport({
+      lang,
+      t: localText,
+      onLoadReport: vi.fn(async (from) => (from ? empty : REPORT)),
+    });
+    const exportName = localText("tasks.reportExport");
+    await screen.findByRole("button", { name: exportName });
+    fireEvent.click(screen.getByRole("button", { name: localText("tasks.reportCustom") }));
+    fireEvent.change(screen.getByLabelText(localText("tasks.reportFrom")), { target: { value: empty.from } });
+    fireEvent.change(screen.getByLabelText(localText("tasks.reportTo")), { target: { value: empty.to } });
+    fireEvent.click(screen.getByRole("button", { name: localText("tasks.reportApply") }));
+
+    const emptyMessage = lang === "es"
+      ? "No se terminó nada entre el 1 feb 2025 y el 3 feb 2025."
+      : "Nothing finished between Feb 1, 2025 and Feb 3, 2025.";
+    expect(await screen.findByText(emptyMessage)).toBeVisible();
+    expect(props.onLoadReport).toHaveBeenLastCalledWith(empty.from, empty.to);
+    for (const key of ["tasks.reportByMonth", "tasks.byWorkstream", "tasks.reportByPerson"]) {
+      expect.soft(screen.queryByRole("heading", { name: localText(key) })).not.toBeInTheDocument();
+    }
+    expect.soft(screen.queryByRole("button", { name: exportName })).not.toBeInTheDocument();
+    expect.soft(screen.getByText(localText("tasks.reportThin")).closest("strong")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: localText("tasks.reportAllTime") }));
+    expect(await screen.findByRole("button", { name: exportName })).toBeVisible();
+    expect(screen.getByRole("heading", { name: localText("tasks.byWorkstream") })).toBeVisible();
+    expect(screen.getByRole("heading", { name: localText("tasks.reportByPerson") })).toBeVisible();
   });
 
   it("names the failure instead of rendering an empty report", async () => {
@@ -200,6 +270,31 @@ describe("the report view", () => {
     expect(windowBounds("year", {}, new Date("2027-01-01T04:59:00Z"))).toEqual(["2026-01-01", null]);
     expect(windowBounds("year", {}, new Date("2027-01-01T05:00:00Z"))).toEqual(["2027-01-01", null]);
     expect(windowBounds("all", {})).toEqual([null, null]);
+  });
+
+  // #9446: the presets turn over at the chapter's own midnight, by hand here:
+  // 2027 and its second quarter begin at 15:00 UTC the day before in Tokyo and
+  // at 08:00 and 07:00 UTC in Los Angeles.
+  it.each([
+    ["Asia/Tokyo", "2026-12-31T15:00:00Z", "2027-03-31T15:00:00Z"],
+    ["America/Los_Angeles", "2027-01-01T08:00:00Z", "2027-04-01T07:00:00Z"],
+    ["America/New_York", "2027-01-01T05:00:00Z", "2027-04-01T04:00:00Z"],
+  ])("counts the year and the quarter on the chapter's clock in %s", (zone, year, quarter) => {
+    const at = (key, instant, shift) => windowBounds(key, {}, new Date(Date.parse(instant) + shift), zone);
+    expect([at("year", year, -1000), at("year", year, 0)]).toEqual([["2026-01-01", null], ["2027-01-01", null]]);
+    expect([at("quarter", quarter, -1000), at("quarter", quarter, 0)]).toEqual([["2026-10-01", "2026-12-31"], ["2027-01-01", "2027-03-31"]]);
+  });
+
+  it.each([[{ released: false }, "2026-01-01"], [{ released: true, organization: { timeZone: "Europe/Berlin" }, units: [], chapters: [{ chapterId: "west", timeZone: "Asia/Tokyo" }] }, "2027-01-01"]])("asks for This year from the chapter's own January 1", async (zones, from) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:00:00Z") });
+    try {
+      const onLoadReport = vi.fn(async () => structuredClone(REPORT));
+      render(<GroupTimeZonesProvider value={{ ready: true, zones }}><TasksReport t={t} lang="en" chapterId="west" chapterName="West" onLoadReport={onLoadReport} /></GroupTimeZonesProvider>);
+      fireEvent.click(await screen.findByRole("button", { name: "This year" }));
+      await waitFor(() => expect(onLoadReport).toHaveBeenLastCalledWith(from, null));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends both Custom dates the person typed", async () => {
@@ -380,6 +475,29 @@ describe("the report view reaches the backend only through its one read", () => 
     expect(calls.map((call) => classify(call.name, call.args))).toEqual(["read"]);
   });
 
+  it.each([
+    ["en", "Download this report (CSV)", "bargaining-unit-work-report.csv"],
+    ["es", "Descargar este informe (CSV)", "informe-de-trabajo-de-la-campaña.csv"],
+  ])("names the downloaded report using the chapter vocabulary for %s", async (lang, button, filename) => {
+    renderReport({ lang, t: organizationTranslator(lang, { "term.chapter": "Bargaining unit" }) });
+    const download = await screen.findByRole("button", { name: button });
+    let savedName;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      savedName = this.download;
+    });
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), {
+      createObjectURL: vi.fn(() => "blob:report"),
+      revokeObjectURL: vi.fn(),
+    }));
+    try {
+      fireEvent.click(download);
+      expect(savedName).toBe(filename);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the window control and the export read-only as well", async () => {
     const [calls, client] = recordingClient();
     renderReport({ onLoadReport: (from, to) => loadChapterTaskReport(client, from, to) });
@@ -453,7 +571,9 @@ describe("the CSV export", () => {
     expect(lines[0]).toBe("chapter,Harborview Care United");
     expect(lines[1]).toBe("from,2000-01-01");
     expect(lines[2]).toBe("to,2026-07-28");
-    expect(lines[3]).toBe("generated,2026-07-28T12:00:00Z");
+    // #12334: the generated instant follows the export convention: the chapter's
+    // group clock with its year and zone (Eastern until a group zone arrives).
+    expect(lines[3]).toBe('generated,"Jul 28, 2026, 8:00 AM EDT"');
     const rows = parseCsvRows(csv);
     expect(cellByHeader(rows, "totals", "all", "total")).toBe("10");
     expect(cellByHeader(rows, "totals", "all", "done")).toBe("6");
@@ -476,15 +596,15 @@ describe("the CSV export", () => {
   it("prints each measure under the header that names it", () => {
     const distinct = structuredClone(REPORT);
     distinct.totals.done_late = 5;
-    distinct.byWorkstream = [{ name: "Contract Enforcement", total: 12, done: 7, blocked: 3 }];
+    distinct.byWorkstream = [{ name: "Enforcing workplace policies", total: 12, done: 7, blocked: 3 }];
     distinct.byPerson = [{ name: "Priya Shah", total: 5, done: 4, overdue: 0 }];
     const rows = parseCsvRows(buildReportCsv(distinct, "Harborview Care United"));
     expect(cellByHeader(rows, "totals", "all", "done_late")).toBe("5");
     expect(cellByHeader(rows, "totals", "all", "blocked")).toBe("");
     expect(cellByHeader(rows, "totals", "all", "overdue")).toBe("");
-    expect(cellByHeader(rows, "byWorkstream", "Contract Enforcement", "blocked")).toBe("3");
-    expect(cellByHeader(rows, "byWorkstream", "Contract Enforcement", "done_late")).toBe("");
-    expect(cellByHeader(rows, "byWorkstream", "Contract Enforcement", "overdue")).toBe("");
+    expect(cellByHeader(rows, "byWorkstream", "Enforcing workplace policies", "blocked")).toBe("3");
+    expect(cellByHeader(rows, "byWorkstream", "Enforcing workplace policies", "done_late")).toBe("");
+    expect(cellByHeader(rows, "byWorkstream", "Enforcing workplace policies", "overdue")).toBe("");
     expect(cellByHeader(rows, "byPerson", "Priya Shah", "overdue")).toBe("0");
     expect(cellByHeader(rows, "byPerson", "Priya Shah", "done_late")).toBe("");
     expect(cellByHeader(rows, "byPerson", "Priya Shah", "blocked")).toBe("");
@@ -598,7 +718,7 @@ describe("the CSV export spreadsheet-text guard", () => {
     const lines = csv.split("\r\n");
     expect(lines[1]).toBe("from,2000-01-01");
     expect(lines[2]).toBe("to,2026-07-28");
-    expect(lines[3]).toBe("generated,2026-07-28T12:00:00Z");
+    expect(lines[3]).toBe('generated,"Jul 28, 2026, 8:00 AM EDT"'); // an instant, not a civil day (#12334)
     const totals = lines.find((line) => line.startsWith("totals,"));
     expect(totals).toMatch(/^totals,all,10,6,2/);
     expect(totals).not.toMatch(/'/);
@@ -687,14 +807,14 @@ describe("the report view names what it can know about a failed report", () => {
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-06-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Run report" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(RANGE);
-    // #9699 second read (P2): editing a date clears the server's range answer too.
+    // #9699: editing a date clears the server's range answer too.
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-05-01" } });
     expect(screen.queryByText(RANGE)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("compares the two dates as dates, so a five-digit year is after 9999", () => {
-    // #9699 second read (P3): as strings "10000-01-01" sorts before "9999-12-31".
+    // #9699: as strings "10000-01-01" sorts before "9999-12-31".
     expect(customRangeInverted({ from: "9999-12-31", to: "10000-01-01" })).toBe(false);
     expect(customRangeInverted({ from: "10000-01-01", to: "9999-12-31" })).toBe(true);
   });
@@ -704,7 +824,7 @@ describe("the report view names what it can know about a failed report", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This account can't open the campaign work report.");
   });
 
-  // #9699 second read (P1): chapter_task_report raises 42501 "authentication
+  // #9699: chapter_task_report raises 42501 "authentication
   // required" for no user AND for a signed-in session whose second step is not
   // met, so the line never says the session ended.
   it("asks a signed-in person refused 42501 authentication required to sign in again and finish the second step", async () => {
@@ -731,5 +851,37 @@ describe("the report view names what it can know about a failed report", () => {
     fireEvent.click(screen.getByRole("button", { name: "Generar informe" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("La fecha Desde debe ser igual o anterior a la fecha Hasta.");
     expect(es("tasks.reportNotPermitted")).toBe("Esta cuenta no puede abrir el informe de trabajo de la campaña.");
+  });
+});
+
+// #12334: the generated stamp on the chapter's own clock, in the reader's
+// language, and the mounted download reads that chapter's zone.
+describe("the CSV export's generated time", () => {
+  it.each([
+    ["en", "America/Los_Angeles", 'generated,"Jul 28, 2026, 5:00 AM PDT"'],
+    ["es", "America/Los_Angeles", 'generated,"28 jul 2026, 5:00 a. m. PDT"'],
+    ["en", "Bad/Zone", 'generated,"Jul 28, 2026, 12:00 PM UTC"'],
+  ])("prints the generated instant on the group clock (%s, %s)", (lang, timeZone, line) => {
+    expect(buildReportCsv(REPORT, "Harborview Care United", { lang, timeZone }).split("\r\n")[3]).toBe(line);
+  });
+
+  it("leaves the cell empty when the report has no generated time", () => {
+    expect(buildReportCsv({ ...REPORT, generatedAt: null }, "Harborview Care United").split("\r\n")[3]).toBe("generated,");
+  });
+
+  it("downloads with the chapter's own zone", async () => {
+    const zones = { released: true, memberClock: null, units: [], chapters: [{ chapterId: "ch-west", timeZone: "America/Los_Angeles" }], organization: { timeZone: "America/New_York", confirmed: true, canChange: false } };
+    render(<GroupTimeZonesProvider value={{ zones }}><TasksReport t={t} lang="en" chapterName="Harborview Care United" chapterId="ch-west" onLoadReport={vi.fn(async () => structuredClone(REPORT))} /></GroupTimeZonesProvider>);
+    const download = await screen.findByRole("button", { name: "Download this report (CSV)" });
+    const blobs = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: vi.fn((blob) => { blobs.push(blob); return "blob:report"; }), revokeObjectURL: vi.fn() }));
+    try {
+      fireEvent.click(download);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    expect((await blobs[0].text()).split("\r\n")[3]).toBe('generated,"Jul 28, 2026, 5:00 AM PDT"');
   });
 });

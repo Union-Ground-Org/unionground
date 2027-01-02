@@ -117,8 +117,8 @@ describe('session row words', () => {
         ['2026-07-14T03:43:00Z', 'Jul 13, 2026 · 11:43 PM ET'],
       ]) {
         const [only] = normalizeMemberSessionRows([row({ lastActiveAt: instant })]) ?? [];
-        expect(memberSessionDetail(only!)).toBe(`Safari. Last used ${expected}.`);
-        expect(memberSessionAccessibilityLabel(only!)).toContain(`Last used ${expected}.`);
+        expect(memberSessionDetail(only!, 'America/New_York')).toBe(`Safari. Last used ${expected}.`);
+        expect(memberSessionAccessibilityLabel(only!, 'America/New_York')).toContain(`Last used ${expected}.`);
       }
     }
   });
@@ -126,7 +126,7 @@ describe('session row words', () => {
   it('keeps an unavailable line when the Eastern formatter cannot run', () => {
     const [only] = normalizeMemberSessionRows([row()]) ?? [];
     vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () { throw new RangeError('No zone data'); });
-    expect(memberSessionDetail(only!)).toContain('Last use unavailable');
+    expect(memberSessionDetail(only!, 'America/New_York')).toContain('Last use unavailable');
   });
 
   it('names this device on the current session and the device elsewhere', () => {
@@ -136,20 +136,20 @@ describe('session row words', () => {
     ]) ?? [];
     expect(memberSessionTitle(current!)).toBe('iPhone or iPad — this device');
     expect(memberSessionTitle(other!)).toBe('Android phone or tablet, Chrome');
-    expect(memberSessionAccessibilityLabel(current!)).toContain('This device.');
-    expect(memberSessionAccessibilityLabel(other!)).not.toContain('This device.');
-    expect(memberSessionAccessibilityLabel(other!)).toContain('Android phone or tablet, Chrome');
+    expect(memberSessionAccessibilityLabel(current!, 'America/New_York')).toContain('This device.');
+    expect(memberSessionAccessibilityLabel(other!, 'America/New_York')).not.toContain('This device.');
+    expect(memberSessionAccessibilityLabel(other!, 'America/New_York')).toContain('Android phone or tablet, Chrome');
   });
 
   it('says a missing last use is unavailable instead of guessing one', () => {
     const [only] = normalizeMemberSessionRows([row({ lastActiveAt: 'not a date' })]) ?? [];
-    expect(memberSessionDetail(only!)).toContain('Last use unavailable');
-    expect(memberSessionAccessibilityLabel(only!)).toContain('Last use unavailable');
+    expect(memberSessionDetail(only!, 'America/New_York')).toContain('Last use unavailable');
+    expect(memberSessionAccessibilityLabel(only!, 'America/New_York')).toContain('Last use unavailable');
   });
 
   it('never speaks or prints the opaque handle', () => {
     const [only] = normalizeMemberSessionRows([row()]) ?? [];
-    for (const text of [memberSessionTitle(only!), memberSessionDetail(only!), memberSessionAccessibilityLabel(only!)]) {
+    for (const text of [memberSessionTitle(only!), memberSessionDetail(only!, 'America/New_York'), memberSessionAccessibilityLabel(only!, 'America/New_York')]) {
       expect(text).not.toContain(handleA);
     }
   });

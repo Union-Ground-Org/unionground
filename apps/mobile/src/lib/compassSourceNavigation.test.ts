@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CompassSource } from '../models/member';
+import { nativeUiText } from './nativeUiCopy';
 import {
   activateCompassSource,
   compassSourceMatchesReaderRecord,
@@ -50,17 +51,23 @@ describe('Guide approved-source navigation', () => {
     const navigate = vi.fn();
     const populate = vi.fn();
 
-    expect(activateCompassSource(source({ kind: 'unknown', ref: 'Unmapped source', destination: null }), navigate, populate))
+    expect(activateCompassSource(source({ kind: 'unknown', ref: 'Unmapped source', destination: null }), navigate, populate, nativeUiText('en')))
       .toBe('populated');
     expect(navigate).not.toHaveBeenCalled();
     expect(populate).toHaveBeenCalledWith('Tell me more about Article 12 — Discipline (Unmapped source).');
+  });
+
+  it('writes the follow-up question in the reader\'s language and keeps the source\'s own title (#15549)', () => {
+    const populate = vi.fn();
+    activateCompassSource(source({ kind: 'unknown', title: 'Horas extra {ref}', ref: 'Registro público', destination: null }), vi.fn(), populate, nativeUiText('es'));
+    expect(populate).toHaveBeenCalledWith('Cuéntame más sobre Horas extra {ref} (Registro público).');
   });
 
   it('opens a resolved destination without populating or submitting a question', () => {
     const navigate = vi.fn();
     const populate = vi.fn();
 
-    expect(activateCompassSource(source(), navigate, populate)).toBe('opened');
+    expect(activateCompassSource(source(), navigate, populate, nativeUiText('es'))).toBe('opened');
     expect(navigate).toHaveBeenCalledWith('/feature/rights?source=kb%3Aarticle-12');
     expect(populate).not.toHaveBeenCalled();
   });
@@ -83,7 +90,7 @@ describe('Guide approved sources from the cited-source list', () => {
       { id: 'doc:minutes', kind: 'document', title: 'October minutes', ref: 'Campaign library · Minutes' },
     ]);
     expect(shaped.map((item) => item.id)).toEqual(['kb:handbook', 'kb:article-12', 'doc:minutes']);
-    // #7536 review P2: a kb: article whose ref says "Chapter library" opens in
+    // #7536: a kb: article whose ref says "Chapter library" opens in
     // the knowledge reader, which resolves kb:<slug>; the chapter reader would
     // show the unavailable-source state for it.
     expect(shaped[0]).toMatchObject({ destination: '/feature/rights?source=kb%3Ahandbook' });

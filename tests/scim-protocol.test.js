@@ -109,7 +109,7 @@ describe("SCIM endpoint authentication", () => {
     const { handler, calls } = setup();
     const browser = await request(handler, { method: "POST", headers: { origin: "https://evil.example", cookie: "a=b" }, body: {} });
     expect(browser.statusCode).toBe(403);
-    const sample = await request(handler, { headers: { host: SAMPLE_HOST } });
+    const sample = await request(handler, { headers: { host: "unionground.invalid" } });
     expect(sample.statusCode).toBe(404);
     expect(calls).toHaveLength(0);
   });
@@ -715,6 +715,28 @@ describe("SCIM Users", () => {
 });
 
 describe("SCIM Groups", () => {
+  it("tells the provider how to retry when a membership PATCH exceeds the group limit", async () => {
+    const members = Array.from({ length: 5_000 }, (_, index) => ({
+      value: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+    }));
+    const { handler, calls } = setup({ scim_get_group: groupRow({ members }) });
+    const response = await request(handler, {
+      method: "PATCH",
+      path: `Groups/${GROUP_ID}`,
+      body: { Operations: [{ op: "add", path: "members", value: [{ value: USER_ID }] }] },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.headers["content-type"]).toBe("application/scim+json");
+    expect(response.body).toEqual({
+      schemas: [SCHEMA_ERROR],
+      status: "400",
+      scimType: "tooMany",
+      detail: "A SCIM group can have up to 5,000 members. Use smaller groups in your identity provider, then retry the sync.",
+    });
+    expect(calls.map(({ name }) => name)).toEqual(["scim_authenticate", "scim_get_group"]);
+  });
+
   it("creates and patches group membership with Okta and Entra operations", async () => {
     const results = {
       scim_get_group: groupRow(),
@@ -774,5 +796,20 @@ describe('SCIM deprovisioning API failures',()=>{
   it('does not return 204 for a failed account binding',async()=>{
     const {handler}=setup({scim_delete_user:{deleted:false,reason:'account_binding_unresolved'}});
     expect((await request(handler,{method:'DELETE',path:'Users/'+USER_ID})).statusCode).toBe(409);
+  });
+  // #14933: a chapter's only live Admin is kept with a reason the provider can act on.
+  it('answers 409 naming the chapter Admin when a deprovision is kept for a chapter',async()=>{
+    const detail="the only Admin of one of this person's chapters cannot be deprovisioned; make another member of that chapter an Admin first";
+    const deleted=await request(setup({scim_delete_user:{deleted:false,reason:'last_chapter_admin'}}).handler,{method:'DELETE',path:'Users/'+USER_ID});
+    expect(deleted.statusCode).toBe(409);
+    expect(deleted.body).toMatchObject({scimType:'mutability',detail});
+    // The kept row stays active, as the account is; the requested deactivation still answers 409.
+    const {handler}=setup({scim_get_user:userRow(),scim_upsert_user:{outcome:'updated',user:userRow({active:true,state:'needs_admin',stateReason:'last_chapter_admin'})}});
+    const patched=await request(handler,{method:'PATCH',path:'Users/'+USER_ID,body:{schemas:['urn:ietf:params:scim:api:messages:2.0:PatchOp'],Operations:[{op:'replace',path:'active',value:false}]}});
+    expect(patched.statusCode).toBe(409);
+    expect(patched.body).toMatchObject({scimType:'mutability',detail});
+    // Any other kept reason keeps the plain answer.
+    const other=await request(setup({scim_delete_user:{deleted:false,reason:'account_binding_unresolved'}}).handler,{method:'DELETE',path:'Users/'+USER_ID});
+    expect(other.body.detail).toBe('User could not be deprovisioned');
   });
 });

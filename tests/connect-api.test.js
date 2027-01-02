@@ -142,11 +142,43 @@ describe("public connect API", () => {
     expect(decrypted.consentedAt).toMatch(/Z$/);
     expect(rpc.p_ip_hash).toBe(
       createHmac("sha256", rateKey)
-        .update(`${decrypted.consentedAt.slice(0, 13)}|203.0.113.8`)
+        .update(`${decrypted.consentedAt.slice(0, 13)}|ipv4:198.51.100.99`)
         .digest("hex"),
     );
     expect(decrypted).not.toHaveProperty("employer");
     expect(decrypted).not.toHaveProperty("notes");
+  });
+
+  it("counts a sender by the network the platform reports, and a whole IPv6 home network as one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-01T12:10:00Z") });
+    const senderHash = async (headers, socket = { remoteAddress: "127.0.0.1" }) => {
+      global.fetch = vi.fn().mockResolvedValueOnce(rpcResponse({ accepted: true, idempotent: false, requestId }));
+      const response = responseRecorder();
+      await handler(request(validBody, { headers, socket }), response);
+      expect(response.statusCode).toBe(202);
+      return JSON.parse(global.fetch.mock.calls[0][1].body).p_ip_hash;
+    };
+    try {
+      const sender = await senderHash({ "x-vercel-forwarded-for": "198.51.100.99" });
+      expect(await senderHash({ "x-vercel-forwarded-for": "198.51.100.99", "x-forwarded-for": "192.0.2.44" })).toBe(sender);
+      expect(await senderHash({ "x-vercel-forwarded-for": "198.51.100.100" })).not.toBe(sender);
+      const home = await senderHash({ "x-vercel-forwarded-for": "2001:db8:1:2::10" });
+      expect(await senderHash({ "x-vercel-forwarded-for": "2001:db8:1:2:aaaa::1" })).toBe(home);
+      expect(await senderHash({ "x-vercel-forwarded-for": "2001:db8:1:3::10" })).not.toBe(home);
+      // Without the platform's address the connection itself is counted.
+      expect(await senderHash({ "x-forwarded-for": "192.0.2.44" }, { remoteAddress: "198.51.100.99" })).toBe(sender);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers that the source is unavailable when neither names an address", async () => {
+    global.fetch = vi.fn();
+    const response = responseRecorder();
+    await handler(request(validBody, { headers: { "x-forwarded-for": "203.0.113.8" }, socket: {} }), response);
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({ error: "request-source-unavailable" });
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("keeps the idempotency digest stable across encrypted retries", async () => {

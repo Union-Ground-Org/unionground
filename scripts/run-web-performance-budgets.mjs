@@ -11,6 +11,7 @@ import puppeteer from "puppeteer-core";
 import { chromium } from "@playwright/test";
 import {
   assertLoopbackApplicationRequests,
+  assertRightPage,
   assertWebPerformanceSource,
   budgetSummaryMarkdown,
   effectiveBundleCeilings,
@@ -21,6 +22,7 @@ import {
   missingBudgetCeilings,
   summarizeSamples,
 } from "./lib/web-performance-budget.mjs";
+import { assertHttp2Requests, assertMeasuredSite, createRunCertificate, startHttp2Preview, trustFlag } from "./lib/web-performance-http2.mjs";
 import { runtimeConfigForRequest } from "../api/_lib/runtimeConfig.js";
 import { APP_READY_MARK } from "../src/lib/appReadyMark.js";
 
@@ -59,7 +61,7 @@ function run(command, args, { env = process.env } = {}) {
   });
 }
 
-async function freePort() {
+export async function freePort() {
   return new Promise((resolvePort, rejectPort) => {
     const server = createServer();
     server.once("error", rejectPort);
@@ -68,54 +70,6 @@ async function freePort() {
       server.close((error) => error ? rejectPort(error) : resolvePort(address.port));
     });
   });
-}
-
-async function waitForPreview(url, child) {
-  let lastError;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    if (child.exitCode !== null) throw new Error(`Vite preview exited before becoming ready (${child.exitCode})`);
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-      lastError = new Error(`preview returned HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 250));
-  }
-  throw new Error(`Vite preview did not become ready: ${lastError?.message || "timeout"}`);
-}
-
-async function startPreview(env) {
-  const port = await freePort();
-  const child = spawn(process.execPath, [
-    resolve(root, "node_modules/vite/bin/vite.js"),
-    "preview",
-    "--host", "127.0.0.1",
-    "--port", String(port),
-    "--strictPort",
-  ], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-  let output = "";
-  child.stdout.on("data", (chunk) => { output += chunk.toString(); });
-  child.stderr.on("data", (chunk) => { output += chunk.toString(); });
-  const origin = `http://127.0.0.1:${port}`;
-  try {
-    await waitForPreview(origin, child);
-  } catch (error) {
-    child.kill("SIGTERM");
-    throw new Error(`${error.message}\n${output.slice(-4000)}`, { cause: error });
-  }
-  return {
-    origin,
-    async close() {
-      if (child.exitCode !== null) return;
-      child.kill("SIGTERM");
-      await new Promise((resolveClose) => {
-        const timeout = setTimeout(() => { child.kill("SIGKILL"); resolveClose(); }, 5000);
-        child.once("exit", () => { clearTimeout(timeout); resolveClose(); });
-      });
-    },
-  };
 }
 
 // Every emitted JavaScript and CSS file, raw and gzip level 9. The per-file
@@ -137,13 +91,17 @@ async function bundleMeasurement(surface) {
 }
 
 
-function lighthouseSettings(profile, port, mode) {
+export function lighthouseSettings(profile, port, mode) {
   const throttling = profile.throttling;
   return {
     port,
     logLevel: "error",
     output: "json",
     onlyCategories: ["performance"],
+    // This audit leaves the page after the measurement and comes back, which
+    // loads it again. No budget reads it, and lighthouseReport has to see the
+    // very page that was measured.
+    skipAudits: ["bf-cache"],
     disableFullPageScreenshot: true,
     disableStorageReset: mode === "warm",
     formFactor: profile.formFactor,
@@ -169,18 +127,31 @@ function metric(lhr, auditId) {
   return Number.isFinite(value) ? value : null;
 }
 
-async function lighthouseSample(url, profile, chrome, mode) {
-  const result = await lighthouse(url, lighthouseSettings(profile, chrome.port, mode));
-  assertLoopbackApplicationRequests(
-    (result.lhr.audits?.["network-requests"]?.details?.items ?? [])
-      .map((item) => item.url)
-      .filter(Boolean),
-  );
+// One Lighthouse load, and the proof that it was the page we mean: the tab
+// Lighthouse measured is read before it closes.
+export async function lighthouseReport(url, profile, chrome, mode, scenario) {
+  const browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${chrome.port}`, defaultViewport: null });
+  try {
+    const page = await browser.newPage();
+    const { lhr } = await lighthouse(url, lighthouseSettings(profile, chrome.port, mode), undefined, page);
+    assertRightPage(await page.evaluate(() => globalThis.document.body?.innerText), scenario, `Lighthouse ${mode}`);
+    await page.close();
+    return lhr;
+  } finally {
+    browser.disconnect();
+  }
+}
+
+export async function lighthouseSample(url, profile, chrome, mode, scenario) {
+  const lhr = await lighthouseReport(url, profile, chrome, mode, scenario);
+  const requests = (lhr.audits?.["network-requests"]?.details?.items ?? []).filter((item) => item.url);
+  assertLoopbackApplicationRequests(requests.map((item) => item.url));
+  assertHttp2Requests(requests, new URL(url).origin, `Lighthouse ${mode}`);
   return {
-    lcpMs: metric(result.lhr, "largest-contentful-paint"),
-    cls: metric(result.lhr, "cumulative-layout-shift"),
-    tbtMs: metric(result.lhr, "total-blocking-time"),
-    transferBytes: metric(result.lhr, "total-byte-weight"),
+    lcpMs: metric(lhr, "largest-contentful-paint"),
+    cls: metric(lhr, "cumulative-layout-shift"),
+    tbtMs: metric(lhr, "total-blocking-time"),
+    transferBytes: metric(lhr, "total-byte-weight"),
   };
 }
 
@@ -197,6 +168,8 @@ async function measuredInteraction(url, scenario, profile, chrome, mode) {
     await cdp.send("Network.enable");
     const applicationRequests = [];
     cdp.on("Network.requestWillBeSent", (event) => applicationRequests.push(event.request.url));
+    const answers = [];
+    cdp.on("Network.responseReceived", ({ response }) => answers.push({ url: response.url, protocol: response.protocol }));
     if (mode === "cold") {
       await cdp.send("Network.clearBrowserCache");
       await cdp.send("Storage.clearDataForOrigin", { origin: new URL(url).origin, storageTypes: "all" });
@@ -221,13 +194,20 @@ async function measuredInteraction(url, scenario, profile, chrome, mode) {
     await page.waitForFunction((name) => performance.getEntriesByName(name).length > 0, { timeout: 45_000 }, APP_READY_MARK)
       .catch(() => { throw new Error(`${scenario.id}: the app never set its ${APP_READY_MARK} mark`); });
     const appReadyMs = await page.evaluate((name) => performance.getEntriesByName(name)[0].startTime, APP_READY_MARK);
-    const fcpMs = await page.evaluate(() => performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? null);
+    // on a fast machine the app-ready mark can land before
+    // the browser records the first contentful paint, so wait for the paint
+    // entry (bounded) instead of reading it at the mark.
+    const fcpMs = await page.waitForFunction(() => {
+      const entry = performance.getEntriesByName("first-contentful-paint")[0];
+      return entry ? { startTime: entry.startTime } : null;
+    }, { timeout: 15_000 }).then((handle) => handle.jsonValue()).then((paint) => paint.startTime).catch(() => null);
     if (!Number.isFinite(fcpMs)) throw new Error(`${scenario.id}: the cold load recorded no first contentful paint`);
     const resourceEntries = () => page.evaluate(() => performance.getEntriesByType("resource")
       .map(({ name, startTime }) => ({ name, startTime })));
     const firstPaintAtMark = mode === "cold" ? firstPaintAssetPaths(await resourceEntries(), appReadyMs) : null;
     const target = await page.waitForSelector(`:is(${scenario.inpTarget}):not([disabled])`, { visible: true, timeout: 15_000 })
       .catch(() => { throw new Error(`${scenario.id}: INP probe target ${scenario.inpTarget} was not visible after app ready`); });
+    assertRightPage(await page.evaluate(() => globalThis.document.body?.innerText), scenario, `${mode} interaction`);
     // Let the commit that set the mark finish its follow-up work first.
     await new Promise((resolveWait) => setTimeout(resolveWait, 1200));
     await target.click();
@@ -242,6 +222,7 @@ async function measuredInteraction(url, scenario, profile, chrome, mode) {
       : null;
     const value = await page.evaluate(() => Math.max(0, ...(globalThis.__unionGroundInp || [])));
     assertLoopbackApplicationRequests(applicationRequests);
+    assertHttp2Requests(answers, new URL(url).origin, `${scenario.id}/${mode} interaction`);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => undefined);
     await page.close();
     if (!Number.isFinite(value) || value < 0) throw new Error("INP probe returned an invalid Event Timing value");
@@ -254,22 +235,26 @@ async function measuredInteraction(url, scenario, profile, chrome, mode) {
   }
 }
 
-async function collectGroup(scenario, mode, origin, sizes) {
+export async function launchChrome(certificate) {
+  return chromeLauncher.launch({
+    chromePath,
+    chromeFlags: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage", trustFlag(certificate)],
+  });
+}
+
+async function collectGroup(scenario, mode, { origin, certificate }, sizes) {
   const profile = config.profiles[scenario.profile];
   const url = new URL(scenario.path, origin).href;
-  const chrome = await chromeLauncher.launch({
-    chromePath,
-    chromeFlags: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"],
-  });
+  const chrome = await launchChrome(certificate);
   try {
     if (mode === "warm") {
       log(`${scenario.id}/${mode}: warming browser cache`);
-      await lighthouseSample(url, profile, chrome, "cold");
+      await lighthouseSample(url, profile, chrome, "cold", scenario);
     }
     const samples = [];
     for (let index = 0; index < config.runsPerMode; index += 1) {
       log(`${scenario.id}/${mode}: run ${index + 1}/${config.runsPerMode}`);
-      const sample = await lighthouseSample(url, profile, chrome, mode);
+      const sample = await lighthouseSample(url, profile, chrome, mode, scenario);
       const { firstPaintAssets, ...interaction } = await measuredInteraction(url, scenario, profile, chrome, mode);
       Object.assign(sample, interaction, firstPaintAssets ? firstPaintBytes(firstPaintAssets, sizes, scenario.id) : {});
       samples.push(sample);
@@ -363,7 +348,7 @@ function runSelfTest() {
     const { budgets } = config.profiles[scenario.profile];
     const limit = config.firstPaint.scenarios[scenario.id];
     const sample = (overrides) => ({
-      lcpMs: budgets.lcpMs - 1, cls: budgets.cls - 0.001, inpMs: budgets.inpMs - 1, tbtMs: budgets.tbtMs - 1,
+      lcpMs: config.timeCeilings.scenarios[scenario.id].cold.lcpMs - 1, cls: budgets.cls - 0.001, inpMs: budgets.inpMs - 1, tbtMs: budgets.tbtMs - 1,
       firstPaintRawBytes: limit.rawBytes - 1, firstPaintGzipBytes: limit.gzipBytes - 1, ...overrides,
     });
     const evaluateScenario = (overrides = {}, firstPaint = config.firstPaint) => evaluateWebPerformanceBudget({
@@ -386,6 +371,25 @@ function runSelfTest() {
         throw new Error(`self-test failed to reject a missing ${scenario.id} first-paint ${ceilingName} ceiling`);
       }
     }
+  }
+  // Each page's own time ceiling (#8040): one millisecond over fails although
+  // the profile would still allow it, and so does a deleted one.
+  for (const scenario of config.scenarios) for (const mode of modes) {
+    const { budgets } = config.profiles[scenario.profile];
+    const own = config.timeCeilings.scenarios[scenario.id][mode].lcpMs;
+    const judge = (lcpMs, timeCeilings = config.timeCeilings) => evaluateWebPerformanceBudget({
+      config: { ...config, modes: [mode], scenarios: [scenario], timeCeilings },
+      bundles: [{ ...passingBundle(), surface: scenario.surface }],
+      groups: [{ id: scenario.id, mode, profile: scenario.profile, metrics: summarizeSamples(Array.from({ length: config.runsPerMode }, () => ({
+        lcpMs, cls: budgets.cls, inpMs: budgets.inpMs, tbtMs: budgets.tbtMs, firstPaintRawBytes: 1, firstPaintGzipBytes: 1,
+      }))) }],
+    });
+    if (own > budgets.lcpMs) throw new Error(`self-test: the ${scenario.id}/${mode} LCP ceiling is looser than its profile's`);
+    if (!judge(own).passed) throw new Error(`self-test: ${scenario.id}/${mode} rejected a load at its LCP ceiling`);
+    const late = judge(own + 1);
+    if (late.passed) throw new Error(`self-test failed to reject a deliberate ${scenario.id}/${mode} LCP regression`);
+    late.failures.forEach((failure) => rejected.add(failure));
+    if (judge(own, { ...config.timeCeilings, scenarios: {} }).passed) throw new Error(`self-test failed to reject a missing ${scenario.id}/${mode} LCP ceiling`);
   }
   // The ratchet must tighten: a bundle at today's ceiling fails a month later.
   if (config.ratchet?.bundle) {
@@ -433,17 +437,19 @@ async function main() {
     await exactSourceSha(sourceSha);
     // The SAMPLE surface is the credential-free fixture build the visual audit
     // uses (vite build --mode test); a production-mode demo build has no
-    // fixtures and renders only "Secure member service is not connected".
+    // fixtures and renders only "Union Ground didn't load".
     const script = surface === "demo" ? "build:assurance" : "build";
     log(`building ${surface} surface (npm run ${script}) at ${sourceSha}`);
     await run("npm", ["run", script], { env });
     await exactSourceSha(sourceSha);
     const { bundle, sizes } = await bundleMeasurement(surface);
     bundles.push(bundle);
-    const preview = await startPreview(env);
+    const certificate = createRunCertificate();
+    const preview = await startHttp2Preview({ root, env, port: await freePort(), certificate });
     try {
+      await assertMeasuredSite(preview.origin, certificate, runtime);
       for (const scenario of config.scenarios.filter((entry) => entry.surface === surface)) {
-        for (const mode of modes) groups.push(await collectGroup(scenario, mode, preview.origin, sizes));
+        for (const mode of modes) groups.push(await collectGroup(scenario, mode, { origin: preview.origin, certificate }, sizes));
       }
     } finally {
       await preview.close();
@@ -460,7 +466,7 @@ async function main() {
       chromeLauncher: JSON.parse(await readFile(resolve(root, "node_modules/chrome-launcher/package.json"), "utf8")).version,
     },
     measurement: {
-      build: "SaaS: vite production build; SAMPLE: the credential-free fixture build (vite build --mode test); both served by local vite preview",
+      build: "SaaS: vite production build; SAMPLE: the credential-free fixture build (vite build --mode test); both served by local vite preview over HTTP/2, as the live site is",
       data: "credential-free local fixtures and a deliberately closed loopback SaaS backend",
       modes,
       runsPerMode: config.runsPerMode,
@@ -486,4 +492,4 @@ async function main() {
   log("budget gate PASS");
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) await main();

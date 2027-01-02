@@ -41,29 +41,40 @@ function from(table: string) {
   };
   return query;
 }
+vi.mock('../components/WageClaimDeadlinesCard', () => ({ WageClaimDeadlinesCard: () => null }));
+vi.mock('./MemberContactLogCard', () => ({ MemberContactLogCard: () => null }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
+vi.mock('../services/haptics', () => ({ haptics: { select: async () => undefined } }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+vi.mock('../services/privateFileAccess', () => ({ privateFileApiOrigin: () => 'https://app.unionground.example' }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => `attempt-${Math.random().toString(36).slice(2)}` }));
 vi.mock('../components/ui', async () => {
   const ui = await import('../testing/uiStandIn');
   return { ...ui, StatusPill: ({ label }: { label: string }) => h('span', null, label), StateMessage: ({ title, body }: { title: string; body?: string }) => h('section', null, title, body) };
 });
-vi.mock('expo-router', () => ({ useLocalSearchParams: () => ({ id: 'case-1' }), useRouter: () => ({ push: vi.fn() }), Redirect: () => null }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useLocalSearchParams: () => ({ id: 'case-1' }), useRouter: () => ({ push: vi.fn() }), Redirect: () => null }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 // #9240 PR E: the case cards' drafts wait in the draft holder; sync this
 // fixture into it on each render, as the provider does, and start each
 // test with nothing held.
 vi.mock('../state/AppProvider', async () => {
   const { syncedApp } = await import('../testing/retainedDraftHarness');
-  return { useApp: () => syncedApp(port.app) };
+  return { useApp: () => syncedApp({
+    ...port.app,
+    captureAccountSessionGuard: (actor: string) => () => (port.app.session as { user: { id: string } } | null)?.user.id === actor,
+  }) };
 });
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase', () => ({ captureSessionWriter: (session: { user: { id: string } } | null) => stubSessionWriter(() => ({ rpc, from }), session?.user.id ?? 'signed-out'), loadCaseDetail: port.loadCaseDetail, getSupabaseClient: () => ({ rpc, from }) }));
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: { children?: ReactNode }) => h('div', null, children) }));
 vi.mock('../components/AttachmentPanel', () => ({ AttachmentPanel: () => null }));
-vi.mock('../components/CompassCaseHelp', () => ({ CompassCaseHelp: () => null }));
+// #14158: its read of who can help has its own test, StewardEscalationCards.test.tsx.
+vi.mock('./StewardEscalationCards', () => ({ StewardHelpCard: () => null }));
+vi.mock('./CaseHandoffCard', () => ({ CaseHandoffCard: () => null }));
 vi.mock('./CaseRowTopicCards', () => ({ CaseRowTopicCard: () => null }));
 vi.mock('./CoordinatorCaseWritesCard', () => ({ CoordinatorCaseWritesCard: () => null }));
 
+vi.mock('./CaseStewardAssignment', () => ({ CaseStewardAssignment: () => null }));
 const { default: CaseDetailScreen } = await import('../../app/issue/[id]');
 
 const STEWARD = 'steward-a';
@@ -156,14 +167,35 @@ it('keeps the draft locked as unconfirmed when the server answers with a refusal
   port.app = app(STEWARD, ['steward']);
   port.loadCaseDetail.mockResolvedValue({ item: assigned, updates: [filed] });
   screen = await render(h(CaseDetailScreen));
-  port.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'issue not found or not yours' } });
+  port.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'case not found or not yours' } });
   await write('Called the worker back.');
   await press(getExposed(screen.container, 'Save issue note'));
   expect(screen.container.textContent).toContain('We could not confirm this issue note was saved.');
   expect(screen.container.textContent).not.toContain('This issue is not assigned to you as committee member');
   expect(getExposed(screen.container, 'Save again')).toBeTruthy();
   expect((getExposed(screen.container, 'Issue note') as HTMLTextAreaElement).value).toBe('Called the worker back.');
-  expect(port.loadCaseDetail).toHaveBeenCalledTimes(1);
+  // The case is read once more to look for the note, and it is not there.
+  expect(port.loadCaseDetail).toHaveBeenCalledTimes(2);
+  expect(screen.container.textContent).toContain('We read the issue timeline again and the note is not there.');
+});
+
+// The answer was lost and the note is saved: the reread shows it, an older
+// note with the same words is not taken for it, and nothing is sent again.
+it('finds a saved note after a lost answer and does not take an older note with the same words for it', async () => {
+  port.app = app(STEWARD, ['steward']);
+  const older = { id: 'u0', caseID: 'case-1', body: 'Called payroll.', createdAt: '2026-11-17T17:00:00Z' };
+  port.loadCaseDetail.mockResolvedValue({ item: assigned, updates: [older] });
+  screen = await render(h(CaseDetailScreen));
+  port.rpc.mockResolvedValueOnce({ data: null, error: { message: 'TypeError: Network request failed' } });
+  await write('Called payroll.');
+  await press(getExposed(screen.container, 'Save issue note'));
+  expect(screen.container.textContent).toContain('We read the issue timeline again and the note is not there.');
+  port.loadCaseDetail.mockResolvedValue({ item: assigned, updates: [older, { ...older, id: 'u2', createdAt: '2026-11-18T17:00:00Z' }] });
+  await press(getExposed(screen.container, 'Save again'));
+  expect(port.rpc).toHaveBeenCalledTimes(1);
+  expect(screen.container.textContent).toContain('Issue note saved. It is in the issue timeline.');
+  expect((getExposed(screen.container, 'Issue note') as HTMLTextAreaElement).value).toBe('');
+  expect(port.access).toEqual([['viewed_case', 'member-b'], ['updated_case', 'member-b']]);
 });
 
 it('sends nothing for an empty note', async () => {
@@ -208,12 +240,12 @@ it('says so when the saved note could not be logged in the worker\'s access hist
   await write('Step 1 meeting set for Friday.');
   await press(getExposed(screen.container, 'Save issue note'));
   expect(port.access).toEqual([['viewed_case', 'member-b'], ['updated_case', 'member-b']]);
-  expect(screen.container.textContent).toContain('The issue was saved, but its access-history entry could not be logged.');
+  expect(screen.container.textContent).toContain('The issue was saved, but the server refused its access-history entry.');
   // The note itself was saved once and is not sent again.
   expect(port.rpc).toHaveBeenCalledTimes(1);
 });
 
-// Review R-9228, P2-2: a reread that succeeds without the saved note says only
+// R-9228: a reread that succeeds without the saved note says only
 // that it was saved, never that it is in the timeline.
 it('does not claim the note is in the timeline when the reread does not hold it', async () => {
   port.app = app(STEWARD, ['steward']);
@@ -227,7 +259,7 @@ it('does not claim the note is in the timeline when the reread does not hold it'
   expect(screen.container.textContent).not.toContain('It is in the issue timeline');
 });
 
-// Review R-9228, P2-1: a reread that answers after the steward role was
+// R-9228: a reread that answers after the steward role was
 // removed never puts the member's case back on screen.
 it('drops a late reread after the committee member role is removed', async () => {
   port.app = app(STEWARD, ['steward']);
@@ -259,7 +291,7 @@ it('offers no issue note on the committee member\'s own issue', async () => {
   expect(screen.container.textContent).not.toContain('Add an issue note');
 });
 
-// Review R-9228b, P2-1: a reread held across a change of session or selection
+// R-9228: a reread held across a change of session or selection
 // is dropped even when the values come back to what they were at the save,
 // because the route's authorization generation only moves forward.
 function scoped(userID = STEWARD, chapterID = 'chapter-a') {
@@ -284,6 +316,7 @@ async function saveWithHeldReread() {
 }
 
 describe('a held reread across a session or selection change', () => {
+  // The server goes on denying the case: the page asks once more by itself.
   it('is dropped after sign-out and sign-in as another account', async () => {
     const release = await saveWithHeldReread();
     port.app = { ...scoped(), mode: 'signedOut', session: null };
@@ -297,7 +330,7 @@ describe('a held reread across a session or selection change', () => {
 
   it('is dropped after a campaign switch', async () => {
     const release = await saveWithHeldReread();
-    port.loadCaseDetail.mockResolvedValueOnce(null);
+    port.loadCaseDetail.mockResolvedValue(null);
     port.app = scoped(STEWARD, 'chapter-b');
     await screen!.rerender(h(CaseDetailScreen));
     await release();
@@ -310,7 +343,7 @@ describe('a held reread across a session or selection change', () => {
     port.app = { ...scoped(), mode: 'booting', authorizedRoles: [], dashboard: null, chapterMemberships: [] };
     await screen!.rerender(h(CaseDetailScreen));
     // Same user, sign-in, chapter and hat again; the fresh read no longer returns the case.
-    port.loadCaseDetail.mockResolvedValueOnce(null);
+    port.loadCaseDetail.mockResolvedValue(null);
     port.app = scoped();
     await screen!.rerender(h(CaseDetailScreen));
     expect(screen!.container.textContent).toContain('Issue not available');
@@ -321,10 +354,10 @@ describe('a held reread across a session or selection change', () => {
 
   it('is dropped after switching campaigns away and back', async () => {
     const release = await saveWithHeldReread();
-    port.loadCaseDetail.mockResolvedValueOnce(null);
+    port.loadCaseDetail.mockResolvedValue(null);
     port.app = scoped(STEWARD, 'chapter-b');
     await screen!.rerender(h(CaseDetailScreen));
-    port.loadCaseDetail.mockResolvedValueOnce(null);
+    port.loadCaseDetail.mockResolvedValue(null);
     port.app = scoped();
     await screen!.rerender(h(CaseDetailScreen));
     expect(screen!.container.textContent).toContain('Issue not available');
@@ -334,7 +367,7 @@ describe('a held reread across a session or selection change', () => {
   });
 });
 
-// #9440 round 1 (record #9240 pull request E), on the real case screen and
+// #9440, record #9240 pull request E, on the real case screen and
 // the real note card: a held note stays hidden through the session re-check,
 // while the provider's reads are outstanding, and comes back only once they
 // are confirmed and this route generation's assignment read is back.

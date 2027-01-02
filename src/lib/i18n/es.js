@@ -1,7 +1,10 @@
+import { eventDiscussionCatalogueSpanish } from "./locales/es/namespaces/eventDiscussion.js";
+import { bargainingWriterCatalogue } from "./bargainingWriter.js";
+import { operatorCatalogue } from "./operator.js";
+import { compassMemberStartersCatalogueSpanish } from "./locales/es/namespaces/compassMemberStarters.js";
 import * as spanishNamespaceRegistry from "./spanishNamespaces.js";
 import { LANDING_CHROME_COPYSpanish } from "./locales/es/namespaces/landingChromeCopy.js";
-// The Spanish half of the web catalogue, loaded on demand
-// (PERF-UG-WEB-SHELL-AND-PER-LANGUAGE-BUNDLES-20261011).
+// The Spanish half of the web catalogue, loaded on demand.
 //
 // src/lib/i18n.js keeps the English table in the entry chunk because English
 // is the fallback for every lookup; this module is reached only through
@@ -10,8 +13,7 @@ import { LANDING_CHROME_COPYSpanish } from "./locales/es/namespaces/landingChrom
 // synchronously through ./allLanguages.js instead.
 //
 // The Spanish strings live in ./locales/es/<area>.js, the same areas as the
-// English ./locales/en/<area>.js, and the literal below spreads them together
-// (OPS-UG-I18N-PER-AREA-LOCALE-MODULES-20261109). Add or edit a key in its
+// English ./locales/en/<area>.js, and the literal below spreads them together. Add or edit a key in its
 // area module, never here; only the legal release keys stay inline, because
 // the legal release tooling hashes their lines in this file. Every rule in the
 // barrel's header (key names, the capítulo glossary, chunked namespaces
@@ -19,8 +21,6 @@ import { LANDING_CHROME_COPYSpanish } from "./locales/es/namespaces/landingChrom
 // tests/i18n.test.js reads this file and its area modules as the Spanish
 // sources.
 import { telemetryCatalogue } from "./telemetry.js";
-import { bargainingWriterCatalogue } from "./bargainingWriter.js";
-import { operatorCatalogue } from "./operator.js";
 import { automationAvailabilityCatalogue } from "./automationAvailability.js";
 import { subprocessorsCatalogue } from "./subprocessors.js";
 import { agendaItemsCatalogue } from "./agendaItems.js";
@@ -37,23 +37,35 @@ import { caseworkUlpCatalogueSpanish } from "./locales/es/namespaces/caseworkUlp
 import { caseworkDeadlinesCatalogueSpanish } from "./locales/es/namespaces/caseworkDeadlines.js";
 import { caseIntakeCatalogue } from "./caseIntake.js";
 import { rightsQuestionsCatalogue } from "./rightsQuestions.js";
+import { payPracticeRightsCatalogue } from "./payPracticeRights.js";
+import { payProofLogCatalogue } from "./payProofLog.js";
 import { caseNotesCatalogue } from "./caseNotes.js";
+import { informationRequestsCatalogue } from "./informationRequests.js";
 import { stewardMatchCatalogueSpanish } from "./locales/es/namespaces/stewardMatch.js";
 import { caseworkStrengthCatalogueSpanish } from "./locales/es/namespaces/caseworkStrength.js";
 import { stewardHintCatalogueSpanish } from "./locales/es/namespaces/stewardHint.js";
 import { messageVisibilityCatalogueSpanish } from "./locales/es/namespaces/messageVisibility.js";
 import { crossChapterPeersCatalogueSpanish } from "./locales/es/namespaces/crossChapterPeers.js";
 import { adminAttentionCatalogue } from "./adminAttention.js";
+import { caseReadersCatalogue } from "./caseReaders.js";
+import { pageExplainerToolsCatalogue } from "./pageExplainerTools.js";
+import { groupTimeZonesCatalogue } from "./groupTimeZones.js";
 import { intakeQueueCatalogue } from "./intakeQueue.js";
 import { seniorityCatalogue } from "./seniority.js";
+import { caseProcedureTreeCatalogue } from "./caseProcedureTree.js";
 import { sourceLineCatalogue } from "./sourceLine.js";
 import { topicUpdateCatalogue } from "./topicUpdate.js";
+import { rewardAwardCatalogue } from "./rewardAward.js";
 import { rightsLibraryCatalogueSpanish } from "./locales/es/namespaces/rightsLibrary.js";
 import { glossaryCatalogueSpanish } from "./locales/es/namespaces/glossary.js";
 import { altShellCatalogueSpanish } from "./locales/es/namespaces/altShell.js";
 import { altTakePartCatalogue } from "./altTakePart.js";
 import { altRecordPagesCatalogue } from "./altRecordPages.js";
 import { altHelpPagesCatalogue } from "./altHelpPages.js";
+import { agreementRequestsCatalogue } from "./agreementRequests.js";
+import { memberContactsCatalogue } from "./memberContacts.js";
+import { workplaceIssueRefusalsCatalogue } from "./workplaceIssueRefusals.js";
+import { workplaceIssuesCatalogue } from "./workplaceIssues.js";
 import { automationRestoreCatalogueSpanish } from "./locales/es/namespaces/automationRestore.js";
 import { homeTakeoverCatalogueSpanish } from "./locales/es/namespaces/homeTakeover.js";
 import { welcomeBackCatalogueSpanish } from "./locales/es/namespaces/welcomeBack.js";
@@ -85,6 +97,7 @@ import { issueIntelligenceCatalogueSpanish } from "./locales/es/namespaces/issue
 import { caseSignalsCatalogueSpanish } from "./locales/es/namespaces/caseSignals.js";
 import { remindHereRoutingCatalogueSpanish } from "./locales/es/namespaces/remindHereRouting.js";
 import { channelControlsCatalogueSpanish } from "./locales/es/namespaces/channelControls.js";
+import { channelModerationCatalogueSpanish } from "./locales/es/namespaces/channelModeration.js";
 import { governanceCatalogueSpanish } from "./locales/es/namespaces/governance.js";
 import { navigationLinksCatalogueSpanish } from "./locales/es/namespaces/navigationLinks.js";
 import { compassAssistantCatalogueSpanish } from "./locales/es/namespaces/compassAssistant.js";
@@ -114,6 +127,8 @@ import { voiceStrings } from "./locales/es/voice.js";
 import { organizeStrings } from "./locales/es/organize.js";
 import { duesStrings } from "./locales/es/dues.js";
 import { formsStrings } from "./locales/es/forms.js";
+import { decisionGuidesStrings } from "./locales/es/decisionGuides.js";
+import { pageExplainerStrings } from "./locales/es/pageExplainer.js";
 
 
 spanishNamespaceRegistry.registerSpanishNamespaces({
@@ -122,6 +137,8 @@ spanishNamespaceRegistry.registerSpanishNamespaces({
   workplaceRosterCatalogueSpanish,
   workloadConfigurationCatalogueSpanish,
   workloadConfigurationEditorCatalogueSpanish,
+  eventDiscussionCatalogueSpanish,
+  compassMemberStartersCatalogueSpanish,
   connectedWorkflowsCatalogueSpanish,
   welcomeBackCatalogueSpanish,
   seededLabelsCatalogueSpanish,
@@ -156,6 +173,7 @@ spanishNamespaceRegistry.registerSpanishNamespaces({
   caseSignalsCatalogueSpanish,
   remindHereRoutingCatalogueSpanish,
   channelControlsCatalogueSpanish,
+  channelModerationCatalogueSpanish,
   governanceCatalogueSpanish,
   navigationLinksCatalogueSpanish,
   compassAssistantCatalogueSpanish,
@@ -189,18 +207,20 @@ export const spanishCatalogue = {
     ...appointmentsStrings,
     ...engagementStrings,
     ...votingStrings,
+    ...pageExplainerStrings,
     ...eventsStrings,
     ...messagingStrings,
     ...voiceStrings,
     ...organizeStrings,
     ...duesStrings,
     ...formsStrings,
+    ...decisionGuidesStrings,
     ...automationAvailabilityCatalogue.es,
+    ...bargainingWriterCatalogue.es,
+    ...operatorCatalogue.es,
     ...workloadConfigurationCatalogueSpanish,
     ...workloadConfigurationEditorCatalogueSpanish,
     ...telemetryCatalogue.es,
-    ...bargainingWriterCatalogue.es,
-    ...operatorCatalogue.es,
     ...subprocessorsCatalogue.es,
     ...agendaItemsCatalogue.es,
     ...chapterBudgetCatalogue.es,
@@ -214,7 +234,9 @@ export const spanishCatalogue = {
     ...caseworkDeadlinesCatalogueSpanish,
     ...caseIntakeCatalogue.es,
     ...rightsQuestionsCatalogue.es,
+    ...payPracticeRightsCatalogue.es,
     ...caseNotesCatalogue.es,
+    ...informationRequestsCatalogue.es,
     ...stewardMatchCatalogueSpanish,
     ...caseworkStrengthCatalogueSpanish,
     "legal.publicInformation": "Información pública",
@@ -223,6 +245,8 @@ export const spanishCatalogue = {
     "legal.contact.title": "Contacta a Union Ground",
     "legal.contact.none": "Todavía no se publica ninguna dirección. Para recibir ayuda con tu cuenta, usa el contacto que te dio acceso.",
     "legal.contact.ownerBody": "Para preguntas de privacidad, seguridad o generales:",
+    "legal.instrument.text.title": "El texto de este instrumento",
+    "legal.instrument.text.body": "El texto está en revisión profesional y todavía no se publica aquí. El resumen enlazado abajo describe lo que hace hoy la vista previa de Union Ground; esta página publica la versión y el historial de cambios con los que se publicará el texto.",
     "legal.contact.supportBody": "Para ayuda con el acceso, los términos o la accesibilidad:",
     "legal.privacy.platformUpdates.title": "Novedades opcionales del producto",
     "legal.privacy.platformUpdates.body": "El administrador de tu organización puede elegir recibir novedades del producto Union Ground y dejar de seguirlas en cualquier momento. Cada persona puede ocultarlas o volver a mostrarlas. Union Ground es responsable del contenido del producto que publica y del estado de seguimiento de la organización necesario para operar este canal opcional. Este canal no recopila listas de trabajadores, destinatarios, lecturas, reacciones ni datos de interacción. Seguirlo no otorga acceso adicional a datos de trabajadores ni cambia nuestras obligaciones separadas como encargado del tratamiento del contenido de cada organización.",
@@ -368,8 +392,6 @@ export const spanishCatalogue = {
     "legal.instrument.version": "Versión {version}.",
     "legal.instrument.pendingEffective": "Fecha de entrada en vigor: ninguna todavía; esta versión no está en vigor.",
     "legal.instrument.notOperative": "Este instrumento no es operativo. Entra en vigor solo después de que la revisión profesional apruebe su texto y se registre la aceptación de esa versión.",
-    "legal.instrument.text.title": "El texto de este instrumento",
-    "legal.instrument.text.body": "El texto está en revisión profesional y todavía no se publica aquí. El resumen enlazado abajo describe lo que hace hoy la vista previa de Union Ground; esta página publica la versión y el historial de cambios con los que se publicará el texto.",
     "legal.instrument.acceptance.title": "Cómo se registra la aceptación",
     "legal.instrument.acceptance.body": "Cuando este instrumento entre en vigor, la aceptación se registra con su versión, la hora, la persona y la organización. Un cambio que el historial de versiones marque como sustancial vuelve a pedir esa aceptación en el siguiente inicio de sesión.",
     "legal.instrument.links.summary": "El resumen en lenguaje claro",
@@ -401,16 +423,25 @@ export const spanishCatalogue = {
     ...messageVisibilityCatalogueSpanish,
     ...crossChapterPeersCatalogueSpanish,
     ...adminAttentionCatalogue.es,
+    ...caseReadersCatalogue.es,
+    ...pageExplainerToolsCatalogue.es,
+    ...groupTimeZonesCatalogue.es,
     ...intakeQueueCatalogue.es,
     ...seniorityCatalogue.es,
+    ...caseProcedureTreeCatalogue.es,
     ...sourceLineCatalogue.es,
     ...topicUpdateCatalogue.es,
+    ...rewardAwardCatalogue.es,
     ...rightsLibraryCatalogueSpanish,
     ...glossaryCatalogueSpanish,
     ...altShellCatalogueSpanish,
     ...altTakePartCatalogue.es,
     ...altRecordPagesCatalogue.es,
     ...altHelpPagesCatalogue.es,
+    ...agreementRequestsCatalogue.es,
+    ...memberContactsCatalogue.es,
+    ...workplaceIssueRefusalsCatalogue.es,
+    ...workplaceIssuesCatalogue.es,
     ...automationRestoreCatalogueSpanish,
     ...homeTakeoverCatalogueSpanish,
     ...welcomeBackCatalogueSpanish,
@@ -421,7 +452,7 @@ export const spanishCatalogue = {
     ...navUsageCatalogueSpanish,
     ...whatMattersNowCatalogueSpanish,
     ...homeNudgesCatalogueSpanish,
-    // REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP2-20261023: the guide
+    // The guide
     // engine's lines join the barrel now that member surfaces render them.
     ...guideEngineCatalogueSpanish,
     ...onboardingAdminCatalogue.es,
@@ -447,16 +478,36 @@ export const spanishCatalogue = {
     ...caseSignalsCatalogueSpanish,
     ...remindHereRoutingCatalogueSpanish,
     ...channelControlsCatalogueSpanish,
+    ...channelModerationCatalogueSpanish,
     ...governanceCatalogueSpanish,
     ...navigationLinksCatalogueSpanish,
     ...compassAssistantCatalogueSpanish,
     ...fieldNotesPacketCatalogueSpanish,
     ...learningPeriodCatalogueSpanish,
+    ...payProofLogCatalogue.es,
   
     "legal.changelog.note.release.20261113125500.privacy-policy": "La sección de documentos compartidos ya no menciona el envío de una copia a la organización entre los usos de lo que se comparte en /contribute; la página de carga ya no lo ofrece. La acción cívica nombra ahora el geocodificador público de la Oficina del Censo de EE. UU., junto a Geocodio, como destinatario de la calle, la ciudad, el estado y el código postal del trabajador para la consulta de distritos del Congreso y de la legislatura estatal.",
   
     "legal.changelog.note.release.20261113125500.terms-of-use": "Las cláusulas de acceso automatizado ahora permiten que los buscadores y asistentes de IA lean las páginas públicas del sitio web para responder preguntas, resumirlas y citarlas. Entrenar o ajustar modelos de IA con el contenido de Union Ground, crear conjuntos de datos con él y recopilar de forma automatizada el servicio con sesión iniciada, la aplicación o cualquier página que robots.txt no permita siguen requiriendo permiso por escrito de Union Ground LLC.",
   
     "legal.changelog.note.release.20261113125500.ai-disclosure": "La divulgación sobre IA indica ahora claramente el límite del entrenamiento interno: aparte de las muestras conservadas con ambas autorizaciones explícitas, el entrenamiento interno de modelos usa solo datos del servicio desidentificados (estándar de la CPRA) y agregados, nunca datos que identifiquen a una persona, y nunca para terceros. Añade un límite y no inicia ningún tratamiento nuevo.",
+  
+    "legal.changelog.note.release.20261206050000.privacy-policy": "Corrige frases que decían que las aplicaciones móviles no contienen ningún kit de analítica: las aplicaciones para iPhone y Android incluyen la analítica de producto de PostHog y el seguimiento de errores de PostHog y Sentry, como ya dicen la sección de telemetría y la divulgación de telemetría. La sección de telemetría ahora dice que las aplicaciones cuentan solo las pantallas que abre cada trabajador, no acciones, y el texto en español nombra el interruptor de la aplicación como aparece en español (Estadísticas de uso en Cuenta). Solo en cuanto a la redacción sobre la analítica móvil, se trata de una corrección de la divulgación: la recogida, las finalidades, los destinatarios y los controles no cambian. La política de datos y la divulgación de telemetría se corrigen para decir lo mismo. Se eliminó una coma innecesaria de la primera oración de la sección sobre las funciones en materia de privacidad. Un operador puede introducir el nombre de la persona fundadora durante el seguimiento para responder a una solicitud de ingreso con una invitación de fundador. El nombre se conserva solo con la invitación. Union Ground puede compartir una solicitud de invitación con quienes administran una organización para que decidan si invitan a la persona. La organización conserva la copia con su decisión hasta que una solicitud de baja confirmada la elimina. Las solicitudes de invitación ahora se guardan para que el equipo de Union Ground pueda dar seguimiento, como ya ocurre con las solicitudes para unirse, y se siguen enviando por correo al buzón de soporte. Una solicitud de baja confirmada las elimina. Un trabajador ahora puede pedir en /ask-your-union que su sindicato se una. La solicitud se guarda para que el equipo de Union Ground pueda contar las solicitudes de un sindicato y dar seguimiento, y se anuncia con un correo al buzón de ventas. Una solicitud de baja confirmada la elimina. Se aclaró hasta cuándo se mantiene Sentry para supervisar errores. La divulgación de telemetría ahora nombra con palabras sencillas las acciones que se registran en la demostración; lo que se registra no cambia.",
+  
+    "legal.changelog.note.release.20261206050000.terms-of-use": "El acceso automatizado se limita a los motores de búsqueda y servicios de vista previa indicados, al rastreador de OpenAI para revisar anuncios y a las excepciones de los logotipos públicos. Los agentes de búsqueda y respuesta con IA ya no pueden consultar el sitio. El entrenamiento, el ajuste y la recuperación mediante IA, y la creación de conjuntos de datos, requieren permiso por escrito.",
+  
+    "legal.changelog.note.release.20261206050000.accessibility-statement": "Se aclaró qué pruebas automáticas de accesibilidad web se realizan.",
+  
+    "legal.changelog.note.release.20261206050000.ai-disclosure": "Se explicó en lenguaje claro el uso de los servidores de IA de Union Ground, las comprobaciones de sus respuestas y cuándo la Guía puede responder a una pregunta de la campaña.",
+  
+  
+  
+    "legal.changelog.note.release.20261210140000.privacy-policy": "Corrige la entrada del registro de cambios de la versión 1.5.0. Su frase que decía que el cambio era solo de divulgación, sin cambios en la recogida, las finalidades, los destinatarios ni los controles, ahora se aplica solo a la redacción sobre la analítica móvil, porque la misma versión también anunció nuevos usos y formas de compartir las solicitudes de ingreso y las solicitudes de invitación. La sección sobre las invitaciones de fundador tras una solicitud de ingreso ahora va antes de la sección sobre quién recibe información, en lugar de después de Contacto. No cambia nada de lo que se recoge, para qué ni quién lo recibe. El sitio web ahora recuerda, en tu navegador y solo para tu cuenta, si el fondo de tu Inicio se mueve y si Inicio muestra tarjetas de vidrio (claves que empiezan por ug.homeBackground.member. y terminan con el identificador de tu cuenta y, en la demostración pública, ug.homeBackground.member.sample-visitor), como ya recuerda el tema de tu espacio de trabajo. La elección nunca sale del navegador; no cambia lo que se recoge, para qué ni quién lo recibe. Solo los trabajadores pueden eliminar mensajes directos, y solo los que escribieron como trabajadores. Los mensajes escritos por miembros del comité, dirigentes, personal y liderazgo ya no pueden ser eliminados por su autor ni por otro trabajador del personal; se conservan durante el plazo de retención de mensajes de la organización como parte del registro del sindicato. Ahora cada persona ve los mensajes más recientes de cada conversación (10 los trabajadores, 25 todas las demás personas), con los anteriores archivados en su propia vista y recuperables, y los trabajadores pueden archivar un mensaje por su cuenta. Archivar guarda solo qué mensajes archivó o recuperó una persona, sin ninguna copia del texto. Cuando un miembro del comité, dirigente, trabajador del personal o del liderazgo edita un mensaje directo que escribió, las versiones anteriores ahora se conservan con el mensaje como parte del registro del sindicato, puede leerlas cualquiera que pueda leer el mensaje y se eliminan con él. No se incluyen en la exportación de datos de ninguna persona, porque se conservan como registro del sindicato de esa conversación. El mensaje propio de un trabajador no conserva historial. La sección sobre la aplicación móvil de Union Ground nombra el bloqueo biométrico propio de cada plataforma: Face ID o Touch ID en iPhone, huella o desbloqueo facial en Android. No cambia nada de lo que se recoge, para qué ni quién lo recibe.",
+  
+    "legal.changelog.note.release.20261210140000.accessibility-statement": "Indica que la evaluación con lector de pantalla cubrió la aplicación de iPhone, que la aplicación de Android solo ha tenido hasta ahora comprobaciones puntuales con TalkBack y ninguna evaluación completa, y que todavía no se conocen las excepciones en Android con TalkBack. La evaluación ya descrita no cambia.",
+  
+    "legal.changelog.note.release.20261210140000.ai-disclosure": "El resumen breve del principio dice con palabras más sencillas que esta página cubre la Guía, el asistente que responde preguntas, y cuándo la Guía envía una pregunta por su conexión con gobernanza separada a un proveedor de IA; remite a la política de privacidad para los demás lugares donde Union Ground usa la IA, como los borradores de cartas cívicas. No cambia lo que se envía, a quién, ni las protecciones descritas más abajo.",
+  
+    "legal.changelog.note.release.20261210140000.retention-schedule": "Solo los trabajadores pueden eliminar mensajes directos, y solo los que escribieron como trabajadores. Los mensajes escritos por miembros del comité, dirigentes, personal y liderazgo ya no pueden ser eliminados por su autor ni por otro trabajador del personal; se conservan durante el plazo de retención de mensajes de la organización como parte del registro del sindicato. Ahora cada persona ve los mensajes más recientes de cada conversación (10 los trabajadores, 25 todas las demás personas), con los anteriores archivados en su propia vista y recuperables, y los trabajadores pueden archivar un mensaje por su cuenta. Archivar guarda solo qué mensajes archivó o recuperó una persona, sin ninguna copia del texto. Cuando un miembro del comité, dirigente, trabajador del personal o líder edita un mensaje directo que escribió, las versiones anteriores se conservan con el mensaje durante el plazo de retención de mensajes de la organización y se eliminan con él.",
   },
 };

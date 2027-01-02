@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 const MIGRATION = "neutral_case_rows_and_notifications";
 // Unique words that exist only in the case topics, the description, the
@@ -117,6 +118,7 @@ live("neutral notification, case list and search rows over a disposable database
     world.chapter = `n7015-${world.org}`;
     await client.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [world.org, world.chapter]);
     await client.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,9915)", [world.chapter, world.org]);
+    await client.query(OPEN_STEWARD_READING_SQL, [[world.org]]);
 
     world.owner = await actor("owner@example.invalid", OWNER_NAME);
     world.steward = await actor("steward@example.invalid");
@@ -229,7 +231,7 @@ live("neutral notification, case list and search rows over a disposable database
     expect(returned.code, returned.message).toBeUndefined();
 
     const owner = await as(world.owner, "select title, body from public.member_notifications where user_id = auth.uid() and kind = 'forms'");
-    expect(owner.rows).toEqual([{ title: "Form returned", body: expect.stringMatching(/ — returned by your steward for changes\. Open Forms to read the note\.$/) }]);
+    expect(owner.rows).toEqual([{ title: "Form returned", body: expect.stringMatching(/ — returned by your committee member for changes\. Open Forms to read the note\.$/) }]);
     expect(leaks(owner.rows)).toEqual([]);
     // The note itself stays on the form record the owner can open.
     const form = await as(world.owner, "select review_note from public.member_forms where id=$1", [formId]);

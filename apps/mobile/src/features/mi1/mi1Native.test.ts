@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { canOpenFeature, FEATURE_KEYS, isStaffOnlyFeatureKey } from '../../lib/featureCatalog';
+import { canOpenFeature, canOpenPreviewFeature, FEATURE_KEYS, isStaffOnlyFeatureKey } from '../../lib/featureCatalog';
 import {
   buildNativeActor,
   canClientInsertAudit,
@@ -34,14 +34,14 @@ describe('MI1 native integration-control wiring', () => {
     expect(MI1_FEATURE_KEYS).toEqual(['integrations', 'operations']);
     expect(isMi1FeatureKey('integrations')).toBe(true);
     expect(isMi1FeatureKey('qa')).toBe(false);
-    expect(canOpenFeature('preview', 'integrations', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'integrations', 'vp')).toBe(true);
-    expect(canOpenFeature('preview', 'integrations', 'steward')).toBe(false);
+    expect(canOpenPreviewFeature('integrations', 'admin')).toBe(true);
+    expect(canOpenPreviewFeature('integrations', 'vp')).toBe(true);
+    expect(canOpenPreviewFeature('integrations', 'steward')).toBe(false);
     expect(isStaffOnlyFeatureKey('integrations')).toBe(true);
     expect(routeFromNotification({ screen: 'integrations' })).toBeNull();
     expect(isMi1FeatureKey('operations')).toBe(true);
-    expect(canOpenFeature('preview', 'operations', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'operations', 'vp')).toBe(false);
+    expect(canOpenPreviewFeature('operations', 'admin')).toBe(true);
+    expect(canOpenPreviewFeature('operations', 'vp')).toBe(false);
     expect(isStaffOnlyFeatureKey('operations')).toBe(true);
     expect(routeFromNotification({ screen: 'operations' })).toBeNull();
   });
@@ -76,6 +76,8 @@ describe('MI1 native integration-control wiring', () => {
     // job added there reaches the phones the moment it lands, and this row is
     // where that shows up.
     expect(PRODUCT_JOBS.map((job) => job.jobName)).toEqual([
+      'coordinator-people-timeline-archive',
+      'weekly-checkin-tick',
       'mi1-job-health-sync',
       'integration-webhooks-dispatch-tick',
       'notifications-dispatch-tick',
@@ -112,7 +114,7 @@ describe('MI1 native integration-control wiring', () => {
       'chapter-leadership-claims-tick',
     ]);
     // Union Ground leaves dues, public meetings and the public directory's
-    // claims, ULP deadlines and SSO out (owner decision, 2026-10-13); the
+    // claims, ULP deadlines and SSO out; the
     // shared registry dropped their jobs, so the phones expose none of them.
     const names = PRODUCT_JOBS.map((job) => job.jobName);
     for (const retired of ['dues-reminders-dispatch-tick', 'dues-stripe-reconcile-tick', 'mi1-public-rsvp-retention', 'organization-claim-retention', 'casework-ulp-deadline-tick', 'sso-identity-link-sweep']) {
@@ -166,10 +168,10 @@ describe('MI1 native integration-control wiring', () => {
     const webNavigation = source('../../../../../src/lib/workspacePages.js');
     expect(webNavigation).toContain('base: "/m/integrations"');
     const instructions: Array<[NativeUiKey, string]> = [
-      ['Current provider status appears below. Open Integrations in the web app to make changes.',
-        'El estado actual de los proveedores aparece abajo. Abre Integraciones en la aplicación web para hacer cambios.'],
-      ['Open Integrations in the web app to change this connection.',
-        'Abre Integraciones en la aplicación web para cambiar esta conexión.'],
+      ['Each service’s status is below. Changes are made on the website, under Integrations.',
+        'El estado de cada servicio aparece abajo. Los cambios se hacen en el sitio web, en Integraciones.'],
+      ['To change this connection, use Integrations on the website.',
+        'Para cambiar esta conexión, usa Integraciones en el sitio web.'],
     ];
     for (const [english, spanish] of instructions) {
       expect(integrations).toContain(`t('${english}')`);

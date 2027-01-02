@@ -1,10 +1,11 @@
 import { useId } from "react";
 import { Clock3 } from "lucide-react";
-import { taskKey } from "../lib/kanban.js";
-import { localeFor } from "../lib/i18n.js";
+import "./taskDeadlines.css";
+import { taskKey, taskStatusLabel } from "../lib/kanban.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
 import {
   classifyDeadline,
-  localDateKey,
   parseLocalDateKey,
 } from "../lib/taskSchedule.js";
 
@@ -15,11 +16,6 @@ const DEADLINE_BUCKETS = [
   ["later", "tasks.deadline.later"],
   ["completed", "tasks.deadline.completed"],
 ];
-
-function formatShortDate(value, lang) {
-  return new Intl.DateTimeFormat(localeFor(lang), { month: "short", day: "numeric" })
-    .format(parseLocalDateKey(value));
-}
 
 function taskNumberRank(task) {
   return Number.isFinite(task.taskNumber) ? task.taskNumber : Number.MAX_SAFE_INTEGER;
@@ -48,10 +44,10 @@ export function TaskDeadlinesView({
   t,
   onOpen,
   onCreate,
-  today = new Date(),
+  today,
 }) {
   const headingPrefix = useId();
-  const todayKey = localDateKey(today);
+  const todayKey = useGroupCalendarDay({ chapterId }, today);
   const rows = tasks
     .filter((task) => doneVisible || task.status !== "done")
     .flatMap((task) => {
@@ -104,12 +100,12 @@ export function TaskDeadlinesView({
                       <article className="tasks-work-row" key={task.id} data-status={task.status} data-urgency={state}>
                         <time dateTime={task.dueDate}>
                           <Clock3 className="tasks-work-row__clock" size={13} aria-hidden="true" />
-                          {formatShortDate(task.dueDate, lang)}
+                          {formatCalendarDay(task.dueDate, lang)}
                         </time>
                         <span className="tasks-work-row__copy">
                           <strong>{task.title}</strong>
                           {task.unitName && <span>{task.unitName}</span>}
-                          <small>{[key, task.workstream, t(`tasks.status.${task.status}`)].filter(Boolean).join(" · ")}</small>
+                          <small>{[key, task.workstream, taskStatusLabel(t, task.status)].filter(Boolean).join(" · ")}</small>
                           <span className="tasks-work-row__assignee">
                             {assigneeText(task, t("tasks.unassigned"))}
                           </span>

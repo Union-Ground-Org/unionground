@@ -3,7 +3,11 @@
 // component, the SAMPLE demo desk and the tests share one set of rules. The
 // database (private.setting_value_valid) stays the authority; validValue()
 // mirrors it so the page can explain a bad value before the round trip.
+import { CASE_TYPE_CATALOG_RESOURCE, normalizeCaseTypeCatalog } from "./caseTypes.js";
 import { customNavLinkSettingValid } from "./customNavLinks.js";
+import { formatCount } from "./formatCount.js";
+import { DEFAULT_MANAGEMENT_CATEGORIES, MANAGEMENT_CATEGORY_KEY, managementCategoryMessageKey } from "./configurableThresholds.js";
+import { DEFAULT_SUGGESTED_QUESTIONS, SUGGESTED_QUESTION_LIST_KEYS, isDefaultSuggestedQuestionList } from "../features/compass/suggestedQuestions.js";
 
 export const SETTING_CATEGORIES = Object.freeze([
   "general", "security", "engagement_voice", "guidance_onboarding", "home",
@@ -16,8 +20,9 @@ export const TEXT_LIST_MAX_ITEMS = 50;
 export const TEXT_LIST_ITEM_MAX = 80;
 
 // Switches and limits the inert database still registers for
-// features that Union Ground leaves out (passkey, PIN and SSO sign-in, the
-// dues reminder job and its delay, ULP deadlines, grievance procedures, the
+// features that Union Ground leaves out (passkey, PIN and SSO sign-in, dues
+// and its reminder job, the civic watchlist, release time, the public union
+// forms catalog, ULP deadlines, grievance procedures, the
 // membership card's Google Wallet pass). The admin page never offers them: a
 // control for a feature the product does not have would only mislead.
 export const LEFT_OUT_SETTING_KEYS = Object.freeze(new Set([
@@ -26,6 +31,13 @@ export const LEFT_OUT_SETTING_KEYS = Object.freeze(new Set([
   "features.security.member_pin_restricted_sessions",
   "features.security.member_pin_signin",
   "features.security.sso",
+  "features.civic.watchlist",
+  "features.dues.enabled",
+  "features.release_time.tracker",
+  "features.release_time.period_report",
+  "features.public_pages.catalog_fillable_forms_public",
+  "limits.security.member_pin_lockout_attempts",
+  "limits.security.member_pin_lockout_minutes",
   "features.notifications.dues_reminders",
   "limits.notifications.dues_reminder_days_past_due",
   "features.casework.ulp_deadline",
@@ -35,7 +47,7 @@ export const LEFT_OUT_SETTING_KEYS = Object.freeze(new Set([
 
 export function isLeftOutSetting(item) {
   const key = String(item?.key ?? "");
-  return LEFT_OUT_SETTING_KEYS.has(key) || key.startsWith("casework.ulp.");
+  return LEFT_OUT_SETTING_KEYS.has(key) || key.startsWith("casework.ulp.") || key.startsWith("limits.casework.ulp_");
 }
 
 export function settingCategory(item) {
@@ -202,22 +214,75 @@ export function sameValue(left, right) {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 
-export function formatSettingValue(t, item, value) {
+function sameList(left, right) {
+  return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
+// A list left exactly at the product's built-in default reads in the
+// reader's language, as Compass and Casework show it; a list an organization
+// entered, even one that differs only in order or one entry, stays as typed.
+function builtInListLabels(t, item, value) {
+  if (item?.key === MANAGEMENT_CATEGORY_KEY && sameList(value, DEFAULT_MANAGEMENT_CATEGORIES)) {
+    return value.map((category) => {
+      const key = managementCategoryMessageKey(category);
+      const label = t(key);
+      return label && label !== key ? label : category;
+    });
+  }
+  const role = Object.keys(SUGGESTED_QUESTION_LIST_KEYS).find((name) => SUGGESTED_QUESTION_LIST_KEYS[name] === item?.key);
+  if (role && isDefaultSuggestedQuestionList(value, role)) {
+    return DEFAULT_SUGGESTED_QUESTIONS[role].map((question, index) => {
+      const key = `compass.suggested.${role}.${index + 1}`;
+      const label = t(key);
+      return label && label !== key ? label : question;
+    });
+  }
+  return null;
+}
+
+// The entries of a list setting as the reader sees them.
+export function settingListLabels(t, item, value) {
+  if (!Array.isArray(value)) return [];
+  if (!isChoiceList(item)) return builtInListLabels(t, item, value) ?? value;
+  return value.map((entry) => enumOptionLabel(t, item, String(entry)));
+}
+
+// Whole numbers read with the reader's separators,
+// "20,000" and "100–100,000", never "20000".
+export function formatSettingValue(t, item, value, lang = "en") {
   if (value == null) return "—";
   if (item?.kind === "boolean" || typeof value === "boolean") return value ? t("admin.config.on") : t("admin.config.off");
   if (Array.isArray(value)) {
-    if (!isChoiceList(item)) return value.join(", ");
-    return value.length ? value.map((entry) => enumOptionLabel(t, item, String(entry))).join(", ") : "—";
+    if (!isChoiceList(item)) return settingListLabels(t, item, value).join(", ");
+    return value.length ? settingListLabels(t, item, value).join(", ") : "—";
   }
   if (isEnum(item)) return enumOptionLabel(t, item, String(value));
+  if (item?.kind === "integer" && Number.isInteger(value)) return formatCount(value, lang);
   return String(value);
 }
 
-export function boundsText(t, item) {
+// A default list longer than this is named by its
+// count on the row's facts line; the entries themselves sit one click away.
+export const DEFAULT_LIST_SHOWN_IN_FULL = 3;
+
+export function defaultListCounted(item) {
+  return Array.isArray(item?.defaultValue) && item.defaultValue.length > DEFAULT_LIST_SHOWN_IN_FULL;
+}
+
+export function defaultFactText(t, item, lang = "en") {
+  if (defaultListCounted(item)) return t("admin.config.defaultCount", { count: formatCount(item.defaultValue.length, lang) });
+  // A blank default (an unset link label or address) printed a bare
+  // "Default:"; leave the line out instead.
+  const value = formatSettingValue(t, item, item?.defaultValue, lang);
+  return value.trim() ? t("admin.config.default", { value }) : "";
+}
+
+export function boundsText(t, item, lang = "en") {
   if (item?.kind === "integer") {
-    if (item.minimum != null && item.maximum != null) return t("admin.config.range", { min: item.minimum, max: item.maximum });
-    if (item.minimum != null) return t("admin.config.min", { min: item.minimum });
-    if (item.maximum != null) return t("admin.config.max", { max: item.maximum });
+    const number = (value) => formatCount(value, lang);
+    if (item.minimum != null && item.maximum != null) return t("admin.config.range", { min: number(item.minimum), max: number(item.maximum) });
+    if (item.minimum != null) return t("admin.config.min", { min: number(item.minimum) });
+    if (item.maximum != null) return t("admin.config.max", { max: number(item.maximum) });
   }
   if (item?.kind === "text_list") {
     return t("admin.config.listBounds", {
@@ -259,8 +324,8 @@ export const MEMBER_ORGANIZATION_CONFIGURATION_RESOURCE = "rpc:get_member_organi
 // The admin plane's label save. The page follows the saved name at once, and
 // the cached configuration read is dropped, so the next page load fetches the
 // saved name instead of rebuilding the shell from the copy read before the
-// save (REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103,
-// gate finding r3s1). A save that answers after the session or scope changed
+// save (REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103).
+// A save that answers after the session or scope changed
 // leaves both alone.
 export function liveOrganizationLabelApi({ save, guardRef, loaderRef, setData }) {
   return {
@@ -282,6 +347,25 @@ export function liveOrganizationLabelApi({ save, guardRef, loaderRef, setData })
           },
         };
       });
+      return result;
+    },
+  };
+}
+
+// The admin plane's
+// case type save. The session's catalog takes the list the server answers
+// with, so pickers and labels follow at once, and the cached catalog read is
+// dropped so the next loader pass reads it fresh. A save that answers after
+// the session or scope changed leaves both alone.
+export function liveOrganizationCaseTypesApi({ save, guardRef, loaderRef, setData }) {
+  return {
+    saveOrganizationCaseType: async (action, key, labelEn = null, labelEs = null) => {
+      const operation = guardRef.current.captureOperation();
+      const result = await save(action, key, labelEn, labelEs);
+      if (!operation.isCurrent()) return undefined;
+      loaderRef.current?.invalidateResources([CASE_TYPE_CATALOG_RESOURCE]);
+      const catalog = normalizeCaseTypeCatalog(result?.caseTypes);
+      if (catalog) setData((current) => (current ? { ...current, organizationCaseTypes: catalog, organizationCaseTypesUnavailable: false } : current));
       return result;
     },
   };

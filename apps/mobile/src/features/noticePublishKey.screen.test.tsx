@@ -17,6 +17,9 @@ const port = vi.hoisted(() => ({
   loseNext: 0,
   uuid: 0,
 }));
+// #14696: the decision guide parts open the shared sheet; this screen's guide cases live in their own tests.
+vi.mock('../components/DecisionGuideView', async () => (await import('../testing/decisionGuideStandIn')).decisionGuideViewStandIn);
+vi.mock('./DecisionGuideEditor', async () => (await import('../testing/decisionGuideStandIn')).decisionGuideEditorStandIn);
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 vi.mock('../components/ui', () => import('../testing/uiStandIn'));
 vi.mock('../components/CaseRowPressable', () => ({ CaseRowPressable: () => null }));
@@ -65,6 +68,8 @@ describe.each(PLATFORMS)('Send pressed again after a lost reply on %s', (os) => 
     setPlatform(os);
     screen = await render(h(StewardDeskSectionsScreen, { featureKey: 'steward-broadcasts' }));
     await settle();
+    // #12816: Steward broadcasts opens on New broadcast.
+    await press(getExposed(screen.container, 'New broadcast')); await settle();
     await type(getExposed(screen.container, 'Broadcast title'), 'Contract vote');
     await type(getExposed(screen.container, 'Broadcast message'), 'Polls open at noon in the union hall.');
     port.loseNext = 1;
@@ -72,7 +77,7 @@ describe.each(PLATFORMS)('Send pressed again after a lost reply on %s', (os) => 
     await settle();
     // The reply was lost: the composer keeps the draft, locked and unconfirmed,
     // and Send again retries it with the draft's key (#9099 part 2, #9220).
-    expect((getExposed(screen.container, 'Broadcast title') as HTMLInputElement).value).toBe('Contract vote');
+    expect(getExposed(screen.container, 'Contract vote')).toBeTruthy();
     await press(getExposed(screen.container, 'Send again'));
     await settle();
     expect(port.calls).toHaveLength(2);

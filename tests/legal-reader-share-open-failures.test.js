@@ -43,6 +43,8 @@ describe("legal reader share and website-open honesty", () => {
     expect(openOutcome({ ok: false, url, error: new Error("cannot open") })).toEqual({
       status: "failed",
       notice: openFailedNotice(url),
+      // #15531: the screen names this page in the reader's language.
+      url,
     });
     expect(openFailedNotice(url)).toContain(url);
   });

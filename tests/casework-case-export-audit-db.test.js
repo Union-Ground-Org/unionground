@@ -312,7 +312,7 @@ live("casework case export audit", () => {
       await client.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,$2,$3)", [org, `export-proof-${org}`, firstUser]);
       await client.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,$1,$1,$2,false,9901)", [chapter, org]);
       // Keep the negative controls in the leadership-selected assigned-only mode.
-      await client.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false)", [chapter]);
+      await client.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [chapter]);
       await client.query("insert into public.org_security_policy(id,organization_id,require_staff_mfa) values(true,$1,true)", [org]);
       for (const [user, , roles] of people) {
         await client.query("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [org, user]);

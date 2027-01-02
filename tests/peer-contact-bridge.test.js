@@ -44,6 +44,13 @@ describe("peer contact companion bridge", () => {
     expect(JSON.stringify(projection)).not.toContain("secret-user");
   });
 
+  // #15899: App keeps the list through this projection after every local change.
+  it("keeps why a conversation is closed, and leaves any other word out without refusing the list", () => {
+    const read = (closedReason) => sanitizePeerContactProjection({ ...valid, conversations: [{ ...valid.conversations[0], state: "closed", closedReason }] })?.conversations[0];
+    for (const reason of ["rep_coverage_ended", "own_coverage_ended"]) expect(read(reason)).toEqual({ ...valid.conversations[0], state: "closed", closedReason: reason });
+    for (const other of [null, undefined, "", "a_later_reason", 7, { text: "x" }]) expect(read(other)).toEqual({ ...valid.conversations[0], state: "closed" });
+  });
+
   it("accepts the fail-closed empty projection and all server request statuses", () => {
     expect(sanitizePeerContactProjection({ available: false, unavailable: true, canRequest: false, code: "", incoming: [], outgoing: [], conversations: [] }))
       .toEqual({ available: false, unavailable: true, canRequest: false, code: "", incoming: [], outgoing: [], conversations: [] });
@@ -94,4 +101,21 @@ describe("peer contact companion bridge", () => {
     circular.loop = circular;
     expect(sanitizePeerContactProjection(circular)).toBeNull();
   });
+});
+
+
+it("preserves only the viewer's unread projection, without a read receipt", () => {
+  const chat = { ...valid.conversations[0], unreadCount: 2, readByOther: true,
+    messages: [{ ...valid.conversations[0].messages[0], unread: true, readAt: "private-time" }] };
+  const result = sanitizePeerContactProjection({ ...valid, conversations: [chat] });
+  expect(result.conversations[0].unreadCount).toBe(2);
+  expect(result.conversations[0].messages[0].unread).toBe(true);
+  expect(JSON.stringify(result)).not.toMatch(/readByOther|readAt|private-time/);
+  expect(sanitizePeerContactProjection({ ...valid, conversations: [{ ...chat,
+    messages: [{ ...chat.messages[0], sentByMe: true }] }] }).conversations[0].messages[0].unread).toBe(false);
+  for (const unreadCount of [-1, 1.5, "2", null, Infinity]) {
+    expect(sanitizePeerContactProjection({ ...valid, conversations: [{ ...chat, unreadCount }] })).toBeNull();
+  }
+  expect(sanitizePeerContactProjection({ ...valid, conversations: [{ ...chat,
+    messages: [{ ...chat.messages[0], unread: "true" }] }] })).toBeNull();
 });

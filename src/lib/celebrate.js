@@ -1,25 +1,19 @@
 import confetti from "canvas-confetti";
+import { prefersReducedMotion } from "./reducedMotion.js";
 
-// REQ-UG-MILESTONE-CONFETTI-CELEBRATIONS-20261102: one brief,
-// restrained celebration for confirmed milestones, in the aubergine-and-gold
-// identity. A small burst for a smaller milestone, two side cannons for a
-// major one. canvas-confetti draws on its own fixed, pointer-events: none
-// canvas, so nothing here takes focus, intercepts input or widens the page.
-// The CSS reduced-motion guard cannot reach a canvas, so this checks the
-// preference itself and draws nothing; the caller's success text stays.
+// One brief,
+// restrained celebration for confirmed milestones, in the person's own look.
+// A small burst for a smaller milestone, two side cannons for a major one.
+// canvas-confetti draws on its own fixed, pointer-events: none canvas, so
+// nothing here takes focus, intercepts input or widens the page. The CSS
+// reduced-motion guard cannot reach a canvas, so this checks the preference
+// itself and draws nothing; the caller's success text stays.
 
-// Identity tokens (sg-tokens.css): aubergine, its gradient end, picket gold
-// and soft gold. Read at fire time so a token change needs no edit here.
+// The look's live brand and gold tokens (sg-tokens.css, or the reward
+// palette in force), read at fire time so a look change needs no edit here.
+// A milestone never takes the rainbow: that is the redemption's alone (2.6).
 const COLOR_TOKENS = Object.freeze(["--sg-light-brand", "--sg-light-brand-2", "--sg-light-accent", "--sg-color-gold-soft"]);
 
-function prefersReducedMotion() {
-  try {
-    return typeof window !== "undefined" && typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
-  } catch {
-    return false;
-  }
-}
 
 // A browser (or test DOM) without a 2D canvas would throw from the library's
 // animation frame; such a page simply gets no particles.

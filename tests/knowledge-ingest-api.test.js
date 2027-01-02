@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler from "../api/knowledge-ingest.js";
+
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
@@ -39,44 +41,62 @@ afterEach(() => {
 });
 
 describe("knowledge ingest API", () => {
-  // Union Ground has no CBA ingest. A
-  // document filed under the contract category is chunked for search like any
-  // other, and the inert contract-article draft writer is never called.
-  it("indexes a contract-category document without minting contract-article drafts", async () => {
-    const bytes = Buffer.from("ARTICLE I Recognition\nThe employer recognizes the unit.\nARTICLE II Hours\nSchedules post Friday.");
-    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
-      if (String(url).includes("authorize_private_upload_inspection")) {
-        return rpcResponse({ fileId: FILE_ID, current: true });
-      }
-      if (String(url).includes("authorize_knowledge_ingest")) {
-        return rpcResponse({
-          organizationId: "organization-1",
-          actorUserId: "actor-1",
-          chapterId: "harbor-campaign",
-          fileId: FILE_ID,
-          bucketId: "knowledge",
-          objectName: "organization-1/agreement.txt",
-          fileName: "agreement.txt",
-          mimeType: "text/plain",
-          byteSize: bytes.length,
-          contentSha256: null,
-          category: "contract",
-        });
-      }
-      if (String(url).includes("/storage/v1/object/authenticated/")) {
-        return {
-          ok: true,
-          status: 200,
-          arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-        };
-      }
-      if (String(url).includes("record_knowledge_conversion")) {
-        return rpcResponse({ id: "33333333-3333-4333-8333-333333333333", attempt: 1, changeKind: "initial", outcome: "succeeded" });
-      }
-      if (String(url).includes("replace_knowledge_source_chunks")) {
-        return rpcResponse({ id: SOURCE_ID, status: "healthy", chunkCount: 1 });
-      }
-      throw new Error(`unexpected request: ${url} ${options.method || "GET"}`);
+  it.each([
+    ["shared-demo-practice-only", { error: "not authorized", hint: "shared-demo-practice-only" }],
+    ["private driver hint", { error: "not authorized" }],
+  ])("handles an authorization refusal with hint %s before reading a file", async (hint, body) => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ code: "42501", hint, message: "raw driver refusal" }), { status: 403 }));
+    vi.stubGlobal("fetch", fetcher);
+    const response = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: "Bearer member-access-token", host: "app.unionground.test" },
+      body: { sourceId: SOURCE_ID } }, response);
+    expect(response.statusCode).toBe(403);
+    expect(JSON.parse(response.body)).toEqual(body);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("answers a source that is missing or in another organization as a refusal, though PostgREST delivers P0002 as a 500", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ code: "P0002", message: "not found" }), { status: 500 }));
+    vi.stubGlobal("fetch", fetcher);
+    const response = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: "Bearer member-access-token", host: "app.unionground.test" }, body: { sourceId: SOURCE_ID } }, response);
+    expect(response.statusCode).toBe(403);
+    expect(JSON.parse(response.body)).toEqual({ error: "not authorized" });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("answers a permission call that never gives a verdict as an outage and reads no file", async () => {
+    const fetcher = vi.fn(async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); });
+    vi.stubGlobal("fetch", fetcher);
+    const response = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: "Bearer member-access-token", host: "app.unionground.test" }, body: { sourceId: SOURCE_ID } }, response);
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body).error).toMatch(/unavailable/);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[0][0])).toContain("authorize_knowledge_ingest");
+  });
+
+  it("stages separate articles from coordinate-labelled XLSX contract cells", async () => {
+    const values = [["ARTICLE I Recognition", "a".repeat(60_000)], ["ARTICLE II Hours", "b".repeat(60_000)]];
+    const rows = values.map(([heading, body], index) => `<row><c r="A${index + 1}" t="inlineStr"><is><t>${heading}</t></is></c>`
+      + `<c r="B${index + 1}" t="inlineStr"><is><t>${body}</t></is></c></row>`).join("");
+    const bytes = zipSync({ "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData>${rows}</sheetData></worksheet>`) });
+    vi.stubGlobal("fetch", vi.fn(async url => {
+      if (String(url).includes("authorize_private_upload_inspection")) return rpcResponse({ fileId: FILE_ID, current: true });
+      if (String(url).includes("authorize_knowledge_ingest")) return rpcResponse({
+        organizationId: "organization-1", actorUserId: "actor-1", chapterId: "chapter-1",
+        fileId: FILE_ID, bucketId: "knowledge", objectName: "organization-1/contract.xlsx",
+        fileName: "contract.xlsx", mimeType: "", byteSize: bytes.length, contentSha256: null, category: "contract",
+        inspectedSha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      if (String(url).includes("/storage/v1/object/authenticated/")) return {
+        ok: true, status: 200,
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      };
+      if (String(url).includes("record_knowledge_conversion")) return rpcResponse({ id: "conversion-1" });
+      if (String(url).includes("replace_knowledge_source_chunks")) return rpcResponse({ id: SOURCE_ID, status: "healthy", chunkCount: 1 });
+      if (String(url).includes("replace_cba_knowledge_drafts")) return rpcResponse({ articleCount: 2 });
+      throw new Error(`unexpected request: ${url}`);
     }));
 
     const response = responseRecorder();
@@ -92,7 +112,7 @@ describe("knowledge ingest API", () => {
     expect(urls.filter((url) => url.includes("replace_knowledge_source_chunks"))).toHaveLength(1);
     expect(urls.some((url) => /cba/i.test(url))).toBe(false);
     const chunkCall = global.fetch.mock.calls.find(([url]) => String(url).includes("replace_knowledge_source_chunks"));
-    expect(JSON.parse(chunkCall[1].body).p_chunks.join(" ")).toContain("The employer recognizes the unit.");
+    expect(JSON.parse(chunkCall[1].body).p_chunks.join(" ")).toContain("ARTICLE I Recognition");
     const provenance = global.fetch.mock.calls.find(([url]) => String(url).includes("record_knowledge_conversion"));
     expect(JSON.parse(provenance[1].body).p_conversion.metadata).not.toHaveProperty("articleCount");
   });
@@ -123,6 +143,7 @@ describe("knowledge ingest API", () => {
           mimeType: "text/plain",
           byteSize: bytes.length,
           contentSha256: null,
+          inspectedSha256: createHash("sha256").update(bytes).digest("hex"),
           category: "policy",
         });
       }
@@ -206,6 +227,7 @@ describe("knowledge ingest API", () => {
             fileName: "source.txt",
             mimeType: "text/plain",
             byteSize: 8,
+            inspectedSha256: "a".repeat(64),
             contentSha256: null,
             category: "policy",
           });

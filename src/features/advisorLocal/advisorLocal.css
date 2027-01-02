@@ -1,0 +1,112 @@
+/* "Your local" on the Advisor desk and a chapter's page. Values are the
+   promo package's, through the --sg-light-* tokens. */
+.advisor-local {
+  padding: clamp(16px, 2.8vw, 28px);
+}
+
+.advisor-local > :is(h2, p) {
+  margin-top: 0;
+}
+
+.advisor-local__chapters {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.advisor-local__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card-2);
+  overflow-wrap: anywhere;
+}
+
+.advisor-local__name {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  color: var(--sg-light-brand-text);
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.advisor-local__facts {
+  grid-column: 1;
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+}
+
+.advisor-local__marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-content: flex-end;
+}
+
+.advisor-local__mark {
+  padding: 5px 10px;
+  border-radius: var(--sg-radius-pill);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.advisor-local__mark--late {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+
+.advisor-local__mark--clear {
+  background: var(--sg-light-ok-soft);
+  color: var(--sg-light-ok);
+}
+
+.advisor-local__back,
+.advisor-local__when {
+  margin: 0;
+}
+
+.advisor-local__when {
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+}
+
+.advisor-local__tiles {
+  margin-top: 0;
+}
+
+.advisor-local__ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 14px 0 0;
+}
+
+.advisor-local__back a,
+.advisor-local__ways a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--sg-light-brand-text);
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .advisor-local__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .advisor-local__marks {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
+}

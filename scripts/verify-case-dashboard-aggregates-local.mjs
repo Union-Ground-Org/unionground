@@ -9,6 +9,8 @@
 // caller holds no grant for, or the cases a steward was never assigned — and
 // those three are the whole reason the tiles are computed server-side. So the
 // scope is proved against a real apply, per caller, per tile.
+import { deepStrictEqual } from "node:assert";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { assertDisposableProofUrl } from "./run-required-db-proofs.mjs";
 import { requireDatabaseUrl } from "./lib/required-database-url.mjs";
@@ -36,11 +38,20 @@ const ids = {
   caseRestricted: "50954000-0000-4000-8000-0000000000c4",
   caseResolved: "50954000-0000-4000-8000-0000000000c5",
   caseForeign: "50954000-0000-4000-8000-0000000000c6",
+  caseDueToday: "50954000-0000-4000-8000-0000000000c7",
+  caseOutsideLookahead: "50954000-0000-4000-8000-0000000000c8",
 };
 
 const CHAPTER = "p554";
 const FOREIGN_CHAPTER = "p554-foreign";
 const checks = [];
+const byStep = "select * from public.casework_dashboard_open_cases_by_step()";
+const dueSoon = "select * from public.casework_dashboard_deadlines_due_soon()";
+const overdue = "select * from public.casework_dashboard_overdue_deadlines()";
+const byAssignee = "select * from public.casework_dashboard_open_cases_by_assignee()";
+const openTiles = "select public.casework_dashboard_open_case_tiles() as value";
+const medians = "select * from public.casework_dashboard_median_days_per_step()";
+const priorMedians = "select * from public.case_dashboard_fixture_prior_median()";
 
 function assert(value, message) {
   if (!value) throw new Error(message);
@@ -83,6 +94,23 @@ async function rows(sql, values = []) {
   return (await client.query(sql, values)).rows;
 }
 
+async function verifyMedianParity(scenario) {
+  const current = await rows(medians);
+  deepStrictEqual(current, await rows(priorMedians), `Ordered median payload differs for ${scenario}`);
+  return current;
+}
+
+async function verifyOpenTileParity(scenario) {
+  const expected = {};
+  for (const [key, sql] of Object.entries({ by_step: byStep, due_soon: dueSoon, overdue, by_assignee: byAssignee })) {
+    const [{ value }] = await rows(`select coalesce(jsonb_agg(tile), '[]'::jsonb) as value from (${sql}) tile`);
+    expected[key] = value;
+  }
+  const [{ value }] = await rows(openTiles);
+  deepStrictEqual(value, expected, `Ordered open-tile payload differs for ${scenario}`);
+  return value;
+}
+
 async function verifiedIdentity(userId, email) {
   await client.query("insert into auth.users (id, email) values ($1, $2)", [userId, email]);
   await client.query(
@@ -104,6 +132,19 @@ async function verifiedIdentity(userId, email) {
 try {
   await client.connect();
   await client.query("begin");
+  // The reference is the prior installed body, retained in migration history.
+  // The function exists only inside this disposable fixture transaction.
+  const priorSql = readFileSync(new URL("../supabase/migrations/20261102005607_unit_committee_scoped_access.sql", import.meta.url), "utf8");
+  const priorDefinition = priorSql.match(/CREATE OR REPLACE FUNCTION public\.casework_dashboard_median_days_per_step\(\)[\s\S]+?\$function\$\s*;/)?.[0];
+  assert(priorDefinition, "Missing the installed median predecessor in migration history");
+  await client.query(priorDefinition.replace(
+    "CREATE OR REPLACE FUNCTION public.casework_dashboard_median_days_per_step()",
+    "CREATE FUNCTION public.case_dashboard_fixture_prior_median()",
+  ));
+  const [prior] = await rows("select md5(prosrc) as hash from pg_proc where oid = 'public.case_dashboard_fixture_prior_median()'::regprocedure");
+  assert(prior.hash === "7ee6dd9b2a390edcb8894c60d37f2880", "Median reference differs from the installed predecessor");
+  await client.query("revoke all on function public.case_dashboard_fixture_prior_median() from public, anon, service_role");
+  await client.query("grant execute on function public.case_dashboard_fixture_prior_median() to authenticated");
 
   // ---------------------------------------------------------------------
   // Tenant A: the chapter whose dashboards are under proof.
@@ -199,6 +240,10 @@ try {
   // ---------------------------------------------------------------------
   // Casework fixtures.
   // ---------------------------------------------------------------------
+  await asRole(client, "authenticated", ids.steward);
+  deepStrictEqual(await verifyOpenTileParity("an empty case queue"),
+    { by_step: [], due_soon: [], overdue: [], by_assignee: [] });
+  await client.query("reset role");
   const seedCase = async (id, ownerId, reference, step, status, chapterId, orgId) => {
     await client.query(
       `insert into public.member_cases(id,user_id,reference,title,case_type,step,status,chapter_id,organization_id,created_at)
@@ -237,22 +282,28 @@ try {
   );
 
   // Deadlines: two inside the seven-day window, one just outside it, two
-  // already missed, and one belonging to the other tenant.
-  const seedDeadline = async (caseId, orgId, chapterId, kind, interval, status = "active") => {
-    await client.query(
+  // already missed, and one belonging to the other tenant. The tiles count by
+  // calendar day on the case's own zone (#10235), so each deadline sits at
+  // local noon on its day: a run across a daylight-saving change keeps every
+  // bucket.
+  const seedDeadline = async (caseId, orgId, chapterId, kind, days, status = "active") => {
+    const inserted = await client.query(
       `insert into public.casework_deadlines(case_id,organization_id,chapter_id,kind,label,due_at,status,created_by)
-       values($1,$2,$3,$4,'Lane 5.4 proof deadline', now() + $5::interval, $6, $7)`,
-      [caseId, orgId, chapterId, kind, interval, status, ids.admin],
+       select c.id,$2,$3,$4,'Lane 5.4 proof deadline',
+              ((private.local_day(c.time_zone, now()) + $5::integer) + time '12:00') at time zone c.time_zone,$6,$7
+         from public.member_cases c where c.id = $1`,
+      [caseId, orgId, chapterId, kind, days, status, ids.admin],
     );
+    assert(inserted.rowCount === 1, `deadline fixture for ${caseId} was not written`);
   };
-  await seedDeadline(ids.caseOpenA, organizationId, CHAPTER, "filing", "2 days");
-  await seedDeadline(ids.caseOpenB, organizationId, CHAPTER, "response", "6 days");
-  await seedDeadline(ids.caseOpenC, organizationId, CHAPTER, "hearing", "9 days");
-  await seedDeadline(ids.caseOpenA, organizationId, CHAPTER, "filing", "-3 days");
-  await seedDeadline(ids.caseOpenC, organizationId, CHAPTER, "appeal", "-10 days");
-  await seedDeadline(ids.caseRestricted, organizationId, CHAPTER, "filing", "-1 days");
-  await seedDeadline(ids.caseForeign, ids.foreignOrg, FOREIGN_CHAPTER, "filing", "1 days");
-  await seedDeadline(ids.caseForeign, ids.foreignOrg, FOREIGN_CHAPTER, "appeal", "-5 days");
+  await seedDeadline(ids.caseOpenA, organizationId, CHAPTER, "filing", 2);
+  await seedDeadline(ids.caseOpenB, organizationId, CHAPTER, "response", 6);
+  await seedDeadline(ids.caseOpenC, organizationId, CHAPTER, "hearing", 9);
+  await seedDeadline(ids.caseOpenA, organizationId, CHAPTER, "filing", -3);
+  await seedDeadline(ids.caseOpenC, organizationId, CHAPTER, "appeal", -10);
+  await seedDeadline(ids.caseRestricted, organizationId, CHAPTER, "filing", -1);
+  await seedDeadline(ids.caseForeign, ids.foreignOrg, FOREIGN_CHAPTER, "filing", 1);
+  await seedDeadline(ids.caseForeign, ids.foreignOrg, FOREIGN_CHAPTER, "appeal", -5);
 
   // Step transitions: two in-window hops on one case plus an out-of-window hop
   // whose timestamp is what the second in-window hop must measure from, and a
@@ -264,6 +315,9 @@ try {
       [caseId, orgId, chapterId, fromStep, toStep, ids.admin, ageDays],
     );
   };
+  await asRole(client, "authenticated", ids.steward);
+  deepStrictEqual(await verifyMedianParity("a chapter without transitions"), []);
+  await client.query("reset role");
   // Case A: entered Step 1 at case creation (40 days ago), left it 30 days ago
   // -> 10 days in Step 1; then left Step 2 20 days ago -> 10 days in Step 2.
   await seedTransition(ids.caseOpenA, organizationId, CHAPTER, "Step 1", "Step 2", 30);
@@ -274,16 +328,11 @@ try {
   await seedTransition(ids.caseOpenC, organizationId, CHAPTER, "Step 1", "Step 2", 200);
   await seedTransition(ids.caseForeign, ids.foreignOrg, FOREIGN_CHAPTER, "Step 1", "Step 2", 5);
 
-  const byStep = "select * from public.casework_dashboard_open_cases_by_step()";
-  const dueSoon = "select * from public.casework_dashboard_deadlines_due_soon()";
-  const overdue = "select * from public.casework_dashboard_overdue_deadlines()";
-  const byAssignee = "select * from public.casework_dashboard_open_cases_by_assignee()";
-  const medians = "select * from public.casework_dashboard_median_days_per_step()";
-
   // ---------------------------------------------------------------------
   // 1. The coordinator's five tiles.
   // ---------------------------------------------------------------------
   await asRole(client, "authenticated", ids.coordinator);
+  await verifyOpenTileParity("the populated coordinator chapter");
   const steps = await rows(byStep);
   const stepCounts = Object.fromEntries(steps.map((row) => [row.step, Number(row.case_count)]));
   assert(stepCounts["Step 1"] === 1 && stepCounts["Step 2"] === 2,
@@ -294,11 +343,14 @@ try {
 
   const soon = await rows(dueSoon);
   const soonBuckets = soon.map((row) => Number(row.days_out)).sort((a, b) => a - b);
-  assert(soonBuckets.length === 2 && soonBuckets[0] === 2 && soonBuckets[1] === 6,
+  // One deadline per case, the one private.case_next_deadline selects
+  // (#10235): case A's two-day deadline sits behind its overdue one, and case
+  // C's ninth-day deadline behind its overdue appeal.
+  assert(soonBuckets.length === 1 && soonBuckets[0] === 6,
     `due-soon buckets wrong: ${JSON.stringify(soon)}`);
   assert(soon.every((row) => Number(row.deadline_count) === 1 && Number(row.case_count) === 1),
-    "each due-soon bucket holds exactly its own deadline");
-  record("deadlines due soon covers exactly the next seven days and drops the ninth-day deadline and the other tenant's");
+    "each due-soon bucket holds exactly its own case's next deadline");
+  record("deadlines due soon counts each case's next deadline inside the next seven days and drops the other tenant's");
 
   const missed = await rows(overdue);
   const missedKinds = Object.fromEntries(missed.map((row) => [row.kind, Number(row.deadline_count)]));
@@ -317,7 +369,7 @@ try {
     "the assignee tile returns the assignment's own user id for the deep link");
   record("open cases per assignee counts steward and coordinator assignments separately and names the unassigned remainder");
 
-  const median = await rows(medians);
+  const median = await verifyMedianParity("a populated coordinator chapter");
   const medianByStep = Object.fromEntries(median.map((row) => [row.step, Number(row.median_days)]));
   const countByStep = Object.fromEntries(median.map((row) => [row.step, Number(row.transition_count)]));
   assert(countByStep["Step 1"] === 2 && countByStep["Step 2"] === 1,
@@ -329,31 +381,33 @@ try {
   record("median days per step measures from the entering transition, honours the 90-day window, and excludes the other tenant");
 
   // ---------------------------------------------------------------------
-  // 2. Leadership controls steward visibility. The October 31 ruling makes
-  // all ordinary grievances in scope the default; switching it off restores
-  // the earlier assignment-only view without exposing restricted cases.
+  // 2. Leadership controls steward visibility. #14648 makes the assigned cases a steward's default; the chapter's
+  // Admin may open every ordinary grievance in scope, never a restricted one.
+  // (It replaces the October 31 ruling, under which the chapter was the default.)
   // ---------------------------------------------------------------------
-  await asRole(client, "authenticated", ids.steward);
-  const defaultStewardSteps = await rows(byStep);
-  assert(defaultStewardSteps.reduce((total, row) => total + Number(row.case_count), 0) === 3
-    && !defaultStewardSteps.some((row) => row.step === "Step 4"),
-    `default steward scope covers ordinary chapter cases only, got ${JSON.stringify(defaultStewardSteps)}`);
-  record("the default steward tiles cover ordinary chapter grievances and keep restricted cases private");
-  await asRole(client, "authenticated", ids.admin);
-  await client.query("select public.set_chapter_access_policy($1,false,'chapter')", [CHAPTER]);
   await asRole(client, "authenticated", ids.steward);
   const stewardSteps = await rows(byStep);
   assert(stewardSteps.length === 1 && stewardSteps[0].step === "Step 1" && Number(stewardSteps[0].case_count) === 1,
-    `a steward must see only assigned cases, got ${JSON.stringify(stewardSteps)}`);
+    `a steward must see only assigned cases by default, got ${JSON.stringify(stewardSteps)}`);
   const stewardAssignees = await rows(byAssignee);
   assert(stewardAssignees.length === 1 && stewardAssignees[0].assignee_role === "steward",
     `a steward's assignee tile must not enumerate the chapter, got ${JSON.stringify(stewardAssignees)}`);
   const stewardOverdue = await rows(overdue);
+  await verifyMedianParity("default (assignment-only) Steward scope");
+  await verifyOpenTileParity("default (assignment-only) Steward scope");
   assert(stewardOverdue.length === 1 && stewardOverdue[0].kind === "filing",
     `a steward's overdue tile must stay assignee-scoped, got ${JSON.stringify(stewardOverdue)}`);
-  record("the steward's tiles stay assignee-scoped rather than widening to the chapter");
+  record("the default steward tiles stay assignee-scoped rather than widening to the chapter");
   await asRole(client, "authenticated", ids.admin);
-  await client.query("select public.set_chapter_access_policy($1,true,'chapter')", [CHAPTER]);
+  await client.query("select public.set_chapter_access_policy($1,true,'chapter',jsonb_build_object('steward_grievances',false,'steward_breadth','chapter'))", [CHAPTER]);
+  await asRole(client, "authenticated", ids.steward);
+  const openedStewardSteps = await rows(byStep);
+  await verifyMedianParity("opened Steward scope");
+  await verifyOpenTileParity("opened Steward scope");
+  assert(openedStewardSteps.reduce((total, row) => total + Number(row.case_count), 0) === 3
+    && !openedStewardSteps.some((row) => row.step === "Step 4"),
+    `an opened steward scope covers ordinary chapter cases only, got ${JSON.stringify(openedStewardSteps)}`);
+  record("a chapter that opens steward reading shows its ordinary grievances and keeps restricted cases private");
 
   // ---------------------------------------------------------------------
   // 3. Non-staff callers and the other tenant.
@@ -361,15 +415,22 @@ try {
   await asRole(client, "authenticated", ids.plainMember);
   for (const [label, sql] of [
     ["member_by_step", byStep], ["member_due_soon", dueSoon], ["member_overdue", overdue],
-    ["member_by_assignee", byAssignee], ["member_medians", medians],
+    ["member_by_assignee", byAssignee], ["member_medians", medians], ["member_prior_medians", priorMedians],
+    ["member_open_tiles", openTiles],
   ]) await expectSqlstate(client, label, sql, [], "42501");
   record("a member without a chapter staff role is refused every dashboard aggregate with 42501");
+
+  await asRole(client, "authenticated", ids.steward, "aal1");
+  await expectSqlstate(client, "steward_aal1_median", medians, [], "42501");
+  await expectSqlstate(client, "steward_aal1_prior_median", priorMedians, [], "42501");
+  await expectSqlstate(client, "steward_aal1_open_tiles", openTiles, [], "42501");
 
   await asRole(client, "authenticated", ids.outsider);
   const foreignSteps = await rows(byStep);
   assert(foreignSteps.length === 1 && Number(foreignSteps[0].case_count) === 1,
     `the other tenant must see only its own chapter, got ${JSON.stringify(foreignSteps)}`);
-  const foreignMedian = await rows(medians);
+  const foreignMedian = await verifyMedianParity("the coordinator in the isolated tenant");
+  await verifyOpenTileParity("the coordinator in the isolated tenant");
   assert(foreignMedian.length === 1 && Number(foreignMedian[0].transition_count) === 1,
     `the other tenant's median must contain only its own transition, got ${JSON.stringify(foreignMedian)}`);
   record("a coordinator in a second organization reads that organization's casework and nothing of the first's");
@@ -377,13 +438,31 @@ try {
   await asRole(client, "anon");
   for (const [label, sql] of [
     ["anon_by_step", byStep], ["anon_due_soon", dueSoon], ["anon_overdue", overdue],
-    ["anon_by_assignee", byAssignee], ["anon_medians", medians],
+    ["anon_by_assignee", byAssignee], ["anon_medians", medians], ["anon_open_tiles", openTiles],
   ]) await expectSqlstate(client, label, sql, [], "42501");
   record("anon holds no execute privilege on any of the five aggregates");
 
   // ---------------------------------------------------------------------
   // 4. A restricted case returns to the tile when a grant is issued.
   // ---------------------------------------------------------------------
+  await client.query("reset role");
+  await client.query("update public.member_cases set created_at = now() - interval '150 days' where id = $1", [ids.caseResolved]);
+  await seedTransition(ids.caseResolved, organizationId, CHAPTER, "Resolved earlier step", "Resolved measured step", 100);
+  await seedTransition(ids.caseResolved, organizationId, CHAPTER, "Resolved measured step", "Resolved final step", 30);
+  await seedTransition(ids.caseRestricted, organizationId, CHAPTER, "Restricted measured step", "Step 5", 15);
+  await client.query("update public.member_cases set deadline = private.local_day(time_zone, now()) + 5 where id = $1", [ids.caseOpenB]);
+  await seedCase(ids.caseDueToday, ids.memberA, "P554-7", "Step 1", "active", CHAPTER, organizationId);
+  await seedCase(ids.caseOutsideLookahead, ids.memberA, "P554-8", "Step 1", "active", CHAPTER, organizationId);
+  await client.query("update public.member_cases set deadline = private.local_day(time_zone, now()) where id = $1", [ids.caseDueToday]);
+  await client.query("update public.member_cases set deadline = private.local_day(time_zone, now()) + 7 where id = $1", [ids.caseOutsideLookahead]);
+  await asRole(client, "authenticated", ids.coordinator);
+  const beforeGrant = await verifyMedianParity("resolved history and an ungranted restricted case");
+  assert(beforeGrant.some((row) => row.step === "Resolved measured step" && Number(row.median_days) === 70),
+    "Resolved median must start from the entering transition before the 90-day window");
+  assert(!beforeGrant.some((row) => row.step === "Restricted measured step"),
+    "Restricted history without a grant must stay out of the median");
+  const openBeforeGrant = await verifyOpenTileParity("case-date precedence without a restricted grant");
+  deepStrictEqual(openBeforeGrant.due_soon.map(({ days_out }) => days_out), [0, 5]);
   await client.query("reset role");
   await client.query(
     `insert into public.casework_access_grants(case_id, organization_id, chapter_id, grantee_user_id, granted_by, reason)
@@ -395,6 +474,12 @@ try {
   assert(grantedSteps.some((row) => row.step === "Step 4" && Number(row.case_count) === 1),
     `a granted restricted case must re-enter the tile, got ${JSON.stringify(grantedSteps)}`);
   record("an explicit casework access grant is what returns a restricted case to the dashboards, not the dashboards' own scope");
+  const afterGrant = await verifyMedianParity("a restricted case with an active grant");
+  assert(afterGrant.some((row) => row.step === "Restricted measured step" && Number(row.transition_count) === 1),
+    "An active grant must include the restricted case's measured step");
+  record("the ordered median matches the installed predecessor, including resolved history and authentication refusals");
+  await verifyOpenTileParity("a restricted case with an active grant");
+  record("one open-tile read matches all four legacy payloads, including empty queues, next deadlines, grants and refusals");
 
   await client.query("reset role");
   await client.query("rollback");

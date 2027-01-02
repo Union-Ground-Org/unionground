@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { canOpenFeature, FEATURE_KEYS, isStaffOnlyFeatureKey } from '../../lib/featureCatalog';
+import { canOpenFeature, canOpenPreviewFeature, FEATURE_KEYS, isStaffOnlyFeatureKey } from '../../lib/featureCatalog';
 import {
   buildNativeQaActor,
   createQaRpcAdapter,
@@ -31,6 +31,7 @@ describe('CR-018 native Q&A wiring', () => {
     const run = new Function('qaText', 'language', 'mutate', 'qa', 'idempotencyKey', 'idempotencyKeys',
       'setTitle', 'setBody', 'setReply', 'canOfficialReplyOnQa', 'requests',
       `const title = 'Question title', body = 'Question details', reply = 'Reply details';
+       const sendAsk = (work) => work(), sendReplyWords = sendAsk, provesNotPosted = {};
        const selected = { id: 'question-1' }, qaActor = {}, actor = { userId: 'member-a' }, confirmedOwner = { workspace: 'scope-a' };
        ${handlers}
        return (async () => { await postQuestion(); await postReply(); })();`);
@@ -54,8 +55,8 @@ describe('CR-018 native Q&A wiring', () => {
 
   it('registers the worker Q&A destination without staff-only gating', () => {
     expect(FEATURE_KEYS).toContain('qa');
-    expect(canOpenFeature('preview', 'qa', 'member')).toBe(true);
-    expect(canOpenFeature('authenticated', 'qa', null)).toBe(true);
+    expect(canOpenPreviewFeature('qa', 'member')).toBe(true);
+    expect(canOpenFeature('authenticated', 'qa')).toBe(true);
     expect(isStaffOnlyFeatureKey('qa')).toBe(false);
     expect(routeFromNotification({ screen: 'qa' })).toEqual({ kind: 'feature', key: 'qa' });
   });
@@ -154,7 +155,7 @@ describe('CR-018 native Q&A wiring', () => {
       const after = qa.slice(match.index! + match[0].length, match.index! + match[0].length + 64);
       expect(after).toMatch(/^\s*setErrorVersion\(\(value\) => value \+ 1\);/);
     }
-    expect((qa.match(/\{error \? <Notice>\{error\}<\/Notice> : null\}/g) ?? []).length).toBe(2);
+    expect((qa.match(/(?:detailError|listError) = error \? <Notice>\{error\}<\/Notice> : null/g) ?? []).length).toBe(2);
     expect(qa).toContain('accessibilityLiveRegion="polite"');
   });
 });

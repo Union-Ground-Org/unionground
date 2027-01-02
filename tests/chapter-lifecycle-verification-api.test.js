@@ -151,7 +151,7 @@ describe("chapter lifecycle verification endpoint", () => {
     expect(supabaseRpc).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a target outside the organization-wide admin's returned chapters", async () => {
+  it("refuses a target outside the organization-wide admin's returned campaigns", async () => {
     supabaseRpc.mockResolvedValueOnce({ scope: "organization", chapters: [{ id: "bos" }] });
     const res = response();
     await handler(request({ action: "verify-connection", chapterId: "wor", capability: "sms", status: "active", publicMessage: "Mismatch" }), res);
@@ -200,6 +200,8 @@ describe("chapter lifecycle verification endpoint", () => {
     for (const body of [
       { action: "delete-binding", chapterId: "wor" },
       { action: "verify-connection", chapterId: "wor", capability: "telepathy", status: "active" },
+      // #14688: the owner dropped the Notion integration; it is no capability.
+      { action: "verify-connection", chapterId: "wor", capability: "notion", status: "active" },
       { action: "verify-connection", chapterId: "wor", capability: "sms", status: "verified" },
       { action: "verify-binding", chapterId: "wor", unionOrgId: "org-1", verified: "yes" },
       { action: "verify-binding", chapterId: "wor", unionOrgId: "org-1", verified: true, publicNote: "x".repeat(501) },

@@ -1,3 +1,5 @@
+import { isDemoPractice } from '../lib/demoPracticeAnswer';
+import { writeWasNotAnswered } from '../lib/unansweredWrite';
 import type { MobileSessionWriter } from './supabase';
 // The phone's task form for a follow-up task (BUG-UNIONGROUND-NATIVE-IOS-EVENT-
 // FOLLOW-UP-TASK-OPENS-NOTHING-20261117, #9080): read one task through the
@@ -29,10 +31,18 @@ export type TaskEditFailure = 'changed' | 'not_allowed' | 'dates' | 'unavailable
 
 export class TaskEditError extends Error {
   readonly reason: TaskEditFailure;
-  constructor(reason: TaskEditFailure) {
+  /** The save was sent and no answer came back that says what became of it, so it may be stored (#17272). */
+  readonly unconfirmed: boolean;
+  constructor(reason: TaskEditFailure, unconfirmed = false) {
     super(`Task edit ${reason}`);
     this.reason = reason;
+    this.unconfirmed = unconfirmed;
   }
+}
+
+/** Whether a task's save may be stored although it failed here: never a refusal, and never a save that was not sent. */
+export function taskSaveUnconfirmed(error: unknown): boolean {
+  return error instanceof TaskEditError && error.unconfirmed;
 }
 
 const COLUMNS = 'id,title,assignee_id,assignee_name,start_date,due_date,updated_at';
@@ -63,6 +73,7 @@ function taskFromRow(row: Record<string, unknown> | null | undefined): EditableT
 /** The failure a PostgREST error stands for (codes from update_chapter_task_fields). */
 export function taskEditFailure(error: unknown): TaskEditFailure {
   if (error instanceof TaskEditError) return error.reason;
+  if (isDemoPractice(error)) return 'failed';
   const code = String((error as { code?: unknown } | null)?.code ?? '');
   // PT409 since 20261106220000; 40001 before it.
   if (code === 'PT409' || code === '40001') return 'changed';
@@ -97,8 +108,9 @@ export async function loadEditableTask(taskId: string): Promise<EditableTask> {
 }
 
 /** Everyone in the person's chapter the task may be given to, by name. */
-export async function loadTaskAssignees(): Promise<TaskAssignee[]> {
-  const { data, error } = await client().rpc('list_chapter_task_assignees');
+export async function loadTaskAssignees(writer?: MobileSessionWriter): Promise<TaskAssignee[]> {
+  const supabase = writer ? await writer.client() : client();
+  const { data, error } = await supabase.rpc('list_chapter_task_assignees');
   if (error) throw new TaskEditError(taskEditFailure(error));
   if (!Array.isArray(data)) return [];
   return (data as Record<string, unknown>[]).flatMap((row) => (
@@ -106,6 +118,27 @@ export async function loadTaskAssignees(): Promise<TaskAssignee[]> {
       ? [{ id: row.user_id, label: row.full_name.trim() }]
       : []
   ));
+}
+
+/**
+ * Set a task's status (done to complete it; its earlier status to undo) with
+ * the task's last-seen updated_at, through the same writer and RPC as
+ * saveTaskEdits. Returns the saved row for the caller to read (#13579).
+ */
+export async function saveTaskStatus(writer: MobileSessionWriter, task: { id: string; updatedAt: string }, status: string): Promise<Record<string, unknown>> {
+  const supabase = await writer.client();
+  const response: { data: unknown; error: unknown } = await supabase.rpc('update_chapter_task_fields', {
+    p_task_id: task.id,
+    p_fields: { status },
+    p_expected_updated_at: task.updatedAt,
+  });
+  if (response.error) throw new TaskEditError(taskEditFailure(response.error), writeWasNotAnswered(response.error));
+  // Accepted, but the answer does not show the saved task: that is no refusal.
+  const first: unknown = Array.isArray(response.data) ? (response.data as unknown[])[0] : response.data;
+  if (!first || typeof first !== 'object') throw new TaskEditError('failed', true);
+  const row = first as Record<string, unknown>;
+  if (typeof row.id !== 'string') throw new TaskEditError('failed', true);
+  return row;
 }
 
 export async function saveTaskEdits(writer: MobileSessionWriter, task: EditableTask, edits: TaskEdits): Promise<EditableTask> {
@@ -121,4 +154,62 @@ export async function saveTaskEdits(writer: MobileSessionWriter, task: EditableT
   const saved = taskFromRow(row as Record<string, unknown> | null);
   if (!saved) throw new TaskEditError('failed');
   return saved;
+}
+
+// Keep only the practice signal needed to avoid speaking over the demo alert.
+export class TaskRowSaveError extends TaskEditError {
+  readonly practice: boolean;
+  constructor(error: unknown) {
+    super(taskEditFailure(error), writeWasNotAnswered(error));
+    this.practice = isDemoPractice(error);
+  }
+}
+
+export type TaskRowFieldSave = { updatedAt: string | null };
+
+/**
+ * #13178 / #14464: one field of a task changed from its row or task screen,
+ * through the same RPCs as the web task view (so it is audited the same way).
+ * Status, priority and due date send p_expected_updated_at so a stale concurrent
+ * write refuses with PT409 instead of overwriting a newer change, and return the
+ * saved row's updated_at so immediate Undo and later edits use the fresh version.
+ * The assignee goes through set_chapter_task_assignees, which replaces the list
+ * and has no p_expected_updated_at parameter yet; the row offers it only while
+ * the task has at most one assignee.
+ */
+export async function saveTaskRowField(
+  writer: MobileSessionWriter,
+  taskId: string,
+  field: 'status' | 'priority' | 'assignee' | 'due',
+  value: string | null,
+  expectedUpdatedAt: string,
+): Promise<TaskRowFieldSave> {
+  if (field === 'due' && value !== null && !isTaskDate(value)) throw new TaskEditError('failed');
+  if (field !== 'assignee' && !expectedUpdatedAt.trim()) throw new TaskEditError('failed');
+  const supabase = await writer.client();
+  if (field === 'assignee') {
+    const { error }: { error: unknown } = await supabase.rpc('set_chapter_task_assignees', {
+      p_task_id: taskId,
+      p_assignee_ids: value ? [value] : [],
+    });
+    if (error) throw new TaskRowSaveError(error);
+    return { updatedAt: null };
+  }
+  const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('update_chapter_task_fields', {
+    p_task_id: taskId,
+    p_fields: field === 'due' ? { due_date: value } : { [field]: value },
+    p_expected_updated_at: expectedUpdatedAt,
+  });
+  if (error) throw new TaskRowSaveError(error);
+  const row = Array.isArray(data) ? (data as unknown[])[0] : data;
+  const updatedAt = row && typeof row === 'object' ? text((row as Record<string, unknown>).updated_at) : null;
+  return { updatedAt };
+}
+
+/** Who a task is assigned to now, in order, read when its assignee sheet opens. */
+export async function loadTaskAssigneeIDs(writer: MobileSessionWriter, taskId: string): Promise<string[]> {
+  const { data, error } = await (await writer.client()).from('chapter_task_assignments').select('assignee_id,position')
+    .eq('task_id', taskId).order('position').limit(12);
+  if (error) throw new TaskEditError(taskEditFailure(error));
+  return Array.isArray(data) ? (data as Record<string, unknown>[]).flatMap((row) => typeof row.assignee_id === 'string' ? [row.assignee_id] : []) : [];
 }

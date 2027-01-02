@@ -23,7 +23,10 @@ afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive
 function runFixture(mode, extraEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), "required-outcome-test-"));
   scratch.push(root);
-  for (const file of ["scripts/run-required-db-proofs.mjs", "scripts/lib/required-db-proof-outcome.mjs"]) {
+  for (const file of [
+    "scripts/run-required-db-proofs.mjs",
+    "scripts/lib/required-db-proof-outcome.mjs",
+  ]) {
     const destination = join(root, file);
     mkdirSync(dirname(destination), { recursive: true });
     copyFileSync(new URL(`../${file}`, import.meta.url), destination);
@@ -95,6 +98,31 @@ function runFixture(mode, extraEnv = {}) {
 }
 
 describe("sanitized required database proof retention", () => {
+  it("retains only the allowlisted KPI counter and numeric comparison from a failed proof", () => {
+    const root = mkdtempSync(join(tmpdir(), "required-outcome-kpi-"));
+    scratch.push(root);
+    const recorder = createRequiredDbProofOutcome({ artifactDir: root, root, env: {} });
+    const files = ["tests/coordinator-kpis-restriction-gate-db.test.js", "tests/unrelated-db.test.js"];
+    const work = { counter: "table:public.member_cases", phase: "base", before: 2004, after: 7008 };
+    const failure = (extra = {}) => ({
+      status: "failed", failureMessages: ["secret"], meta: { kpiWork: { ...work, secret: "secret", ...extra } },
+    });
+    recorder.plan({ files, floor: 5, deferred: [] });
+    recorder.phase({ phase: { name: "shared-fixtures", files, floor: 5 }, accepted: false,
+      result: { status: 1, report: { testResults: [
+        { name: files[0], assertionResults: [
+          failure(), failure({ counter: "table:public.secret" }), failure({ phase: "secret" }), failure({ after: "secret" }),
+        ] },
+        { name: files[1], assertionResults: [failure()] },
+      ] } },
+    });
+    const bytes = readFileSync(join(root, "database-assurance.json"), "utf8");
+    expect(bytes).not.toContain("secret");
+    const { suites } = JSON.parse(bytes).required_proofs.phases[1];
+    const diagnostics = suites.flatMap(suite => suite.assertions.map(item => item.kpi_work));
+    expect(diagnostics).toEqual([work, undefined, undefined, undefined, undefined]);
+  });
+
   it("retains a failed later phase after raw reports are deleted, with exact counts and source", () => {
     const { result, outcome, sourceSha } = runFixture("shared-fail");
     expect(result.status).not.toBe(0);

@@ -223,6 +223,36 @@ describe("admin sign-in recovery endpoint", () => {
     expect(calls.filter((url) => url === `${SUPABASE}/auth/v1/admin/users/${USER_ID}`).length).toBe(3);
   });
 
+  it.each([true, false])("reconciles a banned, mistyped address on takeover (correction accepted: %s)", async (accepted) => {
+    const steps = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
+      const body = init.body && JSON.parse(init.body);
+      if (url.endsWith("/begin_member_signin_recovery")) return upstream({ accepted: true, adminRank: "checked", operationId: OPERATION_ID, retry: true });
+      if (url.endsWith(USER_ID) && init.method !== "PUT") {
+        return upstream(authUser("typo@example.invalid", { banned: true, lock: OPERATION_ID }));
+      }
+      if (url.endsWith("/end_member_auth_sessions")) {
+        steps.push("revoke");
+        return upstream({ ended: true });
+      }
+      if (url.endsWith(USER_ID) && body?.email) {
+        steps.push(body.email);
+        return accepted ? upstream(authUser(body.email, { banned: true, lock: OPERATION_ID })) : upstream({}, 422);
+      }
+      if (url.endsWith(USER_ID) && body?.ban_duration === "none") {
+        steps.push("release");
+        return upstream(authUser("new.inbox@example.com"));
+      }
+      steps.push(url.endsWith("/finalize_member_signin_recovery") ? body.p_operation_id : "unexpected");
+      return upstream({ completed: true });
+    }));
+    const out = await run(request(valid));
+    expect(out.status).toBe(accepted ? 200 : 409);
+    expect(steps).toEqual(accepted
+      ? ["revoke", "new.inbox@example.com", "revoke", "release", OPERATION_ID]
+      : ["revoke", "new.inbox@example.com"]);
+  });
+
   it("retries a provider-banned applied address by revoking before unban and finalize", async () => {
     const calls = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {

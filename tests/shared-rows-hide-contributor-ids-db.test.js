@@ -34,6 +34,15 @@ const VISIBLE = {
   "public.civic_local_jurisdictions": ["id", "name", "kind", "state", "match_zips", "match_cities", "updated_at", "place_geoid", "shared", "reviewed_at"],
   "public.civic_local_officials": ["id", "jurisdiction_id", "office", "full_name", "party", "email", "phone", "contact_form_url", "website", "term_end", "is_current", "updated_at"],
 };
+// #12411 (20261206104280) archives local places and officials. It grants
+// archived_at back (the read policies and the members' officials view name it;
+// it holds no person or chapter id) and narrows the own-organization functions
+// to current rows, so the contract carries those on top of this migration.
+const ARCHIVE_STEM = "archive_civic_local_places_and_officials";
+const archiveMigration = stripComments(loadMigrationSql(ARCHIVE_STEM));
+// #14540 (20261218171000) adds photo_url, the self-hosted copy of an officer-linked photo, readable
+// beside the other public contact columns.
+const LATER_VISIBLE = { "public.civic_local_jurisdictions": ["archived_at"], "public.civic_local_officials": ["archived_at", "photo_url"] };
 const OWN_FUNCTIONS = [
   "public.list_own_organization_chapter_union_org_bindings()",
   "public.civic_local_jurisdictions_for_org(p_org text)",
@@ -60,7 +69,7 @@ describe("shared rows hide contributor ids (static)", () => {
   it("pins the column grants, the table grants and the own-organization functions in the database contract", () => {
     for (const [table, visible] of Object.entries(VISIBLE)) {
       const entry = contract.columnGrants.find((row) => row.table === table && row.role === "authenticated" && row.privilege === "SELECT");
-      expect(entry?.columns.split(",").sort(), table).toEqual([...visible].sort());
+      expect(entry?.columns.split(",").sort(), table).toEqual([...visible, ...(LATER_VISIBLE[table] ?? [])].sort());
       expect(entry.denied.sort(), table).toEqual([...HIDDEN[table]].sort());
       const tableGrant = contract.tableGrants.find((row) => row.table === table && row.role === "authenticated");
       expect(tableGrant.privileges.split(",")).not.toContain("SELECT");
@@ -69,11 +78,11 @@ describe("shared rows hide contributor ids (static)", () => {
       const entry = contract.functions.find((row) => row.sig === sig);
       expect(entry?.secdef, sig).toBe(true);
       expect(entry.exec, sig).toBe("authenticated,service_role");
-      for (const pinned of entry.bodyContains) expect(migration, `${sig} ${pinned}`).toContain(pinned);
+      for (const pinned of entry.bodyContains) expect(`${migration}\n${archiveMigration}`, `${sig} ${pinned}`).toContain(pinned);
     }
   });
 
-  it("orders the invoker view through a public helper service_role may execute (gate round 1 P2)", () => {
+  it("orders the invoker view through a public helper service_role may execute", () => {
     expect(migration).toContain("grant execute on function public.civic_local_jurisdiction_own(uuid) to authenticated, service_role;");
     expect(migration).toContain("public.civic_local_jurisdiction_own(j.id) desc");
     expect(migration).not.toContain("private.civic_local_jurisdiction_own");
@@ -273,6 +282,70 @@ live("shared rows hide contributor ids on a disposable database", () => {
     expect(Object.keys(binding[0]).sort()).toEqual([...VISIBLE["public.chapter_union_org_bindings"]].sort());
   });
 
+  // #16292 step 1. The partner list a Steward or President picks from comes
+  // from one function, which returns the directory entry and nothing else.
+  // The table's own read policy stays open until step 2, because the phone
+  // builds already in the stores ask the table itself.
+  it("lists a verified partner chapter's directory entry to staff and nothing more, and nothing to a plain member", async () => {
+    const fields = ["chapter_id", "id", "name", "city", "state", "affiliation"];
+    const listed = await as(ID.staffB, "select * from public.list_verified_partner_chapters() where chapter_id = $1", [CHAPTER_A]);
+    expect(listed).toEqual([{ chapter_id: CHAPTER_A, id: OFFICE_A, name: "Harbor Ferry Workers", city: "Springfield", state: "IL", affiliation: "SYNTHETIC" }]);
+    expect(Object.keys(listed[0]).sort()).toEqual([...fields].sort());
+    expect(await as(ID.memberB, "select chapter_id from public.list_verified_partner_chapters()")).toEqual([]);
+    await expect(as(ID.staffB, "select requested_at from public.list_verified_partner_chapters()")).rejects.toThrow();
+  });
+
+  // #16292: a SECURITY DEFINER reader over union_orgs must
+  // keep the union_orgs_exclude_fictional and directory-visibility boundaries
+  // that the previous RLS-scoped client embed enforced.
+  it("hides verified bindings of fictional registry rows and fictional organizations from staff of real unions", async () => {
+    const fictionalOrg = "00000000-0000-4000-8000-0000008322f1";
+    const fictionalChapter = "shared-ids-proof-fictional";
+    const fictionalOffice = "shared-ids-office-fictional";
+    await db.query("insert into public.organizations(id, slug, name, is_fictional, created_by) values ($1, 'shared-ids-fictional', 'Fictional Partner Union', true, $2)",
+      [fictionalOrg, ID.staffA]);
+    await db.query("insert into public.chapters(id, name, slug, organization_id, is_default, order_index) values ($1, 'Fictional Main', $1, $2, false, 9969)",
+      [fictionalChapter, fictionalOrg]);
+    await db.query(`insert into public.union_orgs(id, olms_file_number, name, affiliation, level, city, state, sector_tags, enrichment_status, atlas_manifest_sha, is_fictional)
+      values ($1, 790832299, 'Fictional Registry Local', 'SYNTHETIC', 'local', 'Springfield', 'IL', array['transit'], 'no_web_presence', 'tamarack-fixture-v1', true)`,
+      [fictionalOffice]);
+    await db.query(`insert into public.chapter_union_org_bindings(chapter_id, union_org_id, status, requested_by, verified_by, verified_at)
+      values ($1, $2, 'verified', $3, $4, now())`, [fictionalChapter, fictionalOffice, ID.staffA, ID.operatorA]);
+
+    const visible = await as(ID.staffB, "select chapter_id, id from public.list_verified_partner_chapters()");
+    expect(visible.map((row) => row.chapter_id)).toContain(CHAPTER_A);
+    expect(visible.map((row) => row.chapter_id)).not.toContain(fictionalChapter);
+    expect(visible.map((row) => row.id)).not.toContain(fictionalOffice);
+  });
+
+  // #16292: match request_chapter_handshake and
+  // submit_chapter_handshake_request (#5940) for ownerless legacy chapters.
+  it("keeps an ownerless legacy chapter visible as a partner while excluding a bot-marked ownerless chapter", async () => {
+    const legacyChapter = "shared-ids-proof-legacy";
+    const legacyOffice = "shared-ids-office-legacy";
+    const botChapter = "shared-ids-proof-bot-legacy";
+    const botOffice = "shared-ids-office-bot-legacy";
+    await db.query("set local session_replication_role = replica");
+    try {
+      await db.query("insert into public.chapters(id, name, slug, organization_id, is_default, order_index) values ($1, 'Legacy Main', $1, null, false, 9970), ($2, 'Bot Legacy', $2, null, false, 9971)",
+        [legacyChapter, botChapter]);
+    } finally {
+      await db.query("set local session_replication_role = origin");
+    }
+    await db.query(`insert into public.union_orgs(id, olms_file_number, name, affiliation, level, city, state, sector_tags, enrichment_status, atlas_manifest_sha)
+      values ($1, 790832297, 'Legacy Dock Workers', 'SYNTHETIC', 'local', 'Springfield', 'IL', array['transit'], 'no_web_presence', 'shared-ids-proof'),
+             ($2, 790832298, 'Bot Marked Local', 'SYNTHETIC', 'local', 'Springfield', 'IL', array['transit'], 'no_web_presence', 'shared-ids-proof')`,
+      [legacyOffice, botOffice]);
+    await db.query(`insert into public.chapter_union_org_bindings(chapter_id, union_org_id, status, requested_by, verified_by, verified_at)
+      values ($1, $2, 'verified', $5, $6, now()), ($3, $4, 'verified', $5, $6, now())`,
+      [legacyChapter, legacyOffice, botChapter, botOffice, ID.staffA, ID.operatorA]);
+    await db.query("insert into private.bot_production_marks(kind, record_id, kit, run_id) values ('chapter', $1, 'tamarack', 'shared-ids-proof')", [botChapter]);
+
+    const visible = await as(ID.staffB, "select chapter_id, id from public.list_verified_partner_chapters()");
+    expect(visible.map((row) => row.chapter_id)).toContain(legacyChapter);
+    expect(visible.map((row) => row.chapter_id)).not.toContain(botChapter);
+  });
+
   it("refuses the other organization's own-organization reads and returns none of the contributor's bindings", async () => {
     for (const reader of [ID.staffB, ID.memberB]) {
       await expect(as(reader, "select * from public.civic_local_jurisdictions_for_org($1)", [CHAPTER_A])).rejects.toMatchObject({ code: "42501" });
@@ -298,7 +371,7 @@ live("shared rows hide contributor ids on a disposable database", () => {
       .toEqual([{ chapter_id: CHAPTER_B, requested_by: ID.staffB }]);
   });
 
-  // Gate round 1 P2: the view is security invoker and service_role has no
+  // The view is security invoker and service_role has no
   // USAGE on schema private, so its ordering helper lives in public and
   // service_role may execute it. A service-role read of the view still works.
   it("keeps a service-role read of the officials view working", async () => {
@@ -323,7 +396,10 @@ live("shared rows hide contributor ids on a disposable database", () => {
     expect(await as(ID.staffB, "delete from public.civic_local_officials where id = $1 returning id", [id])).toEqual([]);
     await expect(as(ID.staffB, "insert into public.civic_local_officials(jurisdiction_id, office, full_name) values ($1, 'Clerk', 'Intruder')", [ref.jurisdictionA]))
       .rejects.toMatchObject({ code: "42501" });
-    expect(await as(ID.staffA, "delete from public.civic_local_officials where id = $1 returning id", [id])).toEqual([{ id }]);
+    // #12411: the contributing officer's delete archives the official (no row is
+    // removed, so none is returned) and it leaves that officer's reads.
+    expect(await as(ID.staffA, "delete from public.civic_local_officials where id = $1 returning id", [id])).toEqual([]);
+    expect(await as(ID.staffA, "select id from public.civic_local_officials where id = $1", [id])).toEqual([]);
     expect(await as(ID.staffA, "update public.civic_local_jurisdictions set name = 'Proofton City' where id = $1 returning id", [ref.jurisdictionA]))
       .toEqual([{ id: ref.jurisdictionA }]);
   });

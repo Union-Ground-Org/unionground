@@ -18,6 +18,7 @@ const port = vi.hoisted(() => ({
   release: vi.fn(),
   context: vi.fn(), send: vi.fn(), recipients: vi.fn(), sequence: 0,
 }));
+vi.mock('expo-crypto', () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -25,7 +26,7 @@ vi.mock('../services/haptics', () => ({ haptics: { select: vi.fn(), success: vi.
 vi.mock('../components/EventDiscussionReader', () => ({ EventDiscussionReader: () => null }));
 vi.mock('../components/ConnectedTaskEditor', () => ({ ConnectedTaskEditor: () => null }));
 vi.mock('../components/NativeMessageActions', () => ({ NativeMessageActions: () => null }));
-vi.mock('expo-router', () => ({ useLocalSearchParams: () => port.params, useRouter: () => ({ push: vi.fn() }), Redirect: () => null }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useLocalSearchParams: () => port.params, useRouter: () => ({ push: vi.fn() }), Redirect: () => null }));
 vi.mock('../components/ui', async () => {
   const ui = await import('../testing/uiStandIn');
   return { ...ui, StateMessage: ({ title, body }: { title: string; body?: string }) => h('section', null, title, ' ', body) };

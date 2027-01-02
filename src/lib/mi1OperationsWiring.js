@@ -69,6 +69,23 @@ export function createOperationsApi(client) {
       if (result.error || result.missing || !result.data || typeof result.data !== "object") return {};
       return Object.fromEntries(Object.entries(result.data).filter(([id, name]) => ids.includes(id) && typeof name === "string" && name.trim()));
     },
+    // The ledger's CSV for a period of days in the local's time zone.
+    // A refusal keeps its code, message and hint so the form can say why.
+    async exportAuditLedger({ organizationId, from, to, locale }) {
+      const result = await callNamedRpc(client, OPERATIONS_RPCS.exportAuditLedger, {
+        p_expected_org: organizationId,
+        p_from: from,
+        p_to: to,
+        p_locale: locale === "es" ? "es" : "en",
+      });
+      if (result.missing) return { ok: false, reason: "unavailable" };
+      if (result.error) {
+        return { ok: false, code: String(result.error.code || ""), message: String(result.error.message || ""), hint: String(result.error.hint || "") };
+      }
+      const data = result.data;
+      if (!data || typeof data.csv !== "string") return { ok: false, reason: "failed" };
+      return { ok: true, csv: data.csv, rowCount: Number(data.rowCount) || 0, fileName: String(data.fileName || "audit-ledger.csv"), timeZone: String(data.timeZone || "") };
+    },
     async listAudit(session, filters = {}) {
       const gate = authorizeAuditQuery(session);
       if (!gate.ok) return { state: "unauthorized", reason: gate.reason, events: [], hasOlder: false };
@@ -83,11 +100,15 @@ export function createOperationsApi(client) {
       if (result.missing) return { state: "unset", events: [], hasOlder: false };
       if (isOperationsAuthorizationError(result.error)) return { state: "unauthorized", reason: operationsAuthorizationReason(result.error), events: [], hasOlder: false };
       if (result.error) return { state: "error", events: [], hasOlder: false };
-      const events = Array.isArray(result.data) ? result.data : [];
+      const rows = Array.isArray(result.data) ? result.data : [];
+      // Rows before the From day leave the page, and a page that
+      // reached them has no older page in the period.
+      const since = typeof filters.since === "string" ? Date.parse(filters.since) : Number.NaN;
+      const events = Number.isFinite(since) ? rows.filter((event) => !(Date.parse(event?.occurredAt) < since)) : rows;
       return {
         state: events.length ? "ready" : "empty",
         events,
-        hasOlder: events.length >= shaped.p_limit,
+        hasOlder: events.length === rows.length && rows.length >= shaped.p_limit,
       };
     },
 

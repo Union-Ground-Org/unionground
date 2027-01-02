@@ -5,9 +5,9 @@ import { getSupabaseClient } from './supabase';
 // the member's own profile details, read and saved through the same two
 // self-scoped RPCs the website's Settings uses (src/lib/memberApi.js,
 // getMyProfileDetails and setMyProfileDetails). Neither RPC takes a user id.
-// The save replaces the whole row, so a phone change sends every other field
-// back exactly as it was read; the workplace option lists are never sent.
-export const PROFILE_DETAIL_VISIBILITIES = ['only_me', 'admins'] as const;
+// The authenticated writer compares both phone fields under the same lock
+// as an import. Workplace fields never travel back from this card.
+export const PROFILE_DETAIL_VISIBILITIES: readonly ['only_me', 'admins'] = ['only_me', 'admins'];
 export type ProfileDetailVisibility = (typeof PROFILE_DETAIL_VISIBILITIES)[number];
 
 // The phone rule the save is checked against. The server enforces it
@@ -30,7 +30,7 @@ export type MyProfileDetails = {
 };
 
 export class ProfileDetailsError extends Error {
-  constructor(readonly reason: 'phone' | 'failed') {
+  constructor(readonly reason: 'phone' | 'conflict' | 'failed') {
     super(reason === 'phone' ? 'invalid phone number' : 'Profile details were not saved.');
   }
 }
@@ -72,32 +72,22 @@ export async function loadMyProfileDetails(): Promise<MyProfileDetails> {
   return profileDetailsFromRow(data);
 }
 
-/** Saves a new phone number and its visibility, keeping every other detail as read. */
+/** A blank edit clears the phone. An unchanged save just returns the current row. */
 export async function saveMyProfilePhone(writer: MobileSessionWriter, current: MyProfileDetails, phone: string, phoneVisibility: ProfileDetailVisibility): Promise<MyProfileDetails> {
-  const next: MyProfileDetails = { ...current, phone: text(phone), phoneVisibility: visibility(phoneVisibility) };
-  const supabase = (await writer.client());
-  const { data, error }: RpcAnswer = Object.hasOwn(next, 'shift') || Object.hasOwn(next, 'classification')
-    ? await supabase.rpc('set_my_profile_details_v2', {
-      p_details: {
-        pronouns: next.pronouns,
-        jobTitle: next.jobTitle,
-        worksite: next.worksite,
-        shift: next.shift ?? null,
-        classification: next.classification ?? null,
-        phone: next.phone,
-        detailsVisibility: next.detailsVisibility,
-        phoneVisibility: next.phoneVisibility,
-      },
-    })
-    : await supabase.rpc('set_my_profile_details', {
-      p_pronouns: next.pronouns,
-      p_job_title: next.jobTitle,
-      p_worksite: next.worksite,
-      p_phone: next.phone,
-      p_details_visibility: next.detailsVisibility,
-      p_phone_visibility: next.phoneVisibility,
-    });
+  const number = text(phone);
+  const sharing = visibility(phoneVisibility);
+  const changes = {
+    ...(number !== current.phone ? { phone: number } : {}),
+    ...(sharing !== current.phoneVisibility ? { phoneVisibility: sharing } : {}),
+  };
+  const expected = Object.keys(changes).length
+    ? { phone: current.phone, phoneVisibility: current.phoneVisibility } : {};
+  const supabase = await writer.client();
+  const { data, error }: RpcAnswer = await supabase.rpc('set_my_profile_details_v2', {
+    p_details: { ...changes, expected },
+  });
   if (error) {
+    if (error.code === 'PT409') throw new ProfileDetailsError('conflict');
     // Only the server's phone-format refusal is about the phone, as on the website.
     const badPhone = error.code === '22023' && /invalid phone number/.test(error.message ?? '');
     throw new ProfileDetailsError(badPhone ? 'phone' : 'failed');

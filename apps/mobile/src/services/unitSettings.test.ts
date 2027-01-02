@@ -1,4 +1,4 @@
-import { stubSessionWriter } from '../testing/stubSessionWriter';
+import { stubSessionWriter, tableStandIn } from '../testing/stubSessionWriter';
 const businessWriter = stubSessionWriter(() => ({
   rpc: (...args: unknown[]) => {
     const request: { setHeader(name: string, value: string): Promise<{ data: unknown; error: unknown }> } = mocks.rpc(...args);
@@ -6,9 +6,9 @@ const businessWriter = stubSessionWriter(() => ({
   },
 }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ session: { user: { id: 'actor' }, access_token: 'initial-token' }, rpc: vi.fn(), header: vi.fn() }));
-vi.mock('./supabase', () => ({ getSupabaseClient: () => ({ auth: { getSession: async () => ({ data: { session: mocks.session } }) }, rpc: mocks.rpc }) }));
-import { loadNativeOrganizationWorkload, loadNativeUnitSettings, saveNativeOrganizationWorkload, saveNativeUnitWorkload, type UnitContext } from './unitSettings';
+const mocks = vi.hoisted(() => ({ session: { user: { id: 'actor' }, access_token: 'initial-token' }, rpc: vi.fn(), header: vi.fn(), rows: [] as Record<string, unknown>[], readError: null as unknown }));
+vi.mock('./supabase', () => ({ getSupabaseClient: () => ({ auth: { getSession: async () => ({ data: { session: mocks.session } }) }, rpc: mocks.rpc, from: tableStandIn(() => ({ rows: mocks.rows, error: mocks.readError })) }) }));
+import { findOwnWorkloadEntry, newestOwnWorkloadTime, loadNativeOrganizationWorkload, loadNativeUnitSettings, saveNativeOrganizationWorkload, saveNativeUnitWorkload, type UnitContext } from './unitSettings';
 const response = { actorId: 'actor', chapterId: 'chapter', organizationId: 'org', units: [{ id: 'a', name: 'North' }, { id: 'b', name: 'South' }], unitId: null, needsChoice: true, effective: null, canManage: false };
 beforeEach(() => {
   mocks.session = { user: { id: 'actor' }, access_token: 'initial-token' }; vi.resetAllMocks();
@@ -71,3 +71,22 @@ describe('native unit settings boundary', () => {
   });
 });
 
+
+// Record 16114: after a lost answer only the person's own new entry with every answer as sent is it.
+it('finds the workload entry just logged, never an older one with the same figures', async () => {
+  const after = '2026-12-17T15:00:00+00:00';
+  const row = { user_id: 'actor', created_at: '2026-12-24T15:00:00+00:00', logged_on: '2026-12-24', workload_status: 'logged', workload_values: { cases: 7, otHours: 0 } };
+  const sent = { values: { cases: 7 }, status: 'logged' };
+  mocks.rows = [row]; mocks.readError = null;
+  expect(await findOwnWorkloadEntry('actor', sent, after)).toEqual({ day: '2026-12-24' });
+  expect(await findOwnWorkloadEntry('actor', { ...sent, values: { cases: 7, workedOn: '2026-12-23' } }, after)).toBeNull();
+  expect(await newestOwnWorkloadTime('actor')).toBe(row.created_at);
+  for (const change of [{ created_at: after }, { user_id: 'someone-else' }, { workload_values: { cases: 8 } }, { workload_status: 'draft' }, { workload_values: null }]) {
+    mocks.rows = [{ ...row, ...change }];
+    expect(await findOwnWorkloadEntry('actor', sent, after)).toBeNull();
+  }
+  mocks.rows = [];
+  expect(await newestOwnWorkloadTime('actor')).toBeNull();
+  mocks.readError = { message: 'offline' };
+  await expect(findOwnWorkloadEntry('actor', sent, after)).rejects.toBeTruthy();
+});

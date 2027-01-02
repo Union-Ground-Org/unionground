@@ -36,8 +36,8 @@ describe("seeded tier and role names", () => {
   });
 
   it("translates only the seeded role line", () => {
-    expect(seededRoleLine("Member", es)).toBe("Trabajador");
-    expect(seededRoleLine("Member", en)).toBe("Worker");
+    expect(seededRoleLine("Worker", es)).toBe("Worker");
+    expect(seededRoleLine("Worker", en)).toBe("Worker");
     expect(seededRoleLine("Direct support professional", es)).toBe("Direct support professional");
     expect(seededRoleLine(null, es)).toBeNull();
   });
@@ -75,7 +75,7 @@ describe("language carryover between accounts on one device", () => {
     expect(accountLanguage("member-a")).toBe("es");
     expect(accountLanguage("member-b")).toBeNull();
     expect(accountLanguage(null)).toBeNull();
-    expect(window.localStorage.getItem("sg-lang")).toBeNull();
+    expect(window.localStorage.getItem("unionground-lang")).toBeNull();
     rememberAccountLanguage("member-b", "en");
     expect(accountLanguage("member-a")).toBeNull();
     expect(accountLanguage("member-b")).toBe("en");
@@ -146,7 +146,7 @@ describe("language carryover between accounts on one device", () => {
       evaluate(showLanguage, { fixtureDemo: false, changeBootLanguage, setLanguageAttempt })("es");
       expect(changeBootLanguage).not.toHaveBeenCalled();
       expect(attempts).toBe(1);
-      expect(window.localStorage.getItem("sg-lang")).toBeNull();
+      expect(window.localStorage.getItem("unionground-lang")).toBeNull();
       evaluate(showLanguage, { fixtureDemo: true, changeBootLanguage, setLanguageAttempt })("es");
       expect(changeBootLanguage).toHaveBeenCalledWith("es");
     });

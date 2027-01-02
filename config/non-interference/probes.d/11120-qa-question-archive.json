@@ -1,0 +1,19 @@
+{
+  "note": "#11120: only the author may see or change their archived questions in the selected chapter.",
+  "functions": {
+    "list_my_archived_member_qa_questions(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "An author's archive list must not depend on foreign organizations, chapters or units.",
+      "arguments": {
+        "p_before": null,
+        "p_before_id": null
+      }
+    },
+    "set_member_qa_question_archived(p_question_id uuid, p_archived boolean)": {
+      "reason": "A caller must get the same refusal for a missing question and one they do not own or cannot see.",
+      "arguments": {
+        "p_question_id": "@member_qa_questions",
+        "p_archived": true
+      }
+    }
+  }
+}

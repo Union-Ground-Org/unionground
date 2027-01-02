@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { catalogue, dateTimeFormat, formatDateTime, formatDateTimeWithZone, localeFor, t as translate } from "../src/lib/i18n.js";
+import { catalogue, dateTimeFormat, formatDateTime, localeFor, t as translate } from "../src/lib/i18n.js";
 import { formatGroupMoment } from "../src/lib/i18n/zonedDates.js";
 import { formatZoneInstant } from "../src/lib/zoneTime.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { openCaseToolsTab } from "./helpers/caseToolsTabs.js";
 import { AppointmentsView } from "../src/views/AppointmentsView.jsx";
 import { EventsView } from "../src/views/EventsView.jsx";
 import { WorkloadView } from "../src/views/WorkloadView.jsx";
@@ -25,6 +26,9 @@ import {
   FORMAL_IMPERATIVES,
   USTED_MARKERS as QA_USTED_MARKERS,
 } from "./i18nRegisterMarkers.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const read = (p) => readFileSync(resolve(process.cwd(), p), "utf8");
 
@@ -119,7 +123,7 @@ const ADDITIONAL_TRANSLATED_VIEWS = [
   "src/features/unionCatalog/PlacementBadge.jsx",
 ];
 
-// Left out of Union Ground (owner decision, 2026-10-13): contract clauses,
+// Left out of Union Ground: contract clauses,
 // the public union directory and catalog profile, and organization claims.
 // They left the guard lists above with their files; this pins that they are
 // gone, so a re-import has to come back through the guard.
@@ -308,7 +312,7 @@ describe("i18n catalogue coverage for the kanban namespace", () => {
     // capítulo, not "campaign"; the board's workstream picker and focus-mode
     // copy are the newest place the glossary could drift.
     const spanish = keys.map((key) => catalogue.es[key]).join(" ");
-    expect(spanish).not.toMatch(/\bchapter\b/i);
+    expect(spanish).not.toMatch(/\bCampaign\b/i);
     expect(spanish).not.toMatch(/\bworkstream\b/i);
   });
 });
@@ -445,7 +449,7 @@ describe("the kanban board renders in Spanish", () => {
 // whenever the rights-lessons table has no row. "No row" is not a state that
 // should change which language the product speaks.
 // ---------------------------------------------------------------------------
-describe("the disciplinary-meeting fallback follows the member's language", () => {
+describe("the disciplinary-meeting fallback follows the worker's language", () => {
   it("answers in Spanish for es and English for en", () => {
     const en = rightsLessonFallback("en");
     const es = rightsLessonFallback("es");
@@ -472,11 +476,6 @@ describe("the disciplinary-meeting fallback follows the member's language", () =
     // one. That is why the module exports a function.
     expect(rightsLessonFallback("fr")).toEqual(rightsLessonFallback("en"));
     expect(rightsLessonFallback(undefined)).toEqual(rightsLessonFallback("en"));
-  });
-
-  it("sends the worker to the committee or an organizer, per Union Ground's glossary", () => {
-    expect(rightsLessonFallback("en").steps.join(" ")).toMatch(/committee member or organizer/);
-    expect(rightsLessonFallback("es").steps.join(" ")).toMatch(/miembro del comité o a un organizador/);
   });
 });
 
@@ -535,7 +534,7 @@ describe("CasesView routes copy through the catalogue", () => {
         <CasesView {...props} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.en["cases.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.en["cases.unavailable"]);
     expect(screen.queryByText(catalogue.es["cases.unavailable"])).toBeNull();
     unmount();
 
@@ -544,7 +543,7 @@ describe("CasesView routes copy through the catalogue", () => {
         <CasesView {...props} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.es["cases.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.es["cases.unavailable"]);
     expect(screen.queryByText(catalogue.en["cases.unavailable"])).toBeNull();
   });
 });
@@ -609,8 +608,16 @@ function listSourceFiles(dir) {
     .map((name) => `${dir}/${name}`);
 }
 
+// Waiting for translated data can depend on language without picking copy.
+// Match the whole return so it cannot also exempt raw copy on the same line.
+const CATALOGUE_LOADING_RETURN = new RegExp(
+  String.raw`^\s*if\s*\(\s*${COMPARISON}(?:\s*&&\s*!?[\w$]+)+\s*\)\s*`
+  + String.raw`return\s+<p\s+role=["']status["']\s*>\s*\{\s*t\(["']app\.loading["']\)\s*\}\s*</p>;?\s*$`,
+);
+
 function comparisonAllowed(line, index) {
   if (CATALOGUE_KEY_CALL.test(line.slice(0, index))) return true;
+  if (CATALOGUE_LOADING_RETURN.test(line)) return true;
   if (/aria-pressed|onLanguageChange|onLanguage\b|\bchecked=/.test(line)) return true;
   if (/labelEs|labelEn|titleEs|titleEn|summaryEs|summaryEn|promptsEs|promptsEn|label_es|label_en|blurb_es|blurb_en/.test(line)) return true;
   return false;
@@ -645,6 +652,14 @@ describe("the copy-ternary ban covers every spelling of the comparison", () => {
     expect(comparisonAllowed(line, line.indexOf("lang"))).toBe(true);
   });
 
+  it("allows the translated loading status and still flags raw copy on that branch", () => {
+    const prefix = 'if (lang === "es" && shouldRead && !current) return ';
+    const localized = prefix + '<p role="status">{t("app.loading")}</p>;';
+    const raw = prefix + '<p role="status">Loading</p>;';
+    expect(comparisonAllowed(localized, localized.indexOf("lang"))).toBe(true);
+    expect(comparisonAllowed(raw, raw.indexOf("lang"))).toBe(false);
+  });
+
   it("keeps no file-scoped exemption for the CasesView missing-source sentence", () => {
     const line = 'const msg = "es" === lang ? "no disponible" : "This issue is unavailable or you no longer have access.";';
     expect(comparisonAllowed(line, line.indexOf('"es"'))).toBe(false);
@@ -671,14 +686,11 @@ describe("remaining views route copy and dates through the catalogue", () => {
       // dateTimeFormat(lang, …) is the 12-hour-aware wrapper around
       // localeFor(lang) (UX-UG-SPANISH-CLOCK); either
       // spelling keeps the member's locale in charge of the date.
-      // Account sessions share the Eastern formatter with Notifications.
-      // formatGroupMoment(value, lang) is the same wrapper with the group's
-      // zone named, and formatDateTime(value, lang) is the catalogue's stamp
-      // helper over the same dateTimeFormat(lang); each keeps the member's
-      // locale in charge too.
-      const formatter = path === "src/views/SettingsView.jsx" ? stripComments(read("src/lib/easternTimestamp.js")) : src;
-      expect(formatter).toMatch(/(?:localeFor|dateTimeFormat)\(\s*lang\b|formatGroupMoment\([^;]*?,\s*lang\s*\)|formatDateTime\([^()]*(?:\([^()]*\))?[^()]*,\s*lang\s*\)/);
-      if (path === "src/views/SettingsView.jsx") expect(src).toMatch(/formatEasternTimestamp\(session\.lastActiveAt,\s*lang\)/);
+      // formatGroupMoment(value, lang, zone) is the same wrapper with the group's
+      // zone named (#9530), so it keeps the member's locale in charge too;
+      // account sessions use it on the reader's own clock.
+      expect(src).toMatch(/(?:localeFor|dateTimeFormat)\(\s*lang\b|formatGroupMoment\([^;]*?,\s*lang\s*[,)]/);
+      if (path === "src/views/SettingsView.jsx") expect(src).toMatch(/formatGroupMoment\(session\.lastActiveAt,\s*lang,/);
       expect(src).not.toMatch(/["']es-US["']/);
       expect(src).not.toMatch(/["']en-US["']/);
       // The other way to write the same defect: no locale argument at all, so
@@ -734,7 +746,7 @@ describe("remaining views route copy and dates through the catalogue", () => {
     expect(catalogue.es["operations.mfaError"]).not.toMatch(/\bvuelva\b/);
   });
 
-  it("renders the missing-source status from t() on appointments and events", () => {
+  it("renders the missing-source status from t() on appointments and meetings", () => {
     const apptApi = {
       stewards: vi.fn().mockResolvedValue([]),
       slots: vi.fn().mockResolvedValue({ slots: [] }),
@@ -746,7 +758,7 @@ describe("remaining views route copy and dates through the catalogue", () => {
         <AppointmentsView {...apptProps} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.en["appt.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.en["appt.unavailable"]);
     enAppt.unmount();
 
     const esAppt = render(
@@ -754,7 +766,7 @@ describe("remaining views route copy and dates through the catalogue", () => {
         <AppointmentsView {...apptProps} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.es["appt.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.es["appt.unavailable"]);
     esAppt.unmount();
 
     window.history.replaceState({}, "", "/m/events?event=missing-event");
@@ -763,7 +775,7 @@ describe("remaining views route copy and dates through the catalogue", () => {
         <EventsView data={{ events: [] }} onRsvp={vi.fn()} onCheckIn={vi.fn()} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.en["mevents.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.en["mevents.unavailable"]);
     enEvent.unmount();
 
     render(
@@ -771,7 +783,7 @@ describe("remaining views route copy and dates through the catalogue", () => {
         <EventsView data={{ events: [] }} onRsvp={vi.fn()} onCheckIn={vi.fn()} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(catalogue.es["mevents.unavailable"]);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.es["mevents.unavailable"]);
   });
 
   // The static guard above proves the PICK goes through localeFor(lang). This
@@ -880,7 +892,7 @@ describe("Organization Intelligence routes copy and enum labels through the cata
       expect(catalogue.es[key], `${key} still uses usted`).not.toMatch(QA_USTED_MARKERS);
       expect(catalogue.es[key], `${key} leaks a raw enum identifier`).not.toMatch(/_/);
     }
-    expect(catalogue.es["orgIntel.sub"]).toMatch(/^Mantén /);
+    expect(catalogue.es["orgIntel.sub"]).toMatch(/^Consulta /);
     expect(catalogue.es["orgIntel.unauthorized"]).toMatch(/^Selecciona /);
   });
 
@@ -913,7 +925,11 @@ describe("Organization Intelligence routes copy and enum labels through the cata
     // The subtitle names the Neuro Map only once a read says it is on .
     render(<OrganizationIntelligenceView actor={actor} preview lang="es" organizationConfiguration={{ switches: { [contract.NEURO_MAP_SWITCH_KEY]: true } }} />);
     expect(await screen.findByRole("region", { name: catalogue.es["orgIntel.workspace"] })).toBeInTheDocument();
-    await screen.findByRole("group", { name: "Diseño guardado de Agencia" });
+    const diagramSwitch = (await screen.findAllByRole("button", { name: "Vista de diagrama" }))[0];
+    expect(diagramSwitch).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(diagramSwitch);
+    expect(diagramSwitch).toHaveAttribute("aria-pressed", "true");
+    await screen.findByRole("group", { name: "Diseño guardado del organigrama: Agencia" });
     expect(screen.getByText(catalogue.es["orgIntel.sub"])).toBeInTheDocument();
     expect(screen.queryByText(/Organization intelligence|persisted layout/)).toBeNull();
 
@@ -946,7 +962,7 @@ describe("Organization Intelligence routes copy and enum labels through the cata
 });
 
 // ---------------------------------------------------------------------------
-// Owner 2026-09-17 decision 16.2: 12-hour clock for the US local.
+// 12-hour clock for the US local.
 //
 // localeFor(lang) is the one LOCALE source and dateTimeFormat(lang, options)
 // is the one CLOCK source. A new `es`/`es-US`/`en-US` literal in a
@@ -1131,7 +1147,7 @@ describe("Spanish times use a 12-hour US clock", () => {
     const stamp = (lang) => `${dateTimeFormat(lang, {
       timeZone: "America/New_York",
       month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
-    }).format(new Date(lastActiveAt))} ET`;
+    }).format(new Date(lastActiveAt))} EST`;
     for (const lang of ["es", "en"]) {
       const view = render(
         <LanguageProvider lang={lang}>
@@ -1157,19 +1173,7 @@ describe("Spanish times use a 12-hour US clock", () => {
     expect(stamp("en")).toBe(`${new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
       month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
-    }).format(new Date(lastActiveAt))} ET`);
-  });
-
-  // The shared stamp helper the member screens print times through. (This
-  // was pinned through the membership card's as-of stamp; Union Ground has
-  // no membership card, so the helper is pinned directly.)
-  it("formatDateTime stamps are 12-hour in Spanish and unchanged in English", () => {
-    expect(formatDateTime(CLOCK_INSTANT, "es")).toMatch(CLOCK_TWELVE);
-    expect(formatDateTime(CLOCK_INSTANT, "es")).not.toMatch(CLOCK_TWENTY_FOUR);
-    expect(formatDateTime(CLOCK_INSTANT, "en")).toBe(new Date(CLOCK_INSTANT).toLocaleString("en-US", {
-      dateStyle: "medium", timeStyle: "short",
-    }));
-    expect(formatDateTime(CLOCK_INSTANT, "es")).not.toBe(formatDateTime(CLOCK_INSTANT, "en"));
+    }).format(new Date(lastActiveAt))} EST`);
   });
 
   it("Tasks report Spanish dates stay date-only and English is unchanged", async () => {
@@ -1252,12 +1256,14 @@ describe("Spanish times use a 12-hour US clock", () => {
       const view = render(
         <LanguageProvider lang={lang}>
           <EventsView
-            data={{ events: [{
-              id: "evt-clock", title: "Chapter meeting", startsAt,
+            data={{ events: ["evt-clock", "evt-clock-listed"].map((id) => ({
+              // Two meetings: the Next up one has no list row (#12882),
+              // so the second carries the row's date tile.
+              id, title: id === "evt-clock" ? "Chapter meeting" : "Listed meeting", startsAt,
               dateLabel: "Wed, Mar 4", timeLabel: timeLabel(lang),
               location: "Union hall", chapterName: "Harborview Care United",
               isPublic: false, isPublicAcrossAgencies: false, rsvpStatus: null, checkedIn: false,
-            }] }}
+            })) }}
             onRsvp={vi.fn()}
             onCheckIn={vi.fn()}
           />
@@ -1349,7 +1355,6 @@ describe("QA chrome lives in the catalogue tú register", () => {
   it("carries the former private QA chrome under qa.* in both locales", () => {
     const keys = Object.keys(catalogue.en).filter((key) => key.startsWith("qa."));
     expect(keys.length, "qa.* has no keys").toBeGreaterThanOrEqual(50);
-    // Union Ground's organizing copy: a campaign and its committee answer.
     expect(catalogue.en["qa.sub"]).toBe("Ask your campaign. A committee member posts the official reply.");
     expect(catalogue.es["qa.sub"]).toBe("Pregunta a tu campaña. Un miembro del comité publica la respuesta oficial.");
     expect(catalogue.es["qa.sub"]).toMatch(/\btu\b/);
@@ -1581,7 +1586,7 @@ describe("src/features copy helpers route through the catalogue", () => {
       expect(catalogue.en[key], key).toBe(en);
       expect(catalogue.es[key], key).toBe(es);
     }
-    // Union Ground leaves dues out (owner decision): the dues workspace,
+    // Union Ground leaves dues out: the dues workspace,
     // its Stripe setup and its reminder job carry no copy in either language.
     for (const lang of ["en", "es"]) {
       expect(Object.keys(catalogue[lang]).filter((key) => /^dues\.|(^|\.)dues_|[Dd]ues$|topicDues/.test(key)), lang).toEqual([]);
@@ -1594,7 +1599,7 @@ describe("src/features copy helpers route through the catalogue", () => {
   it("localizes case history structured values in the tu register", () => {
     const expected = {
       "caseHistory.value.status.active": ["Active", "Activo"],
-      "caseHistory.value.status.missed": ["Missed", "Vencido"],
+      "caseHistory.value.status.missed": ["Missed", "Incumplido"],
       "caseHistory.value.kind.hearing": ["Hearing", "Audiencia"],
       "caseHistory.value.kind.follow_up": ["Follow-up", "Seguimiento"],
       "caseHistory.value.band.needs_evidence": ["Needs evidence", "Necesita evidencia"],
@@ -1720,13 +1725,14 @@ const MOVED_FEATURE_COPY = {
     "Pick at least one supported webhook event.",
     "Selecciona al menos un evento de webhook compatible.",
   ],
+  "integrations.smsUnavailableTitle": ["No SMS provider connected yet", "Todavía no hay un proveedor de SMS conectado"],
   "integrations.smsUnavailableSub": [
     "SMS requires a connected, enabled provider for this organization.",
     "SMS requiere un proveedor conectado y activado para esta organización.",
   ],
   "integrations.scimPublicMessage": [
-    "Let your identity provider (Okta, Microsoft Entra ID or Google) invite, update and deprovision workers over SCIM 2.0. It stays off until an organization admin turns it on.",
-    "Permite que tu proveedor de identidad (Okta, Microsoft Entra ID o Google) invite, actualice y retire trabajadores mediante SCIM 2.0. Permanece apagado hasta que una persona administradora de la organización lo active.",
+    "Let your identity provider (Okta, Microsoft Entra ID or Google) invite, update and deprovision workers over SCIM 2.0. It stays off until an organization Admin turns it on.",
+    "Permite que tu proveedor de identidad (Okta, Microsoft Entra ID o Google) invite, actualice y retire trabajadores mediante SCIM 2.0. Permanece apagado hasta que alguien con el rol de Administrador/a de la organización lo active.",
   ],
 };
 
@@ -1784,7 +1790,10 @@ describe("the last seven feature copy modules read the catalogue", () => {
       </LanguageProvider>,
     );
     expect(screen.getByRole("heading", { name: "Estado de tareas en segundo plano" })).toBeInTheDocument();
-    expect(screen.getByText(/Nunca ejecutado/)).toBeInTheDocument();
+    // Record 12758, area 15a: Proxy, the default look, shows the summary
+    // figures too, so the state is in Spanish both in its figure and its row.
+    expect(screen.getByText("Nunca ejecutado", { selector: "dt" })).toBeInTheDocument();
+    expect(screen.getByText(/Nunca ejecutado/, { selector: "p" })).toBeInTheDocument();
   });
 });
 
@@ -1806,8 +1815,6 @@ const MEMBER_OPERATIONS_SURFACE = "src/features/memberOperations/MemberOperation
 // deleted, so the list can only shrink. MemberOperations.jsx is not listed —
 // it is the file this record repaired.
 const FEATURE_NO_CATALOGUE_COPY_REMAINING = new Set([
-  "src/features/analytics/ui/AnalyticsParityPanels.jsx",
-  "src/features/analytics/ui/MemberReportCard.jsx",
 ]);
 
 const FEATURE_CATALOGUE_READ =
@@ -1861,7 +1868,11 @@ describe("MemberOperations copy lives in the catalogue", () => {
   it("fails CI when a src/features JSX file renders user copy with no catalogue read", async () => {
     const leftovers = [];
     const seen = new Set();
-    for (const path of listSourceFilesRecursive("src/features").filter((file) => file.endsWith(".jsx"))) {
+    // A Component Kit entry (*.kit.jsx, *.stories.jsx; standards 2.16) is not
+    // a screen: the Kit reads its words as { en, es } pairs, which
+    // tests/component-kit.test.jsx requires for every field and state, and its
+    // args are fictional fixtures. Every other feature file is still walked.
+    for (const path of listSourceFilesRecursive("src/features").filter((file) => file.endsWith(".jsx") && !/\.(?:kit|stories)\.jsx$/.test(file))) {
       const src = stripComments(read(path));
       const readsCatalogue = FEATURE_CATALOGUE_READ.test(src);
       const rendersCopy = featureFileRendersUserCopy(src);
@@ -1937,7 +1948,7 @@ describe("MemberOperations copy lives in the catalogue", () => {
     }
   });
 
-  it("renders the member-operations surface in Spanish and leaves English unchanged", async () => {
+  it("renders the worker-operations surface in Spanish and leaves English unchanged", async () => {
     const englishLeftovers = [
       /Loading member operations/,
       /Worker number/,
@@ -1998,12 +2009,10 @@ describe("MemberOperations copy lives in the catalogue", () => {
 // Number.prototype.toLocaleString elsewhere is not scanned.
 // ---------------------------------------------------------------------------
 const CASE_TOOLS_CLOCK_INSTANTS = {
-  transition: "2026-03-04T17:05:00Z",
   deadline: "2026-04-11T13:20:00Z",
   extension: "2026-05-18T21:40:00Z",
   management: "2026-06-09T08:15:00Z",
   addendum: "2026-07-22T19:50:00Z",
-  retaliation: "2026-08-15T14:30:00Z",
   reminder: "2026-09-27T11:00:00Z",
 };
 const CASE_TOOLS_PANEL_SOURCE = "src/components/CaseworkOperationsPanel.jsx";
@@ -2065,22 +2074,24 @@ function caseToolsClockPayload() {
   };
 }
 
-// Union Ground issues have no grievance procedure, so the panel renders no
-// step progression: the transition row in the payload must stay unrendered,
-// stamp and all, while every other surface still stamps in the app language.
-const CASE_TOOLS_REMOVED_SURFACES = new Set(["transition"]);
+// The case tools mount one tab at a time: each stamped surface is read on its own tab.
+const CASE_TOOLS_CLOCK_TABS = {
+  steps: ["deadline", "extension", "reminder"],
+  signals: ["management", "addendum"],
+};
 
-function expectCaseToolsClockStamps(lang) {
-  for (const [surface, instant] of Object.entries(CASE_TOOLS_CLOCK_INSTANTS)) {
-    const expected = formatGroupMoment(instant, lang);
-    if (CASE_TOOLS_REMOVED_SURFACES.has(surface)) {
-      expect(screen.queryAllByText(hasCollapsedText(expected)), `${surface} stamp ${instant}`).toEqual([]);
-      continue;
+async function expectCaseToolsClockStamps(lang) {
+  expect(Object.values(CASE_TOOLS_CLOCK_TABS).flat().sort()).toEqual(Object.keys(CASE_TOOLS_CLOCK_INSTANTS).sort());
+  for (const [tab, surfaces] of Object.entries(CASE_TOOLS_CLOCK_TABS)) {
+    await openCaseToolsTab(tab);
+    for (const surface of surfaces) {
+      const instant = CASE_TOOLS_CLOCK_INSTANTS[surface];
+      const expected = formatGroupMoment(instant, lang);
+      expect(
+        screen.getAllByText(hasCollapsedText(expected)).length,
+        `${surface} stamp ${instant}`,
+      ).toBeGreaterThanOrEqual(1);
     }
-    expect(
-      screen.getAllByText(hasCollapsedText(expected)).length,
-      `${surface} stamp ${instant}`,
-    ).toBeGreaterThanOrEqual(1);
   }
   expect(screen.queryByText(hasCollapsedText("Triage → Intake"))).toBeNull();
 }
@@ -2141,7 +2152,7 @@ describe("CaseworkOperationsPanel stamps follow the app language", () => {
         </LanguageProvider>,
       );
       expect(await screen.findByText("Herramientas del asunto")).toBeInTheDocument();
-      expectCaseToolsClockStamps("es");
+      await expectCaseToolsClockStamps("es");
       view.unmount();
     });
   });
@@ -2154,7 +2165,7 @@ describe("CaseworkOperationsPanel stamps follow the app language", () => {
         </LanguageProvider>,
       );
       expect(await screen.findByText("Issue tools")).toBeInTheDocument();
-      expectCaseToolsClockStamps("en");
+      await expectCaseToolsClockStamps("en");
       view.unmount();
     });
   });
@@ -2169,24 +2180,24 @@ describe("CaseworkOperationsPanel stamps follow the app language", () => {
 // caseDash.*, caseBulk.* and admin.command.* prefixes instead.
 // ---------------------------------------------------------------------------
 const CASEWORK_ADMIN_TU_ES = Object.freeze({
-  "caseDash.stepSub": "Cada asunto activo de la campaña que puedes ver, agrupado por el paso en el que está.",
+  "caseDash.stepSub": "Los asuntos abiertos que puedes ver, agrupados por su paso actual.",
   "caseBulk.advanceOutcomeRequired": "Elige un paso siguiente y escribe un resultado de al menos 3 caracteres.",
   "admin.command.directorySub": "Explora o filtra trabajadores dentro de tu alcance administrativo vigente. Nunca se devuelven datos de contacto ni de asuntos.",
   "admin.command.lifecycleInviteHelp": "Emite, vuelve a emitir o revoca la invitación vigente y de corta duración de la campaña.",
-  "admin.command.lifecycleCompassHelp": "Registra la confirmación de un administrador sobre cómo el proveedor de IA trata los datos de la Guía, y activa o pausa la Guía.",
-  "admin.command.lifecycleRetentionHelp": "Mira qué pone fin a la conservación de los datos activos y de las copias de seguridad.",
+  "admin.command.lifecycleCompassHelp": "Registra la confirmación de una persona con el rol de Administrador/a sobre cómo el proveedor de IA trata los datos de la Guía, y activa o desactiva la Guía.",
+  "admin.command.lifecycleRetentionHelp": "Consulta cuándo se eliminan los datos activos y las copias de seguridad.",
   "admin.command.lifecycleRecoveryHelp": "Reemplaza el correo perdido de un trabajador solo después de confirmar quién es por otra vía, como en persona o por teléfono.",
   "admin.command.lifecycleRightsHelp": "Responde solicitudes de acceso, corrección, eliminación, exportación o retención de trabajadores.",
   "caseBulk.candidateRosterCapped": "La lista de asignación es demasiado grande para combinarla con seguridad (más de {limit} nombres para un asunto), así que no se puede verificar para esta selección. Asigna asunto por asunto.",
 });
 
 const CASEWORK_ADMIN_EN = Object.freeze({
-  "caseDash.stepSub": "Every active issue in the campaign you can see, grouped by the step it is sitting on.",
+  "caseDash.stepSub": "Open issues you can see, grouped by their current step.",
   "caseBulk.advanceOutcomeRequired": "Choose a next step and write an outcome of at least 3 characters.",
-  "admin.command.directorySub": "Browse or filter the workers inside your live admin scope. Contact and issue data are never returned.",
+  "admin.command.directorySub": "Browse or filter the workers inside your live Admin scope. Contact and issue data are never returned.",
   "admin.command.lifecycleInviteHelp": "Issue, reissue, or revoke the existing short-lived campaign invitation.",
-  "admin.command.lifecycleCompassHelp": "Record an admin's confirmation of how the AI provider handles the Guide data, and turn the Guide on or off.",
-  "admin.command.lifecycleRetentionHelp": "See what ends the keeping of live data and of backups.",
+  "admin.command.lifecycleCompassHelp": "Record an Admin's confirmation of how the AI provider handles the Guide data, and turn the Guide on or off.",
+  "admin.command.lifecycleRetentionHelp": "See when live data and backups are deleted.",
   "admin.command.lifecycleRecoveryHelp": "Replace a worker's lost email address only after confirming who they are some other way, such as in person or by phone.",
   "admin.command.lifecycleRightsHelp": "Respond to worker access, correction, deletion, export, or retention questions.",
   "caseBulk.candidateRosterCapped": "The assignment list is too large to combine safely (over {limit} names for an issue), so it cannot be verified for this selection. Assign issue by issue instead.",
@@ -2256,7 +2267,7 @@ describe("casework and admin Spanish catalogue uses the tú register", () => {
 
     const accountHelp = catalogue.es["admin.command.lifecycleAccountHelp"];
     expect(accountHelp).toBe(
-      "Los trabajadores generan su propia exportación o solicitan eliminación permanente desde Derechos de datos.",
+      "Los trabajadores pueden descargar sus propios datos o solicitar la eliminación permanente de su cuenta en Derechos sobre los datos.",
     );
     expect(accountHelp).toMatch(QA_USTED_MARKERS);
     expect(accountHelp).not.toMatch(CASEWORK_ADMIN_REGISTER_MARKERS);

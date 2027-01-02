@@ -7,6 +7,7 @@ export const ORGANIZATION_INTELLIGENCE_DONOR_BASELINE = "donor-baseline-20260721
 export const ORGANIZATION_INTELLIGENCE_STAFF_HATS = Object.freeze([
   "steward",
   "coordinator",
+  "regional_rep",
   "advisor",
   "admin",
   "vp",

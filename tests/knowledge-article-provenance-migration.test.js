@@ -417,7 +417,7 @@ describe("knowledge article provenance migration", () => {
       "public.list_knowledge_review_articles_snapshot(p_chapter_id text)",
       "public.list_chapter_kb_revisions(p_article_id uuid, p_chapter_id text)",
       "public.restore_chapter_kb_revision(p_article_id uuid, p_revision_id bigint, p_confirm_verified boolean, p_idempotency_key uuid, p_chapter_id text)",
-      "public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text)",
+      "public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text, p_expected jsonb)",
       "public.retire_chapter_kb_article(p_article_id uuid, p_chapter_id text)",
       "public.replace_cba_knowledge_drafts(p_organization_id uuid, p_source_id uuid, p_actor_user_id uuid, p_chapter_id text, p_articles jsonb)",
       "private.knowledge_revision_restore_receipt(p_chapter_id text, p_receipt jsonb)",

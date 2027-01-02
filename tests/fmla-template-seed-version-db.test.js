@@ -29,7 +29,7 @@ describe("FMLA seed version migration", () => {
     expect(outsideFunctions).not.toMatch(/update public\.form_templates|delete from public\.form_templates/u);
   });
 
-  it("refreshes only the form_points lifecycle fingerprints and requires a clean inventory (Sol r1 on #5837)", () => {
+  it("refreshes only the form_points lifecycle fingerprints and requires a clean inventory (#5837)", () => {
     const flat = squash(sql);
     expect(flat).toContain("insert into private.account_lifecycle_trigger_review(kind,schema_name,table_name,object_name,definition_hash)");
     expect(flat).toContain("and pg_catalog.split_part(object_name,'(',1) = 'form_points'");

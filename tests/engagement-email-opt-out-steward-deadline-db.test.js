@@ -28,11 +28,11 @@ const migration = readFileSync(new URL(`../supabase/migrations/${MIGRATION}`, im
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 
 const STAFF_COPY = {
-  days: "Assigned case deadline approaching",
-  tomorrow: "Assigned case deadline tomorrow",
-  today: "Assigned case deadline today",
+  days: "Assigned issue deadline approaching",
+  tomorrow: "Assigned issue deadline tomorrow",
+  today: "Assigned issue deadline today",
 };
-const MEMBER_DAYS_TITLE = "Case deadline approaching";
+const MEMBER_DAYS_TITLE = "Issue deadline approaching";
 
 describe("engagement opt-out and steward deadline migration (static)", () => {
   it("is registered in the required database proof lane", () => {
@@ -145,7 +145,7 @@ live("engagement email opt-out and steward deadline reminders on a disposable da
       [userId],
     )).rows;
   }
-  const staffNotices = async (userId) => (await notices(userId)).filter((row) => row.title.startsWith("Assigned case deadline"));
+  const staffNotices = async (userId) => (await notices(userId)).filter((row) => row.title.startsWith("Assigned issue deadline"));
   const sweep = () => q("select private.case_deadline_notice_sweep()");
 
   beforeAll(async () => {
@@ -194,7 +194,7 @@ live("engagement email opt-out and steward deadline reminders on a disposable da
     await q("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values($1,$2,'aal2',now(),now())", [ID.sessionAdminA, ID.adminA]);
     await q("update public.member_profiles set notification_prefs = notification_prefs || '{\"announcements\": false, \"surveys\": false}'::jsonb where id=$1", [ID.memberOut]);
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -409,7 +409,7 @@ live("engagement email opt-out and steward deadline reminders on a disposable da
       const coordinator = (await staffNotices(ID.coordinatorA)).map((row) => row.title).sort();
       expect(coordinator).toEqual([STAFF_COPY.days, STAFF_COPY.today].sort());
       const days = (await staffNotices(ID.coordinatorA)).find((row) => row.title === STAFF_COPY.days);
-      expect(days).toEqual({ title: STAFF_COPY.days, kind: "deadlines", body: "A deadline on a case assigned to you is 3 days away. Open Casework for the details." });
+      expect(days).toEqual({ title: STAFF_COPY.days, kind: "deadlines", body: "A deadline on an issue assigned to you is 3 days away. Open Issue work for the details." });
       for (const row of [...await staffNotices(ID.stewardA), ...await staffNotices(ID.coordinatorA)]) {
         expect(`${row.title} ${row.body}`).not.toContain(CASE_REFERENCE);
         expect(`${row.title} ${row.body}`).not.toContain("night shift");
@@ -438,7 +438,7 @@ live("engagement email opt-out and steward deadline reminders on a disposable da
       expect((await q("select private.member_focus_blocks($1,'deadlines') b", [ID.stewardA])).rows[0].b).toBe(true);
       expect((await q("select private.member_focus_blocks($1,'deadlines') b", [ID.coordinatorA])).rows[0].b).toBe(false);
       const pending = (await q(
-        "select d.id,d.user_id from public.member_notification_deliveries d join public.member_notifications n on n.id=d.notification_id where d.channel='email' and d.status='pending' and n.title like 'Assigned case deadline%' and d.user_id = any($1::uuid[])",
+        "select d.id,d.user_id from public.member_notification_deliveries d join public.member_notifications n on n.id=d.notification_id where d.channel='email' and d.status='pending' and n.title like 'Assigned issue deadline%' and d.user_id = any($1::uuid[])",
         [[ID.stewardA, ID.coordinatorA]],
       )).rows;
       expect(pending.some((row) => row.user_id === ID.stewardA)).toBe(true);
@@ -469,7 +469,7 @@ live("engagement email opt-out and steward deadline reminders on a disposable da
       expect((await staffNotices(ID.stewardB)).map((row) => row.title)).toEqual([STAFF_COPY.days]);
       // In-app notice is kept; the deadlines topic switch stops its email and push.
       const deliveries = (await q(
-        "select d.id from public.member_notification_deliveries d join public.member_notifications n on n.id=d.notification_id where d.user_id=$1 and n.title like 'Assigned case deadline%'",
+        "select d.id from public.member_notification_deliveries d join public.member_notifications n on n.id=d.notification_id where d.user_id=$1 and n.title like 'Assigned issue deadline%'",
         [ID.stewardB],
       )).rows;
       expect(deliveries).toEqual([]);

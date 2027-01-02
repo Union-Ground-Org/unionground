@@ -1,5 +1,8 @@
 import { useRoutedTab, RoutedTabLink } from "../components/WorkspacePages.jsx";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useKeptAgain, useKeptEdit } from "../lib/keptDrafts.jsx";
+import { useLang } from "../lib/LanguageContext.jsx";
+import { Lock } from "lucide-react";
 import {
   LEADERSHIP_TIMELINE_KINDS,
   ORGANIZATION_CHART_KINDS,
@@ -10,6 +13,7 @@ import {
   neuroMapEnabled,
   neuroMapReadOn,
 } from "../features/organizationIntelligence/contract.js";
+import { useSeatReviewDays } from "../features/orgChart/useSeatReviewDays.js";
 import { seatMarkers } from "../features/orgChart/model.js";
 import {
   createWiredOrganizationIntelligenceAdapter,
@@ -19,24 +23,52 @@ import { createOrganizationIntelligenceAdapter } from "../features/organizationI
 import { normalizeOrganizationIntelligenceActor } from "../features/organizationIntelligence/authorization.js";
 import { ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT } from "../features/organizationIntelligence/preview.js";
 import { localeFor } from "../lib/i18n/format.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
 import "../features/organizationIntelligence/organization-intelligence.css";
+import { OrganizationChartLayout } from "../features/orgChart/OrganizationChartLayout.jsx";
+import { chapterBoxElsewhere, compareOrganizationChartNodes } from "../features/organizationIntelligence/model.js";
 import { useOrganizationTranslator } from "../lib/LanguageContext.jsx";
 import { ConnectionSuggestions } from "../features/connectionSuggestions/ConnectionSuggestions.jsx";
 import { DerivedGraphPanel } from "../features/organizationIntelligence/DerivedGraphPanel.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
+import { KeptClashes } from "../components/KeptClashes.jsx";
 import { runBusyWrite, useBusyScope } from "../lib/busyWrite.js";
+import { currencyMinorDigits, formatMoney } from "../lib/money.js";
+import { useOrganizationCurrency } from "../lib/organizationCurrency.js";
+import { OrganizationCurrencyRequired } from "../components/OrganizationCurrencyRequired.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { useStickySideLayout } from "../lib/stickySideLayout.js";
+import { FernOrganizationFigures } from "./FernOrganizationFigures.jsx";
+import { foldForSearch } from "../lib/nameSearch.js";
+import "./organizationIntelligenceButtons.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // Every label reads from the shared catalogue under orgIntel.*; an enum is
 // stored as its identifier and only its displayed label is localized.
-const enumLabel = (tr, group, value) => tr(`${group}.${value}`);
+const ENUM_VALUES = {
+  nodeKind: ORGANIZATION_NODE_KINDS,
+  seatStatus: ORGANIZATION_SEAT_STATUSES,
+  relationshipKind: RELATIONSHIP_KINDS,
+  topicState: TOPIC_PROGRESS_STATES,
+  timelineKind: LEADERSHIP_TIMELINE_KINDS,
+};
+const enumLabel = (tr, group, value) => ENUM_VALUES[group].includes(value)
+  ? tr(`${group}.${value}`)
+  : tr("labelUnavailable");
 
 const initialNode = { id: "", chartKind: "agency", nodeKind: "organization", parentId: "", chapterId: "", label: "", subtitle: "", positionX: 0, positionY: 0, sortOrder: 0, seatStatus: "unconfirmed", vacant: false, seatTouched: false, statusChosen: false };
 // Fields whose change makes the server drop a seat's confirmation
 // (private.organization_chart_node_seat_status_guard). The form shows the same
 // reset before saving, so what the administrator sees is what is stored.
-const SEAT_CONTENT_FIELDS = new Set(["chartKind", "nodeKind", "label", "subtitle", "parentId", "vacant"]);
+const SEAT_CONTENT_FIELDS = new Set(["chartKind", "nodeKind", "label", "subtitle", "parentId", "chapterId", "vacant"]);
+const nodeForm = (node) => ({ ...node, seatTouched: false, statusChosen: false });
+const NODE_GROUPS = [["chartKind", "parentId"], ["positionX", "positionY"]];
+const NODE_LABELS = { chartKind: "chart", nodeKind: "kind", chapterId: "boxChapter", label: "label", subtitle: "subtitle", parentId: "parent", positionX: "x", positionY: "y", sortOrder: "order", seatStatus: "seatStatusLabel", vacant: "vacantSeat" };
 const initialRelationship = { id: "", sourceId: "", targetId: "", kind: "works_with", strength: 3 };
 const initialTopic = { memberId: "", topicKey: "", topicLabel: "", state: "introduced", progress: 0 };
+const TOPIC_KEY_MAX = 80;
+const TOPIC_KEY_PATTERN = `[a-z0-9][a-z0-9_\\-]{0,${TOPIC_KEY_MAX - 1}}`;
+const TOPIC_KEY = new RegExp(`^${TOPIC_KEY_PATTERN}$`);
 // Today's LOCAL calendar day. Kept local rather than importing
 // src/lib/taskSchedule.js, which would pull this view into the task-only
 // consumer graph (tests/ci-web-task-impact.test.js).
@@ -50,15 +82,13 @@ function localToday() {
 function makeInitialTimeline() {
   return { id: "", chapterId: "", kind: "leadership_term", title: "", detail: "", effectiveOn: localToday(), endedOn: "", amountCents: "", amountBasis: "", sourceLabel: "", sourceAsOf: "" };
 }
-function formatUsd(amountCents, lang) {
-  return new Intl.NumberFormat(localeFor(lang), { style: "currency", currency: "USD" }).format(amountCents / 100);
-}
+
 function formatCount(value, lang) {
   return new Intl.NumberFormat(localeFor(lang)).format(value);
 }
 
-function Field({ label, children }) {
-  return <label className="oi-field"><span>{label}</span>{children}</label>;
+function Field({ label, wide = false, children }) {
+  return <label className={wide ? "oi-field oi-field--wide" : "oi-field"}><span>{label}</span>{children}</label>;
 }
 
 function Status({ model, loading, tr, onRetry }) {
@@ -67,20 +97,20 @@ function Status({ model, loading, tr, onRetry }) {
   const message = model?.state === "empty" ? tr("empty")
     : model?.state === "unauthorized" ? tr("unauthorized")
       : model?.state === "unset" ? tr("unwired") : tr("error");
-  return <div className="oi-state" role="status"><p>{message}</p><button type="button" className="oi-button oi-button--secondary" onClick={onRetry}>{tr("retry")}</button></div>;
+  return <SpokenMessage as="div" className="oi-state"><p>{message}</p><button type="button" className="oi-button oi-button--secondary" onClick={onRetry}>{tr("retry")}</button></SpokenMessage>;
 }
 
-function Tree({ nodes, tr, onEdit, depth = 0 }) {
+function Tree({ nodes, tr, onEdit, today, depth = 0 }) {
   if (!nodes.length && depth === 0) return <p className="oi-empty">{tr("noRows")}</p>;
   return <ul className="oi-tree" data-depth={depth}>{nodes.map((node) => (
     <li key={node.id}>
       <div className="oi-tree__node">
         <span className="oi-badge">{enumLabel(tr, "nodeKind", node.nodeKind)}</span>
         <strong>{node.label}</strong>{node.subtitle && <small>{node.subtitle}</small>}
-        {seatMarkers(node).map((marker) => <span key={marker} className="oi-badge">{marker === "vacant" ? tr("vacantSeat") : enumLabel(tr, "seatStatus", marker)}</span>)}
-        {onEdit && <button type="button" className="oi-link" onClick={() => onEdit({ ...node, seatTouched: false, statusChosen: false })}>{tr("edit")}</button>}
+        {seatMarkers(node, today).map((marker) => <span key={marker} className="oi-badge">{marker === "vacant" ? tr("vacantSeat") : enumLabel(tr, "seatStatus", marker)}</span>)}
+        {onEdit && <button type="button" className="oi-link" onClick={() => onEdit(nodeForm(node))}>{tr("edit")}</button>}
       </div>
-      {node.children?.length > 0 && <Tree nodes={node.children} tr={tr} onEdit={onEdit} depth={depth + 1} />}
+      {node.children?.length > 0 && <Tree today={today} nodes={node.children} tr={tr} onEdit={onEdit} depth={depth + 1} />}
     </li>
   ))}</ul>;
 }
@@ -150,7 +180,7 @@ export function useChartRootCentring(frame, rootX, width) {
   return overflowing;
 }
 
-function ChartCanvas({ nodes, rootId, label, tr, onEdit }) {
+function SavedChartCanvas({ nodes, rootId, label, tr, renderNode }) {
   const frame = useRef(null);
   const positions = normalizedPositions(nodes);
   // Preserve the saved coordinate ratios, expanding the canvas instead of
@@ -161,14 +191,34 @@ function ChartCanvas({ nodes, rootId, label, tr, onEdit }) {
   // Older data can have cards but no outline root. Open on a card either way.
   const openingX = positions.get(rootId ?? nodes[0]?.id)?.x;
   const overflowing = useChartRootCentring(frame, openingX, width);
-  if (!nodes.length) return null;
-  return <>{overflowing && <p className="oi-map-hint">{tr("chartScrollHint")}</p>}<div ref={frame} className="oi-map-scroll" style={{ height }} role="group" aria-label={tr("chartLayout", { chart: label })}><div className="oi-map oi-map--chart" style={{ minWidth: width, minHeight: height }}>
+  // OrganizationChartLayout mounts the diagram only for a nonempty chart.
+  return <>{overflowing && <p className="oi-map-hint">{tr("chartScrollHint")}</p>}<div ref={frame} className="oi-map-scroll" style={{ height }} role="group" tabIndex={0} aria-label={tr("chartLayout", { chart: label })}><div className="oi-map oi-map--chart" style={{ minWidth: width, minHeight: height }}>
     <svg className="oi-map__lines" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">{nodes.flatMap((node) => {
       const from = node.parentId ? positions.get(node.parentId) : null; const to = positions.get(node.id);
       return from && to ? [<line key={`${node.parentId}-${node.id}`} x1={from.x} y1={from.y} x2={to.x} y2={to.y} />] : [];
     })}</svg>
-    {nodes.map((node) => { const point = positions.get(node.id); return <button key={node.id} type="button" className="oi-map__node" style={{ left: `${point.x}%`, top: `${point.y}%` }} onClick={() => onEdit?.(node)}><span>{enumLabel(tr, "nodeKind", node.nodeKind)}</span><strong>{node.label}</strong>{node.subtitle && <small>{node.subtitle}</small>}</button>; })}
+    {nodes.map(node => {
+      const point = positions.get(node.id);
+      return renderNode(node, { left: `${point.x}%`, top: `${point.y}%` });
+    })}
   </div></div></>;
+}
+
+function ChartCanvas({ nodes, rootId, label, tr, reportsLabel, onEdit }) {
+  const Card = onEdit ? "button" : "div";
+  const renderNode = (node, style, reporting) => (
+    <Card key={node.id} className="oi-map__node" style={style} {...(onEdit ? { type: "button", onClick: () => onEdit(node) } : {})}>
+      <span>{enumLabel(tr, "nodeKind", node.nodeKind)}</span>
+      <strong>{node.label}</strong>
+      {node.subtitle && <small>{node.subtitle}</small>}
+      {reporting}
+    </Card>
+  );
+  return (
+    <OrganizationChartLayout nodes={[...nodes].sort(compareOrganizationChartNodes)} rootId={rootId} label={label} diagramLabel={tr("diagramView")}
+      reportsLabel={reportsLabel} renderNode={renderNode}
+      diagram={<SavedChartCanvas nodes={nodes} rootId={rootId} label={label} tr={tr} renderNode={renderNode} />} />
+  );
 }
 
 // The Neuro Map used to place every organization member on one ellipse, so a
@@ -195,7 +245,7 @@ const GRID_PILL_MIN_PX = 54;
 const FOCUS_MATCHES = 8;
 // Names match without accents, case or extra spacing, so "jose" finds "José"
 // and "maria garcia" finds "María  García".
-export const foldName = (value, locale) => sameNameKey(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase(locale);
+export const foldName = (value) => foldForSearch(sameNameKey(value));
 // Two labels that differ only in Unicode normalization (NFC or NFD "í") or in
 // inner spacing read the same aloud, so they are one name
 // (BUG-UG-NEURO-MAP-SAME-NAME-UNICODE-SPACING-20261008).
@@ -409,9 +459,8 @@ function RelationshipCanvas({ graph, tr, lang }) {
   const positions = new Map(nodes.map((node, index) => [node.id, ring ? ringPoint(index, nodes.length) : grid.positions[index]]));
   const minHeight = ring ? relationshipMapHeight(nodes.length, Math.max(RING_PILL_MIN_PX, measured.pillHeight)) : grid.height;
   const pillWidth = ring ? `min(132px, ${ringPillWidth(nodes.length)}%)` : null;
-  const locale = localeFor(lang);
-  const needle = foldName(query.trim(), locale);
-  const matching = needle ? sample.people.filter((person) => foldName(person.label, locale).includes(needle)) : [];
+  const needle = foldName(query.trim());
+  const matching = needle ? sample.people.filter((person) => foldName(person.label).includes(needle)) : [];
   const matches = matching.slice(0, matchLimit);
   const focusNames = focusButtonNames(sample.people, tr, lang);
   const choose = (id) => {
@@ -436,7 +485,7 @@ function RelationshipCanvas({ graph, tr, lang }) {
       <p id={hintId}>{tr("focusSearchHint")}</p>
       {matches.length > 0 && <ul className="oi-map-matches" aria-label={tr("focusMatches")}>{matches.map((person) => <li key={person.id}><button type="button" className="oi-button oi-button--secondary" onClick={() => choose(person.id)}>{focusNames.get(person.id)}</button></li>)}</ul>}
       {matching.length > matches.length && <div className="oi-actions"><button type="button" className="oi-link" onClick={() => setMatchLimit(matchLimit + FOCUS_MATCHES)}>{tr("moreMatches", { count: count(Math.min(FOCUS_MATCHES, matching.length - matches.length)) })}</button></div>}
-      {needle && !matches.length && <p role="status">{tr("focusNoMatch", { query: query.trim() })}</p>}
+      {needle && !matches.length && <SpokenMessage>{tr("focusNoMatch", { query: query.trim() })}</SpokenMessage>}
       {sample.focus && <div className="oi-actions"><button type="button" className="oi-link" onClick={() => setFocus(null)}>{tr("showEveryone")}</button></div>}
     </form>}
     {ring ? canvas : <>
@@ -462,14 +511,102 @@ function PagedList({ items, label, tr, lang, children }) {
     {children(items.slice(start, start + LIST_PAGE_SIZE))}
     {pages > 1 && <nav className="oi-pager" aria-label={label}>
       <button type="button" className="oi-button oi-button--secondary" aria-disabled={current === 0} onClick={() => { if (current > 0) setPage(current - 1); }}>{tr("previousPage")}</button>
-      <span role="status">{tr("pageRange", { start: formatCount(start + 1, lang), end: formatCount(Math.min(items.length, start + LIST_PAGE_SIZE), lang), total: formatCount(items.length, lang) })}</span>
+      <SpokenMessage as="span">{tr("pageRange", { start: formatCount(start + 1, lang), end: formatCount(Math.min(items.length, start + LIST_PAGE_SIZE), lang), total: formatCount(items.length, lang) })}</SpokenMessage>
       <button type="button" className="oi-button oi-button--secondary" aria-disabled={current + 1 === pages} onClick={() => { if (current + 1 < pages) setPage(current + 1); }}>{tr("nextPage")}</button>
     </nav>}
   </>;
 }
 
-function ChartEditor({ model, actor, adapter, tr, busy, commit }) {
+// What is written here stays over a menu press and another tab
+// (lib/keptDrafts.jsx). `stored` runs a save and forgets the text it stored.
+function useWritten(name, form, setForm, title, saved = undefined, groups = undefined) {
+  const { t } = useLang();
+  const kept = useKeptEdit(name, form, setForm, (value) => (String(value[title] ?? "").trim() ? t("leave.quoted", { text: String(value[title]).trim() }) : t("leave.chartEntry")), { saved, groups });
+  const blank = useRef(form); // as the page draws it, before any words
+  useKeptAgain(name, ({ done }) => { if (done) kept.start(blank.current); });
+  const stored = (work) => async () => {
+    if (kept.saving) return;
+    await kept.save(work);
+    kept.forget((value) => JSON.stringify(value.form) === JSON.stringify(form));
+  };
+  return { ...kept, stored };
+}
+
+// The chapters of the organization, read each time a box of type Chapter is
+// opened. A list read before stays while it is read.
+function useOrganizationChapters(adapter, organizationId, wanted, boxId) {
+  const [read, setRead] = useState({ state: "reading", chapters: null });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let current = true;
+    setRead((was) => ({ ...was, state: "reading" }));
+    Promise.resolve().then(() => adapter.loadChapters({ organizationId })).then(
+      (rows) => { if (current) setRead({ state: "ready", chapters: rows.map((row) => ({ id: String(row.id), name: String(row.name || "") })) }); },
+      () => { if (current) setRead((was) => ({ ...was, state: "error" })); },
+    );
+    return () => { current = false; };
+  }, [adapter, organizationId, wanted, boxId, attempt]);
+  return { ...read, retry: () => setAttempt((count) => count + 1) };
+}
+
+function ChapterChoice({ form, nodes, read, tr, onChange }) {
+  const hintId = useId();
+  const choice = useRef(null);
+  const other = form.chapterId ? chapterBoxElsewhere(nodes, form) : null;
+  const named = (read.chapters || []).find((chapter) => chapter.id === form.chapterId);
+  const open = (read.chapters || []).filter((chapter) => chapter.id !== form.chapterId
+    && !chapterBoxElsewhere(nodes, { ...form, chapterId: chapter.id }));
+  const message = other ? tr("boxChapterTaken", { chapter: named?.name || tr("boxChapterCurrent"), box: other.label })
+    : read.state === "error" ? tr("boxChapterReadError")
+      : !read.chapters ? tr("boxChapterReading")
+        : open.length ? tr("boxChapterHint")
+          : !read.chapters.length ? tr("boxChapterNoChapters")
+            : tr(form.chapterId ? "boxChapterNoOther" : "boxChapterNoneLeft");
+  return <div className="oi-field oi-field--wide">
+    <Field label={tr("boxChapter")}><select ref={choice} value={form.chapterId || ""} aria-describedby={hintId} aria-invalid={other ? true : undefined} onChange={onChange}>
+      <option value="">{tr("boxChapterNone")}</option>
+      {form.chapterId && <option value={form.chapterId}>{named?.name || tr("boxChapterCurrent")}</option>}
+      {open.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}
+    </select></Field>
+    <SpokenMessage id={hintId} className="oi-hint">{message}</SpokenMessage>
+    {/* The button goes away while the list is read, so focus moves to the choice. */}
+    {read.state === "error" && <div className="oi-actions"><button type="button" className="oi-button oi-button--secondary" onClick={() => { choice.current?.focus(); read.retry(); }}>{tr("retry")}</button></div>}
+  </div>;
+}
+
+// A chapter's box is checked against the chart as it is now, right before it is
+// saved: the save writes every field, so an older form would undo a link made
+// meanwhile, and the server takes a second box for one chapter.
+async function requireFreeChapter({ adapter, actor, form, listed, nodes, chapterName }) {
+  if (!form.id && !form.chapterId) return;
+  const stop = (key, values = undefined) => Object.assign(new Error(key), { chapterStop: { key, values }, reloadAfterError: true });
+  const fresh = await adapter.loadIntelligence({ actor });
+  if (fresh?.state !== "ready") throw Object.assign(stop("boxChapterCheckError"), { reloadAfterError: false });
+  const stored = form.id ? fresh.charts.nodes.find((node) => node.id === form.id) : null;
+  // Not when it already says what this form says: an earlier save whose answer
+  // was lost.
+  const was = stored?.chapterId || "";
+  if (stored && listed && was !== (listed.chapterId || "") && was !== (form.chapterId || "")) throw stop("boxChapterChanged");
+  // A box that already is this chapter's box keeps it, whatever else there is.
+  const unchanged = stored?.nodeKind === "chapter" && stored.chartKind === form.chartKind && stored.chapterId === form.chapterId;
+  const other = form.nodeKind === "chapter" && form.chapterId && !unchanged ? chapterBoxElsewhere(fresh.charts.nodes, form) : null;
+  // "Added after you opened this form" only when the page did not show that box before.
+  if (other) throw stop(chapterBoxElsewhere(nodes, form) ? "boxChapterTaken" : "boxChapterAdded", { chapter: chapterName, box: other.label });
+}
+
+function ChartEditor({ model, actor, adapter, tr, reportsLabel, busy: running, commit }) {
+  const today = useSeatReviewDays();
   const [form, setForm] = useState(initialNode);
+  const listed = form.id ? model.charts.nodes.find((node) => node.id === form.id) : null;
+  const kept = useWritten("chart:node", form, setForm, "label", listed ? nodeForm(listed) : null, NODE_GROUPS);
+  const busy = running || kept.saving;
+  // Why the chapter of the box stopped the last save, beside the Save button.
+  const [stopped, setStopped] = useState(null);
+  const start = (node) => { setStopped(null); kept.start(node); };
+  // The node form stays in view beside
+  // the long outline.
+  const stickySideRef = useStickySideLayout(".oi-form");
   // A content change (vacancy included, as in the server guard) drops an
   // existing seat back to unconfirmed unless the administrator chose a status
   // in this edit. Only that choice keeps a status; the vacancy box alone only
@@ -478,37 +615,58 @@ function ChartEditor({ model, actor, adapter, tr, busy, commit }) {
     if (SEAT_CONTENT_FIELDS.has(key) && value.id && !value.statusChosen && value.seatStatus !== "unconfirmed") next.seatStatus = "unconfirmed";
     return next;
   };
-  const set = (key) => (event) => setForm((value) => invalidate(value, key, { ...value, [key]: event.target.value }));
+  const set = (key) => (event) => {
+    setStopped(null);
+    setForm((value) => invalidate(value, key, { ...value, [key]: event.target.value }));
+  };
   const setSeat = (key) => (event) => setForm((value) => (key === "vacant"
     ? invalidate(value, key, { ...value, vacant: event.target.checked, seatTouched: true })
     : { ...value, seatStatus: event.target.value, seatTouched: true, statusChosen: true }));
+  const chapters = useOrganizationChapters(adapter, actor?.organizationId, model.writeAllowed && form.nodeKind === "chapter", form.id);
+  const chapterName = (id) => (id ? chapters.chapters?.find((chapter) => chapter.id === id)?.name || tr("boxChapterCurrent") : tr("boxChapterNone"));
   const parentOptions = model.charts.nodes.filter((node) => node.chartKind === form.chartKind && node.id !== form.id);
-  return <div className="oi-split">
+  return <div className={model.writeAllowed ? "oi-split" : "oi-chart-grid"} ref={model.writeAllowed ? stickySideRef : undefined} data-sticky-side-layout={model.writeAllowed ? "" : undefined}>
     <div className="oi-chart-grid">
-      {ORGANIZATION_CHART_KINDS.map((kind) => <section className="oi-card" key={kind}>
-        <div className="oi-card__heading"><h3>{tr(kind)}</h3><span>{model.charts.nodes.filter((node) => node.chartKind === kind).length}</span></div>
-        <ChartCanvas nodes={model.charts.nodes.filter((node) => node.chartKind === kind)} rootId={model.charts.byKind[kind][0]?.id} label={tr(kind)} tr={tr} onEdit={model.writeAllowed ? setForm : null} />
-        <Tree nodes={model.charts.byKind[kind]} tr={tr} onEdit={model.writeAllowed ? setForm : null} />
-      </section>)}
+      {ORGANIZATION_CHART_KINDS.map(kind => {
+        const nodes = model.charts.nodes.filter(node => node.chartKind === kind);
+        const roots = model.charts.byKind[kind];
+        const onEdit = model.writeAllowed ? (node) => kept.leave(() => start(node)) : null;
+        const outline = <Tree today={today} nodes={roots} tr={tr} onEdit={onEdit} />;
+        return <section className="oi-card" key={kind}>
+          <div className="oi-card__heading"><h2>{tr(kind)}</h2><span>{nodes.length}</span></div>
+          <ChartCanvas nodes={nodes} rootId={roots[0]?.id} label={tr(kind)} tr={tr} reportsLabel={reportsLabel} onEdit={onEdit} />
+          {model.writeAllowed || !roots.length ? outline : <details className="oi-chart-outline">
+            <summary>{tr("chartOutline", { chart: tr(kind) })}</summary>
+            {outline}
+          </details>}
+        </section>;
+      })}
     </div>
-    {model.writeAllowed ? <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); commit(async () => {
+    {model.writeAllowed ? <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); setStopped(null); commit(kept.stored(async () => {
+      // A chapter chosen here before the box got another type stands nowhere on the form
+      // any more, so it is not saved. A link that was stored before stays.
+      const sent = form.nodeKind === "chapter" || !form.chapterId || form.chapterId === listed?.chapterId ? form : { ...form, chapterId: listed?.chapterId || "" };
+      await requireFreeChapter({ adapter, actor, form: sent, listed, nodes: model.charts.nodes, chapterName: chapterName(sent.chapterId) });
       try {
-        return await adapter.saveChartNode({ actor, ...form });
+        return await adapter.saveChartNode({ actor, ...sent });
       } catch (error) {
         // Partial success: keep the saved ID and the chosen seat state so a
         // retry completes this node rather than creating a duplicate.
         if (error?.chartNodeSaved?.id) {
           setForm((value) => ({ ...value, id: error.chartNodeSaved.id, seatTouched: true }));
+          // The node is stored, with the status the server gives a changed one.
+          kept.saved({ ...sent, id: error.chartNodeSaved.id, seatStatus: "unconfirmed", seatTouched: true });
           error.noticeKey = "seatStatusSaveError";
           error.reloadAfterError = true;
         }
         throw error;
       }
-    }, () => setForm(initialNode)); }}>
+    }), () => start(initialNode), (error) => (error?.chapterStop ? setStopped(error.chapterStop) : false)); }}>
       <h3>{form.id ? tr("edit") : tr("addNode")}</h3>
       <div className="oi-form__grid">
         <Field label={tr("chart")}><select value={form.chartKind} onChange={set("chartKind")}>{ORGANIZATION_CHART_KINDS.map((kind) => <option key={kind} value={kind}>{tr(kind)}</option>)}</select></Field>
         <Field label={tr("kind")}><select value={form.nodeKind} onChange={set("nodeKind")}>{ORGANIZATION_NODE_KINDS.map((kind) => <option key={kind} value={kind}>{enumLabel(tr, "nodeKind", kind)}</option>)}</select></Field>
+        {form.nodeKind === "chapter" && <ChapterChoice form={form} nodes={model.charts.nodes} read={chapters} tr={tr} onChange={set("chapterId")} />}
         <Field label={tr("label")}><input required maxLength={160} value={form.label} onChange={set("label")} /></Field>
         <Field label={tr("subtitle")}><input maxLength={240} value={form.subtitle || ""} onChange={set("subtitle")} /></Field>
         <Field label={tr("parent")}><select value={form.parentId || ""} onChange={set("parentId")}><option value="">{tr("root")}</option>{parentOptions.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}</select></Field>
@@ -519,21 +677,65 @@ function ChartEditor({ model, actor, adapter, tr, busy, commit }) {
         <label className="oi-field oi-field--check"><input type="checkbox" checked={form.vacant === true} onChange={setSeat("vacant")} /><span>{tr("vacantSeat")}</span></label>
       </div>
       <p className="oi-hint">{tr("seatStatusHint")}</p>
-      <div className="oi-actions"><BusyButton pending={busy} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>{form.id && <button className="oi-button oi-button--secondary" type="button" onClick={() => setForm(initialNode)}>{tr("cancel")}</button>}</div>
-    </form> : <p className="oi-callout">{tr("writeLocked")}</p>}
+      <KeptClashes className="composer-not-sent" kept={kept} label={(name) => (NODE_LABELS[name] ? tr(NODE_LABELS[name]) : "")}
+        show={(name, value) => (name === "chartKind" ? tr(value) : name === "nodeKind" || name === "seatStatus" ? enumLabel(tr, name, value) : name === "chapterId" ? chapterName(value) : name === "parentId" ? model.charts.nodes.find((node) => node.id === value)?.label ?? tr("root") : value)} />
+      {stopped && <SpokenMessage urgent className="composer-not-sent">{tr(stopped.key, stopped.values)}</SpokenMessage>}
+      <div className="oi-actions"><BusyButton pending={busy} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>{form.id && <button className="oi-button oi-button--secondary" type="button" onClick={() => kept.leave(() => start(initialNode))}>{tr("cancel")}</button>}</div>
+    </form> : <p className="oi-callout"><Lock size={16} aria-hidden="true" />{tr("writeLocked")}</p>}
   </div>;
 }
 
-function RelationshipEditor({ model, actor, adapter, tr, lang = "en", busy, commit, client = null }) {
+function mapSaveRefusal(error, invalid, unconfirmed) {
+  if (error?.code === "42501") {
+    return error.message === "relationship member out of scope" || error.message === "topic member out of scope"
+      ? "mapMemberUnavailable" : "mapSaveAccess";
+  }
+  return error?.code === "22023" ? invalid : unconfirmed;
+}
+
+function RelationshipEditor({ model, actor, adapter, tr, lang = "en", busy: running, commit, client = null }) {
   const [edge, setEdge] = useState(initialRelationship);
   const [topic, setTopic] = useState(initialTopic);
+  const keptEdge = useWritten("chart:relationship", edge, setEdge, "none");
+  const keptTopic = useWritten("chart:topic", topic, setTopic, "topicLabel");
+  const busy = running || keptEdge.saving || keptTopic.saving;
+  const [edgeError, setEdgeError] = useState("");
+  const [topicError, setTopicError] = useState("");
+  const topicKeyHintId = useId();
   const nodes = model.relationships.nodes;
   const names = new Map(nodes.map((node) => [node.id, node.label]));
   const setEdgeValue = (key) => (event) => setEdge((value) => ({ ...value, [key]: event.target.value }));
   const setTopicValue = (key) => (event) => setTopic((value) => ({ ...value, [key]: event.target.value }));
+  const topicKeyHint = tr("topicKeyHint", { max: TOPIC_KEY_MAX });
+  const invalidTopicKey = topicError === "topicKeyHint";
+
+  function saveRelationship(event) {
+    event.preventDefault();
+    if (nodes.length < 2 || busy) return;
+    if (!edge.sourceId || !edge.targetId || edge.sourceId === edge.targetId) {
+      setEdgeError("distinctRelationshipPeople");
+      return;
+    }
+    setEdgeError("");
+    commit(keptEdge.stored(() => adapter.saveRelationship({ actor, ...edge })), () => keptEdge.start(initialRelationship),
+      (error) => setEdgeError(mapSaveRefusal(error, "relationshipInvalid", "relationshipUnconfirmed")));
+  }
+
+  function saveTopic(event) {
+    event.preventDefault();
+    if (!nodes.length || busy) return;
+    if (!TOPIC_KEY.test(topic.topicKey)) {
+      setTopicError("topicKeyHint");
+      return;
+    }
+    setTopicError("");
+    commit(keptTopic.stored(() => adapter.saveTopicProgress({ actor, ...topic })), () => keptTopic.start(initialTopic),
+      (error) => setTopicError(mapSaveRefusal(error, "topicInvalid", "topicUnconfirmed")));
+  }
+
   return <div className="oi-split">
     <div className="oi-card">
-      <div className="oi-card__heading"><h3>{tr("relationships")}</h3><span>{tr("relationshipCount", { count: model.relationships.edges.length })}</span></div>
+      <div className="oi-card__heading"><h2>{tr("relationships")}</h2><span>{tr("relationshipCount", { count: model.relationships.edges.length })}</span></div>
       <RelationshipCanvas graph={model.relationships} tr={tr} lang={lang} />
       {/* Relationship rows come first; people last, one page at a time. */}
       {model.relationships.edges.length ? <PagedList items={model.relationships.edges} label={tr("relationshipPages")} tr={tr} lang={lang}>{(page) => <ul className="oi-edge-list">{page.map((item) => <li key={item.id}><span>{names.get(item.source)}</span><strong>{enumLabel(tr, "relationshipKind", item.kind)} · {item.strength}/5</strong><span>{names.get(item.target)}</span></li>)}</ul>}</PagedList> : <p className="oi-empty">{tr("noRows")}</p>}
@@ -546,44 +748,76 @@ function RelationshipEditor({ model, actor, adapter, tr, lang = "en", busy, comm
         onKeep={(item) => setEdge({ id: "", sourceId: item.source, targetId: item.target, kind: "works_with", strength: item.strength })} />
     </div>
     {model.writeAllowed ? <div className="oi-editor-stack">
-      <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); commit(() => adapter.saveRelationship({ actor, ...edge }), () => setEdge(initialRelationship)); }}>
+      <form className="oi-form oi-card" onSubmit={saveRelationship}>
         <h3>{tr("addRelationship")}</h3><div className="oi-form__grid">
           <Field label={tr("source")}><select required value={edge.sourceId} onChange={setEdgeValue("sourceId")}><option value="" />{nodes.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}</select></Field>
           <Field label={tr("target")}><select required value={edge.targetId} onChange={setEdgeValue("targetId")}><option value="" />{nodes.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}</select></Field>
           <Field label={tr("kind")}><select value={edge.kind} onChange={setEdgeValue("kind")}>{RELATIONSHIP_KINDS.map((kind) => <option key={kind} value={kind}>{enumLabel(tr, "relationshipKind", kind)}</option>)}</select></Field>
           <Field label={tr("strength")}><input type="number" min="1" max="5" value={edge.strength} onChange={setEdgeValue("strength")} /></Field>
-        </div><BusyButton pending={busy} disabled={nodes.length < 2} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>
+        </div>
+        {edgeError && <p className="oi-hint" role="alert">{tr(edgeError)}</p>}
+        <BusyButton pending={busy} disabled={nodes.length < 2} disabledReason={tr("relationshipNeedsPeople")} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>
       </form>
-      <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); commit(() => adapter.saveTopicProgress({ actor, ...topic }), () => setTopic(initialTopic)); }}>
+      <form className="oi-form oi-card" onSubmit={saveTopic}>
         <h3>{tr("addTopic")}</h3><div className="oi-form__grid">
           <Field label={tr("member")}><select required value={topic.memberId} onChange={setTopicValue("memberId")}><option value="" />{nodes.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}</select></Field>
-          <Field label={tr("topicKey")}><input required pattern="[a-z0-9][a-z0-9_\-]{0,79}" value={topic.topicKey} onChange={setTopicValue("topicKey")} /></Field>
+          <div className="oi-field">
+            <Field label={tr("topicKey")}><input required pattern={TOPIC_KEY_PATTERN} value={topic.topicKey} aria-describedby={topicKeyHintId} aria-invalid={invalidTopicKey || undefined}
+              onInvalid={() => setTopicError("topicKeyHint")} onChange={(event) => {
+                setTopicValue("topicKey")(event);
+                if (invalidTopicKey) setTopicError("");
+              }} /></Field>
+            <p key={invalidTopicKey ? "invalid" : "hint"} id={topicKeyHintId} className="oi-hint" role={invalidTopicKey ? "alert" : undefined}>{topicKeyHint}</p>
+          </div>
           <Field label={tr("topicLabel")}><input required maxLength={160} value={topic.topicLabel} onChange={setTopicValue("topicLabel")} /></Field>
           <Field label={tr("state")}><select value={topic.state} onChange={setTopicValue("state")}>{TOPIC_PROGRESS_STATES.map((state) => <option key={state} value={state}>{enumLabel(tr, "topicState", state)}</option>)}</select></Field>
           <Field label={tr("progress")}><input type="number" min="0" max="100" value={topic.progress} onChange={setTopicValue("progress")} /></Field>
-        </div><BusyButton pending={busy} disabled={!nodes.length} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>
+        </div>
+        {topicError && !invalidTopicKey && <p className="oi-hint" role="alert">{tr(topicError)}</p>}
+        <BusyButton pending={busy} disabled={!nodes.length} disabledReason={tr("topicNeedsMember")} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>
       </form>
-    </div> : <p className="oi-callout">{tr("writeLocked")}</p>}
+    </div> : <p className="oi-callout"><Lock size={16} aria-hidden="true" />{tr("writeLocked")}</p>}
   </div>;
 }
 
-function TimelineEditor({ model, actor, adapter, tr, lang = "en", busy, commit }) {
+// Payroll snapshots are in the organization's currency, so the
+// timeline shows and takes them only once that currency is known.
+function TimelineEditor(props) {
+  return <OrganizationCurrencyRequired headingLevel={3}><TimelineEditorBody {...props} /></OrganizationCurrencyRequired>;
+}
+
+function TimelineEditorBody({ model, actor, adapter, tr, lang = "en", busy: running, commit }) {
+  const currency = useOrganizationCurrency();
   const [form, setForm] = useState(makeInitialTimeline);
+  const kept = useWritten("chart:timeline", form, setForm, "title");
+  const busy = running || kept.saving;
   const set = (key) => (event) => setForm((value) => ({ ...value, [key]: event.target.value }));
-  return <div className="oi-split">
+  // Someone who cannot add entries reads the timeline
+  // in one column, with the read-only note above it, as the chart does,
+  // instead of a long timeline beside a column that holds only the note.
+  return <div className={model.writeAllowed ? "oi-split" : "oi-stack"}>
+    {!model.writeAllowed && <p className="oi-callout"><Lock size={16} aria-hidden="true" />{tr("writeLocked")}</p>}
     <div className="oi-card oi-timeline">{model.timeline.length ? model.timeline.map((item) => <article key={item.id}>
-      <time dateTime={item.effectiveOn}>{item.effectiveOn}</time><div><span className="oi-badge">{enumLabel(tr, "timelineKind", item.kind)}</span><h3>{item.title}</h3>{item.detail && <p>{item.detail}</p>}{item.amountCents != null && <p className="oi-money">{formatUsd(item.amountCents, lang)} · {item.amountBasis}</p>}{item.sourceLabel && <small>{item.sourceLabel} · {item.sourceAsOf}</small>}</div>
+      <time dateTime={item.effectiveOn}>{formatCalendarDay(item.effectiveOn, lang) || item.effectiveOn}</time>
+      <div>
+        <span className="oi-badge">{enumLabel(tr, "timelineKind", item.kind)}</span><h2>{item.title}</h2>
+        {item.detail && <p>{item.detail}</p>}
+        {item.amountCents != null && <p className="oi-money">{formatMoney(item.amountCents, currency, localeFor(lang))}{item.amountBasis && ` · ${item.amountBasis}`}</p>}
+        {item.sourceLabel && <small>{item.sourceLabel}{item.sourceAsOf && ` · ${formatCalendarDay(item.sourceAsOf, lang) || item.sourceAsOf}`}</small>}
+      </div>
     </article>) : <p className="oi-empty">{tr("noRows")}</p>}</div>
-    {model.writeAllowed ? <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); commit(() => adapter.saveTimelineEvent({ actor, ...form, amountCents: form.amountCents === "" ? null : Math.round(Number(form.amountCents) * 100) }), () => setForm(makeInitialTimeline())); }}>
+    {model.writeAllowed ? <form className="oi-form oi-card" onSubmit={(event) => { event.preventDefault(); commit(kept.stored(() => adapter.saveTimelineEvent({ actor, ...form, currency, amountCents: form.amountCents === "" ? null : Math.round(Number(form.amountCents) * 10 ** currencyMinorDigits(currency)) })), () => kept.start(makeInitialTimeline())); }}>
       <h3>{tr("addTimeline")}</h3><div className="oi-form__grid">
         <Field label={tr("kind")}><select value={form.kind} onChange={set("kind")}>{LEADERSHIP_TIMELINE_KINDS.map((kind) => <option key={kind} value={kind}>{enumLabel(tr, "timelineKind", kind)}</option>)}</select></Field>
         <Field label={tr("label")}><input required maxLength={180} value={form.title} onChange={set("title")} /></Field>
-        <Field label={tr("detail")}><textarea maxLength={2000} value={form.detail} onChange={set("detail")} /></Field>
+        {/* The detail takes its own row, so the two
+            dates share the next one instead of one sitting beside the box. */}
+        <Field label={tr("detail")} wide><textarea maxLength={2000} value={form.detail} onChange={set("detail")} /></Field>
         <Field label={tr("effective")}><input required type="date" value={form.effectiveOn} onChange={set("effectiveOn")} /></Field>
         <Field label={tr("ended")}><input type="date" value={form.endedOn} onChange={set("endedOn")} /></Field>
-        {form.kind === "payroll_snapshot" && <><Field label={tr("amount")}><input required type="number" min="0" step="0.01" value={form.amountCents} onChange={set("amountCents")} /></Field><Field label={tr("basis")}><input required maxLength={80} value={form.amountBasis} onChange={set("amountBasis")} /></Field><Field label={tr("sourceLabel")}><input required maxLength={180} value={form.sourceLabel} onChange={set("sourceLabel")} /></Field><Field label={tr("sourceAsOf")}><input required type="date" value={form.sourceAsOf} onChange={set("sourceAsOf")} /></Field></>}
+        {form.kind === "payroll_snapshot" && <><Field label={tr("amount")}><input required type="number" min="0" step={currencyMinorDigits(currency) ? "0.01" : "1"} value={form.amountCents} onChange={set("amountCents")} /></Field><Field label={tr("basis")}><input required maxLength={80} value={form.amountBasis} onChange={set("amountBasis")} /></Field><Field label={tr("sourceLabel")}><input required maxLength={180} value={form.sourceLabel} onChange={set("sourceLabel")} /></Field><Field label={tr("sourceAsOf")}><input required type="date" value={form.sourceAsOf} onChange={set("sourceAsOf")} /></Field></>}
       </div><BusyButton pending={busy} className="oi-button" type="submit">{busy ? tr("saving") : tr("save")}</BusyButton>
-    </form> : <p className="oi-callout">{tr("writeLocked")}</p>}
+    </form> : null}
   </div>;
 }
 
@@ -630,13 +864,36 @@ export function deriveOrganizationIntelligenceRequestScope({ actor, scopedActor,
   });
 }
 
+function visibleMapFigures(model, tab, tr) {
+  switch (tab) {
+    case "charts":
+      return ORGANIZATION_CHART_KINDS.map((kind) => [
+        tr(`${kind}Positions`),
+        model.charts.nodes.filter((node) => node.chartKind === kind).length,
+      ]);
+    case "relationships":
+      return [
+        [tr("peopleListed"), model.relationships.nodes.length],
+        [tr("recordedRelationships"), model.relationships.edges.length],
+      ];
+    case "timeline":
+      return [[tr("timelineEntries"), model.timeline.length]];
+    default:
+      return [];
+  }
+}
+
 export function OrganizationIntelligenceView({ actor, client, lang = "en", preview = false, adapter: adapterOverride, organizationConfiguration = null }) {
   const t = useOrganizationTranslator(lang);
   const tr = useCallback((key, vars) => t(`orgIntel.${key}`, vars), [t]);
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const currency = useOrganizationCurrency();
   const scopedActor = useOrganizationIntelligenceActor(client, actor);
+  const requestActor = scopedActor || actor;
   const previewSnapshot = useRef(ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT);
   const adapter = useMemo(() => adapterOverride || (preview ? createOrganizationIntelligenceAdapter({
     fetchIntelligence: async () => previewSnapshot.current,
+    fetchChapters: async () => [],
     saveChartNode: async ({ actor: _actor, ...input }) => {
       const current = previewSnapshot.current;
       previewSnapshot.current = { ...current, chartNodes: [...current.chartNodes.filter((row) => row.id !== input.id), { ...input, id: input.id || `preview-node-${Date.now()}` }] };
@@ -663,7 +920,10 @@ export function OrganizationIntelligenceView({ actor, client, lang = "en", previ
   const neuroMapOn = model?.neuroMapEnabled ?? neuroMapEnabled(organizationConfiguration);
   const subtitle = neuroMapReadOn(model?.neuroMapEnabled, organizationConfiguration) ? tr("sub") : tr("subWithoutNeuroMap");
   const tabs = [["charts", tr("charts")], ["relationships", tr("relationships")], ["timeline", tr("timeline")], ["connections", tr("connections")]]
-    .filter(([key]) => key !== "relationships" || neuroMapOn);
+    .filter(([key]) => key !== "relationships" || neuroMapOn)
+    // The database answers chapter suggestions to the roles that work in one
+    // chapter, not to a Regional rep, so the tab would lead nowhere.
+    .filter(([key]) => key !== "connections" || requestActor?.selectedHat !== "regional_rep");
   const tab = tabs.some(([key]) => key === routedTab) ? routedTab : tabs[0][0];
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -709,8 +969,9 @@ export function OrganizationIntelligenceView({ actor, client, lang = "en", previ
     load();
     return () => { requestToken.current += 1; };
   }, [load, requestKey]);
-  const commit = (operation, reset) => runBusyWrite(busyWriteRef, `chart:${busyScope.generation}`, () => commitNow(operation, reset));
-  const commitNow = async (operation, reset) => {
+  useKeptAgain("chart:", () => load());
+  const commit = (operation, reset, onError) => runBusyWrite(busyWriteRef, `chart:${busyScope.generation}`, () => commitNow(operation, reset, onError));
+  const commitNow = async (operation, reset, onError) => {
     const startedRequestKey = requestKeyRef.current;
     const startedGeneration = busyScope.generation;
     const stale = () => !busyScope.isCurrent(startedGeneration);
@@ -727,18 +988,29 @@ export function OrganizationIntelligenceView({ actor, client, lang = "en", previ
       if (stale()) return;
       if (error?.reloadAfterError) await load(startedRequestKey).catch(() => {});
       if (stale()) return;
-      setNotice(tr(error?.noticeKey || "saveError"));
+      // A form that shows the reason itself keeps it out of the page's notice.
+      if (!onError || onError(error) === false) setNotice(tr(error?.noticeKey || "saveError"));
     } finally {
       if (!stale()) setBusy(false);
     }
   };
   const visibleModel = renderedRequestKey === requestKey ? model : null;
   return <section className="oi-shell" aria-label={tr("workspace")} data-mi1-surface="organization-intelligence">
-    <header className="oi-hero"><p>{tr("eyebrow")}</p><h1>{t("nav.organizationMap")}</h1><span>{subtitle}</span></header>
+    <header className="oi-hero fern-org-hero">
+      <p>{tr("eyebrow")}</p>
+      <h1>{t("nav.organizationMap")}</h1>
+      <span className="oi-hero__description">{subtitle}</span>
+    </header>
     <Status model={visibleModel} loading={loading} tr={tr} onRetry={load} />
-    {visibleModel?.state === "ready" && <><div className="oi-tabs" role="group" aria-label={tr("title")}>{tabs.map(([key, label]) => <RoutedTabLink group="organizationMap" value={key} key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</RoutedTabLink>)}</div>
-      {notice && <p className="oi-notice" role="status">{notice}</p>}
-      {tab === "charts" && <ChartEditor model={visibleModel} actor={requestScope.actor} adapter={adapter} tr={tr} busy={busy} commit={commit} />}
+    {visibleModel?.state === "ready" && <><div className="oi-tabs" role="group" aria-label={t("nav.organizationMap")}>{tabs.map(([key, label]) => <RoutedTabLink group="organizationMap" value={key} key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</RoutedTabLink>)}</div>
+      {/* The page's figures change per tab, so they open the tab's content
+          rather than the hero; the hero keeps one height and the tab strip
+          stays where it was clicked. */}
+      {fern && (tab !== "timeline" || currency) && (
+        <FernOrganizationFigures name="fern-org-map" entries={visibleMapFigures(visibleModel, tab, tr)} locales={localeFor(lang)} />
+      )}
+      {notice && <SpokenMessage className="oi-notice">{notice}</SpokenMessage>}
+      {tab === "charts" && <ChartEditor model={visibleModel} actor={requestScope.actor} adapter={adapter} tr={tr} reportsLabel={t("orgStructure.detailReportsTo")} busy={busy} commit={commit} />}
       {tab === "relationships" && <RelationshipEditor model={visibleModel} actor={requestScope.actor} adapter={adapter} tr={tr} lang={lang} busy={busy} commit={commit} client={preview || adapterOverride ? null : client} />}
       {tab === "timeline" && <TimelineEditor model={visibleModel} actor={requestScope.actor} adapter={adapter} tr={tr} lang={lang} busy={busy} commit={commit} />}
       {tab === "connections" && <ConnectionSuggestions key={requestKey} client={client} actor={requestScope.actor} preview={preview} lang={lang} organizationConfiguration={organizationConfiguration} />}

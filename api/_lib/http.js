@@ -11,6 +11,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { TRUSTED_BACKEND_PORTALS } from "../../src/lib/trustedBackends.js";
 import { captureServerFailure } from "./observability.js";
+import { REQUEST_ID_HEADER, isRequestId } from "../../src/lib/requestIds.js";
 import { types } from "node:util";
 import { approvedProductionBackend, productionProviderDecision } from "./providerBoundary.js";
 import { SECRET_MIN_LENGTH, usableSecret } from "./secretStrength.js";
@@ -100,7 +101,7 @@ function selectedAuthority(request) {
 // Returns the canonical authority and its hostname, or null when the raw value
 // is not one well-formed authority. ASCII by construction, so lowercasing is
 // safe; the single optional trailing dot of the name is dropped so
-// `Example.org.:443` canonicalizes to `example.org:443`; the URL parser only
+// `Demo.Example.com.:443` canonicalizes to `demo.example.com:443`; the URL parser only
 // separates the port and still rejects a bracketed literal that is not a
 // valid IPv6 address.
 function parseAuthority(raw) {
@@ -181,11 +182,38 @@ export function validateMutationOrigin(request, env = process.env) {
     && !hasBrowserMetadata(request);
 }
 
-// An error message that names the product ("Union Ground Guide is paused ...")
-// is sent in this deployment's own name (api/_lib/brand.js). Only the
-// server's own `error` string is rewritten; data passes through untouched.
+// #12625 part 2: a JSON answer echoes the caller's x-ug-request-id when it is
+// a UUID and, on Vercel, writes one log line naming it with the route and
+// status, so a failure a person reports can be found. The server never makes
+// an id of its own: answers that must be identical for different callers
+// (sign-up, password reset, invitation requests) stay byte for byte the same
+// for the same request. The line holds no body, query, path parameter, user,
+// organization, address or header beyond the id.
+const API_ROUTE = /^\/api\/[a-z0-9-]{1,64}/u;
+
+export function apiRouteName(url) {
+  const path = String(url || "").split(/[?#]/u)[0].toLowerCase();
+  return API_ROUTE.exec(path)?.[0] ?? "unknown";
+}
+
+export function responseRequestId(request) {
+  const offered = headerValue(request, REQUEST_ID_HEADER).trim().toLowerCase();
+  return isRequestId(offered) ? offered : null;
+}
+
+function noteRequestId(response, status, env = process.env) {
+  try {
+    const request = response?.req;
+    const id = responseRequestId(request);
+    if (id) response.setHeader(REQUEST_ID_HEADER, id);
+    if (env.VERCEL) console.info(JSON.stringify({ event: "api_response", request_id: id, route: apiRouteName(request?.url), status }));
+  } catch { // swallow-ok: a request id or its log line never breaks an answer
+  }
+}
+
 export function json(response, status, payload) {
   captureServerFailure(status);
+  noteRequestId(response, status);
   response.status(status).setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "no-store");
   const branded = payload && typeof payload.error === "string" ? { ...payload, error: brandText(payload.error) } : payload;
@@ -340,6 +368,20 @@ export async function authenticateCaller(supabaseUrl, publishableKey, token) {
   }
 }
 
+// The same question for a failed database call: did it answer about this
+// caller at all? True means it did not (the call was lost, timed out, was
+// throttled, or a gateway or the database itself failed), so a route answers
+// an outage and never a refusal. False means the reply is a verdict and the
+// route keeps its own refusal. The status alone cannot tell: PostgREST
+// delivers P0002 ("not found") and SQLSTATE class 55 ("not in a state for
+// this") as HTTP 500 when a function raises them, and those are verdicts.
+// Pass a supabaseRpc error, or a supabase-js `error` with its `status`.
+export function withoutVerdict(error, status = error?.status) {
+  const answered = Number(status);
+  if (!Number.isInteger(answered) || answered < 400 || answered === 408 || answered === 429) return true;
+  return answered >= 500 && !/^(?:P000[1-4]|5500[06])$/.test(String(error?.code || ""));
+}
+
 // Modern sb_publishable_/sb_secret_ API keys are opaque credentials, not
 // JWTs. When the API key itself is the caller identity, send only `apikey` and
 // let Supabase's gateway supply the role JWT. Legacy JWT keys still ride in
@@ -371,11 +413,19 @@ export function supabaseAuthHeaders(apiKey, token = "") {
   return headers;
 }
 
+export const SHARED_DEMO_PRACTICE_ONLY_HINT = "shared-demo-practice-only";
+
 export async function supabaseRpc(supabaseUrl, publishableKey, token, name, body = {}, options = {}) {
   const response = await fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
     method: "POST",
     headers: supabaseHeaders(publishableKey, token, {
       "Content-Type": "application/json",
+      // Preserve the single-argument RPC for deployments during rollout.
+      // Only the reset endpoint supplies the database's exact instant.
+      ...(name === "notify_member_mfa_reset_incomplete" && options.resetAt ? {
+        "x-ug-reset-at": options.resetAt,
+        ...(options.queueOnly ? { "x-ug-queue-only": "1" } : {}),
+      } : {}),
     }),
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
@@ -397,18 +447,31 @@ export async function supabaseRpc(supabaseUrl, publishableKey, token, name, body
     // invitation limit names itself and its retry time there). Same best-effort
     // rule as `code`.
     let details = null;
+    let knownRefusal = false;
+    let refusalHint;
     try {
       const detail = await response.text();
       if (detail) {
         const parsed = JSON.parse(detail);
         if (parsed && typeof parsed.code === "string") code = parsed.code;
         if (parsed && typeof parsed.details === "string") details = parsed.details;
+        // An opt-in caller can identify one fixed refusal without forwarding
+        // the database's arbitrary message text.
+        const refusal = options.knownRefusal;
+        knownRefusal = typeof code === "string" && typeof refusal?.message === "string" && code === refusal.code && parsed?.message === refusal.message;
+        // Let the document endpoints recognize this refusal without exposing
+        // arbitrary database hints or the provider's error message.
+        if (parsed?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT) refusalHint = SHARED_DEMO_PRACTICE_ONLY_HINT;
+        if ((name === "begin_mfa_reset" || name === "create_member_invitation")
+          && code === "42501" && parsed?.hint === "admin-approval-required") refusalHint = "admin-approval-required";
       }
     } catch {
       code = null;
       details = null;
     }
-    throw Object.assign(new Error(`${name}-failed`), { status: response.status, code, details });
+    throw Object.assign(new Error(`${name}-failed`), {
+      status: response.status, code, details, ...(knownRefusal ? { knownRefusal } : {}), ...(refusalHint ? { hint: refusalHint } : {}),
+    });
   }
   // A `RETURNS void` function answers 204 with no body, and response.json()
   // throws on empty input. Callers that ignore the return value would then see

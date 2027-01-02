@@ -23,7 +23,7 @@ function view(registry, lang = "en") {
 const note = () => screen.queryByTestId("campaigns-organization-elsewhere");
 
 describe("Campaigns says where organization-wide ballots are run (#9533 B-43)", () => {
-  it("tells a chapter steward that organization-wide ballots are not listed here and where members see them", async () => {
+  it("tells a campaign steward that organization-wide ballots are not listed here and where members see them", async () => {
     view({ canManageUnion: false, canManageChapter: true });
     expect(await screen.findByTestId("campaigns-organization-elsewhere")).toHaveTextContent(
       "Ballots and pulses for the whole organization are run by an organization-wide Admin or Campaign chair, so they are not listed here. Workers find them under Voting.",
@@ -34,7 +34,7 @@ describe("Campaigns says where organization-wide ballots are run (#9533 B-43)", 
   it("says it in Spanish", async () => {
     view({ canManageUnion: false, canManageChapter: true }, "es");
     expect(await screen.findByTestId("campaigns-organization-elsewhere")).toHaveTextContent(
-      "Las votaciones y los sondeos de toda la organización los organiza un Administrador o Presidente de alcance sindical. Por eso no aparecen aquí. Los trabajadores los encuentran en Votaciones.",
+      "Las votaciones y las encuestas rápidas de toda la organización las organiza quien tiene el rol de Administrador/a o la presidencia de campaña para toda la organización. Por eso no aparecen aquí. Los trabajadores las encuentran en Votaciones.",
     );
   });
 

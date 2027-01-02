@@ -67,28 +67,40 @@ describe('NativeMessageActions invokes the shared primitive at every named momen
   });
 
   it('selection feedback when the native action menu opens', () => {
-    const menu = actions.slice(actions.indexOf('async function menu()'), actions.indexOf('if (!enabled) {'));
-    expect(menu).toContain("await messageActionRequest(await writer.client(), sourceKind, messageID, 'state')");
-    expect(menu).toContain('setState(current); void haptics.select();');
+    // Ledger 1438: the menu reads the state through withState, then openHold
+    // lifts the message with the selection haptic.
+    const anchors = ['async function withState(', 'async function openHold(', 'if (!enabled) {'].map((anchor) => actions.indexOf(anchor));
+    for (const at of anchors) expect(at).toBeGreaterThan(-1);
+    const read = actions.slice(anchors[0], anchors[1]);
+    const hold = actions.slice(anchors[1], anchors[2]);
+    expect(read).toContain("await messageActionRequest(await writer.client(), sourceKind, messageID, 'state')");
+    expect(hold).toContain('setState(current); void haptics.select();');
+    expect(hold).toContain('function menu() { return withState(openHold); }');
   });
 
   it('success feedback only after the server confirmed the action, warning feedback on failure', () => {
-    const perform = actions.slice(actions.indexOf('async function perform('), actions.indexOf('async function menu()'));
+    expect(actions.indexOf('async function withState(')).toBeGreaterThan(actions.indexOf('async function perform('));
+    const perform = actions.slice(actions.indexOf('async function perform('), actions.indexOf('async function withState('));
     const confirmed = perform.indexOf('setState(result.state as MessageActionState);');
     const success = perform.indexOf('void haptics.success();');
     expect(confirmed).toBeGreaterThan(-1);
     expect(success).toBeGreaterThan(confirmed);
     expect(perform).toContain('const proof = await writer.check();');
-    expect(perform).toContain("if (version === generation.current && proof !== 'changed') { setError(!acknowledged); if (!acknowledged) void haptics.warning(); }");
+    expect(perform).toContain("if (version === generation.current && proof !== 'changed') {");
+    // Ledger 594: an acknowledged action is said as saved, never warned about.
+    expect(perform).toContain('if (acknowledged) setSavedStale(true);');
+    // A refusal also re-reads the screen's own data (#13576, onRefused).
+    expect(perform).toContain('else { setError(true); void haptics.warning(); onRefused?.(); }');
   });
 
   it('hands reply and edit to the composer through onCompose without calling perform (their feedback is the menu selection haptic; no haptic is claimed for the hand-off)', () => {
-    expect(actions).toContain("if (choice.id === 'reply' || choice.id === 'edit') { onCompose(choice.id); return; }");
+    expect(actions).toContain("if (id === 'reply' || id === 'edit') { onCompose(id); return; }");
   });
 
   it('routes every server-confirmed action through perform, so react, save, remind and the double-tap quick action all reach the primitive', () => {
-    expect(actions).toContain("onReact={(kind) => { void perform('react', kind); }}");
-    expect(actions).toContain("if (choice.id === 'remind') {");
+    // Record #13584: the reactions sit in the hold menu's row above the message.
+    expect(actions).toContain("onReact={(kind) => { closeHold(); void perform('react', kind); }}");
+    expect(actions).toContain("if (id === 'remind') { setShowReminderPicker(true); return; }");
     expect(actions).toContain("setShowReminderPicker(true);");
     expect(actions).toContain("void perform('react', MESSAGE_QUICK_ACTION);");
     // The private and channel rows share this one component; there is no

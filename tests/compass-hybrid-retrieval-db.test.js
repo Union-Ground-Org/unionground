@@ -277,7 +277,10 @@ live("Compass hybrid retrieval (disposable database)", () => {
       // The query vector is nearer the steward chunk (semantic rank 1) than the
       // grievance chunk (semantic rank 2); the lexical lane finds only the
       // grievance article (rank 1). 1/61 + 1/62 beats 1/61.
-      const rows = await hybrid("grievance", mix(11, 0.5, 13, 0.87));
+      // Only the two seeded articles are compared: the built-in rights guides
+      // are searched too, and the retaliation guide (20261211232000, #14158)
+      // says "filed a grievance", so it is a lexical-only hit for this query.
+      const rows = (await hybrid("grievance", mix(11, 0.5, 13, 0.87))).filter((row) => row.source_id.startsWith("kb:hy-"));
       expect(rows.map((row) => row.source_id)).toEqual(["kb:hy-grievance", "kb:hy-steward"]);
       expect(rows[0].snippet).toBe(bodies.grievance);
     });

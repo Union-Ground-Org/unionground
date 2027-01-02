@@ -3,6 +3,11 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';
 // The survey card and unit editors import the shared draft hook, whose attempt keys come from expo-crypto (#9240 pull request D).
+// LiveLivedInScreens' task cards open the shared BottomSheet (#13178), whose
+// safe-area and gesture imports need the native runtime; it is proven in
+// bottomSheet.screen.test.tsx.
+vi.mock('../components/BottomSheet', () => ({ BottomSheet: () => null }));
+vi.mock('../components/SectionBeside', () => ({ useSectionPair: () => null, SectionBeside: 'SectionBeside' }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'attempt-key' }));
 
 // BUG-UG-NATIVE-CHAPTER-DOCUMENTS-HAVE-NO-OPEN-ACTION-20261111 (#8283):
@@ -36,14 +41,17 @@ const host = vi.hoisted(() => {
     receipt: vi.fn(),
     history: vi.fn(),
     document: vi.fn(),
-    app: { captureAuthenticatedSessionGuard: (): (() => boolean) => { const epoch = host.epoch; return () => host.epoch === epoch; }, authorizedRoles: ['member'], dashboard: { member: { chapterID: 'chapter-a' } }, mode: 'live', sampleHat: null, liveSampleBackend: false },
+    app: { captureAuthenticatedSessionGuard: (): (() => boolean) => { const epoch = host.epoch; return () => host.epoch === epoch; }, authorizedRoles: ['member'], dashboard: { member: { chapterID: 'chapter-a' } }, memberLanguage: 'en' as 'en' | 'es', mode: 'live', sampleHat: null as 'member' | null, liveSampleBackend: false },
   };
 });
 vi.mock('./guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null, NativeCoachMark: () => null, NativeOrgStartGuide: () => null }));
 vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useMemo: host.useMemo, useCallback: (callback: unknown, deps: readonly unknown[]) => host.useMemo(() => callback, deps), useEffect: host.useEffect, useLayoutEffect: host.useEffect }));
+// #13175: the staff survey results reached through LiveLivedInScreens draw a Pareto chart with react-native-svg.
+vi.mock('react-native-svg', () => ({ default: () => null, Line: () => null, Path: () => null, Polyline: () => null, Rect: () => null, Text: () => null }));
 vi.mock('react-native', () => ({ View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', Platform: { OS: 'android' }, StyleSheet: { create: (value: unknown) => value } }));
 vi.mock('expo-router', () => ({ useIsFocused: () => true, useNavigation: () => host.navigation }));
 vi.mock('../lib/screenBack', () => ({ useScreenBackInterceptor: (handler: null | (() => boolean)) => { host.back.handler = handler; } }));
+vi.mock('../lib/useSessionViewerTimeZone', () => ({ useSessionViewerTimeZone: () => ({ viewerZone: 'America/New_York' }) }));
 vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Notice: 'Notice', Screen: 'Screen', StateMessage: 'StateMessage' }));
 vi.mock('./RightsResumeReading', () => ({ ContinueReadingCard: 'ContinueReadingCard', RightsReadingSections: 'RightsReadingSections', rightsBookmarks: {}, useRightsBookmark: () => null, useRightsReadingScope: () => null }));
 vi.mock('../components/WorkflowActions', () => ({ WorkflowActions: 'WorkflowActions' }));
@@ -97,16 +105,123 @@ const button = (tree: React.ReactNode, match: (props: ButtonProps) => boolean) =
 const contract = { id: 'contract-1', kind: 'contract', title: 'Quillmere contract quick reference', summary: 'Overtime quick reference', version: 1, updatedAt: '2026-11-01T14:00:00Z' };
 const BODY = 'Overtime must be paid at the agreed rate.';
 const readControl = (tree: React.ReactNode) => button(tree, (props) => props.accessibilityLabel === `Read ${contract.title}`);
+const listedDocumentCopy = [
+  {
+    language: 'en',
+    readLabel: 'Read',
+    readDocument: `Read ${contract.title}`,
+    markReadLabel: 'Mark read',
+    returnLabel: 'All campaign documents',
+    archiveDescription: 'Read your campaign’s documents and worker briefings.',
+    missingTitle: 'That document is no longer available',
+    missingBody: 'It was removed or you can no longer read it.',
+  },
+  {
+    language: 'es',
+    readLabel: 'Leer',
+    readDocument: `Leer «${contract.title}»`,
+    markReadLabel: 'Marcar como leído',
+    returnLabel: 'Todos los documentos de la campaña',
+    archiveDescription: 'Lee los documentos de tu campaña y los comunicados para trabajadores.',
+    missingTitle: 'Ese documento ya no está disponible',
+    missingBody: 'Se eliminó o ya no puedes leerlo.',
+  },
+] satisfies { language: typeof host.app.memberLanguage; [key: string]: string }[];
 
 beforeEach(() => {
   host.dispose(); host.back.handler = null; host.navigation.setOptions.mockReset();
   host.history.mockReset(); host.document.mockReset();
   host.epoch = 0; host.receipt.mockReset();
+  host.app.memberLanguage = 'en';
+  host.app.sampleHat = null;
   host.history.mockResolvedValue({ documents: [contract], records: [], broadcasts: [] });
-  host.document.mockResolvedValue({ body: BODY, updatedAt: contract.updatedAt });
+  host.document.mockResolvedValue({ ...contract, body: BODY });
 });
 
 describe('My campaign documents (native, Android and iPhone)', () => {
+  it.each<{ language: typeof host.app.memberLanguage; documentLabel: string; recordLabel: string; unknownDocument: string; unknownRecord: string; version: string }>([
+    { language: 'en', documentLabel: 'Contract', recordLabel: 'Management contact', unknownDocument: 'Campaign document', unknownRecord: 'Campaign record', version: 'Version 1' },
+    { language: 'es', documentLabel: 'Contrato', recordLabel: 'Contacto con la gerencia', unknownDocument: 'Documento de la campaña', unknownRecord: 'Registro de la campaña', version: 'Versión 1' },
+  ])('uses readable document and record types in the worker archive and reader in $language', async ({
+    language, documentLabel, recordLabel, unknownDocument, unknownRecord, version,
+  }) => {
+    host.app.memberLanguage = language;
+    host.app.sampleHat = 'member';
+    host.history.mockResolvedValue({
+      documents: [contract, { ...contract, id: 'other-1', kind: 'constructor', title: 'Quillmere reference' }],
+      records: [
+        { id: 'record-1', kind: 'management_contact', title: 'Bargaining check-in', body: 'Meeting notes', occurredAt: contract.updatedAt },
+        { id: 'record-2', kind: 'future_record', title: 'Additional notes', body: 'Meeting notes', occurredAt: contract.updatedAt },
+      ],
+      broadcasts: [],
+    });
+    const archive = await rendered();
+    const rows = elements(archive).filter(({ props }) => typeof props.label === 'string' && typeof props.status === 'string');
+    // Record 12808 (ios-member-300): documents keep their version pill; a record names its kind
+    // as the eyebrow and its date as the grey meta line, never in the pill.
+    expect(rows.map(({ props }) => props.label)).toEqual([documentLabel, unknownDocument]);
+    expect(rows[0]?.props.status).toBe(version);
+    expect(textOf(archive)).toContain(recordLabel);
+    expect(textOf(archive)).toContain(unknownRecord);
+    expect(textOf(archive)).toContain('Bargaining check-in');
+
+    button(archive, (props) => props.label === (language === 'es' ? 'Leer' : 'Read'))!.onPress!();
+    const reader = textOf(await rendered()).replace(/\s+/g, ' ');
+    expect(reader).toContain(`${documentLabel} · ${version}`);
+    expect(reader).toContain(contract.title);
+    expect(reader).toContain(BODY);
+  });
+
+  it.each([
+    { language: 'en', error: 'Campaign history or the read receipt could not be confirmed.', retry: 'Try again', loading: 'Loading campaign history' },
+    { language: 'es', error: 'No se pudo confirmar el historial de la campaña o el registro de lectura.', retry: 'Reintentar', loading: 'Cargando el historial de la campaña' },
+  ] satisfies { language: typeof host.app.memberLanguage; error: string; retry: string; loading: string }[])('explains a failed demo archive read and retries in $language', async ({ language, error, retry, loading }) => {
+    host.app.memberLanguage = language;
+    host.app.sampleHat = 'member';
+    host.history.mockRejectedValueOnce(new Error('offline'));
+
+    const failed = await rendered();
+    expect(textOf(failed)).toContain(error);
+    expect(elements(failed).some(node => node.props.title === loading)).toBe(false);
+    button(failed, (props) => props.label === retry)!.onPress!();
+
+    const recovered = await rendered();
+    expect(textOf(recovered)).toContain(contract.title);
+    expect(textOf(recovered)).not.toContain(error);
+    expect(host.history).toHaveBeenCalledTimes(2);
+    expect(host.receipt).not.toHaveBeenCalled();
+  });
+
+  // #12797 (android-member-142, ios-steward-027, android-steward-314): while the
+  // archive reads, My chapter draws the shared loading form with its own words,
+  // not a bare headline over the generic "Getting your latest history."
+  it.each([
+    { language: 'en', title: 'Loading campaign history', body: 'Getting the campaign’s documents, records and briefings.' },
+    { language: 'es', title: 'Cargando el historial de la campaña', body: 'Obteniendo los documentos, registros y comunicados de la campaña.' },
+  ] satisfies { language: typeof host.app.memberLanguage; title: string; body: string }[])('draws the shared loading form while the archive reads in $language', async ({ language, title, body }) => {
+    host.app.memberLanguage = language;
+    host.history.mockReturnValueOnce(new Promise(() => {}));
+    const loading = await rendered();
+    const state = elements(loading).find((node) => node.type === 'StateMessage' && node.props.title === title);
+    expect(state?.props).toMatchObject({ loading: true, body });
+    expect(textOf(loading)).not.toContain('Getting your latest history.');
+  });
+
+  // #12813 (ios-member-133, android-member-143): each record printed its full
+  // minutes, about two screens per card. The body now folds behind one tap.
+  it.each([
+    { language: 'en', more: 'Read the whole record', less: 'Show less of the record' },
+    { language: 'es', more: 'Leer todo el registro', less: 'Ver menos del registro' },
+  ] satisfies { language: typeof host.app.memberLanguage; more: string; less: string }[])('folds each record body behind one tap in $language', async ({ language, more, less }) => {
+    host.app.memberLanguage = language;
+    const minutes = 'Minutes. '.repeat(60);
+    host.history.mockResolvedValueOnce({ documents: [], records: [{ id: 'record-1', kind: 'management_contact', title: 'Bargaining check-in', body: minutes, occurredAt: contract.updatedAt }], broadcasts: [] });
+    const archive = await rendered();
+    const folded = elements(archive).filter((node) => node.props.text === minutes);
+    expect(folded).toHaveLength(1);
+    expect(folded[0]!.props).toMatchObject({ moreLabel: more, lessLabel: less });
+  });
+
   it.each(['current', 'retired after write', 'retired during reload'])('binds the read receipt and guards its continuation: %s', async (retirement) => {
     const broadcast = { id: 'broadcast-1', sender: 'Campaign', title: 'Campaign news', body: 'A published briefing', publishedAt: contract.updatedAt, readAt: null };
     const history = { documents: [contract], records: [], broadcasts: [broadcast] };
@@ -125,20 +240,52 @@ describe('My campaign documents (native, Android and iPhone)', () => {
     expect(textOf(next).includes('Reloaded briefing')).toBe(retirement === 'current');
   });
 
-  it('opens a listed contract from its named Read control, shows its full body and returns to the same list', async () => {
+  it.each(listedDocumentCopy)('opens a listed contract and returns to the archive in $language', async ({ language, readLabel, readDocument, returnLabel, archiveDescription }) => {
+    host.app.memberLanguage = language;
     const list = await rendered();
-    expect(readControl(list)?.label).toBe('Read');
+    const read = button(list, (props) => props.accessibilityLabel === readDocument);
+    expect(read?.label).toBe(readLabel);
+    expect.soft(textOf(list)).toContain(archiveDescription);
     expect(host.back.handler).toBeNull();
 
-    readControl(list)!.onPress!();
+    read!.onPress!();
     const reader = await rendered();
     expect(host.document).toHaveBeenCalledWith(contract.id);
     expect(textOf(reader)).toContain(BODY);
 
-    button(reader, (props) => props.label === 'All campaign documents')!.onPress!();
+    const backToList = button(reader, (props) => props.label === returnLabel)?.onPress;
+    expect(backToList).toBeDefined();
+    backToList?.();
     const back = await rendered();
-    expect(readControl(back)).toBeDefined();
+    expect(button(back, (props) => props.accessibilityLabel === readDocument)).toBeDefined();
     expect(textOf(back)).not.toContain(BODY);
+  });
+
+  it.each(listedDocumentCopy)('explains when an open contract disappears and returns to the archive in $language', async ({ language, readDocument, markReadLabel, returnLabel, archiveDescription, missingTitle, missingBody }) => {
+    host.app.memberLanguage = language;
+    const broadcast = { id: 'broadcast-1', sender: 'Campaign', title: 'Campaign news', body: 'A published briefing', publishedAt: contract.updatedAt, readAt: null };
+    const refreshed = { documents: [], records: [], broadcasts: [{ ...broadcast, readAt: contract.updatedAt }] };
+    host.history.mockResolvedValueOnce({ ...refreshed, documents: [contract], broadcasts: [broadcast] });
+    let finishRefresh!: (value: typeof refreshed) => void;
+    const refresh = new Promise<typeof refreshed>((resolve) => { finishRefresh = resolve; });
+    host.history.mockReturnValueOnce(refresh);
+
+    const list = await rendered();
+    button(list, (props) => props.label === markReadLabel)!.onPress!();
+    button(list, (props) => props.accessibilityLabel === readDocument)!.onPress!();
+    expect(textOf(await rendered())).toContain(BODY);
+    expect(host.history).toHaveBeenCalledTimes(2);
+
+    finishRefresh(refreshed);
+    const missing = await rendered();
+    const notice = elements(missing).find((node) => node.type === 'StateMessage');
+    expect.soft(notice?.props.title).toBe(missingTitle);
+    expect.soft(notice?.props.body).toBe(missingBody);
+    expect(textOf(missing)).not.toContain(BODY);
+    const backToList = button(missing, (props) => props.label === returnLabel)?.onPress;
+    expect(backToList).toBeDefined();
+    backToList?.();
+    expect(textOf(await rendered())).toContain(archiveDescription);
   });
 
   it('lets header Back and the Android back button close the reader before leaving My campaign', async () => {
@@ -171,13 +318,34 @@ describe('My campaign documents (native, Android and iPhone)', () => {
     expect(host.navigation.setOptions.mock.calls.at(-1)).toEqual([{ gestureEnabled: true }]);
   });
 
-  it('leaves the swipe alone for a linked source, so it still leaves My campaign', async () => {
+  it.each<{ language: 'en' | 'es'; returnLabel: string }>([
+    { language: 'en', returnLabel: 'All campaign sources' },
+    { language: 'es', returnLabel: 'Todas las fuentes de la campaña' },
+  ])('offers the linked source return action in $language and leaves the swipe alone', async ({ language, returnLabel }) => {
+    host.app.memberLanguage = language;
     // The list loads, then the linked document's body.
     await rendered(`doc:${contract.id}`);
     const linked = await rendered(`doc:${contract.id}`);
     expect(textOf(linked)).toContain(BODY);
+    expect(button(linked, (props) => props.label === returnLabel)).toBeDefined();
     expect(host.back.handler).toBeNull();
     expect(host.navigation.setOptions).not.toHaveBeenCalled();
+  });
+
+  it.each<{ language: 'en' | 'es'; body: string; returnLabel: string }>([
+    { language: 'en', body: 'It is no longer available.', returnLabel: 'All campaign sources' },
+    { language: 'es', body: 'Ya no está disponible.', returnLabel: 'Todas las fuentes de la campaña' },
+  ])('explains a missing linked source in $language and returns to the campaign list', async ({ language, body, returnLabel }) => {
+    host.app.memberLanguage = language;
+    const sourceID = 'doc:missing';
+    const missing = await rendered(sourceID);
+    expect.soft(elements(missing).find((node) => node.type === 'StateMessage')?.props.body).toBe(body);
+    const back = button(missing, (props) => props.label === returnLabel)?.onPress;
+    expect(back).toBeDefined();
+    expect(host.document).not.toHaveBeenCalled();
+
+    back?.();
+    expect(textOf(await rendered(sourceID))).toContain(contract.title);
   });
 
   it('refuses a document the reader cannot load, without showing it, and a retry reads a later success', async () => {
@@ -191,5 +359,32 @@ describe('My campaign documents (native, Android and iPhone)', () => {
     const retried = await rendered();
     expect(host.document).toHaveBeenCalledTimes(2);
     expect(textOf(retried)).toContain(BODY);
+  });
+
+
+  it('opens a listed contract from its named Read control, shows its full body and returns to the same list', async () => {
+    const list = await rendered();
+    expect(readControl(list)?.label).toBe('Read');
+    expect(host.back.handler).toBeNull();
+
+    readControl(list)!.onPress!();
+    const reader = await rendered();
+    expect(host.document).toHaveBeenCalledWith(contract.id);
+    expect(textOf(reader)).toContain(BODY);
+
+    button(reader, (props) => props.label === 'All campaign documents')!.onPress!();
+    const back = await rendered();
+    expect(readControl(back)).toBeDefined();
+    expect(textOf(back)).not.toContain(BODY);
+  });
+
+
+  it('leaves the swipe alone for a linked source, so it still leaves My campaign', async () => {
+    // The list loads, then the linked document's body.
+    await rendered(`doc:${contract.id}`);
+    const linked = await rendered(`doc:${contract.id}`);
+    expect(textOf(linked)).toContain(BODY);
+    expect(host.back.handler).toBeNull();
+    expect(host.navigation.setOptions).not.toHaveBeenCalled();
   });
 });

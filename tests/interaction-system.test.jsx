@@ -63,7 +63,7 @@ function PresenceHarness({ open, onExited = null }) {
 function DetailDialogHarness() {
   const [open, setOpen] = useState(true);
   return open ? (
-    <Dialog eyebrow="Shared detail" title="Case detail" onClose={() => setOpen(false)}>
+    <Dialog eyebrow="Shared detail" title="Issue detail" onClose={() => setOpen(false)}>
       <p>Retained content</p>
     </Dialog>
   ) : null;
@@ -277,9 +277,9 @@ describe("tasks interaction grammar", () => {
     renderTasks();
     fireEvent.click(screen.getByRole("button", { name: "Translate bargaining pulse" }));
     act(() => vi.advanceTimersByTime(32));
-    expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveAttribute("aria-live", "polite");
-    fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
-    expect(within(screen.getByRole("alertdialog")).getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByRole("dialog").querySelector('[aria-live="polite"][aria-atomic="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
+    expect(screen.getByRole("alertdialog").querySelector('[aria-live="polite"][aria-atomic="true"]')).not.toBeNull();
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(document.querySelector(".task-editor-backdrop")).toHaveAttribute("data-state", "closing");
@@ -468,6 +468,8 @@ describe("canonical motion wiring", () => {
     expect(styles).toContain(':not(.kan-chip--drag)):active');
     expect(styles).toContain('.kan-seg button { display: inline-flex; min-height: 44px');
     expect(styles).toContain('.kan-pill--icon { width: 44px; min-width: 44px; max-width: 44px; flex: 0 0 44px');
+    // #12945 (U05-R2-29..31): an icon-only pill shows its edge in every look.
+    expect(styles).toMatch(/\.kan-pill--icon \{[^}]*border: 1px solid var\(--kan-line\);/);
     expect(styles).toMatch(/\.kan-views :is\(button, a\) \{[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;/);
     expect(styles).toContain('.phead__btn { display: grid; place-items: center; width: 44px; height: 44px');
     expect(styles).toContain('.kan-ws-head__focus { display: grid; width: 44px; height: 44px');

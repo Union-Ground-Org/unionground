@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { captureSessionWriter, getSupabaseClient, type MobileSessionWriter } from '../services/supabase';
+import { businessRpc } from '../services/businessWriters';
 import { useApp } from '../state/AppProvider';
 import { useAppActive } from '../state/useAppActive';
 import {
@@ -16,7 +17,8 @@ import {
 } from '../lib/channelControlsShared';
 import { useLearningUndone } from '../../../../src/features/learningPeriod/undoneSignal.js';
 
-export type MentionCandidate = { id: string; name: string; initials: string };
+// #14987 (T1C): nameOnly marks a covered Regional rep who gets the author's name and the channel's name only.
+export type MentionCandidate = { id: string; name: string; initials: string; nameOnly?: boolean };
 export type MentionHit = {
   postId: string;
   threadId: string;
@@ -32,14 +34,25 @@ export type MentionHit = {
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const client = getSupabaseClient();
   if (!client) throw new Error('Union Ground is not connected.');
-  const response: { data: unknown; error: unknown } = await client.rpc(name, args);
-  if (response.error) throw response.error;
+  const response: { data: unknown; error: unknown; status?: number } = await client.rpc(name, args);
+  if (response.error) {
+    const { error, status } = response;
+    if (typeof status === 'number' && error && typeof error === 'object' && typeof (error as { status?: unknown }).status !== 'number') {
+      if (Object.isExtensible(error) && !('status' in error)) {
+        throw Object.assign(error, { status });
+      }
+      const copied: Record<string, unknown> = { ...(error as Record<string, unknown>), status, cause: error };
+      if (error instanceof Error && typeof copied.message !== 'string') copied.message = error.message;
+      throw copied;
+    }
+    throw error;
+  }
   return response.data as T;
 }
 
 async function writeRpc<T>(writer: MobileSessionWriter, name: string, args?: Record<string, unknown>): Promise<T> {
-  const response: { data: unknown; error: unknown } = await (await writer.client()).rpc(name, args);
-  if (response.error) throw response.error;
+  const response: { data: unknown; error: object | null; status: number } = await (await writer.client()).rpc(name, args);
+  if (response.error) throw Object.assign(response.error, { status: response.status });
   return response.data as T;
 }
 
@@ -57,7 +70,7 @@ export const channelControlsApi = {
     return normalizeChannelSetting(await writeRpc<unknown>(writer, 'set_channel_keyword_alerts', { p_space_id: spaceID, p_keywords: keywords }), spaceID);
   },
   async setPinned(writer: MobileSessionWriter, threadID: string, pinned: boolean): Promise<{ pinnedAt: string | null }> {
-    const result = await writeRpc<{ pinnedAt?: string | null } | null>(writer, 'set_chapter_thread_pinned', { p_thread_id: threadID, p_pinned: pinned });
+    const result = await businessRpc(writer, 'set_chapter_thread_pinned', { p_thread_id: threadID, p_pinned: pinned }) as { pinnedAt?: string | null } | null;
     return { pinnedAt: result?.pinnedAt ?? null };
   },
   async mentionCandidates(spaceID: string, query: string): Promise<MentionCandidate[]> {

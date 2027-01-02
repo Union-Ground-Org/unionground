@@ -124,11 +124,10 @@ describe("authorization helpers", () => {
   });
 
   it("accepts explicit organization grants in the generic role helper and isolates the orphan NULL-chapter path", () => {
-    // 20260826158000 is the last declaration: it added the organization-wide
-    // grant branch beside the selected-chapter one.
+    // #14682 keeps the organization grant beside the effective chapter roles.
     const role = liveBody("public.member_has_role");
     expect(role).toContain("public.organization_role_grants organization_role");
-    expect(role).toContain("public.member_role_chapters chapter_role");
+    expect(role).toContain("private.effective_chapter_roles chapter_role");
     expect(role).toContain("selected.organization_id is not null");
     expect(role).toContain("selected_org.status = 'active'");
     expect(role).toContain("private.current_member_organization()) is null");

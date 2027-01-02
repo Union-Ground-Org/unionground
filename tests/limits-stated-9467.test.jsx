@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_STROKES, SignaturePad } from "../src/components/SignaturePad.jsx";
 import { OrganizationHtmlForms } from "../src/components/OrganizationHtmlForms.jsx";
 import { CaseDetailsFields } from "../src/features/caseIntake/CaseDetailsFields.jsx";
-import { CaseArticlesEditor } from "../src/features/caseIntake/CaseArticlesEditor.jsx";
 import { BallotNominations } from "../src/features/elections/BallotNominations.jsx";
 import { NOMINATIONS_PER_BALLOT_MAX } from "../src/features/elections/nominationsApi.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -45,7 +44,7 @@ describe("W3b-10 the signature pad says on screen when it is full", () => {
 
   it("words the co-signature pad the same way in both languages", () => {
     expect(t("en", "forms.cosign.signatureCapReached")).toBe("This co-signature box is full. Clear it and sign again.");
-    expect(t("es", "forms.cosign.signatureCapReached")).toBe("El cuadro de co-firma está lleno. Bórralo y vuelve a firmar.");
+    expect(t("es", "forms.cosign.signatureCapReached")).toBe("El cuadro de cofirma está lleno. Bórralo y vuelve a firmar.");
   });
 });
 
@@ -86,32 +85,6 @@ describe("W8-11 Start a new case states the remedy limit", () => {
     expect(remedyBox).toHaveAccessibleDescription(lang === "en" ? /1,600 of 2,000 characters/ : /1\.600 de 2\.000 caracteres/);
     act(() => remedyBox.form.reset());
     expect(remedyBox).toHaveValue("");
-  });
-});
-
-describe("W8-11 the staff article editor shows both field limits", () => {
-  it.each([
-    ["en", "Up to 500 characters.", "Up to 1,000 characters.", "800 of 1,000 characters."],
-    ["es", "Hasta 500 caracteres.", "Hasta 1.000 caracteres.", "800 de 1.000 caracteres."],
-  ])("describes articles and counts and resets the change reason in %s", async (lang, articles, reason, count) => {
-    wrap(<CaseArticlesEditor item={{ id: "c-1" }} onUpdate={vi.fn()} />, lang);
-    expect(screen.getByLabelText(t(lang, "cases.contractArticles"))).toHaveAccessibleDescription(expect.stringContaining(articles));
-    const reasonBox = screen.getByLabelText(t(lang, "coordinator.changeReason"));
-    expect(reasonBox).toHaveAccessibleDescription(reason);
-    fireEvent.input(reasonBox, { target: { value: "a".repeat(800) } });
-    expect(reasonBox).toHaveAccessibleDescription(count);
-    await act(async () => { reasonBox.form.reset(); });
-    expect(reasonBox).toHaveValue("");
-    expect(reasonBox).toHaveAccessibleDescription(reason);
-  });
-
-  it.each([
-    ["en", "420 of 500 characters."],
-    ["es", "420 de 500 caracteres."],
-  ])("counts the existing articles draft when the editor opens in %s", (lang, count) => {
-    wrap(<CaseArticlesEditor item={{ id: "c-1", articles: "a".repeat(420) }} onUpdate={vi.fn()} />, lang);
-    const articles = screen.getByLabelText(t(lang, "cases.contractArticles"));
-    expect(articles).toHaveAccessibleDescription(expect.stringContaining(count));
   });
 });
 

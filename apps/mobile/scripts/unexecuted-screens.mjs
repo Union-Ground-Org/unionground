@@ -25,10 +25,14 @@ function walk(dir, keep) {
 }
 
 const isTest = (path) => /\.test\.[cm]?[jt]sx?$/.test(path);
+// A Component Kit entry (*.kit.tsx) is no screen. Its one test draws every
+// state of every entry through the Kit's own list, not by a named import, and
+// fails when a file is missing from that list (componentKit.screen.test.tsx).
+const isKitEntry = (path) => path.endsWith('.kit.tsx');
 
 export function screenFiles(root = mobileRoot) {
   return ['app', 'src/features', 'src/components']
-    .flatMap((dir) => walk(join(root, dir), (path) => path.endsWith('.tsx') && !isTest(path)))
+    .flatMap((dir) => walk(join(root, dir), (path) => path.endsWith('.tsx') && !isTest(path) && !isKitEntry(path)))
     .sort();
 }
 

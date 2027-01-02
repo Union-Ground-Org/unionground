@@ -1,8 +1,8 @@
-/* Union Ground design tokens. Canonical in this repository (owner ruling, October 3, 2026 1:40 PM ET: src/sg-tokens.css is the
-   canonical token source). Edit here, run `npm run contrast:audit`, and re-pin tests/sg-tokens.test.js in the same pull request.
+/* Union Ground design tokens. Canonical in this repository: src/sg-tokens.css is their one source.
+   Edit here, run `npm run contrast:audit`, and re-pin tests/sg-tokens.test.js in the same pull request.
    The values above the identity section were last generated from tokens.json by build-tokens.mjs in the design-system repository;
-   the paper neutrals, muted/faint text, radii and shadows below follow the Neuromap sample's tokens.css (owner order, November 4,
-   2026, record REQ-UG-SITEWIDE-NEUROMAP-PAPER-VISUAL-LANGUAGE-20261104): its translucent --line and --hairline are
+   the paper neutrals, muted/faint text, radii and shadows below follow the Neuromap sample's tokens.css (REQ-UG-SITEWIDE-NEUROMAP-PAPER-VISUAL-LANGUAGE-20261104):
+   its translucent --line and --hairline are
    composited onto the #f4f2ec page as hex, because scripts/contrast-audit.mjs resolves hex only. */
 :root {
 
@@ -54,11 +54,12 @@
   --sg-color-berry: #a53268; /* Persona dot accent, berry (R19) */
   --sg-color-success: #087255; /* Success green (--success) */
 
+
   /* ── font ──────────────────────────────────── */
   --sg-font-family-display: 'Archivo', 'Arial', 'Helvetica', sans-serif; /* Display/headings (--display) */
   --sg-font-family-body: 'Public Sans', 'Arial', 'Helvetica', sans-serif; /* Body & UI (--body) */
   --sg-font-family-mono: 'Spline Sans Mono', 'Consolas', monospace; /* Data, PINs, receipts, code (--utility) */
-  --sg-font-size-micro: 9px; /* Smallest micro labels */
+  --sg-font-size-micro: 11px; /* Smallest micro labels: the 11px floor */
   --sg-font-size-label: 11px; /* Uppercase eyebrow/tag labels */
   --sg-font-size-caption: 11.5px; /* Captions, footnotes, email footers (brand half-pixel ramp) */
   --sg-font-size-compact: 12px; /* Dense UI text (most-used size) */
@@ -150,6 +151,12 @@
   --sg-motion-duration-arrive-meter: 800ms; /* A progress meter or segment filling from the left as it arrives (motion.chart.meter.duration) */
   --sg-motion-stagger-arrive-meter: 90ms; /* Delay between neighbouring meters as they arrive (motion.chart.meter.stagger) */
   --sg-motion-stagger-arrive-total: 560ms; /* A long run of bars, columns or meters spreads over at most this (motion.chart.staggerTotal) */
+  --sg-motion-duration-rise: 850ms; /* A view's card rising in on arrival and on every tab switch, on the emphasized ease (Fernly dashboard, December 8, 2026) */
+  --sg-motion-stagger-rise: 70ms; /* Delay between neighbouring cards as a view rises in */
+  --sg-motion-distance-rise: 36px; /* How far a card rises as a view arrives */
+  --sg-motion-duration-leave: 220ms; /* The leaving view's short fade on a switch */
+  --sg-motion-duration-tab-pill: 450ms; /* The selected tab's pill sliding to the new tab (View Transitions, no bounce) */
+  --sg-motion-distance-lift: 4px; /* A card lifting on pointer hover and keyboard focus */
   --sg-motion-distance-micro: 4px; /* Small anchored or tooltip travel */
   --sg-motion-distance-enter: 14px; /* Standard local surface entrance travel */
   --sg-motion-distance-stack: 16px; /* Per-depth vertical offset for stacked workspaces */
@@ -175,8 +182,8 @@
      October 2 design direction, decision 2; values from docs/design/design-census-20261002/build-order.md
      section 2.1. (Union green is the only
      theme; aubergine is not kept; native reference apps/mobile/src/theme/palette.json key union-green).
-     Every role has one light value (--sg-light-*): the site renders light only (owner order of November 5,
-     2026, REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105), and the dormant dark values are deleted.
+     Every role has one light value (--sg-light-*): the site renders light only (REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105),
+     and the dormant dark values are deleted.
      Each pair the app paints is measured by scripts/contrast-audit.mjs in the union-ground scope. */
   --sg-light-brand: #0e4034; /* Union green: primary fill, selected states, count pills */
   --sg-light-brand-deep: #0a2f26; /* Rail and public-band gradient start only */
@@ -225,7 +232,7 @@
   --sg-light-role-advisor: #586b36; /* Role marker square: Advisor */
   --sg-light-role-admin: #b4562e; /* Role marker square: Admin */
   --sg-light-role-president: #9a6b12; /* Role marker square: President */
-  --sg-light-chart-1: #137c54; /* Chart series 1 (green): the app's validated trio, REQ-UG-PULSE-WEB-EXPLORER-AND-STUDIO-20261031 */
+  --sg-light-chart-1: #137c54; /* Chart series 1 (green): the app's validated trio, */
   --sg-light-chart-2: #1473e6; /* Chart series 2 (blue) */
   --sg-light-chart-3: #8a5a00; /* Chart series 3 (amber) */
   /* Notice glow (REQ-UG-CHAPTER-NOTICE-GLOW-COLOURS-20261113): the glow colours of the promo
@@ -272,6 +279,14 @@
   --sg-type-line-lede: 1.3; /* Line height for the lede size */
   --sg-type-line-body: 1.45; /* Line height for the body size */
   --sg-type-line-meta: 1.35; /* Line height for the meta size */
+  /* The signed-out pages' one ladder (inner-page look rules 2 and 4): Archivo 800 at strictly
+     falling sizes with normal tracking, then Public Sans, every value from the scale above. */
+  --sg-public-type-title: clamp(var(--sg-type-size-title), 3.2vw, var(--sg-type-size-hero)); /* Page title, 28px on phones to 44px */
+  --sg-public-type-section: var(--sg-type-size-heading); /* Section heading, line 1.25 */
+  --sg-public-type-entry: var(--sg-type-size-lede); /* Entry heading inside a section, line 1.3 */
+  --sg-public-type-lead: var(--sg-type-size-lede); /* Lead paragraph under the title, body line 1.45 */
+  --sg-public-line-body: 1.6; /* Body paragraphs on the public pages (16px) */
+  --sg-public-measure: 34em; /* About 70 to 75 characters of Public Sans a line (rule 2) */
 
   /* ── shape, depth, motion for the identity (build-order section 2.4) ────────── */
   --sg-corner-tile: 10px; /* Icon tile */
@@ -301,8 +316,7 @@
   --sg-theme-chart-6: #0086a3; /* Chart series 6 (teal) */
 
   /* ── the desktop rail's sizes (record REQ-UG-DESKTOP-RAIL-THIRTY-PERCENT-LARGER-20261113) ──
-     The owner's order of November 13, 2026 (about 3:10 PM ET): the rail and its icons larger, "probably 30%
-     larger, 30 to 50% larger". 30% is applied (the recommendation inside his apply-recommendations window); width
+     The rail and its icons are 30% larger than at first; width
      and icons grow by the full 30% and text by about half that. These are the one place the rail's sizes are
      set: 40% is a 325px rail, 28px icons and an 84px folded rail with 34px icons; 50% is 348px, 30px, 90px and
      36px. Light-only like the theme values above; the union-ground rail in src/styles.css reads them. */
@@ -323,6 +337,36 @@
   --sg-rail-tile: 40px; /* The chapter tile and the profile tile (34px before) */
   --sg-rail-tablet-icon: 24px; /* An icon beside a label on the tablet rail, 768 to 1023px (20px before) */
   --sg-rail-tablet-row-text: 14px; /* Row text on the tablet rail (13px before); the tablet rail stays 220px */
+}
+
+/* ── button system B ──────────────────────────
+   Standards 2.17: five roles, one
+   10px shape (--sg-radius-md), no tinted rest fill. The role tokens are aliases of the --sg-light-* roles, and a
+   custom property resolves its var where it is declared, so declared on :root alone they would keep the root
+   values inside a scope that re-points --sg-light-* (the app's theme block, the alternate shell's
+   adapter, both set on .sg-app). Declared on every .sg-app as well, they follow the look in force there. */
+:root,
+.sg-app {
+  --sg-button-edge: 1.5px;
+  --sg-button-primary-fill: var(--sg-light-brand);
+  --sg-button-primary-label: var(--sg-light-on-primary);
+  --sg-button-primary-hover: var(--sg-light-brand-2);
+  --sg-button-primary-pressed: var(--sg-light-brand-deep);
+  --sg-button-secondary-fill: var(--sg-light-card);
+  --sg-button-secondary-edge: var(--sg-light-brand);
+  --sg-button-secondary-label: var(--sg-light-brand);
+  --sg-button-secondary-hover: var(--sg-light-card-2);
+  --sg-button-secondary-pressed: var(--sg-light-fill-2);
+  --sg-button-tertiary-label: var(--sg-light-brand);
+  --sg-button-tertiary-pressed: var(--sg-light-brand-tint); /* While pressed only; never a rest fill */
+  --sg-button-destructive-edge: var(--sg-light-danger);
+  --sg-button-destructive-label: var(--sg-light-danger);
+  --sg-button-destructive-hover: var(--sg-light-danger-soft); /* Hover and pressed */
+  --sg-button-disabled-fill: var(--sg-light-card);
+  --sg-button-disabled-edge: var(--sg-color-faint);
+  --sg-button-disabled-label: var(--sg-light-placeholder);
+  --sg-button-reason: var(--sg-light-ink-2);
+  --sg-button-on-dark-edge: var(--sg-light-on-primary);
 }
 
 /* ── page width ──────────────────────────────

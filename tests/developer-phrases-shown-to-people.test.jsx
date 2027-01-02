@@ -31,10 +31,11 @@ const KEYS = [
   "memberOperations.imports.staged",
   "memberOperations.imports.empty",
   "memberOperations.imports.committed",
+  "memberOperations.imports.committedMembers",
+  "memberOperations.imports.keptPhones",
   "pay.catalogEmpty",
   "pay.publisherHelp",
   "pay.publisherRestricted",
-  "accessHistory.sub",
   "accessHistory.disclaimer",
   "accessHistory.empty",
 ];
@@ -60,15 +61,15 @@ describe("developer phrases shown to people (#9529 unit 2)", () => {
     expect(catalogue.es["admin.automation.workspaceHelp"]).toContain(catalogue.es["automation.master.switch"].toLowerCase());
   });
 
-  // The first read (Sol, FAIL 0/1/3/3) found sentences that promised more than
+  // The first read found sentences that promised more than
   // the screens do. The Compass lines say what the control records; the
   // retention line names no duration; the sign-in line says what is listed.
   it("promises nothing the screen does not do", () => {
     for (const key of ["admin.command.lifecycleCompassHelp", "admin.compassGovernanceSub"]) {
       expect(catalogue.en[key], key).not.toMatch(/keeps no data|does not learn|privacy promises/i);
       expect(catalogue.es[key], key).not.toMatch(/no guarda datos|aprende|garantías de privacidad/i);
-      expect(catalogue.en[key], key).toMatch(/admin's confirmation of how the AI provider handles/);
-      expect(catalogue.es[key], key).toMatch(/confirmación de un administrador sobre cómo el proveedor de IA trata/);
+      expect(catalogue.en[key], key).toMatch(/Admin's confirmation of how the AI provider handles/);
+      expect(catalogue.es[key], key).toMatch(/confirmación de una persona con el rol de Administrador\/a sobre cómo el proveedor de IA trata/);
     }
     expect(catalogue.en["admin.command.lifecycleRetentionHelp"]).not.toMatch(/how long|days|months|years/i);
     expect(catalogue.es["admin.command.lifecycleRetentionHelp"]).not.toMatch(/cuánto tiempo|días|meses|años/i);
@@ -86,11 +87,9 @@ describe("developer phrases shown to people (#9529 unit 2)", () => {
 
   it("explains the access-history limits once, and the empty sentence names the range", () => {
     for (const lang of ["en", "es"]) {
-      const sub = catalogue[lang]["accessHistory.sub"];
-      const disclaimer = catalogue[lang]["accessHistory.disclaimer"];
-      // The intro no longer repeats the footer's sentence about staff lists.
-      expect(sub.length, lang).toBeLessThan(disclaimer.length / 2);
-      expect(disclaimer, lang).toMatch(/staff list that shows only a summary|lista del personal que solo muestra un resumen/);
+      // The page has no intro of its own: the About card gives the one
+      // sentence on what the page is for.
+      expect(catalogue[lang]["accessHistory.sub"], lang).toBeUndefined();
     }
     const ranges = {
       30: ["in the last 30 days.", "en los últimos 30 días."],
@@ -112,7 +111,7 @@ describe("developer phrases shown to people (#9529 unit 2)", () => {
     expect(spanish[empty.message]).toBe(catalogue.es["pay.catalogEmpty"]);
     const screen = readFileSync(resolve(process.cwd(), "apps/mobile/src/features/mi1/PayToolsScreen.tsx"), "utf8");
     expect(screen).not.toMatch(/\bVP\b/);
-    expect(screen).toContain(`t('${catalogue.en["pay.publisherRestricted"]}')`);
-    expect(spanish[catalogue.en["pay.publisherRestricted"]]).toBe(catalogue.es["pay.publisherRestricted"]);
+    // The phone shows no publishing card to someone who cannot publish (#12864), so it has no restricted sentence at all.
+    expect(screen).not.toContain(catalogue.en["pay.publisherRestricted"]);
   });
 });

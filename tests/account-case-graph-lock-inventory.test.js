@@ -1,13 +1,31 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {keyAssuranceMigrationPath} from '../scripts/lib/key-assurance-delivery.mjs';
 const keyAssuranceMigration=readFileSync(keyAssuranceMigrationPath,'utf8');
 import { describe, expect, it } from 'vitest';
-import { reviewedReadAdmission, sharedReadEntry } from '../scripts/account-case-graph-inventory.mjs';
-import { acquisition, authBookkeepingAccessSequence, authBookkeepingAccessTargets, authBookkeepingChildTables, authBookkeepingCoveredUsersFirst, authBookkeepingExemptions, authBookkeepingExclusiveAfterGate, authBookkeepingFunctionIssues, authUserCoveredColumns, caseGraphWrappedSource, codeOnly, deriveRelations, expectedAuthUsersTriggerDefinition, foreignKeyMigrationDigest, foreignKeyRelevance, normalizeForeignKeyRow, referenceColumns, reviewedForeignKeys, rowKeyArgumentIssues, rowKeyArguments, rowKeyAuthColumns, rowKeyColumns, plainRowKeyTables, helperFirst, inventoryIssues, parseFunctions, readMigrationFunctions, reviewedGraph, runAuthBookkeepingDriftControls } from '../scripts/account-case-graph-inventory.mjs';
+import { loadMigrationSql } from './helpers/migration.js';
+import { reviewedPreGateRead, reviewedReadAdmission, reviewedReadDefinitions, sharedReadEntry } from '../scripts/account-case-graph-inventory.mjs';
+import { acquisition, authBookkeepingAccessSequence, authBookkeepingAccessTargets, authBookkeepingChildTables, authBookkeepingCoveredUsersFirst, authBookkeepingExemptions, authBookkeepingExclusiveAfterGate, authBookkeepingFunctionIssues, authUserCoveredColumns, caseGraphWrappedSource, codeOnly, deriveRelations, expectedAuthUsersTriggerDefinition, foreignKeyMigrationDigest, foreignKeyRelevance, normalizeForeignKeyRow, readAccountCaseGraphFks, referenceColumns, reviewedForeignKeys, rowKeyArgumentIssues, rowKeyArguments, rowKeyAuthColumns, rowKeyColumns, plainRowKeyTables, helperFirst, inventoryIssues, parseFunctions, readMigrationFunctions, reviewedGraph, runAuthBookkeepingDriftControls, verifyAccountCaseGraphFkPins } from '../scripts/account-case-graph-inventory.mjs';
+import { ACCOUNT_CASE_GRAPH_FKS_FORMAT, buildFkDropinPayload, migrationListDigest } from '../scripts/lib/account-case-graph-fks.mjs';
 
+const namedItemMigration = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_message_task_cards_include_closed.sql')), 'utf8');
 const functions = readMigrationFunctions('supabase/migrations');
+const qaRemovalMigration = loadMigrationSql('qa_officer_removal_with_reason');
+// The regional formats migration takes its version when it reaches the migration line.
+const pendingRegionalFormats = 'supabase/pending/organization_regional_formats.sql';
+if (existsSync(pendingRegionalFormats)) {
+  const pendingFunctions = parseFunctions(readFileSync(pendingRegionalFormats, 'utf8'), pendingRegionalFormats, { strictExecute: true });
+  for (const fn of pendingFunctions) {
+    const previous = functions.findIndex(entry => entry.name === fn.name && entry.arity === fn.arity);
+    if (previous === -1) functions.push(fn);
+    else functions[previous] = fn;
+  }
+  functions.historical.push(...pendingFunctions);
+}
+const privateKeyMigration = readFileSync('supabase/migrations/20261203094230_connected_send_scoped_receipts.sql', 'utf8');
 const authAdoptionMigration = readFileSync('supabase/migrations/20261027011927_auth_2121_case_graph_adoption.sql', 'utf8');
 const authRowKeyRepairMigration = readFileSync('supabase/migrations/20261028131832_auth_recovery_scim_row_key_user_lock.sql', 'utf8');
 const announcementsMigration = readFileSync('supabase/migrations/20261029141540_platform_announcements_backend.sql', 'utf8');
@@ -18,7 +36,10 @@ const financeMigration = readFileSync('supabase/migrations/20261102014446_chapte
 const stewardUnitRequirementMigration = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_stewards_require_unit_with_carry_over.sql')), 'utf8');
 //: the per-unit settings tables join the graph through their chapter, organization and account keys.
 const perUnitSettingsMigration = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_per_unit_settings.sql')), 'utf8');
-//: the account-security email queue joins the graph through user_id.
+// #8388: catalog tables join the case graph through their organizations.
+const rewardOrganizationTables = new Set(['public.member_point_rules', 'public.member_reward_tiers', 'public.member_reward_items']);
+const organizationRewardsMigration = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_reward_economy_per_organization.sql')), 'utf8');
+// #9036: the account-security email queue joins the graph through user_id.
 const accountNoticeMailMigration = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_account_recovery_notice_mail_and_reset_lock_timeout.sql')), 'utf8');
 const perUnitSettingsTables = ['private.chapter_unit_setting_defaults', 'private.unit_setting_audit', 'private.unit_setting_overrides'];
 const unitCommitteeGraphTables = ['private.chapter_access_policies', 'private.chapter_role_settings', 'private.chapter_committees', 'private.chapter_unit_members', 'private.chapter_committee_members', 'private.chapter_role_scopes', 'private.member_draft_steward_shares'];
@@ -34,13 +55,24 @@ describe('platform participation writer admission', () => {
 describe('reviewed shared read admission', () => {
   it('requires the exact reviewed name and body, including the audit INSERT guard', () => {
     for (const name of Object.keys(reviewedReadAdmission)) {
-      const fn = functions.find(entry => entry.name === name);
-      expect(sharedReadEntry(fn), name).toBe(true);
-      expect(sharedReadEntry({ ...fn, name: 'public.unreviewed_writer' })).toBe(false);
-      expect(sharedReadEntry({ ...fn, source: fn.source + '\nperform 1;' })).toBe(false);
+      for (const fn of reviewedReadDefinitions(functions, name)) {
+        expect(fn, name).toBeDefined();
+        expect(sharedReadEntry(fn), name).toBe(true);
+        expect(sharedReadEntry({ ...fn, name: 'public.unreviewed_writer' })).toBe(false);
+        expect(sharedReadEntry({ ...fn, source: fn.source + '\nperform 1;' })).toBe(false);
+      }
     }
     const gate = functions.find(entry => entry.name === 'private.lock_case_graph_row_keys');
     expect(sharedReadEntry({ ...gate, source: gate.source.replace("tg_op = 'INSERT'", 'true') })).toBe(false);
+  });
+  it('binds each reviewed digest of an overloaded name to its own overload', () => {
+    const [two, three] = reviewedReadDefinitions(functions, 'private.pulse_release_safe');
+    expect([two.arity, three.arity]).toEqual([2, 3]);
+    expect(sharedReadEntry(two) && sharedReadEntry(three)).toBe(true);
+    // Either overload's reviewed body under the other's argument count is refused.
+    expect(sharedReadEntry({ ...two, arity: 3 })).toBe(false);
+    expect(sharedReadEntry({ ...three, arity: 2 })).toBe(false);
+    expect(sharedReadEntry({ ...two, arity: 4 })).toBe(false);
   });
 });
 const scopeMigration = readFileSync('supabase/migrations/20261003065000_compass_scope_path_resolver.sql', 'utf8');
@@ -54,6 +86,27 @@ const pomsRemovalMigration = readFileSync('supabase/migrations/20261003070000_po
 const retiredPomsTables = [...pomsRemovalMigration.matchAll(/^drop table (public\.organization_poms_\w+);/gm)].map(match => match[1]);
 const platformAiMigration = readFileSync('supabase/migrations/20261001002000_compass_platform_fireworks_failover.sql','utf8');
 const manifest = readFileSync('supabase/migrations/20260907150000_account_lifecycle_manifest.sql','utf8');
+const taskArchiveMigration = readFileSync('supabase/migrations/20261201084429_archive_chapter_task_cards.sql','utf8');
+const broadcastArchiveMigration = readFileSync('supabase/migrations/20261202155236_archive_member_broadcasts.sql','utf8');
+const routingRuleArchiveMigration = loadMigrationSql('archive_automation_routing_rules');
+const seniorityArchiveMigration = loadMigrationSql('archive_chapter_seniority_entries');
+const workstreamArchiveMigration = loadMigrationSql('archive_empty_chapter_workstreams');
+const nestedGroupMigration = loadMigrationSql('nested_organization_groups');
+const releaseTimeMigration = loadMigrationSql('steward_release_time_log');
+const rightsAndCaseworkMigration = loadMigrationSql('fight_exploitation_rights_and_casework');
+const logFilingMigration = loadMigrationSql('standalone_log_filing_reminders');
+const payRangesMigration = loadMigrationSql('member_pay_offer_ranges');
+const hoursLogMigration = loadMigrationSql('admin_organization_hours_log');
+const groupPlacementFollowUpMigration = loadMigrationSql('group_placement_follow_up');
+const actionQueueMigration = loadMigrationSql('collective_action_notice_queue');
+const noticeNamesMigration = loadMigrationSql('clear_deleted_account_notice_names');
+const serviceUpdatesMigration = [1, 2, 3, 4].map(part => loadMigrationSql(`task_history_and_service_updates_part${part}`)).join('\n');
+const socialReaderMigration = loadMigrationSql('social_counts_reader');
+const groupPlacementMigration = loadMigrationSql('one_placement_source_for_group_members');
+const formFileReplayMigration = loadMigrationSql('form_file_registration_replay');
+const replyThreadsMigration = loadMigrationSql('my_reply_threads');
+const pulsePublicationMigration = loadMigrationSql('campaign_pulse_result_publication');
+const caseFormFileArchiveMigration = loadMigrationSql('archive_case_and_form_files');
 const historyMigration = readFileSync('supabase/migrations/20260917143000_casework_case_history.sql','utf8');
 const wrappers = readFileSync('supabase/migrations/20260907151000_account_deletion_finalization_reconciliation.sql','utf8');
 const encMigration = readFileSync('supabase/migrations/20260906190000_sensitive_content_envelopes.sql','utf8');
@@ -113,13 +166,64 @@ const seniorityMigration = readFileSync('supabase/migrations/20261030224501_chap
 // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030: a steward's private booking notes.
 const bookingNotesMigration = readFileSync('supabase/migrations/20261030234501_personal_reminders_booking_details_and_notes.sql','utf8');
 const pulseLayoutMigration = readFileSync('supabase/migrations/20261113148000_pulse_layout_store.sql','utf8');
+const stewardPlansMigration = loadMigrationSql('steward_action_plans');
+const stewardAwayMigration = loadMigrationSql('steward_away_coverage');
+const stewardHandoffMigration = loadMigrationSql('steward_case_handoff');
+const agreementRequestsMigration = loadMigrationSql('president_inter_local_agreement_requests');
+const regionalVisitsMigration = loadMigrationSql('regional_chapter_views');
+const workplaceIssuesMigration = loadMigrationSql('steward_workplace_issue_tracker');
+const actingOfficersMigration = loadMigrationSql('acting_officers');
+// #14555 follow-up: the officer photo copy counter.
+const civicPhotoLimitMigration = loadMigrationSql('civic_photo_copy_limit_and_unused_photo_sweep');
+// #15611: the monthly count of deleted accounts joins the graph through its chapter, with a00/z99 gates that name no identity.
+const deletedAccountMonthsMigration = loadMigrationSql('president_desk_deleted_account_months');
+// #9446: from which Monday a group's published figures use a new clock.
+const reportClockMigration = loadMigrationSql('group_clocks_for_notices_reports_and_reminders');
+// #16029: notified Steward recipients for an open emergency alert in its own union.
+const emergencyAlertOwnUnionMigration = loadMigrationSql('open_emergency_alert_stays_with_its_union_stewards');
+const settlementsMigration = loadMigrationSql('grievance_settlement_records');
+// #15117 re-creates the history table's row-key trigger with the member it names.
+const workplaceIssueFollowUpsMigration = loadMigrationSql('workplace_issue_tracker_gate_follow_ups');
+const informationRequestsMigration = loadMigrationSql('employer_information_requests');
+// #15919: who removed or reported a channel post.
+const channelRemovalsMigration = loadMigrationSql('channel_posts_removed_reported_and_posting_rules');
+const keptSaveKeysMigration = loadMigrationSql('seven_more_saves_keep_their_key');
+const appFeedbackMigration = loadMigrationSql('app_feedback_operator_list');
+const appFeedbackDemoMigration = loadMigrationSql('app_feedback_demo_delivery');
 const savedChartsMigration = readFileSync('supabase/migrations/20261102001534_pulse_saved_charts.sql','utf8');
 const weeklyHistoryMigration = readFileSync('supabase/migrations/20261102175905_pulse_weekly_history.sql','utf8');
+const pulseActivityMigration = readFileSync('supabase/migrations/20261205231314_pulse_weekly_conversation_activity.sql','utf8');
+// #12625 part 4a: first-party error reports, a child of organizations.
+const clientProblemReportsMigration = loadMigrationSql('troubleshooting_problem_reports');
+const clientErrorReportsMigration = readFileSync('supabase/migrations/20261206095000_troubleshooting_error_reports.sql','utf8');
+const pulseMemberActionsMigration = readFileSync('supabase/migrations/20261203110735_pulse_monthly_member_actions.sql','utf8');
 const pulseNoticePollMigration = readFileSync('supabase/migrations/20261121035100_pulse_notice_poll_reads.sql','utf8');
 //: the demo seed's case-deadline ledger, a child of member_cases.
 const caseDeadlineLedgerMigration = readFileSync('supabase/migrations/20261123044100_demo_seed_case_deadline_writes.sql','utf8');
 //  unit 2: the demo seed's step-deadline ledger, a child of member_cases.
 const stepDeadlineLedgerMigration = readFileSync('supabase/migrations/20261123111000_demo_seed_step_deadline_writes.sql','utf8');
+const caseTypesMigration = readFileSync('supabase/migrations/20261203151859_organization_case_types.sql', 'utf8');
+// #12411: archived chapter units join the graph through their chapter.
+const unitArchiveMigration = readFileSync('supabase/migrations/20261206093100_archive_chapter_units.sql', 'utf8');
+// #12411: deleted events are kept in a private archive with their RSVPs.
+const eventArchiveMigration = readFileSync('supabase/migrations/20261206094910_archive_deleted_member_events.sql','utf8');
+// #12629: earlier versions of staff-written messages.
+const staffRevisionsMigration = readFileSync('supabase/migrations/20261206104000_staff_message_edits_keep_history.sql','utf8');
+// #12620: each viewer's direct-message archive states.
+const coordinatorPeopleMigration = readFileSync('supabase/migrations/20261211151500_coordinator_people_lifecycle.sql','utf8')
+  + '\n' + readFileSync('supabase/migrations/20261211153000_coordinator_people_timeline.sql','utf8');
+const messageArchiveMigration = readFileSync('supabase/migrations/20261210140100_member_message_archive_states.sql','utf8');
+// #13235: each organization's default and each person's own Component Kit slot choice.
+const kitSlotSettingsMigration = readFileSync('supabase/migrations/20261211110000_component_kit_slot_settings.sql','utf8');
+// Tooling ledger 13: each member's stored referral code, found by an index.
+const referralCodesMigration = readFileSync('supabase/migrations/20261211140000_member_referral_code_lookup_index.sql','utf8');
+// #14450: chapter photos belong to the account.
+const photoMigration = readFileSync('supabase/migrations/20261218180000_chapter_profile_photos.sql','utf8');
+// #13573: each person's unsent message drafts and their one-use draft starts, kept on the account.
+const weeklyCheckinMigration = loadMigrationSql('weekly_checkin_privacy');
+const messageDraftsMigration = readFileSync('supabase/migrations/20261211160500_message_drafts_scheduled_changes_and_sent_list.sql','utf8');
+// #10088: the demo seed's receipts for its evidence files, a child of member_cases.
+const seedCaseFilesMigration = readFileSync('supabase/migrations/20261201175250_demo_seed_case_files.sql','utf8');
 const workloadCategoriesMigration = readFileSync('supabase/migrations/20261103131500_workload_category_labels_visibility_order.sql','utf8');
 const workloadConfigurationMigration = readFileSync('supabase/migrations/20261105192000_organization_workload_configuration.sql','utf8');
 const learningPeriodMigration = readFileSync('supabase/migrations/20261103163000_learning_period_engine.sql','utf8');
@@ -138,6 +242,19 @@ const memberReferralPayoutMigration = readFileSync(`supabase/migrations/${readdi
 // REQ-UG-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031 gates standing offers and partner invitation requests.
 const partnerOffersMigration = readFileSync('supabase/migrations/20261101224749_standing_handshake_offers.sql','utf8');
 const botVisibilityMigration = readFileSync('supabase/migrations/20261023050348_bot_organization_directory_visibility.sql','utf8');
+// #12624: the demo organization and its people join the account graph through
+// organizations and auth.users, each with a00/z99 gates.
+const demoBoundaryMigration = readFileSync('supabase/migrations/20261208113000_demo_organization_boundary.sql','utf8');
+// #13183: each person's Home card order joins the account graph through auth.users, with a00/z99 gates.
+const homeLayoutsMigration = readFileSync(`supabase/migrations/${readdirSync('supabase/migrations').find(name => name.endsWith('_member_home_layouts_and_retire_homepage_customize.sql'))}`,'utf8');
+// #15974: how far a vote's notices have come joins the graph through member_ballots, with a00/z99 gates.
+const portionNoticesMigration = readFileSync(`supabase/migrations/${readdirSync('supabase/migrations').find(name => name.endsWith('_event_poll_and_minutes_notices_in_portions.sql'))}`,'utf8');
+const voteNoticesMigration = readFileSync(`supabase/migrations/${readdirSync('supabase/migrations').find(name => name.endsWith('_vote_notices_in_portions.sql'))}`,'utf8');
+// #16124: people passed over in a vote join through that progress and auth.users, with a00/z99 gates.
+const voteMissesMigration = loadMigrationSql('vote_notices_pass_one_failure_and_waiting_alerts_ask_the_choice');
+// #12684: each reader's frozen Casework weeks join the account graph through auth.users, with a00/z99 gates.
+const pulseAnswersMigration = readFileSync(`supabase/migrations/${readdirSync('supabase/migrations').find(name => name.endsWith('_pulse_coverage_score_mix_glance.sql'))}`,'utf8');
+const caseworkFreezeMigration = readFileSync(`supabase/migrations/${readdirSync('supabase/migrations').find(name => name.endsWith('_pulse_casework_freeze_completed_weeks.sql'))}`,'utf8');
 const messageLifecycleEntries = [...messageLifecycleMigration.slice(
   messageLifecycleMigration.indexOf('do $entry_gates$'),
   messageLifecycleMigration.indexOf('$entry_gates$;', messageLifecycleMigration.indexOf('do $entry_gates$')),
@@ -227,6 +344,77 @@ describe('case graph transaction entry inventory', () => {
     ]) expect(helperFirst(source)).toBe(false);
   });
 
+  // #12677: a refusal that needs no table may run before the gate.
+  describe('table-free refusals before the graph gate', () => {
+    const gate = '  perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);\n';
+    const before = (...blocks) => `\nbegin\n${blocks.join('')}${gate}  return true;\nend;\n`;
+    const role = "  if (select auth.role()) <> 'service_role' then\n    raise exception 'service role required; select 1 from public.cases' using errcode = '42501';\n  end if;\n";
+    const argument = "  if p_limit is null or p_limit not between 1 and 500\n     or pg_catalog.char_length(coalesce(p_state, '')) > 200 then\n    return false;\n  end if;\n";
+    const distinct = "  if auth.role() is distinct from 'service_role' then raise exception 'not authorized' using errcode = '42501'; end if;\n";
+    const jwt = "  if coalesce(auth.jwt()->>'role', '') <> 'service_role' or p_kind not in ('question', 'civic-draft') then return false; end if;\n";
+    const declared = `\ndeclare\n  claimed jsonb;\nbegin\n${role}${gate}  return true;\nend;\n`;
+    // A $ inside a plain literal (a regular expression) is blanked by the mask.
+    const format = "  if p_root is null or p_root !~ '^[A-Za-z0-9_-]+$' or pg_catalog.char_length(p_root) > 256 then\n    raise exception 'invalid folder' using errcode = '22023';\n  end if;\n";
+
+    it('admits role, argument, limit and format checks, alone or in sequence', () => {
+      for (const source of [before(role), before(argument), before(distinct), before(jwt), before(format), before(role, argument, distinct, jwt, format), declared]) {
+        expect(helperFirst(source)).toBe(true);
+      }
+    });
+
+    it.each([
+      ['a table read in the condition', "  if exists (select 1 from public.cases) then raise exception 'x'; end if;\n"],
+      ['a scalar subquery over a table', '  if (select count(*) from public.cases) > 0 then return false; end if;\n'],
+      ['a call to a database function', "  if private.is_staff(auth.uid()) then raise exception 'x'; end if;\n"],
+      ['a pg_catalog call that takes a lock', '  if pg_catalog.pg_try_advisory_xact_lock(1) then return false; end if;\n'],
+      ['a write in the action', '  if p_limit is null then update public.cases set title = null; end if;\n'],
+      ['a query in the action', '  if p_limit is null then return query select 1; end if;\n'],
+      ['an assignment', '  caller := auth.uid();\n'],
+      ['a perform', "  perform pg_catalog.pg_advisory_xact_lock(509, 700);\n"],
+      ['two statements in one branch', "  if p_limit is null then perform 1; raise exception 'x'; end if;\n"],
+      ['a nested if', "  if p_limit is null then if p_state is null then return false; end if; end if;\n"],
+      ['a call through a quoted name', "  if private.\"is_staff\"(auth.uid()) then raise exception 'x'; end if;\n"],
+      ['a TABLE subquery', "  if (table public.cases) is null then return false; end if;\n"],
+      ['a VALUES or WITH subquery', "  if p_limit in (values (1)) then return false; end if;\n"],
+      // LEDGER-1235 (b): the literal mask knows only '...' with '' escapes. Two
+      // dollar-quoted or E'...' strings that each hold a quote would blank the
+      // call between them and keep the block's shape.
+      ['a call hidden between dollar-quoted strings', "  if p_state = $q$'$q$ or private.is_staff(auth.uid()) or p_state = $q$'$q$ then raise exception 'x'; end if;\n"],
+      ['a call hidden between E strings with backslash escapes', "  if p_state = E'\\'' or private.is_staff(auth.uid()) or p_state = E'\\'' then raise exception 'x'; end if;\n"],
+    ])('refuses %s before the gate', (_label, block) => {
+      expect(helperFirst(before(role, block))).toBe(false);
+      expect(helperFirst(before(block))).toBe(false);
+    });
+
+    it('still requires the gate after the refusals', () => {
+      expect(helperFirst(`\nbegin\n${role}  return true;\nend;\n`)).toBe(false);
+      expect(helperFirst(before(role).replace(gate, `  perform 1;\n${gate}`))).toBe(false);
+    });
+
+    it('moves every area 1 service-role entry point and leaves its gate in place', () => {
+      const area1 = parseFunctions(readFileSync('supabase/migrations/20261206094980_service_role_entry_points_refuse_before_case_graph_gate.sql', 'utf8'));
+      expect(area1).toHaveLength(21);
+      // Three have a new reviewed body: the account-notice sweep (#15190), the
+      // event email, judged by any chapter of the reader (#16047), and the
+      // training store, which keeps nothing for a shared demo person (#16388).
+      const later = new Map([
+        ['public.claim_account_notice_mail', 'retry_incomplete_mfa_reset_notice'],
+        ['public.get_event_notification_email', 'scheduled_reminders_reach_any_open_chapter'],
+        ['public.retain_compass_training_pair', 'shared_demo_typed_calls_are_practice'],
+      ].map(([name, migration]) => [name, parseFunctions(loadMigrationSql(migration)).find(fn => fn.name === name)]));
+      for (const original of area1) {
+        const fn = later.get(original.name) ?? original;
+        expect(fn.arity).toBe(original.arity);
+        expect(functions.find(entry => entry.name === fn.name && entry.arity === fn.arity)?.sourceSha256, fn.name).toBe(fn.sourceSha256);
+        expect(helperFirst(fn.source), fn.name).toBe(true);
+        const code = codeOnly(fn.source);
+        const roleCheck = code.search(/auth\.(?:role|jwt)\(\)/);
+        expect(roleCheck, fn.name).toBeGreaterThanOrEqual(0);
+        expect(roleCheck, fn.name).toBeLessThan(code.indexOf('perform private.lock_case_graph('));
+      }
+    });
+  });
+
   it.each(['public.set_compass_ai_enabled', 'public.set_compass_ai_role_limit', 'public.attest_compass_ai_provider', 'public.release_member_ai_request'])('keeps the replacement %s gated before evaluated declarations and mutations', name => {
     const latest = parseFunctions(platformAiMigration).find(fn => fn.name === name);
     expect(latest).toBeDefined();
@@ -296,9 +484,30 @@ describe('case graph transaction entry inventory', () => {
     // nothing and lock no row. +1 ( round 1): the immutable
     // private.pulse_contribution_groups reads no table at all. +1 (
     // final): the immutable private.pulse_total_groups reads no table either.
-    expect(Object.keys(reviewedGraph.exceptions)).toHaveLength(105);
+    // +2 (#10332): the median and combined dashboard aggregates are read-only.
+    // +1 (#10332): the rewritten private open-case scope only reads rows.
+    // +2 (#9446 part 5): the read-only home-zone lookup and pure recurrence calculation.
+    // -2 (#12669): the Casework charts count members, so the two grouping
+    // helpers above are dropped with their exceptions.
+    // The combined rights and casework migration adds 26 source-pinned reads, pure helpers and an OLD/NEW guard.
+    // +1 (ledger 1681): private.campaign_pulse_result_options
+    // (read-only closed-poll aggregate taking only shared advisory lock 1681).
+    // Batch E pins two case title readers, the scheduled-state reader and the journal guard.
+    // +1 (#14666 S5): the read-only export of workplace issues naming the caller.
+    // +1 (#15200, 20261220213500): private.casework_may_manage_case_access, the
+    // read-only "who may change who sees a case" predicate, now re-emitted in a
+    // casework migration.
+    // 142 since #15633 added private.casework_filing_row_decision, a read-only lookup.
+    // +2 (#15783): who may receive a member handoff, two read-only helpers.
+    // +2 (#16420): two read-only President review readers, re-emitted in a casework migration.
+    // +1 (#15900): the learning period's row projection, re-emitted in the same file.
+    // +1 (#16420): the President's overview, a read, for its latest vote.
+    expect(Object.keys(reviewedGraph.exceptions)).toHaveLength(148);
+    // #14811 (20261218225000): the reader stops clearing a restriction for an Advisor and a Coordinator.
+    // #15854 (20261221034050): it judges a Coordinator by the case's own chapter.
+    // #15743: it asks the one-case rules once for a page.
     expect(reviewedGraph.exceptions['public.list_casework_audit_events'].source_sha256)
-      .toBe('218ba654d2d163ff2c4cd214c58729a472d90d969c47c946635b4c6bc65fe6a6');
+      .toBe('1452ab0fc93ff99cce11213fbce4868fce3d95da950096872ab9ec73ae12053b');
     expect(reviewedGraph.exceptions['public.member_account_deletion_has_terminal_audit']).toEqual({
       reason: 'Read-only terminal deletion-audit evidence check; no row acquisitions or case graph DML.',
       source_sha256: '7b8b865a9719e80377e81baa538a4afd0b4622e4e19f3e0a0591c418877b1949',
@@ -378,13 +587,16 @@ describe('case graph transaction entry inventory', () => {
     expect(foreignKeyRelevance('alter table public.sensitive_case_chunks drop constraint sensitive_case_chunks_file_id_fkey;')).toBe('drop constraint sensitive_case_chunks_file_id_fkey');
   });
   it('derives implicit acquisitions from a migration-bound FK catalogue', () => {
-    // Bound to the migrations that can change the FK catalogue, not to every
-    // migration: an unrelated migration PR no longer rewrites this pin. When a
-    // migration listed by foreignKeyRelevantMigrations() changes, re-capture
-    // foreignKeyCatalogueSql from a fully migrated local database into
-    // scripts/account-case-graph-fks.json and set fk_migration_sha256 to
-    // foreignKeyMigrationDigest('supabase/migrations').
-    expect(foreignKeyMigrationDigest('supabase/migrations')).toBe(reviewedForeignKeys.fk_migration_sha256);
+    // Bound to the migrations that can change the FK catalogue: baseline
+    // migrations stay frozen in scripts/account-case-graph-fks.json and each
+    // new FK-relevant migration adds its own drop-in file under
+    // scripts/account-case-graph-fks.d/<migration>.json so parallel database
+    // PRs do not conflict on a shared digest line or catalogue array.
+    expect(verifyAccountCaseGraphFkPins('supabase/migrations')).toMatchObject({
+      ok: true,
+      format: ACCOUNT_CASE_GRAPH_FKS_FORMAT,
+      foreignKeyCount: reviewedForeignKeys.foreign_keys.length,
+    });
     expect(deriveRelations(reviewedForeignKeys.foreign_keys)).toEqual(reviewedGraph.tables);
     // W2 retirement removes 31 FKs and the configured procedure adds six;
     // 890 since 20260917141000 added chapter_connection_readiness.verified_by
@@ -554,6 +766,210 @@ describe('case graph transaction entry inventory', () => {
     expect(reviewedForeignKeys.foreign_keys.every(fk => typeof fk.columns === 'string' && typeof fk.parent_columns === 'string')).toBe(true);
     expect(readFileSync('scripts/account-case-graph-inventory.mjs', 'utf8')).toContain('(await client.query(foreignKeyCatalogueSql)).rows.map(normalizeForeignKeyRow)');
   });
+  it('joins per-migration FK drop-ins onto a legacy catalogue through legacy_last_version and legacy_extra_versions and fails closed on drift', () => {
+    const root = mkdtempSync(join(tmpdir(), 'fk-dropins-'));
+    try {
+      const migrationsDir = join(root, 'migrations');
+      const dropinDir = join(root, 'account-case-graph-fks.d');
+      const basePath = join(root, 'account-case-graph-fks.json');
+      mkdirSync(migrationsDir, { recursive: true });
+      mkdirSync(dropinDir, { recursive: true });
+      writeFileSync(join(dropinDir, 'README.md'), '# drop-ins\n');
+
+      const baseMigration = '20261201000000_base.sql';
+      const inflightMigration = '20261221078700_inflight_legacy.sql';
+      const extraMigrationA = '20261222010000_allocated_extra_a.sql';
+      const extraMigrationB = '20261222020000_allocated_extra_b.sql';
+      const baseSql = 'create table public.base_items (id uuid primary key, user_id uuid references auth.users(id));\n';
+      const inflightSql = 'create table public.inflight_items (id uuid references auth.users(id));\n';
+      const extraSqlA = 'create table public.extra_a_items (id uuid references auth.users(id));\n';
+      const extraSqlB = 'create table public.extra_b_items (id uuid references auth.users(id));\n';
+      writeFileSync(join(migrationsDir, baseMigration), baseSql);
+      writeFileSync(join(migrationsDir, inflightMigration), inflightSql);
+      writeFileSync(join(migrationsDir, extraMigrationA), extraSqlA);
+      writeFileSync(join(migrationsDir, extraMigrationB), extraSqlB);
+
+      writeFileSync(join(dropinDir, 'config.json'), JSON.stringify({
+        schema: 1,
+        format: ACCOUNT_CASE_GRAPH_FKS_FORMAT,
+        legacy_last_version: '20261221078899',
+        legacy_extra_versions: ['20261222010000', '20261222020000'],
+      }, null, 2));
+
+      const baseFk = {
+        child: 'public.base_items',
+        parent: 'auth.users',
+        name: 'base_items_user_id_fkey',
+        columns: '{user_id}',
+        parent_columns: '{id}',
+        delete_rule: 'NO ACTION',
+        update_rule: 'NO ACTION',
+      };
+      const inflightFk = {
+        child: 'public.inflight_items',
+        parent: 'auth.users',
+        name: 'inflight_items_id_fkey',
+        columns: '{id}',
+        parent_columns: '{id}',
+        delete_rule: 'CASCADE',
+        update_rule: 'NO ACTION',
+      };
+      const extraFkA = {
+        child: 'public.extra_a_items',
+        parent: 'auth.users',
+        name: 'extra_a_items_id_fkey',
+        columns: '{id}',
+        parent_columns: '{id}',
+        delete_rule: 'CASCADE',
+        update_rule: 'NO ACTION',
+      };
+      const extraFkB = {
+        child: 'public.extra_b_items',
+        parent: 'auth.users',
+        name: 'extra_b_items_id_fkey',
+        columns: '{id}',
+        parent_columns: '{id}',
+        delete_rule: 'CASCADE',
+        update_rule: 'NO ACTION',
+      };
+      // In-flight PRs (<= legacy_last_version) and explicitly allocated extra versions
+      // edit account-case-graph-fks.json directly and pass without needing a drop-in file.
+      writeFileSync(basePath, JSON.stringify({
+        fk_migration_sha256: migrationListDigest(migrationsDir, [baseMigration, inflightMigration, extraMigrationA, extraMigrationB]),
+        foreign_keys: [baseFk, extraFkA, extraFkB, inflightFk],
+      }, null, 2));
+      expect(verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir })).toEqual({
+        ok: true,
+        format: ACCOUNT_CASE_GRAPH_FKS_FORMAT,
+        legacyLastVersion: '20261221078899',
+        legacyExtraVersions: ['20261222010000', '20261222020000'],
+        legacyCount: 4,
+        dropinCount: 0,
+        foreignKeyCount: 4,
+      });
+
+      // The first post-cutoff stamp (20261221078900) and a higher stamp (20261222030000)
+      // must each add an independent drop-in without touching account-case-graph-fks.json.
+      const migA = '20261221078900_first_dropin.sql';
+      const migB = '20261222030000_drop_fk.sql';
+      const legacyRetiredTableMig = '20261208230000_retire_unrelated_box.sql';
+      const migASql = 'create table public.alpha_notes (id uuid references public.member_cases(id)); create table public.retired_box (id uuid references auth.users(id));\n';
+      writeFileSync(join(migrationsDir, legacyRetiredTableMig), 'drop table if exists public.retired_box;\n');
+      writeFileSync(join(migrationsDir, migA), migASql);
+      writeFileSync(join(migrationsDir, migB), 'alter table public.base_items drop constraint base_items_user_id_fkey;\n');
+      const fkA = {
+        child: 'public.alpha_notes',
+        parent: 'public.member_cases',
+        name: 'alpha_notes_id_fkey',
+        columns: '{id}',
+        parent_columns: '{id}',
+        delete_rule: 'CASCADE',
+        update_rule: 'NO ACTION',
+      };
+      // Reverse key order in the drop-in JSON to prove canonical SQL key ordering
+      // is enforced for proveCaseGraphInventory()'s JSON.stringify comparison, and
+      // recreate public.retired_box to prove post-cutoff drop-ins do not alter
+      // legacy-window classification of 20261208230000_retire_unrelated_box.sql.
+      const fkRetiredBoxReversed = {
+        update_rule: 'NO ACTION',
+        delete_rule: 'CASCADE',
+        parent_columns: '{id}',
+        columns: '{id}',
+        name: 'retired_box_id_fkey',
+        parent: 'auth.users',
+        child: 'public.retired_box',
+      };
+      const fkRetiredBoxCanonical = {
+        child: 'public.retired_box',
+        parent: 'auth.users',
+        name: 'retired_box_id_fkey',
+        columns: '{id}',
+        parent_columns: '{id}',
+        delete_rule: 'CASCADE',
+        update_rule: 'NO ACTION',
+      };
+
+      // Missing drop-ins after cutoff fail closed.
+      expect(() => verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir }))
+        .toThrow(/Missing FK drop-in file\(s\).*20261221078900_first_dropin\.sql\.json.*20261222030000_drop_fk\.sql\.json/);
+
+      writeFileSync(join(dropinDir, `${migA}.json`), JSON.stringify(buildFkDropinPayload({
+        migrationsDir,
+        migration: migA,
+        add: [fkA, fkRetiredBoxReversed],
+      }), null, 2));
+      writeFileSync(join(dropinDir, `${migB}.json`), JSON.stringify(buildFkDropinPayload({
+        migrationsDir,
+        migration: migB,
+        remove: [{ child: baseFk.child, name: baseFk.name, parent: baseFk.parent }],
+      }), null, 2));
+
+      const joined = readAccountCaseGraphFks(basePath, { dropinDir });
+      expect(joined.foreign_keys).toEqual([fkA, extraFkA, extraFkB, inflightFk, fkRetiredBoxCanonical]);
+      expect(JSON.stringify(joined.foreign_keys.find((row) => row.child === 'public.retired_box')))
+        .toBe(JSON.stringify(fkRetiredBoxCanonical));
+      expect(verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir })).toEqual({
+        ok: true,
+        format: ACCOUNT_CASE_GRAPH_FKS_FORMAT,
+        legacyLastVersion: '20261221078899',
+        legacyExtraVersions: ['20261222010000', '20261222020000'],
+        legacyCount: 4,
+        dropinCount: 2,
+        foreignKeyCount: 5,
+      });
+
+      // Replacing an FK in-place in one drop-in (remove + add same key) succeeds.
+      const migC = '20261228025000_pr_c_replace.sql';
+      writeFileSync(join(migrationsDir, migC), 'alter table public.inflight_items add constraint inflight_items_id_fkey foreign key (id) references auth.users(id);\n');
+      const replacedFk = { ...inflightFk, delete_rule: 'NO ACTION' };
+      writeFileSync(join(dropinDir, `${migC}.json`), JSON.stringify(buildFkDropinPayload({
+        migrationsDir,
+        migration: migC,
+        remove: [{ child: inflightFk.child, name: inflightFk.name, parent: inflightFk.parent }],
+        add: [replacedFk],
+      }), null, 2));
+      expect(readAccountCaseGraphFks(basePath, { dropinDir }).foreign_keys).toEqual([fkA, extraFkA, extraFkB, replacedFk, fkRetiredBoxCanonical]);
+      rmSync(join(dropinDir, `${migC}.json`));
+      rmSync(join(migrationsDir, migC));
+
+      // Editing a migration after creating its drop-in fails closed on migration_sha256.
+      writeFileSync(join(migrationsDir, migA), `${migASql}-- extra\n`);
+      expect(() => verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir }))
+        .toThrow(/migration_sha256 mismatch/);
+      writeFileSync(join(migrationsDir, migA), migASql);
+
+      // Duplicate add fails closed.
+      const dupPath = join(dropinDir, '20261228030000_dup.sql.json');
+      writeFileSync(join(migrationsDir, '20261228030000_dup.sql'), 'alter table public.alpha_notes add column x uuid references auth.users(id);\n');
+      writeFileSync(dupPath, JSON.stringify(buildFkDropinPayload({
+        migrationsDir,
+        migration: '20261228030000_dup.sql',
+        add: [fkA],
+      }), null, 2));
+      expect(() => readAccountCaseGraphFks(basePath, { dropinDir })).toThrow(/adds already-present FK/);
+      rmSync(dupPath);
+      rmSync(join(migrationsDir, '20261228030000_dup.sql'));
+
+      // Orphan drop-in for a non-FK-relevant migration fails closed.
+      const nonFkMig = '20261228040000_comment_only.sql';
+      writeFileSync(join(migrationsDir, nonFkMig), 'select 1;\n');
+      writeFileSync(join(dropinDir, `${nonFkMig}.json`), JSON.stringify(buildFkDropinPayload({
+        migrationsDir,
+        migration: nonFkMig,
+      }), null, 2));
+      expect(() => verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir }))
+        .toThrow(/Unused or non-FK-relevant FK drop-in/);
+      rmSync(join(dropinDir, `${nonFkMig}.json`));
+      rmSync(join(migrationsDir, nonFkMig));
+
+      // Tampering with a legacy migration fails closed on legacy fk_migration_sha256.
+      writeFileSync(join(migrationsDir, baseMigration), `${baseSql}-- tamper\n`);
+      expect(() => verifyAccountCaseGraphFkPins(migrationsDir, { basePath, dropinDir }))
+        .toThrow(/Legacy FK migration digest mismatch/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('freezes the six-relation Auth bookkeeping exemption and every gated Auth accessor', () => {
     expect(authBookkeepingChildTables).toEqual([
       'auth.sessions',
@@ -584,9 +1000,12 @@ describe('case graph transaction entry inventory', () => {
     // identity writers; each takes (509, 701) right after its graph gate.
     // BUG-UG-ADMIN-SESSION-REVOKE-ENDPOINT-20261003 (20261003061000) adds
     // public.end_member_auth_sessions, the admin recovery session revocation.
+    // #14683 (20261220202000) adds public.offboard_member, which ends the
+    // departing officer's sessions.
     expect(Object.keys(authBookkeepingExemptions.reviewed_gated_auth_functions).sort()).toEqual([
-      'private.member_pin_end_sessions', 'private.scim_revoke_organization_membership', 'private.sso_link_identity', 'private.sso_unlink_ineligible',
-      'public.claim_mfa_recovery_code', 'public.end_member_auth_sessions',
+      'private.claim_reward_for_organization_locked', 'private.member_pin_end_sessions', 'private.scim_revoke_organization_membership', 'private.sso_link_identity', 'private.sso_unlink_ineligible',
+      'public.claim_mfa_recovery_code', 'public.demo_act_as_bind', 'public.demo_act_as_end', 'public.end_member_auth_sessions',
+      'public.offboard_member',
       'public.prepare_mfa_recovery_signout',
       'public.prepare_password_reset_recovery',
       'public.record_sso_deregistration', 'public.record_sso_registration',
@@ -602,9 +1021,9 @@ describe('case graph transaction entry inventory', () => {
     expect(authBookkeepingFunctionIssues(effective)).toEqual([]);
     for (const name of ['public.claim_mfa_recovery_code', 'public.prepare_mfa_recovery_signout', 'public.prepare_password_reset_recovery',
       'public.revoke_my_session',
-      'private.member_pin_end_sessions', 'private.scim_revoke_organization_membership', 'private.sso_link_identity', 'private.sso_unlink_ineligible',
+      'private.claim_reward_for_organization_locked', 'private.member_pin_end_sessions', 'private.scim_revoke_organization_membership', 'private.sso_link_identity', 'private.sso_unlink_ineligible',
       'public.record_sso_registration', 'public.record_sso_deregistration', 'public.sso_signin_lookup',
-      'public.end_member_auth_sessions']) {
+      'public.end_member_auth_sessions', 'public.demo_act_as_bind', 'public.demo_act_as_end', 'public.offboard_member']) {
       expect(authBookkeepingExclusiveAfterGate(effective.find(fn => fn.name === name).source)).toBe(true);
     }
     const newWriter = { name: 'public.new_auth_writer', source: 'begin perform private.lock_case_graph(array[auth.uid()],array[]::uuid[]); insert into auth.one_time_tokens values (null); end;', file: 'future.sql', sourceSha256: 'new' };
@@ -613,6 +1032,29 @@ describe('case graph transaction entry inventory', () => {
       ? { ...fn, source: fn.source.replace('perform pg_catalog.pg_advisory_xact_lock(509, 701);', 'perform 1;') } : fn);
     expect(authBookkeepingFunctionIssues(delayed)).toContain('gated Auth bookkeeping function lacks immediate exclusive lock: public.revoke_my_session');
     expect(authBookkeepingAccessTargets(effective.find(fn => fn.name === 'public.revoke_my_session').source)).toEqual(['auth.sessions']);
+  });
+  it('binds the timeout adapter and the two ordered Auth row locks of a scoped claim', () => {
+    const adapter = functions.find(fn => fn.name === 'public.claim_reward_for_organization');
+    const writer = functions.find(fn => fn.name === 'private.claim_reward_for_organization_locked');
+    expect(reviewedPreGateRead(adapter)).toBe(true);
+    expect(reviewedPreGateRead({ ...adapter, source: adapter.source + ' ' })).toBe(false);
+    expect(reviewedPreGateRead({ ...adapter, name: writer.name })).toBe(false);
+    expect(authBookkeepingAccessTargets(adapter.source)).toEqual([]);
+    expect(adapter.source.split(writer.name)).toHaveLength(2);
+    expect(authBookkeepingAccessTargets(writer.source)).toEqual(['auth.sessions', 'auth.users']);
+    const admitted = source => authBookkeepingExclusiveAfterGate(source)
+      && authBookkeepingAccessSequence(source).map(entry => entry.table).join(',') === 'auth.users,auth.sessions'
+      && /from auth[.]users [^;]*for share;/u.test(source)
+      && /from auth[.]sessions [^;]*for share;/u.test(source);
+    expect(admitted(writer.source)).toBe(true);
+    const exclusive = 'perform pg_catalog.pg_advisory_xact_lock(509, 701);';
+    for (const prefix of ['', 'perform 1; ' + exclusive, "perform pg_catalog.set_config('lock_timeout','3s',true); " + exclusive]) {
+      expect(admitted(writer.source.replace(exclusive, prefix))).toBe(false);
+    }
+    for (const table of ['users', 'sessions']) {
+      expect(admitted(writer.source.replace('from auth.' + table, 'from public.other'))).toBe(false);
+    }
+    expect(admitted(writer.source.replace('for share;', 'for key share;'))).toBe(false);
   });
   it('requires the first locked or written Auth access of a covered-users-first function to be the users statement', () => {
     const historicalBatch = functions.historical.find(fn => fn.name === "public.member_stress_apply_batch");
@@ -698,7 +1140,7 @@ describe('case graph transaction entry inventory', () => {
         expect(binding[2], table).toBe(cases);
         continue;
       }
-      const migration = ['private.chapter_financial_documents', 'private.chapter_financial_requests'].includes(table) ? financeMigration : unitCommitteeGraphTables.includes(table) ? unitCommitteeMigration : plainRowKeyTables.includes(table)
+      const migration = table === 'private.conversation_item_references' ? namedItemMigration : ['private.chapter_financial_documents', 'private.chapter_financial_requests'].includes(table) ? financeMigration : unitCommitteeGraphTables.includes(table) ? unitCommitteeMigration : plainRowKeyTables.includes(table)
         ? authRowKeyRepairMigration
         : table === 'auth.mfa_recovery_codes'
         ? authAdoptionMigration
@@ -739,12 +1181,16 @@ describe('case graph transaction entry inventory', () => {
         ? crossChapterPeerMigration
         : table === 'private.member_peer_blocks'
         ? peerBlockMigration
+        : rewardOrganizationTables.has(table)
+        ? organizationRewardsMigration
         : table === 'private.account_notice_mail'
         ? accountNoticeMailMigration
         : table === 'private.member_referrals'
         ? memberReferralMigration
         : table === 'private.member_referral_payouts_waiting'
         ? memberReferralPayoutMigration
+        : table.startsWith('private.member_event_archive')
+        ? eventArchiveMigration
         : table.startsWith('private.learning_held_')
         ? learningEventsMigration
         : table.startsWith('private.learning_') && table !== 'private.learning_action_journal'
@@ -767,9 +1213,14 @@ describe('case graph transaction entry inventory', () => {
         ? homeReturnMigration
         : table === 'public.casework_retaliation_flags'
         ? ulpDeadlineMigration
-        // REQ-UG-AUTOMATION-RECIPE-DEFAULTS-20261001 gates its routing table.
+        // REQ-UNIONGROUND-DELETE-ARCHIVES-INSTEAD-20261130 (#11120) re-creates
+        // the routing table row-key trigger with archived_by.
         : table === 'public.organization_automation_routing_rules'
-        ? automationRecipeDefaultsMigration
+        ? routingRuleArchiveMigration
+        : table === 'private.chapter_seniority_entries'
+        ? seniorityArchiveMigration
+        : table === 'public.chapter_workstreams'
+        ? workstreamArchiveMigration
         // 20261003033000 gates the here-reminder receipts and re-creates the
         // steward email intake row-key trigger with the routed case key.
         : ['private.channel_here_reminder_deliveries', 'public.steward_email_intakes'].includes(table)
@@ -824,18 +1275,103 @@ describe('case graph transaction entry inventory', () => {
         ? perUnitSettingsMigration
         : table === 'private.pulse_layouts'
         ? pulseLayoutMigration
+        : table === 'private.regional_chapter_visits'
+        ? regionalVisitsMigration
+        : table === 'private.steward_action_plans' || table === 'private.steward_plan_tasks'
+        ? stewardPlansMigration
+        : table === 'private.steward_away_periods'
+        ? stewardAwayMigration
+        : table === 'private.case_handoffs'
+        ? stewardHandoffMigration
+        : table === 'private.chapter_handshake_requests' || table === 'private.chapter_handshake_request_events'
+        ? agreementRequestsMigration
+        : table === 'private.chapter_workplace_issue_events'
+        ? workplaceIssueFollowUpsMigration
+        : table === 'private.chapter_workplace_issues' || table === 'private.chapter_workplace_issue_members'
+        ? workplaceIssuesMigration
+        : table === 'private.acting_officer_terms'
+        ? actingOfficersMigration
+        : table === 'private.civic_photo_copy_limits'
+        ? civicPhotoLimitMigration
+        : table === 'private.chapter_deleted_account_months'
+        ? deletedAccountMonthsMigration
+        : table === 'private.report_clock_changes'
+        ? reportClockMigration
+        : table === 'private.member_emergency_alert_recipients'
+        ? emergencyAlertOwnUnionMigration
+        : table === 'private.case_settlements'
+        ? settlementsMigration
+        : table === 'public.casework_information_requests' || table === 'public.casework_information_request_files'
+        ? informationRequestsMigration
+        : ['private.chapter_post_removals', 'private.chapter_post_reports'].includes(table)
+        ? channelRemovalsMigration
+        : table === 'private.kept_save_keys'
+        ? keptSaveKeysMigration
+        : table === 'private.app_feedback'
+        ? appFeedbackMigration
+        : table === 'private.app_feedback_demo_sends'
+        ? appFeedbackDemoMigration
         : table === 'public.member_appointment_notes'
         ? bookingNotesMigration
         : table === 'private.pulse_saved_charts'
         ? savedChartsMigration
         : table === 'private.pulse_weekly_snapshots'
         ? weeklyHistoryMigration
+        : table === 'private.pulse_activity_weeks'
+        ? pulseActivityMigration
+        : table === 'private.client_error_reports'
+        ? clientErrorReportsMigration
+        : table === 'private.client_problem_reports'
+        ? clientProblemReportsMigration
+        : table === 'private.pulse_member_action_months'
+        ? pulseMemberActionsMigration
+        : table === 'private.member_home_layouts'
+        ? homeLayoutsMigration
+        : table === 'private.chapter_thread_reply_reads'
+        ? replyThreadsMigration
+        : table === 'private.pulse_casework_frozen_weeks'
+        ? caseworkFreezeMigration
+        : table === 'private.ballot_notice_misses'
+        ? voteMissesMigration
+        : table === 'private.ballot_notice_progress'
+        ? voteNoticesMigration
+        : table === 'private.notice_sends' || table === 'private.notice_misses'
+        ? portionNoticesMigration
+        : table === 'private.pulse_answer_keys' || table === 'private.pulse_answers'
+        ? pulseAnswersMigration
+        : table === 'private.chapter_unit_archives'
+        ? unitArchiveMigration
         : table === 'private.pulse_release_partitions'
         ? pulseNoticePollMigration
+        : ['private.demo_organization', 'private.demo_personas'].includes(table)
+        ? demoBoundaryMigration
         : table === 'private.demo_seed_case_deadline_writes'
         ? caseDeadlineLedgerMigration
         : table === 'private.demo_seed_step_deadline_writes'
         ? stepDeadlineLedgerMigration
+        : ['private.demo_seed_case_files', 'private.demo_seed_case_transient_activity'].includes(table)
+        ? seedCaseFilesMigration
+        : table === 'public.organization_case_types'
+        ? caseTypesMigration
+        : table === 'private.member_message_revisions'
+        ? staffRevisionsMigration
+        : table === 'private.member_message_archive_states'
+        ? messageArchiveMigration
+        : table === 'private.member_kit_slot_choices' || table === 'private.organization_kit_slot_defaults'
+        ? kitSlotSettingsMigration
+        : table === 'private.member_referral_codes'
+        ? referralCodesMigration
+        : table.startsWith('private.weekly_')
+        ? weeklyCheckinMigration
+        : table === 'private.chapter_profile_photos' ? photoMigration
+        : table === 'private.member_message_drafts' || table === 'private.member_message_draft_starts'
+        ? messageDraftsMigration
+        : table === 'private.evidence_filing_reminders'
+        ? logFilingMigration
+        : table === 'private.pay_offer_pool_consents'
+        ? payRangesMigration
+        : table === 'private.case_filing_states'
+        ? rightsAndCaseworkMigration
         : table === 'private.organization_workload_categories'
         ? workloadCategoriesMigration
         : table === 'private.organization_workload_configuration_versions'
@@ -846,6 +1382,39 @@ describe('case graph transaction entry inventory', () => {
         // table into the graph because its sent journal takes the lock.
         : table === 'public.civic_member_messages'
         ? learningMessagesMigration
+        : ['public.chapter_task_attachments', 'public.chapter_task_dependencies', 'public.chapter_task_files', 'public.chapter_task_subtasks'].includes(table)
+        ? taskArchiveMigration
+        : table === 'public.member_broadcasts'
+        ? broadcastArchiveMigration
+        // #12411 re-creates the case and form file row-key triggers with archived_by.
+        : ['public.member_case_files', 'public.member_form_files'].includes(table)
+        ? caseFormFileArchiveMigration
+        : ['private.organization_groups', 'private.organization_group_steward_roots'].includes(table)
+        ? nestedGroupMigration
+        : table === 'private.organization_group_archived_units'
+        ? groupPlacementFollowUpMigration
+        : table === 'private.collective_action_notice_queue'
+        ? actionQueueMigration
+        : table === 'private.member_notification_named_accounts'
+        ? noticeNamesMigration
+        : ['private.collective_action_publications', 'private.collective_action_notice_sources', 'private.workload_report_periods'].includes(table)
+        ? serviceUpdatesMigration
+        : table === 'private.social_account_counts'
+        ? socialReaderMigration
+        : ['private.platform_work_sessions', 'private.platform_work_session_changes'].includes(table)
+        ? hoursLogMigration
+        : table === 'private.organization_group_members'
+        ? groupPlacementMigration
+        : table.startsWith('private.coordinator_people_')
+        ? coordinatorPeopleMigration
+        : ['private.release_time_policies', 'private.release_time_pay_periods', 'private.release_time_sessions', 'private.release_time_session_edits'].includes(table)
+        ? releaseTimeMigration
+        : ['public.member_evidence_log_entries', 'public.member_evidence_log_files', 'public.sensitive_evidence_log_chunks'].includes(table)
+        ? rightsAndCaseworkMigration
+        : table === 'private.member_form_file_registration_receipts'
+        ? formFileReplayMigration
+        : table === 'private.campaign_pulse_result_publications'
+        ? pulsePublicationMigration
         : table === 'private.member_onboarding_skip_reasons'
         ? onboardingAdminGapsMigration
         : ['private.chapter_handshake_offers', 'private.chapter_partner_invitation_requests'].includes(table)
@@ -860,9 +1429,12 @@ describe('case graph transaction entry inventory', () => {
         ? botVisibilityMigration
         : /^private\.(platform_announcement|platform_organization_follow|organization_platform_announcement)/.test(table)
         ? announcementsMigration
+        : table === 'private.scoped_operation_keys'
+        ? privateKeyMigration
         : `${manifest}
 ${historyMigration}`;
-      expect(migration).toContain(`on ${table}\nfor each row execute function private.lock_case_graph_row_keys('${auth}', '${cases}');`);
+      const currentMigration = ['public.member_qa_questions', 'public.member_qa_replies'].includes(table) ? qaRemovalMigration : migration;
+      expect(currentMigration).toContain(`on ${table}\nfor each row execute function private.lock_case_graph_row_keys('${auth}', '${cases}');`);
     }
     const source = parseFunctions(manifest).find(f=>f.name==='private.lock_case_graph_row_keys').source;
     expect(helperFirst(source)).toBe(true);
@@ -942,8 +1514,21 @@ ${historyMigration}`;
   });
   it('coordinates direct statements before their target tuples, including Auth deletion', () => {
     const tables = [...`${manifest}\n${historyMigration}\n${encMigration}\n${encLockMigration}\n${procedureMigration}\n${macroMigration}\n${orgImportMigration}\n${stewardRosterMigration}\n${contactLogHistoryMigration}\n${catalogPlacementMigration}\n${checkinAttemptMigration}\n${chapterConnectionMigration}\n${learningContentMigration}\n${connectedWorkflowMigration}\n${embeddingMigration}\n${catalogClaimsMigration}\n${platformAiMigration}\n${siteGuideMigration}\n${homeReturnMigration}\n${keyAssuranceMigration}\n${ulpDeadlineMigration}\n${automationRecipeDefaultsMigration}\n${remindHereRoutingMigration}\n${memberPinMigration}\n${channelControlsMigration}\n${automationRestoreMigration}\n${governanceMigration}\n${integrationsRestoreMigration}\n${switchLimitsMigration}\n${eventEmailMigration}\n${scopeMigration}\n${profileDetailsMigration}\n${stewardRemindersMigration}\n${workplaceRosterMigration}\n${trainingRetentionMigration}\n${orgStartGuideMigration}\n${staffGuidesMigration}\n${orgFormsMigration}\n${botVisibilityMigration}\n${authAdoptionMigration}\n${seniorityMigration}
-${announcementsMigration}\n${cosmeticsMigration}\n${chapterUnitsMigration}\n${nominationsMigration}\n${bookingNotesMigration}\n${memberRequestsMigration}\n${partnerOffersMigration}\n${savedChartsMigration}\n${weeklyHistoryMigration}\n${pulseNoticePollMigration}\n${caseDeadlineLedgerMigration}\n${stepDeadlineLedgerMigration}\n${unitCommitteeMigration}\n${financeMigration}\n${workloadCategoriesMigration}\n${workloadConfigurationMigration}\n${learningPeriodMigration}\n${onboardingAdminGapsMigration}\n${learningMessagesMigration}\n${learningEventsMigration}\n${crossChapterPeerMigration}\n${peerBlockMigration}\n${memberReferralMigration}\n${memberReferralPayoutMigration}\n${stewardUnitRequirementMigration}\n${perUnitSettingsMigration}\n${pulseLayoutMigration}\n${accountNoticeMailMigration}\n${unionGroundCaseGraphMigration}`.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]).filter(table => !retiredTables.includes(table) && !retiredPomsTables.includes(table)).sort();
+${announcementsMigration}\n${cosmeticsMigration}\n${chapterUnitsMigration}\n${nominationsMigration}\n${bookingNotesMigration}\n${memberRequestsMigration}\n${partnerOffersMigration}\n${savedChartsMigration}\n${weeklyHistoryMigration}\n${pulseMemberActionsMigration}\n${pulseNoticePollMigration}\n${caseDeadlineLedgerMigration}\n${stepDeadlineLedgerMigration}\n${seedCaseFilesMigration}\n${unitCommitteeMigration}\n${financeMigration}\n${workloadCategoriesMigration}\n${workloadConfigurationMigration}\n${learningPeriodMigration}\n${onboardingAdminGapsMigration}\n${learningMessagesMigration}\n${learningEventsMigration}\n${crossChapterPeerMigration}\n${peerBlockMigration}\n${memberReferralMigration}\n${memberReferralPayoutMigration}\n${stewardUnitRequirementMigration}\n${perUnitSettingsMigration}\n${pulseLayoutMigration}\n${accountNoticeMailMigration}\n${organizationRewardsMigration}\n${nestedGroupMigration}\n${releaseTimeMigration}\n${rightsAndCaseworkMigration}\n${logFilingMigration}\n${payRangesMigration}\n${hoursLogMigration}\n${groupPlacementFollowUpMigration}\n${groupPlacementMigration}\n${caseworkFreezeMigration}\n${privateKeyMigration}\n${formFileReplayMigration}\n${caseTypesMigration}\n${pulsePublicationMigration}\n${demoBoundaryMigration}\n${pulseActivityMigration}\n${unitArchiveMigration}\n${homeLayoutsMigration}\n${eventArchiveMigration}\n${clientErrorReportsMigration}\n${clientProblemReportsMigration}\n${staffRevisionsMigration}\n${messageArchiveMigration}\n${namedItemMigration}\n${socialReaderMigration}\n${appFeedbackMigration}\n${appFeedbackDemoMigration}\n${kitSlotSettingsMigration}\n${replyThreadsMigration}\n${referralCodesMigration}\n${coordinatorPeopleMigration}\n${messageDraftsMigration}\n${photoMigration}\n${weeklyCheckinMigration}\n${serviceUpdatesMigration}\n${actionQueueMigration}\n${stewardPlansMigration}\n${agreementRequestsMigration}\n${workplaceIssuesMigration}\n${regionalVisitsMigration}\n${settlementsMigration}\n${informationRequestsMigration}\n${stewardAwayMigration}\n${actingOfficersMigration}\n${civicPhotoLimitMigration}\n${reportClockMigration}\n${emergencyAlertOwnUnionMigration}\n${voteNoticesMigration}`.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]).filter(table => !retiredTables.includes(table) && !retiredPomsTables.includes(table)).sort();
     expect(retiredPomsTables).toHaveLength(3);
+    // This edition's own tables take the same gate in a migration of their own.
+    tables.push(...[...readFileSync("supabase/migrations/20261014012000_unionground_account_case_graph.sql", "utf8").matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    // #15919: on a line of its own, away from the lines other changes add.
+    tables.push(...[...keptSaveKeysMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.push(...[...channelRemovalsMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    // #16097: notices on their way and people passed over join through organizations and auth.users.
+    tables.push(...[...portionNoticesMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.push(...[...voteMissesMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.push(...[...deletedAccountMonthsMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.push(...[...stewardHandoffMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.push(...[...noticeNamesMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1]));
+    tables.sort();
+    tables.push(...[...pulseAnswersMigration.matchAll(/create trigger a00_case_graph_lock before insert or update or delete on ([\w.]+)\nfor each statement execute function private.lock_case_graph_statement\(\);/g)].map(m=>m[1])); tables.sort();
     expect(tables).toEqual(reviewedGraph.tables);
     expect(tables).toContain('auth.users');
     expect(tables).toContain('private.account_lifecycle_history_scope');
@@ -963,10 +1548,11 @@ ${announcementsMigration}\n${cosmeticsMigration}\n${chapterUnitsMigration}\n${no
     ]) expect(check([...functions, {name:'public.new_case_writer',source,file:'future.sql',sourceSha256:'new'}])).toContain('missing first helper: public.new_case_writer');
   });
   it('detects a removed participant, a changed installed source, and a missing wrapper acquisition', () => {
-    // assign_member_case now re-emits its gates in its own latest body
-    // (20260923220000), so the wrapper-removal probe uses a routine whose
-    // gate still comes only from the installation-time wrapper.
-    expect(check(functions, wrappers.replace(/\s*\('public.casework_link_cases\([^'\n]*\)', '[a-f0-9]{64}'\),?/,''))).toContain('missing first helper: public.casework_link_cases');
+    // assign_member_case (20260923220000) and coordinator_log_case_contact
+    // (20261221067274) now re-emit their gates in their own latest body, so
+    // the wrapper-removal probe uses a routine whose gate still comes only
+    // from the installation-time wrapper.
+    expect(check(functions, wrappers.replace(/\s*\('public.finalize_member_case_file_removal\([^'\n]*\)', '[a-f0-9]{64}'\),?/,''))).toContain('missing first helper: public.finalize_member_case_file_removal');
     const revised = functions.map(f=>f.name==='public.assign_member_case' ? {...f,source:'changed',sourceSha256:'changed'} : f);
     revised.historical = functions.historical.map(f=>f.name==='public.assign_member_case' ? {...f,source:'changed',sourceSha256:'changed'} : f);
     expect(check(revised)).toContain('unmatched wrapper source: public.assign_member_case');

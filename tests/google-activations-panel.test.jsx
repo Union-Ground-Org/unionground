@@ -1,16 +1,21 @@
-// REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001: the administrator's honest setup
-// surface. Each state names what is missing; no control is offered that cannot
-// complete. Union Ground has no membership card, so the panel offers no
-// Google Wallet pass even when a status payload still carries a wallet flag.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+// REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001 (the Google Wallet pass was retired, #12909):
+// the administrator's honest setup surface. Each state names what is missing;
+// no control is offered that cannot complete.
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GoogleActivationsPanel } from "../src/features/integrations/GoogleActivationsPanel.jsx";
 import { loadGoogleActivations, saveOrganizationCalendarId } from "../src/features/integrations/googleActivations.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { buildMi1FeatureActor, createSupabaseIntegrationStore } from "../src/lib/mi1FeatureWiring.js";
+import { IntegrationsView } from "../src/views/IntegrationsView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 import { PORTAL_ORIGIN } from "./helpers/fictional-provider.js";
 
 // The official service's hosts are not in this edition; the fictional provider stands in.
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 function client(rpcResult = { data: {}, error: null }) {
   return {
@@ -18,8 +23,8 @@ function client(rpcResult = { data: {}, error: null }) {
     rpc: vi.fn().mockResolvedValue(rpcResult),
   };
 }
-function status(calendar, wallet = { configured: false }) {
-  return { ok: true, status: 200, json: async () => ({ wallet, calendar }) };
+function status(calendar) {
+  return { ok: true, status: 200, json: async () => ({ calendar }) };
 }
 const unsetCalendar = { configured: false, enabled: true, scope: "public_events", connection: null, copiedEvents: 0, failingEvents: 0 };
 const connectedCalendar = {
@@ -35,6 +40,42 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+// Tooling ledger 438: the panel was drawn once per client, so after the
+// administrator switched organization it kept the earlier organization's
+// Google status, and that organization's late answer still landed in it.
+describe("GoogleActivationsPanel on the Integrations page", () => {
+  const actor = (organizationId) => buildMi1FeatureActor({ userId: "admin-a", organizationId, roles: ["admin"], mfaSatisfied: true, selectedHat: "admin" });
+  const store = createSupabaseIntegrationStore({
+    async rpc(name) {
+      return name === "get_scim_control" || name === "get_sso_control" ? { data: { released: false } } : { data: [] };
+    },
+  });
+
+  it("reads the new organization's activations after a switch and drops the earlier organization's late answer", async () => {
+    let answerFirst;
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }));
+    fetch.mockResolvedValueOnce(status(connectedCalendar));
+    // The server's selected membership is the organization the page works in.
+    let selected = "11111111-1111-4111-8111-111111111111";
+    const api = client();
+    api.rpc.mockImplementation(async (name) => (name === "get_my_chapter_memberships"
+      ? { data: [{ selected: true, organizationId: selected, chapterId: null, organizationRoles: ["admin"], chapterRoles: [] }], error: null }
+      : { data: {}, error: null }));
+    const page = (organizationId) => <LanguageProvider lang="en"><IntegrationsView actor={actor(organizationId)} client={api} store={store} /></LanguageProvider>;
+    const view = render(page(selected));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    selected = "22222222-2222-4222-8222-222222222222";
+    view.rerender(page(selected));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/office@example\.org/)).toBeVisible();
+
+    await act(async () => { answerFirst(status(unsetCalendar)); });
+    expect(screen.getByText("Connected as office@example.org.")).toBeVisible();
+    expect(screen.getAllByText("Organization calendar")).toHaveLength(1);
+  });
+});
+
 describe("GoogleActivationsPanel", () => {
   // An activation that is not set up shows its title and summary only; the
   // operator's notes and the repository path of the setup guide never reach
@@ -44,7 +85,9 @@ describe("GoogleActivationsPanel", () => {
     fetch.mockResolvedValueOnce(status(unsetCalendar));
     const { container } = render(<GoogleActivationsPanel client={client()} />);
     expect(await screen.findByText("Organization calendar")).toBeVisible();
-    expect(screen.queryByText(/Google Wallet/)).not.toBeInTheDocument();
+    // #12909: no Google Wallet anywhere.
+    expect(container.textContent).not.toMatch(/Wallet/);
+    expect(screen.getByText(/Each stays off until it is set up/)).toBeVisible();
     expect(container.textContent).not.toMatch(/operator|docs\/|\.md\b/);
     expect(screen.queryByRole("button", { name: "Connect Google Calendar" })).not.toBeInTheDocument();
     const [url, options] = fetch.mock.calls[0];
@@ -52,10 +95,19 @@ describe("GoogleActivationsPanel", () => {
     expect(options.headers.Authorization).toBe("Bearer admin-token");
   });
 
+  it.each([
+    ["en", "last run Oct 2, 2026, 4:00 PM EDT"],
+    ["es", "última ejecución 2 oct 2026, 4:00 p. m. EDT"],
+  ])("shows the calendar sync timestamp in the shared zone for %s", async (lang, label) => {
+    fetch.mockResolvedValueOnce(status(connectedCalendar));
+    render(<LanguageProvider lang={lang}><GoogleActivationsPanel client={client()} /></LanguageProvider>);
+    expect(await screen.findByText(label, { exact: false })).toBeVisible();
+  });
+
   it("starts the Google consent when configured but not connected", async () => {
-    fetch.mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }, { configured: true }))
+    fetch.mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }))
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?x=1" }) })
-      .mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }, { configured: true }));
+      .mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }));
     render(<GoogleActivationsPanel client={client()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
     // A configured wallet flag from an older server never surfaces a wallet row.
@@ -65,9 +117,9 @@ describe("GoogleActivationsPanel", () => {
   });
 
   it("opens the calendar connect on the site address when started from another host (#9557)", async () => {
-    fetch.mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }, { configured: true }))
+    fetch.mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }))
       .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: "use-site-address", siteAddress: PORTAL_ORIGIN }) })
-      .mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }, { configured: true }));
+      .mockResolvedValueOnce(status({ ...unsetCalendar, configured: true }));
     render(<GoogleActivationsPanel client={client()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith(`${PORTAL_ORIGIN}/m/integrations`));
@@ -75,7 +127,7 @@ describe("GoogleActivationsPanel", () => {
   });
 
   it("opens nothing for a refused start, a site address that is not a bare https origin, or a consent address off Google", async () => {
-    const configured = () => status({ ...unsetCalendar, configured: true }, { configured: true });
+    const configured = () => status({ ...unsetCalendar, configured: true });
     fetch.mockResolvedValueOnce(configured())
       .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: "not-authorized" }) })
       .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: "use-site-address", siteAddress: "https://evil.example/path" }) })
@@ -90,7 +142,7 @@ describe("GoogleActivationsPanel", () => {
   });
 
   it("shows the live connection, saves a calendar id and disconnects after confirmation", async () => {
-    const rpcClient = client();
+    const rpcClient = client({ data: { connection: { calendarId: "team@group.calendar.google.com" } }, error: null });
     fetch.mockResolvedValue(status(connectedCalendar));
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<GoogleActivationsPanel client={rpcClient} />);
@@ -133,7 +185,95 @@ describe("GoogleActivationsPanel", () => {
     render(<GoogleActivationsPanel client={rpcClient} />);
     expect(await screen.findByText(/Google Calendar was not connected/)).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: "Save calendar" }));
-    expect(await screen.findByText("That change did not go through. Try again.")).toBeVisible();
+    expect(await screen.findByText("The calendar save could not be confirmed. Reload the page to check the saved ID before trying again.")).toBeVisible();
+  });
+
+  describe.each([
+    {
+      lang: "en", idLabel: "Calendar ID", save: "Save calendar", saved: "Calendar saved.",
+      format: "Use 1–255 characters. Allowed characters are A–Z, a–z, 0–9 and . _ @ # + -.",
+      invalid: "Enter a calendar ID in the format shown.",
+    },
+    {
+      lang: "es", idLabel: "ID del calendario", save: "Guardar calendario", saved: "Calendario guardado.",
+      format: "Usa de 1 a 255 caracteres. Puedes usar de la A a la Z, de la a a la z, del 0 al 9 y los símbolos . _ @ # + -.",
+      invalid: "Introduce un ID de calendario con el formato indicado.",
+    },
+  ])("calendar save feedback in $lang", ({ lang, idLabel, save, saved, format, invalid }) => {
+    it("shows the format before Save and preserves a malformed draft without making a request", async () => {
+      const rpcClient = client();
+      fetch.mockResolvedValue(status(connectedCalendar));
+      render(<LanguageProvider lang={lang}><GoogleActivationsPanel client={rpcClient} /></LanguageProvider>);
+      const id = await screen.findByRole("textbox", { name: idLabel });
+      const form = within(id.form);
+      expect(id).toHaveAccessibleDescription(expect.stringContaining(format));
+      for (const draft of ["bad id!", "a".repeat(256)]) {
+        fireEvent.change(id, { target: { value: draft } });
+        fireEvent.click(form.getByRole("button", { name: save }));
+        expect(await form.findByRole("alert")).toHaveTextContent(invalid);
+        expect(id).toHaveAttribute("aria-invalid", "true");
+        expect(id).toHaveAccessibleErrorMessage(invalid);
+        expect(id).toHaveValue(draft);
+      }
+      expect(rpcClient.rpc).not.toHaveBeenCalled();
+    });
+
+    it("confirms a save using the redacted result", async () => {
+      const calendarId = "Team_1@calendar.example";
+      const rpcClient = client({ data: { connection: { calendarId } }, error: null });
+      fetch.mockResolvedValue(status(connectedCalendar));
+      render(<LanguageProvider lang={lang}><GoogleActivationsPanel client={rpcClient} /></LanguageProvider>);
+      const id = await screen.findByRole("textbox", { name: idLabel });
+      const form = within(id.form);
+      fireEvent.change(id, { target: { value: ` ${calendarId} ` } });
+      fireEvent.click(form.getByRole("button", { name: save }));
+      expect(await form.findByText(SPOKEN)).toHaveTextContent(saved);
+      expect(id).toHaveValue(calendarId);
+      expect(rpcClient.rpc).toHaveBeenCalledExactlyOnceWith("set_organization_calendar_push_calendar", { p_calendar_id: calendarId });
+    });
+  });
+
+  it.each([
+    [{ code: "22023", message: "invalid calendar id" }, "Enter a calendar ID in the format shown."],
+    [{ code: "42501", message: "mfa required" }, "Complete two-step verification before saving the calendar."],
+    [{ code: "55000", message: "organization calendar is not connected" }, "Google Calendar is no longer connected. Reload the page to connect it again."],
+    [{ code: "42501", message: "invalid calendar id" }, "The calendar save could not be confirmed."],
+    [{ code: "42501", message: "not authorized" }, "The calendar save could not be confirmed."],
+  ])("handles the exact save refusal or reports an unconfirmed result (%j)", async (error, expected) => {
+    fetch.mockResolvedValue(status(connectedCalendar));
+    render(<GoogleActivationsPanel client={client({ data: null, error })} />);
+    const id = await screen.findByRole("textbox", { name: "Calendar ID" });
+    fireEvent.change(id, { target: { value: "team@example.org" } });
+    fireEvent.click(within(id.form).getByRole("button", { name: "Save calendar" }));
+    expect(await within(id.form).findByRole("alert")).toHaveTextContent(expected);
+    expect(id).toHaveValue("team@example.org");
+  });
+
+  it("keeps the draft when the reply does not confirm the submitted ID", async () => {
+    fetch.mockResolvedValue(status(connectedCalendar));
+    const rpcClient = client({ data: { connection: { calendarId: "other@example.org" } }, error: null });
+    render(<GoogleActivationsPanel client={rpcClient} />);
+    const id = await screen.findByRole("textbox", { name: "Calendar ID" });
+    const form = within(id.form);
+    fireEvent.change(id, { target: { value: "team@example.org" } });
+    fireEvent.click(form.getByRole("button", { name: "Save calendar" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("The calendar save could not be confirmed.");
+    expect(form.queryByText(SPOKEN)).not.toBeInTheDocument();
+    expect(id).toHaveValue("team@example.org");
+  });
+
+  it("keeps the draft when the save request loses its response", async () => {
+    fetch.mockResolvedValue(status(connectedCalendar));
+    const rpcClient = client();
+    rpcClient.rpc.mockRejectedValueOnce(new TypeError("Connection interrupted"));
+    render(<GoogleActivationsPanel client={rpcClient} />);
+    const id = await screen.findByRole("textbox", { name: "Calendar ID" });
+    const form = within(id.form);
+    fireEvent.change(id, { target: { value: "team@example.org" } });
+    fireEvent.click(form.getByRole("button", { name: "Save calendar" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("The calendar save could not be confirmed.");
+    expect(id).toHaveValue("team@example.org");
+    expect(form.queryByText("Connection interrupted")).not.toBeInTheDocument();
   });
 });
 

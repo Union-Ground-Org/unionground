@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// SEC-UG-MESSAGE-BODY-LIFECYCLE-20260904 (P0, repair-before-release).
+// SEC-UG-MESSAGE-BODY-LIFECYCLE-20260904.
 //
 // The record's verification is "assert body content disappears from reads,
 // realtime, notifications, search, export, cache, and derived summaries". The
@@ -226,9 +226,8 @@ describe("every projection of a removed body", () => {
   });
 
   it("derived summaries: the conversation summary preview follows the redaction", () => {
-    // public.member_conversation_summaries selects the latest body, so with the
-    // text destroyed the view is correct by construction; the client still must
-    // not fall back to a cached preview.
+    // The view selects the newest unredacted body. When no live summary is
+    // available, the client's own projection still has to suppress tombstones.
     expect(mobileSupabase).toContain("projectMessagePreview(latest).preview");
   });
 
@@ -276,7 +275,13 @@ describe("every projection of a removed body", () => {
   it("search: the inbox filter searches only projected fields", () => {
     // Web search is client-side over the rows already rendered, so a redacted
     // row contributes an empty preview and cannot be found by its old text.
-    expect(messagesView).toContain("`${item.title} ${item.preview} ${item.meta}`.toLowerCase().includes(lowered)");
+    expect(messagesView).toContain("foldForSearch(`${item.title} ${item.preview} ${item.meta}`).includes(typed)");
+    // The search inside loaded messages (#15727) skips a removed one by its
+    // tombstone (tests/loaded-message-search.test.js proves it) and asks the
+    // server for nothing.
+    const inside = read("src/features/messaging/loadedMessageSearch.js");
+    expect(inside).toContain("if (isRedactedMessage(row)) return [];");
+    expect(inside).not.toMatch(/\bfetch\(|\.from\(|\.rpc\(|Storage/);
   });
 
   it("cache: the client keeps no separate copy of a message body", () => {

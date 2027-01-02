@@ -48,7 +48,7 @@ const loadedThread = {
   ],
 };
 const hubData = (memberId = "user-1") => ({
-  member: { id: memberId, initials: "MV", fullName: "Member Voice" },
+  member: { id: memberId, initials: "MV", fullName: "Worker Voice" },
   roles: [], conversations: [], broadcasts: [],
   product: { spaces: [{ id: "space-1", name: "Workplace issues", description: "", visibility: "chapter", threads: [loadedThread] }], documents: [], records: [], intake: [], handshakes: [], governance: [], partnerOrgs: [] },
 });
@@ -77,6 +77,32 @@ function renderHub({ url, data = hubData(), loadChannelLanding, messagingApi, ..
 }
 
 describe("the channel-post route with what the snapshot already holds", () => {
+  it("opens a Threads handoff at its exact reply root with the field ready, without changing hats", async () => {
+    const client = { rpc: vi.fn((name) => Promise.resolve({ data: name === 'get_my_reply_thread_page'
+      ? { parent: loadedThread.posts[0], replies: [loadedThread.posts[1]], count: 1, hasMore: false } : null })) };
+    const view = renderHub({ url: '/m/organize', replyThreadsClient: client,
+      focus: { view: 'hub', threadId: 'thread-1', postId: 'post-1', replyRootId: 'post-1', readyToReply: true },
+      messagingApi: { messageAction: vi.fn() } });
+    const field = await screen.findByRole('textbox', { name: catalogue.en['replyThreads.write'] });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(client.rpc).toHaveBeenCalledWith('get_my_reply_thread_page', expect.objectContaining({ p_root_id: 'post-1', p_channel_id: 'space-1' }));
+    view.rerender(view.rebuild(undefined, 'en', { focus: null }));
+    expect(field).toBeVisible();
+    view.rerender(view.rebuild({ ...hubData(), member: { ...hubData().member, chapterId: 'different-chapter' } }, 'en', { focus: null }));
+    expect(screen.queryByText('Initial report')).toBeNull();
+  });
+
+  it("retains the reply intent when an older channel thread must be hydrated", async () => {
+    const client = { rpc: vi.fn((name) => Promise.resolve({ data: name === 'get_my_reply_thread_page'
+      ? { parent: coldPost, replies: [coldNeighbour], count: 1, hasMore: false } : null })) };
+    renderHub({ url: '/m/organize', replyThreadsClient: client, loadChannelLanding: vi.fn().mockResolvedValue(coldAnswer),
+      focus: { view: 'hub', threadId: COLD_THREAD, postId: COLD_POST, replyRootId: COLD_POST, readyToReply: true },
+      messagingApi: { messageAction: vi.fn() } });
+    const field = await screen.findByRole('textbox', { name: catalogue.en['replyThreads.write'] });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(client.rpc).toHaveBeenCalledWith('get_my_reply_thread_page', expect.objectContaining({ p_root_id: COLD_POST, p_channel_id: 'space-1' }));
+  });
+
   it("opens the exact thread and focuses the exact post, asking no one", async () => {
     const loadChannelLanding = vi.fn();
     renderHub({ url: "/m/organize?thread=thread-1&post=post-2", loadChannelLanding });
@@ -142,9 +168,9 @@ describe("the channel-post route with what the snapshot already holds", () => {
     expect(await screen.findByRole("dialog", { name: "Break room refrigerator" })).toBeVisible();
   });
 
-  // Gate round 1 (Sol): a latched handoff is the member's last request only
+  // A latched handoff is the member's last request only
   // until she makes another one, and only for the reader it was made for.
-  it("drops a pending handoff once the member opens another thread by hand", async () => {
+  it("drops a pending handoff once the worker opens another thread by hand", async () => {
     const view = renderHub({ url: "/m/organize", focus: { view: "hub", threadId: COLD_THREAD } });
     await tick();
     view.rerender(view.rebuild(undefined, "en", { focus: null }));
@@ -456,7 +482,7 @@ describe("a channel link that cannot be shown says so", () => {
 });
 
 describe("an answer that is no longer wanted changes nothing", () => {
-  it("drops a late result after the member opened another thread by hand", async () => {
+  it("drops a late result after the worker opened another thread by hand", async () => {
     const pending = deferred();
     const loadChannelLanding = vi.fn(() => pending.promise);
     renderHub({ url: `/m/organize?thread=${COLD_THREAD}&post=${COLD_POST}`, loadChannelLanding });
@@ -488,7 +514,7 @@ describe("an answer that is no longer wanted changes nothing", () => {
     expect(screen.getByRole("dialog", { name: "Overtime scheduling" })).toBeInTheDocument();
   });
 
-  it("drops a late result after the member switched tabs", async () => {
+  it("drops a late result after the worker switched tabs", async () => {
     const pending = deferred();
     renderHub({ url: `/m/organize?thread=${COLD_THREAD}&post=${COLD_POST}`, loadChannelLanding: vi.fn(() => pending.promise) });
     expect(await screen.findByRole("status")).toBeInTheDocument();
@@ -623,7 +649,7 @@ describe("a link never reaches over an unresolved account deletion", () => {
     await screen.findByRole("button", { name: "Deleting account…" });
   }
 
-  it("drops an answer that arrives once the member started deleting their account", async () => {
+  it("drops an answer that arrives once the worker started deleting their account", async () => {
     const pending = deferred();
     const settle = {};
     const onDeleteAccount = vi.fn(() => new Promise((resolve, reject) => { settle.resolve = resolve; settle.reject = reject; }));

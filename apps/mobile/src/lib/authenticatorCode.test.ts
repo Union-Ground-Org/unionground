@@ -27,29 +27,30 @@ describe('native six-digit authenticator code fields', () => {
 
   it('is the one filter and submit gate on the two-factor check and the emailed reset', () => {
     const mfa = read('../../app/mfa-challenge.tsx');
-    expect(mfa).toContain('onChangeText={(value) => setCode(cleanAuthenticatorCode(value))}');
+    expect(mfa).toContain('onChangeText={editCode}');
+    expect(mfa).toContain('setCodeValue(cleanAuthenticatorCode(value));');
     expect(mfa).toContain('disabled={working || Boolean(recoveryCleanup.current) || !isAuthenticatorCode(code)}');
     expect(mfa).toContain('if (!isAuthenticatorCode(code)) return;');
     expect(mfa).not.toMatch(/\\d\{6,8\}/);
     // Recovery codes keep their own field and shape.
-    expect(mfa).toContain("onChangeText={(value) => setRecoveryCode(value.replace(/[^A-Za-z0-9- ]/g, ''))}");
+    expect(mfa).toContain("onChangeText={(value) => setRecoveryCode(value.replace(/[^A-Za-z0-9-]/g, ''))}");
 
     const reset = read('../components/EmailAuthScreen.tsx');
     expect(reset).toContain('onChangeText={(value) => setCode(cleanAuthenticatorCode(value))}');
     expect(reset).toContain('isAuthenticatorCode(code)');
   });
 
-  // Gate round 1 (#7058): the cleaner is the six-digit cap on both native
+  // #7058: the cleaner is the six-digit cap on both native
   // fields, and neither carries maxLength, which React Native applies to a
   // paste before onChangeText and would turn "123 456" into "123 45".
   const mfa = read('../../app/mfa-challenge.tsx');
   const reset = read('../components/EmailAuthScreen.tsx');
-  const challengeField = mfa.slice(mfa.indexOf('accessibilityLabel="Authenticator code"'), mfa.indexOf('onSubmitEditing'));
+  const challengeField = mfa.slice(mfa.indexOf("accessibilityLabel={t('Authenticator code')}"), mfa.indexOf('onSubmitEditing'));
   const resetStart = reset.slice(reset.indexOf('accessibilityLabel={copy.code}'));
   const resetField = resetStart.slice(0, resetStart.indexOf('/>'));
   // What each field's onChangeText stores after the platform hands it text.
   const typeInto = (field: string, current: string, typed: string) => {
-    expect(field).toContain('onChangeText={(value) => setCode(cleanAuthenticatorCode(value))}');
+    expect(field).toMatch(/onChangeText=\{(?:editCode|\(value\) => setCode\(cleanAuthenticatorCode\(value\)\))\}/u);
     return cleanAuthenticatorCode(current + typed);
   };
 
@@ -71,9 +72,15 @@ describe('native six-digit authenticator code fields', () => {
     expect(reset).toContain('&& confirmation === password && codeReady && !busy;');
     expect(reset).toContain('disabled={!canFinish}');
     expect(reset).toContain('if (!recovery || inFlight.current || !canFinish) return;');
-    // Recovery fields keep their longer limit.
-    expect(mfa).toContain('maxLength={32}');
-    expect(reset).toContain('autoComplete="off" maxLength={32}');
+    // The recovery challenge validates the cleaned length without truncating raw input.
+    const recoveryLabel = mfa.indexOf("accessibilityLabel={t('One-time recovery code')}");
+    expect(recoveryLabel).toBeGreaterThanOrEqual(0);
+    const recoveryField = mfa.slice(recoveryLabel);
+    expect(recoveryField.slice(0, recoveryField.indexOf('/>'))).not.toContain('maxLength');
+    expect(mfa).toContain('!mfaRecoveryCodeAccepted(recoveryCode)');
+    const resetRecovery = reset.slice(reset.indexOf('accessibilityLabel={copy.recoveryCode}'));
+    expect(resetRecovery).toContain('accessibilityLabel={copy.recoveryCode}');
+    expect(resetRecovery.slice(0, resetRecovery.indexOf('/>'))).not.toContain('maxLength');
   });
 });
 
@@ -82,16 +89,15 @@ describe('native six-digit authenticator code fields', () => {
 // field stays above the keyboard the field opens.
 describe('native authenticator code screen order', () => {
   const mfa = read('../../app/mfa-challenge.tsx');
-  const form = mfa.slice(mfa.indexOf('<Heading>{catalogLabel("Enter your authenticator code")}</Heading>'));
+  const form = mfa.slice(mfa.indexOf('<Heading whole>{catalogLabel("Enter your authenticator code")}</Heading>'));
   it('puts the code field and Verify before the two-step setup hint and the recovery code', () => {
     const at = (text: string) => {
       const index = form.indexOf(text);
       expect(index, text).toBeGreaterThan(-1);
       return index;
     };
-    expect(at('accessibilityLabel="Authenticator code"')).toBeLessThan(at("'Verify code'"));
-    expect(at("'Verify code'")).toBeLessThan(at('If your organization requires two-step'));
-    expect(at('If your organization requires two-step')).toBeLessThan(at('label={twoStep.action}'));
-    expect(at('label={twoStep.action}')).toBeLessThan(at('accessibilityLabel="Use a recovery code"'));
+    expect(at("accessibilityLabel={t('Authenticator code')}")).toBeLessThan(at("'Verify code'"));
+    expect(at("'Verify code'")).toBeLessThan(at('{setup}'));
+    expect(at('{setup}')).toBeLessThan(at("accessibilityLabel={t('Use a recovery code')}"));
   });
 });

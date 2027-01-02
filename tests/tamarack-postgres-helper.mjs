@@ -150,7 +150,9 @@ export async function offlinePostgres({ durable = true } = {}) {
     socket = socketDirectory(scratchRoot);
     mkdirSync(data);
     if (localBin) {
-      execFileSync(join(localBin, "initdb"), ["-D", data, "-A", "trust", "-U", "postgres", "--no-locale", ...(!durable ? ["--no-sync"] : [])], { stdio: "pipe" });
+      // Without an explicit encoding, the C locale can select SQL_ASCII and
+      // treat bytes inside UTF-8 text (such as an em dash) as control characters.
+      execFileSync(join(localBin, "initdb"), ["-D", data, "-A", "trust", "-U", "postgres", "--no-locale", "--encoding=UTF8", ...(!durable ? ["--no-sync"] : [])], { stdio: "pipe" });
       control(["-D", data, "-l", join(root, "postgres.log"), "-o", pgCtlServerOptions(socket, { durable }), "-w", "start"]);
       started = true;
     } else {

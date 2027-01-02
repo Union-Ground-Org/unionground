@@ -11,7 +11,7 @@ describe("chapter access API",()=>{
     expect(accessScope("unit:u")).toEqual({unitId:"u"});expect(accessScope("committee:c")).toEqual({committeeId:"c"});
     expect(accessScope("")).toEqual({});expect(accessScope(null)).toEqual({});
   });
-  it("keeps pagination, search and every mutation bound to the chosen chapter",async()=>{
+  it("keeps pagination, search and every mutation bound to the chosen campaign",async()=>{
     const client={rpc:vi.fn(async(name)=>({data:name==='get_chapter_access_workspace'?workspace:name==='get_chapter_office_access'?{chapterId:'ch',scopes:[]}:[]}))};const api=createChapterAccessApi(client);
     expect(await api.load("ch",{members:1,units:2,committees:3},"Ada")).toBe(workspace);
     expect(client.rpc).toHaveBeenLastCalledWith("get_chapter_access_workspace",{p_chapter:"ch",p_member_page:1,p_unit_page:2,p_committee_page:3,p_query:"Ada"});

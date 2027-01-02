@@ -220,6 +220,8 @@ export const CASEWORK_AUDIT_EVENT_PROJECTION = Object.freeze({
   checklist_created: { domain: "casework", eventType: "case.checklist_created", action: "create" },
   checklist_item_changed: { domain: "casework", eventType: "case.checklist_item_changed", action: "update" },
   step_advanced: { domain: "casework", eventType: "case.step_advanced", action: "update" },
+  // The last move of a case taken back.
+  step_taken_back: { domain: "casework", eventType: "case.step_taken_back", action: "update" },
   restriction_changed: { domain: "casework", eventType: "case.restricted", action: "update" },
   access_granted: { domain: "casework", eventType: "case.access_granted", action: "grant" },
   access_revoked: { domain: "casework", eventType: "case.access_revoked", action: "revoke" },
@@ -254,6 +256,11 @@ export const CASEWORK_AUDIT_EVENT_PROJECTION = Object.freeze({
   // REQ-UG-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006:
   // staff renamed a case (closed reason code and lengths only).
   case_renamed: { domain: "casework", eventType: "case.renamed", action: "update" },
+  // A request
+  // to the employer logged, answered or withdrawn (no staff-written text).
+  information_request_logged: { domain: "casework", eventType: "case.information_request_logged", action: "create" },
+  information_request_answered: { domain: "casework", eventType: "case.information_request_answered", action: "update" },
+  information_request_withdrawn: { domain: "casework", eventType: "case.information_request_withdrawn", action: "update" },
 });
 
 const SINK_PROJECTIONS = Object.freeze({

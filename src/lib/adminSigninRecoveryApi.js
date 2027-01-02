@@ -1,15 +1,27 @@
+import { isOurCode } from "./adminMfaApi.js";
+
 const SAFE_CODES = new Set([
   "invalid-request", "not-configured", "not-permitted", "recovery-incomplete",
   "recovery-unavailable", "reissue-incomplete", "reissue-unavailable", "service-unavailable",
-  "session-expired", "email-domain-blocked",
+  "session-expired", "email-domain-blocked", "practice-only",
 ]);
 
 export class AdminSigninRecoveryError extends Error {
-  constructor(code) {
-    super(code);
+  /** @param {string|null} code @param {number} [status] */
+  constructor(code, status) {
+    super(code ?? "unreadable-reply");
     this.name = "AdminSigninRecoveryError";
     this.code = code;
+    this.status = status;
   }
+}
+
+// Without one of our own codes the reply came from something in between, and the change
+// may have gone through: no code, and the status it came with (0 for an "OK"
+// that nobody can read).
+function recoveryFailure(response, payload) {
+  if (!isOurCode(payload?.error)) return new AdminSigninRecoveryError(null, response.ok ? 0 : response.status);
+  return new AdminSigninRecoveryError(SAFE_CODES.has(payload.error) ? payload.error : "service-unavailable");
 }
 
 export async function recoverMemberSigninAddress(session, fields) {
@@ -31,8 +43,7 @@ export async function recoverMemberSigninAddress(session, fields) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.completed !== true) {
-    const code = SAFE_CODES.has(payload?.error) ? payload.error : "service-unavailable";
-    throw new AdminSigninRecoveryError(code);
+    throw recoveryFailure(response, payload);
   }
   return { completed: true };
 }
@@ -54,8 +65,7 @@ export async function reissueMemberPassword(session, fields) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.completed !== true) {
-    const code = SAFE_CODES.has(payload?.error) ? payload.error : "service-unavailable";
-    throw new AdminSigninRecoveryError(code);
+    throw recoveryFailure(response, payload);
   }
   return { completed: true };
 }

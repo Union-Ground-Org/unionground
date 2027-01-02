@@ -33,6 +33,29 @@ describe("required database proof hook diagnostics", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
+  // Tooling ledger 805: two errors with the same heading stay apart, and no stack frame is carried.
+  it("keeps the whole error up to its first stack frame on one line", () => {
+    const directory = mkdtempSync(join(tmpdir(), "db-error-lines-"));
+    try {
+      const path = join(directory, "report.json");
+      const message = (detail) => `AssertionError: the proof failed\n- Expected\n+ Received\n\n- []\n+ ["${detail}"]\n    at tests/proof.test.js:12:3\n    at runTest`;
+      writeFileSync(path, JSON.stringify({ testResults: [{ name: "tests/proof.test.js", status: "failed", assertionResults: [
+        { status: "failed", title: "first", failureMessages: [message("public.alpha")] },
+        { status: "failed", title: "second", failureMessages: [message("public.beta")] },
+        { status: "failed", title: "long", failureMessages: [`Error: ${"x".repeat(900)}`] },
+        { status: "failed", title: "table", failureMessages: ["Error: rows differ\n id | name\n 1 | a"] },
+      ] }] }));
+      const lines = [];
+      readRequiredDbProofPhaseReport(path, 1, "shared", line => lines.push(line));
+      const tests = lines.filter(line => line.includes("FAIL TEST:"));
+      expect(tests[0]).toContain('| first | AssertionError: the proof failed - Expected + Received - [] + ["public.alpha"] | duration');
+      expect(tests[1]).toContain('+ ["public.beta"]');
+      expect(tests.join("")).not.toMatch(/tests\/proof\.test\.js:12|runTest/u);
+      expect(tests[2].split(" | ")[2]).toHaveLength(600);
+      expect(tests[3]).toContain("| table | Error: rows differ id / name 1 / a | duration");
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("uses the hook-aware JSON reporter for the real proof process", () => {
     expect(requiredDbProofVitestArgs("/owned/report.json")).toContain("--reporter=./scripts/lib/required-db-proof-json-reporter.mjs");
   });

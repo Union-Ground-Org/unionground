@@ -24,7 +24,7 @@ const threads = [{
   })),
 }];
 
-describe("the Compass conversation region", () => {
+describe("the Guide conversation region", () => {
   it.each(["en", "es"])("is a labelled tab stop under lang=%s", (lang) => {
     render(<LanguageProvider lang={lang}><main id="main-content"><Assistant onClose={vi.fn()} onSend={vi.fn()} threads={threads} /></main></LanguageProvider>);
     const region = screen.getByRole("region", { name: t(lang, "guide.conversation") });

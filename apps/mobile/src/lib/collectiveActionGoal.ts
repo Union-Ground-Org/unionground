@@ -15,7 +15,7 @@ export function parseCollectiveActionGoal(value: string): number | null {
 }
 
 export type EditableCollectiveAction = {
-  id: string; chapterId: string | null; kind: string; title: string; summary: string;
+  id: string | null; chapterId: string | null; kind: string; title: string; summary: string;
   status: string; startsAt: string | null; endsAt: string | null;
 };
 
@@ -27,4 +27,37 @@ export function collectiveActionGoalSave(action: EditableCollectiveAction, goal:
     p_summary: action.summary, p_status: action.status, p_target_count: goal,
     p_starts_at: action.startsAt, p_ends_at: action.endsAt,
   };
+}
+
+export type CollectiveActionGoalGroup = { label: string | null; count: number | null; suppressed: boolean };
+export type CollectiveActionGoalBreakdown = {
+  participantCount: number; targetCount: number;
+  byShift: CollectiveActionGoalGroup[]; byClassification: CollectiveActionGoalGroup[];
+};
+
+// The public joined total is exact. Suppress the whole dimension when even
+// one group is small or withheld, so subtraction cannot reveal that group.
+// This also protects against a legacy response during a server rollout.
+export function normalizeCollectiveActionGoalBreakdown(value: unknown, actionID: string): CollectiveActionGoalBreakdown {
+  const invalid = () => new Error('The goal breakdown response could not be verified.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
+  const row = value as Record<string, unknown>;
+  const count = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  if (row.actionId !== actionID || !count(row.participantCount) || !count(row.targetCount)) throw invalid();
+  const groups = (input: unknown): CollectiveActionGoalGroup[] => {
+    if (!Array.isArray(input)) throw invalid();
+    const parsed = input.map((item: unknown) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid();
+      const group = item as Record<string, unknown>;
+      if (group.label !== null && typeof group.label !== 'string') throw invalid();
+      if (group.count !== null && !count(group.count)) throw invalid();
+      if (group.suppressed !== undefined && typeof group.suppressed !== 'boolean') throw invalid();
+      return { label: typeof group.label === 'string' ? group.label.trim() || null : null,
+        count: group.count as number | null, suppressed: group.suppressed === true };
+    });
+    const suppressed = parsed.some(group => group.suppressed || group.count === null || group.count < 25);
+    return parsed.map(group => ({ ...group, count: suppressed ? null : group.count, suppressed }));
+  };
+  return { participantCount: row.participantCount as number, targetCount: row.targetCount as number,
+    byShift: groups(row.byShift), byClassification: groups(row.byClassification) };
 }

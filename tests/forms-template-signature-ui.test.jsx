@@ -8,8 +8,8 @@ import { FORM_TEMPLATES } from "../src/lib/formTemplates.js";
 // the website's editor drops the filer's signature, and lets Submit go
 // without it, only for a template that is not a signed statement AND only
 // once the server's filing status for the saved form says signatureRequired
-// is false. The site can deploy before the migration is applied (#8965
-// r1s2/r2s2); until then the old submit_form wants every signature, so a
+// is false. The site can deploy before the migration is applied (#8965);
+// until then the old submit_form wants every signature, so a
 // status without the field, a failed read or no status at all keeps it.
 
 // A draft with every required answer given, opened on its review step.
@@ -36,14 +36,14 @@ function openReview(templateKey, onFormFilingStatus) {
   );
   return form;
 }
-const submitButton = () => screen.getByRole("button", { name: /Submit for committee review/ });
+const submitButton = () => screen.getByRole("button", { name: /Submit for committee member review/ });
 const signatureHint = () => screen.queryByText("Sign by drawing or by typing your name, and save it before submitting.");
 
 describe("the filer signature follows the server's rule (website)", () => {
   it("lets a service request submit with no signature once the server says it may", async () => {
     const status = vi.fn().mockResolvedValue({ filerSigned: false, signatureRequired: false });
     const form = openReview("service_request", status);
-    await waitFor(() => expect(submitButton()).toBeEnabled());
+    await waitFor(() => expect(submitButton()).not.toHaveAttribute("aria-disabled", "true"));
     expect(status).toHaveBeenCalledWith(form.id);
   });
 
@@ -55,18 +55,18 @@ describe("the filer signature follows the server's rule (website)", () => {
   ])("keeps a service request's signature and Submit gate when %s", async (_case, makeStatus) => {
     const status = makeStatus();
     openReview("service_request", status);
-    expect(await screen.findByRole("button", { name: /Submit for committee review/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Submit for committee member review/ })).toBeInTheDocument();
     if (status) await waitFor(() => expect(status).toHaveBeenCalled());
     await new Promise((resolve) => { setTimeout(resolve, 0); });
-    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAttribute("aria-disabled", "true");
     expect(signatureHint()).not.toBeNull();
   });
 
   it("holds a grievance's Submit until the filer signs, and never asks the server", async () => {
     const status = vi.fn().mockResolvedValue({ filerSigned: false, signatureRequired: false });
     openReview("grievance", status);
-    expect(await screen.findByRole("button", { name: /Submit for committee review/ })).toBeInTheDocument();
-    expect(submitButton()).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /Submit for committee member review/ })).toBeInTheDocument();
+    expect(submitButton()).toHaveAttribute("aria-disabled", "true");
     expect(status).not.toHaveBeenCalled();
   });
 });

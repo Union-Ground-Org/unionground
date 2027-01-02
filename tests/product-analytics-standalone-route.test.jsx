@@ -15,7 +15,9 @@ describe("standalone public pages and product analytics", () => {
   });
   afterEach(() => { window.history.replaceState({}, "", "/"); });
 
-  it.each([["/privacy", "privacy"], ["/terms", "terms"], ["/no-such-page", "no-such-page"]])("reports %s as a public page view outside a session", async (path, view) => {
+  // #12800: the host serves the not-found page for every unknown address, so
+  // its view is named "not-found", never after the address that was typed.
+  it.each([["/privacy", "privacy"], ["/terms", "terms"], ["/no-such-page", "not-found"]])("reports %s as a public page view outside a session", async (path, view) => {
     window.history.replaceState({}, "", path);
     const { App } = await import("../src/AppRouter.jsx");
     render(<App />);

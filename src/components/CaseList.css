@@ -1,0 +1,43 @@
+/* Coordinator
+   pages. Kept in the list's own stylesheet: the full sheet stays as it is.
+
+   The filters are an even grid (every select one width), and Clear
+   filters is a text link at the end of the grid's last row instead of a
+   button on a line of its own. The counts caveat and the dashboards link
+   keep a full row. */
+.case-list .case-list__facets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); align-items: end; }
+.case-list .case-list__facets .case-list__control { width: 100%; }
+.case-list .case-list__facets > :is(.case-list__caveat, a.case-list__control) { grid-column: 1 / -1; justify-self: start; width: auto; }
+.case-list .case-list__clear { grid-column: -2 / -1; justify-self: end; min-height: 44px; border: 0; background: transparent; color: var(--ink); padding: 8px 2px; font-family: inherit; font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.case-list .case-list__clear:hover { text-decoration-thickness: 2px; }
+
+/* A step's name keeps its words whole ("Loudermill", "Arbitration"): the
+   column takes the width it needs from the member's. */
+@container case-list (min-width: 681px) {
+  .case-list .case-list__table th[data-column="member"] { width: 33%; }
+  .case-list .case-list__table th[data-column="step"] { width: 15%; }
+  .case-list .case-list__table td[data-column="step"] { padding-inline: 10px; }
+}
+/* Six columns once the list names the Steward. */
+.case-list .case-list__heading { display: flex; align-items: center; height: 100%; min-height: 44px; padding: 10px 12px; color: var(--sec); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+@container case-list (min-width: 681px) {
+  .case-list .case-list__table--steward th[data-column="member"] { width: 30%; }
+  .case-list .case-list__table--steward th[data-column="title"] { width: 17%; }
+  .case-list .case-list__table--steward th:is([data-column="step"], [data-column="steward"]) { width: 14%; }
+  .case-list .case-list__table--steward th[data-column="deadline"] { width: 14%; }
+  .case-list .case-list__table--steward th[data-column="status"] { width: 11%; }
+  .case-list .case-list__table--steward td[data-column]:not([data-column="member"]) { padding-inline: 10px; }
+  .case-list .case-list__table--steward :is(.case-list__sort, .case-list__heading) { padding-inline: 10px; }
+}
+
+/* U10-R2-13: the member cell's row trigger takes the row's own background, so
+   the cell no longer shows a lighter block with a seam at its edges. Hover
+   and the open row keep their own fill. */
+.case-list .case-list__open.gq-row__btn:not(:hover, [aria-expanded="true"]) { background: transparent; }
+
+/* In the Coordinator's action queue the select-all band and the case
+   list are bands of the section card, not separately outlined boxes on top
+   of its border: one divider between bands, the head's 20px inset inside. */
+.gq-cases > .case-bulk { margin: 0; border-width: 1px 0 0; border-color: var(--divider); border-radius: 0; padding-inline: 20px; }
+.gq-cases > .case-list { border-width: 1px 0 0; border-color: var(--divider); border-radius: inherit; border-top-left-radius: 0; border-top-right-radius: 0; }
+.gq-cases > .case-list :is(.case-list__head, .case-list__facets) { padding-inline: 20px; }

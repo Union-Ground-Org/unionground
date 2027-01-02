@@ -2,6 +2,7 @@ import { CATALOG_KEY_PATTERN } from "../../../../src/features/unionCatalog/catal
 import { parseEmailedAuthLink } from '../../../../src/lib/emailedAuthLink.js';
 import { isFeatureKey, isStaffOnlyFeatureKey, type FeatureKey } from './featureCatalog';
 import { APP_LINK_HOSTS } from './appLinkHosts';
+import { APP_LINK_PROTOCOL } from './appScheme';
 import { isLegalPageKey, type LegalPageKey } from './legalDocuments';
 
 export type AppRoute =
@@ -11,6 +12,8 @@ export type AppRoute =
   | { kind: 'issue'; id: string }
   | { kind: 'offline' }
   | { kind: 'notifications' }
+  | { kind: 'bidDelivery'; id: string }
+  | { kind: 'channelNoticeDelivery'; id: string }
   | { kind: 'messages' }
   | { kind: 'conversation'; id: string }
   | { kind: 'channel'; id: string }
@@ -20,6 +23,7 @@ export type AppRoute =
   | { kind: 'publicUnions' }
   | { kind: 'publicUnion'; key: string }
   | { kind: 'swipe' }
+  | { kind: 'kit' }
   | { kind: 'shareIntake' }
   | { kind: 'emailAuth'; action: 'invitation' | 'passwordReset'; token: string }
   | { kind: 'authCallback'; code: string };
@@ -36,7 +40,7 @@ const maxAuthCodeLength = 2048;
 // The app-relative path segments of a unionground:// link or a universal
 // https://(sample.unionground.example|app.unionground.example)/app/ link; null for any other origin.
 function appPathSegments(url: URL): string[] | null {
-  const isCustom = url.protocol === 'unionground:';
+  const isCustom = url.protocol === APP_LINK_PROTOCOL;
   const isUniversal = url.protocol === 'https:' && universalLinkHosts.has(url.hostname);
   if (!isCustom && !isUniversal) return null;
   const parts = isCustom
@@ -101,6 +105,8 @@ export function parseAppRoute(value: string): AppRoute | null {
     return { kind: 'taskConversation', id: path[1]! };
   }
   if (path.length === 1 && path[0] === 'swipe') return { kind: 'swipe' };
+  // The Component Kit (#13242); the screen decides who may open it.
+  if (path.length === 1 && path[0] === 'kit') return { kind: 'kit' };
   if (path.length === 2 && path[0] === 'feature' && isFeatureKey(path[1]!)) {
     return { kind: 'feature', key: path[1] };
   }
@@ -114,8 +120,12 @@ export function parseAppRoute(value: string): AppRoute | null {
 }
 
 export function routeFromNotification(data: Record<string, unknown>): AppRoute | null {
-  // The shared notification contract still names the record type 'case';
-  // Union Ground opens it as an issue.
+  if (data.screen === 'notifications' && typeof data.delivery_id === 'string' && uuidPattern.test(data.delivery_id)) {
+    return { kind: 'bidDelivery', id: data.delivery_id.toLowerCase() };
+  }
+  if (data.screen === 'notifications' && typeof data.channel_delivery_id === 'string' && uuidPattern.test(data.channel_delivery_id)) {
+    return { kind: 'channelNoticeDelivery', id: data.channel_delivery_id.toLowerCase() };
+  }
   if (data.screen === 'case' && typeof data.record_id === 'string' && uuidPattern.test(data.record_id)) {
     return { kind: 'issue', id: data.record_id };
   }
@@ -232,7 +242,7 @@ export function unresolvedCustomSchemeHomePath(value: string): string | null {
   } catch {
     return null;
   }
-  if (url.protocol !== 'unionground:') return null;
+  if (url.protocol !== APP_LINK_PROTOCOL) return null;
   const parts = [url.hostname, ...url.pathname.split('/')].filter(Boolean);
   return parts.length > 0 ? HOME_TAB_PATH : null;
 }
@@ -249,6 +259,8 @@ export function routerPath(route: AppRoute): string | null {
   if (route.kind === 'issue') return `/issue/${route.id}`;
   if (route.kind === 'offline') return '/offline';
   if (route.kind === 'notifications') return '/notifications';
+  if (route.kind === 'bidDelivery') return `/seniority?view=bids&deliveryId=${route.id}`;
+  if (route.kind === 'channelNoticeDelivery') return `/notification-channel?deliveryId=${route.id}`;
   if (route.kind === 'messages') return '/messages';
   if (route.kind === 'pulse') return '/pulse';
   if (route.kind === 'recognition') return '/recognition';
@@ -260,6 +272,7 @@ export function routerPath(route: AppRoute): string | null {
   if (route.kind === 'publicUnions') return '/public/unions';
   if (route.kind === 'publicUnion') return `/public/unions/${route.key}`;
   if (route.kind === 'swipe') return '/swipe';
+  if (route.kind === 'kit') return '/kit';
   if (route.kind === 'shareIntake') return '/share-intake';
   return null;
 }
@@ -288,6 +301,7 @@ export function appRouteFromRouterPath(pathname: string): AppRoute | null {
     return { kind: 'taskConversation', id: normalized[1]! };
   }
   if (normalized.length === 1 && normalized[0] === 'swipe') return { kind: 'swipe' };
+  if (normalized.length === 1 && normalized[0] === 'kit') return { kind: 'kit' };
   if (normalized.length === 1 && normalized[0] === 'share-intake') return { kind: 'shareIntake' };
   if (normalized.length === 2 && normalized[0] === 'feature' && isFeatureKey(normalized[1]!)) {
     return { kind: 'feature', key: normalized[1] };

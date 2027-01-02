@@ -5,7 +5,7 @@ import { useTransitionPresence } from "./useTransitionPresence.js";
 // appointment flows, profile editing, and workstream management. Keep its
 // lifecycle separate from quick popovers and confirmations so every detailed
 // view can share the same deliberate exit without slowing small controls.
-// The exit is the prototype modal's (an owner decision, core.js
+// The exit is the prototype modal's (core.js
 // UG.modal): the scrim fades for 200 ms and the layer goes when it ends.
 export const DETAIL_SURFACE_EXIT_MS = 200;
 

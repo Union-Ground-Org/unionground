@@ -11,6 +11,9 @@ import { localeFor } from "../../lib/i18n/format.js";
 import { MemberApiError } from "../../lib/memberApiError.js";
 import { normalizeRegistryFilters, REGISTRY_LEVELS, websiteFromRow } from "./registrySearch.js";
 
+// The longest search the catalog reads; both search boxes stop there.
+export const CATALOG_QUERY_MAX = 200;
+
 const UNION_CATALOG_RPCS = Object.freeze({
   status: "get_union_catalog_status",
   search: "search_union_catalog",

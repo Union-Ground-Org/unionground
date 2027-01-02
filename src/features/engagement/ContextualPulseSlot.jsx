@@ -15,6 +15,8 @@ import {
 import { optionLabel, optionValue } from "./surveyModel.js";
 import "./engagement.css";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
+import { saveMayHaveLanded } from "../../lib/lostReply.js";
 
 // REQ-UG-CONTEXTUAL-PULSE-PRODUCT-TRIGGERS-20261001 (CR-014): the web
 // half of the reading-screen quick check (old components/contextual-pulse/
@@ -122,6 +124,8 @@ export function ContextualPulseSlot({ pulse = null, contextKey, active = true, c
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState("");
   const busyRef = useRef(false);
+  // The check-in whose answer was lost: it may be stored already.
+  const lostEvent = useRef(null);
 
   async function respond(value, dismiss = false) {
     if (!prompt || busyRef.current) return;
@@ -132,9 +136,19 @@ export function ContextualPulseSlot({ pulse = null, contextKey, active = true, c
       await engagementApi.respondPulse(client, prompt.eventId, dismiss ? null : value, dismiss);
       clear();
       setState(dismiss ? "dismissed" : "saved");
-    } catch {
-      // Keep the card so a failed write never looks like success.
-      setState("failed");
+    } catch (error) {
+      // The server completes a check-in once. A refusal saying it is
+      // gone (answered or dismissed in another tab) closes the card; a retry
+      // could never succeed. Any other failure keeps the card, so a failed
+      // write never looks like success.
+      if (`${error?.code} ${error?.message}` === "P0002 Respond to contextual prompt: not found") {
+        clear();
+        // Never which choice: no read can show it.
+        setState(lostEvent.current === prompt.eventId ? "closedAfterLost" : "closed");
+      } else if (saveMayHaveLanded(error)) {
+        lostEvent.current = prompt.eventId;
+        setState("unconfirmed");
+      } else setState("failed");
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -148,7 +162,10 @@ export function ContextualPulseSlot({ pulse = null, contextKey, active = true, c
       <div className="eng-choice-row">{prompt.options.map((option) => <BusyButton type="button" className="eng-chip" key={String(optionValue(option))} pending={busy} onClick={() => respond(optionValue(option))}>{optionLabel(option)}</BusyButton>)}</div>
       <BusyButton type="button" className="eng-link" pending={busy} onClick={() => respond(null, true)}>{t("engagement.member.notNow")}</BusyButton>
       {state === "failed" && <p className="eng-notice eng-notice--error" role="alert">{t("engagement.responseFailed")}</p>}
+      {state === "unconfirmed" && <p className="eng-notice eng-notice--error" role="alert">{t("engagement.member.pulseUnconfirmed")}</p>}
     </section>}
-    {(state === "saved" || state === "dismissed") && <p className="eng-notice" role="status">{t(state === "saved" ? "engagement.member.responseSaved" : "engagement.member.promptDismissed")}</p>}
+    {(state === "saved" || state === "dismissed") && <SpokenMessage className="eng-notice">{t(state === "saved" ? "engagement.member.responseSaved" : "engagement.member.promptDismissed")}</SpokenMessage>}
+    {state === "closed" && <SpokenMessage className="eng-notice">{t("engagement.member.pulseClosed")}</SpokenMessage>}
+    {state === "closedAfterLost" && <SpokenMessage className="eng-notice">{t("engagement.member.pulseClosedAfterLost")}</SpokenMessage>}
   </div>;
 }

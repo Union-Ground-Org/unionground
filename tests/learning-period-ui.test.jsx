@@ -2,16 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { learningPeriodCatalogue, learningPeriodT } from "../src/lib/i18n/learningPeriod.js";
 import { createDemoLearningPeriodApi, createLearningPeriodApi, demoLearningFixture, withoutOrganizationControls } from "../src/features/learningPeriod/api.js";
 import {
-  bannerState, entryStatus, formatPeriodWhen, kindText, normalizeHistory, practiceBadge, undoChain, undoRefusalReason, undoSummary,
+  bannerState, entryStatus, kindText, normalizeHistory, practiceBadge, undoChain, undoRefusalReason, undoSummary,
 } from "../src/features/learningPeriod/model.js";
 import {
   LearningPeriodAdminCard, LearningPeriodBanner, LearningPeriodProvider, PracticeBadge, PracticeHistorySettingsEntry,
   PracticeMarker, learningToastAction, useLearningPeriodController,
 } from "../src/features/learningPeriod/LearningPeriod.jsx";
+import { reactIdle } from "./helpers/reactIdle.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
 // REQ-UG-LEARNING-PERIOD-BANNER-HISTORY-UNDO-UI-20261103 (#6947):
@@ -32,14 +34,24 @@ function row(id, actionKind, extra = {}) {
   };
 }
 
-function Harness({ api, flags = null, children, onNotice = vi.fn() }) {
+function Harness({ api, flags = null, children, onNotice = vi.fn(), viewerChapterId }) {
   const controller = useLearningPeriodController({ api, flags });
-  return <LearningPeriodProvider value={controller} onNotice={onNotice}>{children(controller)}</LearningPeriodProvider>;
+  return <LearningPeriodProvider value={controller} onNotice={onNotice} viewerChapterId={viewerChapterId}>{children(controller)}</LearningPeriodProvider>;
 }
 
-function mount(api, children, { lang = "en", flags = null, onNotice = vi.fn() } = {}) {
-  return render(<LanguageProvider lang={lang}><Harness api={api} flags={flags} onNotice={onNotice}>{children}</Harness></LanguageProvider>);
+function mount(api, children, { lang = "en", flags = null, onNotice = vi.fn(), zones, viewerChapterId } = {}) {
+  return render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={zones ? { zones } : null}>
+    <Harness api={api} flags={flags} onNotice={onNotice} viewerChapterId={viewerChapterId}>{children}</Harness>
+  </GroupTimeZonesProvider></LanguageProvider>);
 }
+
+const organizationClock = {
+  released: true,
+  organization: { timeZone: "America/Chicago" },
+  chapters: [{ chapterId: "across-ocean", timeZone: "Europe/Berlin" }],
+  units: [],
+};
+const LEARNING_END = "2035-01-01T00:30:00Z";
 
 function fakeApi({ period, entries = [], running = true, undo = null } = {}) {
   return {
@@ -104,6 +116,9 @@ describe("learning period model", () => {
     expect(undoRefusalReason({ code: "55000", message: "the learning period has ended" })).toBe("learningPeriod.reason.ended");
     expect(undoRefusalReason({ code: "55000", message: "this practice action can no longer be undone" })).toBe("learningPeriod.reason.noLonger");
     expect(undoRefusalReason({ code: "42501", message: "authentication required" })).toBe("learningPeriod.reason.notAllowed");
+    expect(undoRefusalReason({ code: "23514", message: "cannot remove the last chapter admin" })).toBe("learningPeriod.reason.lastChapterAdmin");
+    expect(en("learningPeriod.reason.lastChapterAdmin")).toMatch(/no Admin\. Nothing changed\. Make another worker of the campaign an Admin first/u);
+    expect(es("learningPeriod.reason.lastChapterAdmin")).toMatch(/Primero haz que otro trabajador de la campaña sea Administrador\/a/u);
     expect(undoRefusalReason(new Error("Failed to fetch"))).toBe("learningPeriod.reason.failed");
   });
 
@@ -114,18 +129,6 @@ describe("learning period model", () => {
     expect(practiceBadge("practice_edit", { running: true, mine: true })?.labelKey).toBe("learningPeriod.badge.editMine");
     expect(practiceBadge("practice_edit", { running: false })).toBeNull();
     expect(practiceBadge(null, { running: true })).toBeNull();
-  });
-
-  // #7649, #7654 and #7661: the end is Eastern even when the caller passes
-  // no zone. Daylight time still moves the clock. The label is the literal
-  // ET. An explicit non-Eastern zone is not labeled ET.
-  it("states the end in Eastern time", () => {
-    expect(formatPeriodWhen("2026-11-17T14:14:00Z", "en", en)).toBe("Tuesday, November 17 at 9:14 AM ET");
-    expect(formatPeriodWhen("2026-11-17T14:14:00Z", "en", en, "America/New_York")).toBe("Tuesday, November 17 at 9:14 AM ET");
-    expect(formatPeriodWhen("2026-07-17T14:14:00Z", "en", en)).toBe("Friday, July 17 at 10:14 AM ET");
-    expect(formatPeriodWhen("2026-11-17T14:14:00Z", "es", es)).toBe("martes, 17 de noviembre a las 9:14 a. m. ET");
-    expect(formatPeriodWhen("2026-11-17T14:14:00Z", "en", en, "America/Los_Angeles")).toBe("Tuesday, November 17 at 6:14 AM");
-    expect(formatPeriodWhen("nonsense", "en", en)).toBe("");
   });
 
   it("shows the ended line for two weeks only", () => {
@@ -189,12 +192,35 @@ describe("learning period client", () => {
 });
 
 describe("learning period screens", () => {
+  it.each([
+    ["en", "Jan 1, 2035, 1:30 AM GMT+1 (Dec 31, 2034, 6:30 PM CST)"],
+    ["es", "1 ene 2035, 1:30 a. m. GMT+1 (31 dic 2034, 6:30 p. m. CST)"],
+  ])("shows both labelled clocks on the banner and admin card (%s)", async (lang, when) => {
+    const api = fakeApi({ period: runningPeriod({ isAdmin: true, endsAt: LEARNING_END, endAt: LEARNING_END }) });
+    mount(api, () => <><LearningPeriodBanner /><LearningPeriodAdminCard /></>, {
+      lang, zones: organizationClock, viewerChapterId: "across-ocean",
+    });
+    expect(await screen.findAllByText((text) => text.includes(when))).toHaveLength(2);
+  });
+
+  it("prints one organization time in the start receipt when both clocks agree", async () => {
+    const api = fakeApi({ period: { used: false, running: false, isAdmin: true } });
+    api.start.mockResolvedValue({ endAt: LEARNING_END });
+    const onNotice = vi.fn();
+    mount(api, () => <LearningPeriodAdminCard onNotice={onNotice} />, { zones: organizationClock });
+    fireEvent.click(await screen.findByRole("button", { name: "Start the learning period" }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
+      "The learning period has started. It ends Dec 31, 2034, 6:30 PM CST.",
+    ));
+  });
+
+
   it("shows the banner with the end, the history link and End early for an administrator", async () => {
     const api = fakeApi({ period: runningPeriod({ isAdmin: true }) });
     mount(api, () => <LearningPeriodBanner />);
     const banner = await screen.findByRole("region", { name: "Learning period" });
     expect(within(banner).getByText(/^Learning period ends /)).toBeTruthy();
-    expect(within(banner).getByText(/ ET/)).toBeTruthy();
+    expect(within(banner).getByText(/ E[DS]T$/)).toBeTruthy();
     expect(within(banner).getByText(/Undo never unsends anything that already went out/)).toBeTruthy();
     expect(within(banner).getByRole("button", { name: "Your practice history" })).toBeTruthy();
     expect(within(banner).getByRole("button", { name: "End early" })).toBeTruthy();
@@ -225,6 +251,7 @@ describe("learning period screens", () => {
       mount(api, () => <LearningPeriodBanner />);
       await vi.waitFor(() => expect(screen.getByRole("region", { name: "Learning period" }).dataset.phase).toBe("running"));
       expect(api.period).toHaveBeenCalledTimes(1);
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(api.period).toHaveBeenCalledTimes(2));
       if (phase) {
@@ -255,9 +282,11 @@ describe("learning period screens", () => {
       api.period.mockResolvedValueOnce(running).mockResolvedValueOnce({ ...running }).mockResolvedValue(null);
       mount(api, () => <LearningPeriodBanner />);
       await vi.waitFor(() => expect(screen.getByRole("region", { name: "Learning period" }).dataset.phase).toBe("running"));
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(api.period).toHaveBeenCalledTimes(2));
       expect(screen.getByRole("region", { name: "Learning period" })).toBeTruthy();
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(api.period).toHaveBeenCalledTimes(3));
       await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Learning period" })).toBeNull());
@@ -279,6 +308,7 @@ describe("learning period screens", () => {
       first.period.mockImplementation(async () => ({ ...running }));
       const view = mount(first, () => <LearningPeriodBanner />);
       await vi.waitFor(() => expect(screen.getByRole("region", { name: "Learning period" }).dataset.phase).toBe("running"));
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(first.period).toHaveBeenCalledTimes(2));
       // The renewed client still reads the period as running, then it is gone.
@@ -286,6 +316,7 @@ describe("learning period screens", () => {
       renewed.period.mockResolvedValueOnce({ ...running }).mockResolvedValue(null);
       view.rerender(<LanguageProvider lang="en"><Harness api={renewed}>{() => <LearningPeriodBanner />}</Harness></LanguageProvider>);
       await vi.waitFor(() => expect(renewed.period).toHaveBeenCalledTimes(1));
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(renewed.period).toHaveBeenCalledTimes(2));
       await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Learning period" })).toBeNull());
@@ -304,8 +335,10 @@ describe("learning period screens", () => {
       api.period.mockImplementation(async () => ({ ...running }));
       mount(api, () => <LearningPeriodBanner />);
       await vi.waitFor(() => expect(screen.getByRole("region", { name: "Learning period" }).dataset.phase).toBe("running"));
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(api.period).toHaveBeenCalledTimes(2));
+      await reactIdle();
       await vi.advanceTimersByTimeAsync(61 * 1000);
       await vi.waitFor(() => expect(api.period).toHaveBeenCalledTimes(3));
       await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
@@ -412,13 +445,72 @@ describe("learning period screens", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /close/i }));
   });
 
-  it("says why a start failed and keeps the offer", async () => {
-    const api = fakeApi({ period: { used: false, running: false, isAdmin: true } });
-    api.start.mockRejectedValue(Object.assign(new Error("admin role with verified sign-in required"), { code: "42501" }));
-    mount(api, () => <LearningPeriodAdminCard />);
-    fireEvent.click(await screen.findByRole("button", { name: "Start the learning period" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "The learning period could not be started. Check that you signed in with two-step verification, then try again.");
-    expect(api.start).toHaveBeenCalledWith(14);
+  describe.each([["en", en], ["es", es]])("learning period start failures in %s", (lang, text) => {
+    it.each([
+      ["admin sign-in", { code: "42501", message: "admin role with verified sign-in required" },
+        "Only an organization Admin signed in with two-step verification can start the learning period.",
+        "Solo quien es Administrador/a de la organización y haya iniciado sesión con verificación en dos pasos puede iniciar el período de aprendizaje."],
+      ["unavailable offer", { code: "42501", message: "learning period unavailable for this organization" },
+        "The learning period is not available for this organization.",
+        "El período de aprendizaje no está disponible para esta organización."],
+      ["used offer", { code: "55000", message: "learning period already used" },
+        "Your organization has already used its learning period.",
+        "Tu organización ya usó su período de aprendizaje."],
+      ["demo refusal", { code: "42501", message: "the shared demo learning period cannot be started or ended from a demo account", hint: "shared-demo-account" },
+        "The learning period cannot be started from the shared demo.",
+        "No se puede iniciar el período de aprendizaje desde la demostración compartida."],
+      ["local demo guard", { code: "shared-demo-account", message: "learning period controls are closed in the shared demo" },
+        "The learning period cannot be started from the shared demo.",
+        "No se puede iniciar el período de aprendizaje desde la demostración compartida."],
+      ["expired session", { code: "PGRST301", message: "JWT expired" },
+        "Your sign-in expired. Sign in again to start the learning period.",
+        "Tu sesión caducó. Inicia sesión de nuevo para iniciar el período de aprendizaje."],
+      ["expired session (PGRST303)", { code: "PGRST303", message: "JWT expired" },
+        "Your sign-in expired. Sign in again to start the learning period.",
+        "Tu sesión caducó. Inicia sesión de nuevo para iniciar el período de aprendizaje."],
+      ["other permission refusal", { code: "42501", message: "permission denied" },
+        "You do not have permission to start the learning period.",
+        "No tienes permiso para iniciar el período de aprendizaje."],
+      ["lost reply", new TypeError("Failed to fetch"),
+        "We couldn't confirm whether the learning period started. Check its status before trying again.",
+        "No pudimos confirmar si comenzó el período de aprendizaje. Comprueba su estado antes de intentarlo de nuevo."],
+      ["unreadable response", null,
+        "We couldn't confirm whether the learning period started. Check its status before trying again.",
+        "No pudimos confirmar si comenzó el período de aprendizaje. Comprueba su estado antes de intentarlo de nuevo."],
+    ])("announces the reason for %s without reporting success", async (_scenario, error, english, spanish) => {
+      const rpc = vi.fn(async (name) => {
+        if (name === "get_organization_learning_period") {
+          return { data: { organizationId: "org", used: false, running: false, isAdmin: true }, error: null };
+        }
+        if (error instanceof TypeError) throw error;
+        return { data: null, error };
+      });
+      const notice = vi.fn();
+      mount(createLearningPeriodApi({ rpc }), () => <LearningPeriodAdminCard onNotice={notice} />, { lang });
+      const start = await screen.findByRole("button", { name: text("learningPeriod.offer.start") });
+      const length = screen.getByRole("radio", { name: text("learningPeriod.offer.days7") });
+      fireEvent.click(length);
+      fireEvent.click(start);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(lang === "es" ? spanish : english);
+      expect(rpc.mock.calls.filter(([name]) => name === "start_organization_learning_period"))
+        .toEqual([["start_organization_learning_period", { p_length_days: 7 }]]);
+      expect(length).toBeChecked();
+      expect(notice).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([["en", en], ["es", es]])("keeps the unconfirmed notice when the status refresh also fails (%s)", async (lang, text) => {
+    const api = fakeApi();
+    api.period.mockResolvedValueOnce({ organizationId: "org", used: false, running: false, isAdmin: true });
+    api.period.mockRejectedValue(new TypeError("Failed to fetch"));
+    api.start.mockRejectedValue(new TypeError("Failed to fetch"));
+    mount(api, () => <LearningPeriodAdminCard />, { lang });
+    fireEvent.click(await screen.findByRole("button", { name: text("learningPeriod.offer.start") }));
+
+    await waitFor(() => expect(api.period).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent(text("learningPeriod.offer.failed"));
+    expect(screen.queryByRole("button", { name: text("learningPeriod.offer.start") })).toBeNull();
   });
 
   it("says already undone when the server says so", async () => {
@@ -663,7 +755,7 @@ describe("learning period writes while one runs", () => {
     expect(undo).toHaveBeenCalledTimes(1);
   });
 
-  // #8969 review P1: the undo lock ends with the write. While the history reload
+  // #8969: the undo lock ends with the write. While the history reload
   // after a finished Undo is still held, a second, ready Undo is sent.
   it("sends a ready second Undo while the first undo's history reload is held", async () => {
     const entries = [row("a", "task_edit", { targetId: "task-a", createdAt: "2026-11-04T14:00:00Z" }), row("b", "task_edit", { targetId: "task-b", createdAt: "2026-11-04T14:01:00Z" })];

@@ -28,7 +28,7 @@
         "p_is_public_across_agencies": false
       }
     },
-    "create_member_event_model(p_id text, p_title text, p_starts_at timestamp with time zone, p_location text, p_summary text, p_check_in_code text, p_is_public boolean, p_is_public_across_agencies boolean, p_kind text, p_event_date date, p_ends_at timestamp with time zone, p_occurrences integer, p_timezone text)": {
+    "create_member_event_model(p_id text, p_title text, p_starts_at timestamp with time zone, p_location text, p_summary text, p_check_in_code text, p_is_public boolean, p_is_public_across_agencies boolean, p_kind text, p_event_date date, p_ends_at timestamp with time zone, p_occurrences integer, p_timezone text, p_repeat_frequency text, p_repeat_interval integer, p_repeat_through date)": {
       "reason": "#8359 batch36: The same roles create one meeting occurrence. Occurrence zero uses the given id, so the returned occurrence list is that id and no later occurrence draws a random id.",
       "arguments": {
         "p_id": "ni-b36-evt-model",
@@ -42,12 +42,14 @@
         "p_ends_at": null,
         "p_occurrences": 1,
         "p_timezone": "America/New_York",
+        "p_repeat_frequency": "monthly",
+        "p_repeat_interval": 1,
         "p_is_public": false,
         "p_is_public_across_agencies": false
       }
     },
-    "create_member_event_with_rsvp(p_id text, p_title text, p_starts_at timestamp with time zone, p_location text, p_summary text, p_check_in_code text, p_is_public boolean, p_is_public_across_agencies boolean, p_kind text, p_event_date date, p_ends_at timestamp with time zone, p_occurrences integer, p_timezone text, p_rsvp_open boolean)": {
-      "reason": "#8359 batch36: The same roles create one meeting and leave RSVP open, so the edit loop that would journal a second change does not run. The answer adds rsvpOpen true to the model's fixed id.",
+    "create_member_event_with_rsvp(p_id text, p_title text, p_starts_at timestamp with time zone, p_location text, p_summary text, p_check_in_code text, p_is_public boolean, p_is_public_across_agencies boolean, p_kind text, p_event_date date, p_ends_at timestamp with time zone, p_occurrences integer, p_timezone text, p_rsvp_open boolean, p_repeat_frequency text, p_repeat_interval integer, p_repeat_through date)": {
+      "reason": "#8359 batch36: The same roles pass a weekly cadence with one occurrence and leave RSVP open. No later occurrence draws a random id, and the answer adds rsvpOpen true to the model's fixed id.",
       "arguments": {
         "p_id": "ni-b36-evt-rsvp",
         "p_title": "Fictional NI batch36 rsvp",
@@ -60,6 +62,8 @@
         "p_ends_at": null,
         "p_occurrences": 1,
         "p_timezone": "America/New_York",
+        "p_repeat_frequency": "weekly",
+        "p_repeat_interval": 1,
         "p_is_public": false,
         "p_is_public_across_agencies": false,
         "p_rsvp_open": true
@@ -106,7 +110,7 @@
     "record_legal_acceptance(p_versions jsonb, p_residence_state text, p_age_attested boolean)": {
       "reason": "#8359 batch36: Each authenticated persona records the current legal pack for residence MA with the age attestation that pack requires. The answer is recorded true and the caller's own chapter. The call rolls back, so the next call records it again.",
       "arguments": {
-        "p_versions": "{\"privacy-policy\":\"1.4.0\",\"terms-of-use\":\"1.1.1\",\"accessibility-statement\":\"1.0.0\",\"ai-disclosure\":\"1.1.1\",\"retention-schedule\":\"1.1.0\"}",
+        "p_versions": "{\"privacy-policy\":\"1.6.0\",\"terms-of-use\":\"1.1.2\",\"accessibility-statement\":\"1.0.2\",\"ai-disclosure\":\"1.1.3\",\"retention-schedule\":\"1.2.0\"}",
         "p_residence_state": "MA",
         "p_age_attested": true
       }

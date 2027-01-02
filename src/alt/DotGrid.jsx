@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
 
 // The design's dotted canvas behind the top of every page (`.ug-dots`), with
 // its pointer glow: dots near a mouse pointer swell and turn gold, and a press
@@ -24,7 +25,7 @@ export function attachDotGlow(host) {
   canvas.className = "ug-dots-glow";
   canvas.setAttribute("aria-hidden", "true");
   host.append(canvas);
-  const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  const calm = prefersReducedMotion();
   const gold = getComputedStyle(host).getPropertyValue("--ug-gold").trim() || "#efa738";
   let width = 0;
   let height = 0;

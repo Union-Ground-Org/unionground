@@ -1,0 +1,42 @@
+/* Organization survey cards on Voting, from the app tokens. The classic card
+   takes the voting-card surface; the new view's card takes ug-panel. */
+.voting-org-survey { display: grid; gap: 8px; }
+.voting-org-survey__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.voting-org-survey__chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: var(--sg-radius-xs);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font-family: var(--sg-font-family-mono);
+  font-size: 11.5px;
+  font-weight: var(--sg-font-weight-bold);
+  letter-spacing: var(--sg-font-tracking-label);
+}
+.voting-org-survey__chip:where(:lang(en)) { text-transform: uppercase; }
+.voting-org-survey__chip--quarterly { background: var(--sg-light-accent-soft); color: var(--sg-light-accent-text); }
+.voting-org-survey__meta { min-width: 0; color: var(--sg-light-ink-2); font-size: 12.5px; font-weight: 600; }
+.voting-org-survey__title { margin: 0; color: var(--sg-light-ink); font-family: var(--sg-font-family-display); font-size: 17px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+.voting-org-survey__where { margin: 0; color: var(--sg-light-ink-2); font-size: 13px; line-height: 1.45; }
+.voting-org-survey__done { margin: 0; color: var(--sg-light-ok); font-size: 13px; font-weight: 700; }
+.voting-org-survey__action {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+  font-family: var(--sg-font-family-display);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.voting-org-survey__action--quiet { background: var(--sg-light-brand-tint); color: var(--sg-light-on-brand-tint); }
+.voting-org-survey__action:hover { background: var(--sg-light-brand-2); color: var(--sg-light-on-primary); }
+.voting-org-survey__action:focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: 2px; box-shadow: 0 0 0 7px var(--sg-light-focus-halo); }
+@media (max-width: 600px) { .voting-org-survey__action { justify-self: stretch; } }

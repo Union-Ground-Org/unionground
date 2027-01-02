@@ -57,8 +57,15 @@ function headPath(pathname) {
   return shellScreen && SHELL_HEAD_PATHS.has(metadataForPath(pathname).path) ? SCREEN_HEAD_PATHS[shellScreen] : pathname;
 }
 
-// The path decides every head value (robots included), so the canonical never
-// carries a query-string key.
+const SIGNUP_CONFIRM_PATH = "/signup/confirm";
+
+function signupConfirmationTitle(metadata) {
+  const heading = document.querySelector("h1#signup-confirm-title, h1#signup-unavailable-title");
+  return heading ? `${heading.textContent} | Union Ground` : metadata.title;
+}
+
+// The query string decides robots only (D10 profile views on /unions); every
+// other head value comes from the path, so the canonical never carries a key.
 export function applyPageMetadata(requestedPath, search = window.location.search) {
   const pathname = headPath(requestedPath);
   const metadata = metadataForPath(pathname, document.documentElement.lang);
@@ -70,7 +77,7 @@ export function applyPageMetadata(requestedPath, search = window.location.search
   // A signed-in page names itself and the worn role (workspaceTitle.js).
   document.title = (metadata.path === "/m" && currentWorkspaceTitle())
     || (metadata.path === "/unions" && unionsProfileTitle)
-    || metadata.title;
+    || (metadata.path === SIGNUP_CONFIRM_PATH ? signupConfirmationTitle(metadata) : metadata.title);
   upsertMeta('meta[name="description"]', { name: "description", content: metadata.description });
   upsertMeta('meta[name="robots"]', { name: "robots", content: robots });
   upsertMeta('meta[property="og:type"]', { property: "og:type", content: "website" });
@@ -113,6 +120,17 @@ export function usePageMetadata(pathname) {
     // selected head (/auth becomes /m while signed in).
     const observer = new MutationObserver(() => applyPageMetadata(pathname));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    return () => observer.disconnect();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (metadataForPath(pathname).path !== SIGNUP_CONFIRM_PATH) return undefined;
+    // The visible confirmation heading can change while the address stays put.
+    const observer = new MutationObserver(() => {
+      const metadata = metadataForPath(window.location.pathname, document.documentElement.lang);
+      if (metadata.path === SIGNUP_CONFIRM_PATH) document.title = signupConfirmationTitle(metadata);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, [pathname]);
 }

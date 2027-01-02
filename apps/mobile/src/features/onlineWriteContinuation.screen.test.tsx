@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { storedNoticeText } from '../lib/storedNoticeWords';
 import * as React from 'react';
+import { unreadDirectProviderFixture } from '../testing/unreadDirectProviderFixture';
 import { act, createElement as h, type ReactNode, type ComponentType, type PropsWithChildren } from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,20 +17,21 @@ import * as biometric from '../lib/biometricAvailability';
 import * as privacy from '../lib/appStatePrivacyCover';
 import * as unavailable from '../lib/sessionUnavailableCopy';
 import * as resumeDraftHolder from '../lib/resumeDraftHolder';
+import * as typedTextStore from '../lib/typedTextStore';
 import * as resumeDraftOwnership from '../lib/resumeDraftOwnership';
 import * as readRefusal from '../lib/readRefusal';
 import * as readDeadline from '../lib/readDeadline';
 import type { useApp } from '../state/AppProvider';
 import { useSessionCheckRecovery } from '../state/useSessionCheckRecovery';
-import { useSharedDemoVisit } from '../state/useSharedDemoVisit';
+import { applyDemoNotificationReads, useSharedDemoVisit } from '../state/useSharedDemoVisit';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionBoundWriter } from '../../../../src/lib/sessionBoundWriter.js';
-import { notificationDestination } from '../lib/notificationKinds';
+import { isOrganizationScopedNotice, notificationDestination } from '../lib/notificationKinds';
 import { getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
 import palette from '../theme/palette.json';
 import type { Session } from '@supabase/supabase-js';
-import type { MemberConversationThread, MemberNotification } from '../models/member';
+import { dashboardUnreadNotificationCount, type MemberConversationThread, type MemberNotification } from '../models/member';
 import type { MobileStaffRole } from '../services/supabase';
 
 const port = vi.hoisted(() => ({
@@ -37,6 +40,12 @@ const port = vi.hoisted(() => ({
   app: {} as Record<string, unknown>, user: 'member-a', read: vi.fn(), rpc: vi.fn<(name: string, args?: Record<string, unknown>) => Promise<{ data: Record<string, unknown> | null; error: unknown }>>(),
   refresh: vi.fn(), push: vi.fn(), replace: vi.fn(), close: vi.fn(), confirmed: vi.fn(),
   success: vi.fn(), warning: vi.fn(), setting: vi.fn(), saved: vi.fn(),
+  reminderConfirm: null as ((result: { iso: string; note: string } | null) => Promise<void> | void) | null,
+}));
+type NamedItemsModule = typeof import('../lib/conversationNamedItems');
+vi.mock('../lib/conversationNamedItems', async (original) => ({
+  ...await original<NamedItemsModule>(),
+  newOperationID: () => globalThis.crypto.randomUUID(),
 }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), initialWindowMetrics: null }));
@@ -51,25 +60,33 @@ vi.mock('../lib/chrome', async (original) => ({ ...await original<ChromeModule>(
 vi.mock('../features/guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null }));
 vi.mock('../features/useResultCountAnnouncement', () => ({ useResultCountAnnouncement: () => 'off' }));
 vi.mock('../features/useTaskDiscussions', () => ({ useTaskDiscussions: () => ({ items: [], failed: false }) }));
-vi.mock('../features/usePeerConversations', () => ({ usePeerConversations: () => ({ items: [], failed: false }) }));
-vi.mock('../features/useStewardDirectPages', () => ({ stewardDirectStaleAfterMs: () => 60000, useStewardDirectPages: () => ({ conversations: [], state: 'ready', notice: null }) }));
+vi.mock('../features/PeerInbox', () => ({ usePeerInbox: () => ({ reload: vi.fn(), items: [], failed: false }) }));
+type DirectPagesModule = typeof import('../features/useStewardDirectPages');
+vi.mock('../features/useStewardDirectPages', async (original) => ({
+  ...await original<DirectPagesModule>(),
+  useStewardDirectPages: () => ({ conversations: [], status: 'idle' }),
+}));
 vi.mock('../components/TaskDiscussionsSection', () => ({ TaskDiscussionsSection: () => null }));
-vi.mock('../components/MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
+vi.mock('../components/ReportedChannelPosts', () => ({ ReportedChannelPosts: () => null }));
 vi.mock('../components/RowHighlight', () => ({ HighlightList: () => null, HighlightRow: () => null }));
 vi.mock('../components/SupportLink', () => ({ SupportLink: () => null }));
-vi.mock('../components/ReminderPicker', () => ({ ReminderPicker: () => null }));
+vi.mock('../components/ReminderPicker', () => ({ ReminderPicker: ({ onConfirm }: { onConfirm: (result: { iso: string; note: string } | null) => Promise<void> | void }) => {
+  port.reminderConfirm = onConfirm;
+  return null;
+} }));
 vi.mock('../components/MessageReactions', () => ({ MessageReactionPicker: () => null }));
 vi.mock('../data/useChannels', () => {
   const store = { channels: () => [], status: () => 'ready', loadFault: () => null, subscribe: () => () => undefined, getVersion: () => 0 };
   return { useChannelStore: () => store };
 });
 vi.mock('../data/channelControls', () => ({ channelControlsApi: { setLevel: port.setting }, useChannelControls: () => ({ controls: { switches: { channelPinning: false } } }) }));
-vi.mock('../services/compassSuggestions', () => ({ loadCompassSwitchConfiguration: async () => ({ switches: { 'features.ai_assistant.case_help': true } }) }));
+vi.mock('../services/compassSuggestions', () => ({ loadCompassSwitchConfiguration: async () => ({ switches: { 'features.ai_assistant.case_help': true } }), loadCompassGroundedQuestions: async () => new Set() }));
 vi.mock('../services/haptics', () => ({ haptics: { success: port.success, warning: port.warning, select: vi.fn() } }));
 vi.mock('../services/messageWorkflowPreference', () => ({
-  latestMessageWorkflowRequest: () => 0, readMessageWorkflowOnboarded: async () => true,
-  readMessageWorkflowPreference: async () => 'people-spaces-work', saveMessageWorkflowPreference: async () => undefined,
-  subscribeMessageWorkflowPreference: () => () => undefined,
+  latestMessageLayoutRequest: () => 0,
+  readMessageLayoutPreference: async () => 'newest',
+  saveMessageLayoutPreference: async (value: string) => value,
+  subscribeMessageLayoutPreference: () => () => undefined,
 }));
 vi.mock('../components/ui', async () => ({
   ...await import('../testing/uiStandIn'), Avatar: () => null,
@@ -81,10 +98,20 @@ vi.mock('../components/WorkflowActions', () => ({ WorkflowMessageActions: ({ chi
 vi.mock('../components/MessageReplies', () => ({ MessageReplies: () => null, ParentMessageControl: () => null, ReplyCountControl: () => null, useMessageReplyCounts: () => ({}) }));
 vi.mock('./SavedPulseCharts', () => ({ LiveChartMessage: () => null }));
 vi.mock('./guideLayers/staffGuidesData', () => ({ finishStaffGuide: vi.fn(), liveStaffGuideHat: () => null }));
-vi.mock('./useConversationHistory', () => ({ conversationHistoryCopy: {}, useConversationHistory: ({ thread }: { thread: MemberConversationThread | null }) => ({ messages: thread?.messages ?? [], status: 'idle', hasEarlier: false, started: false }) }));
+type ConversationHistoryModule = typeof import('./useConversationHistory');
+vi.mock('./useConversationHistory', async (original) => ({
+  ...await original<ConversationHistoryModule>(),
+  useConversationHistory: ({ thread }: { thread: MemberConversationThread | null }) => ({ messages: thread?.messages ?? [], status: 'idle', hasEarlier: false, started: false }),
+}));
 vi.mock('./prependAnchor', () => ({ usePrependAnchor: () => ({ laidOut: () => 'unchanged', scrolled: () => undefined }) }));
+// #13574: the Threads tile reads the server through the same client; its count
+// call is not part of the start-conversation writes these cases count.
+vi.mock('./useThreadsTile', () => ({ useThreadsTile: () => null }));
 vi.mock('../services/supabase', () => {
-  const client = { auth: { getSession: port.read }, rpc: port.rpc };
+  // A focused inbox also reads Later. Keep its count separate from the
+  // deferred responses and exact call counts for the writes under test.
+  const client = { auth: { getSession: port.read }, rpc: (name: string, args?: Record<string, unknown>): ReturnType<typeof port.rpc> =>
+    name === 'count_member_later' ? Promise.resolve({ data: { inProgress: 0 }, error: null }) : port.rpc(name, args) };
   return {
     loadConversationThread: port.loadThread, sendMemberMessage: port.sendThread, sendStewardReply: port.sendThread,
     markConversationRead: async () => undefined,
@@ -107,16 +134,30 @@ vi.mock('../services/supabase', () => {
 
 import ConversationScreen from '../../app/conversation/[id]';
 import MessagesScreen from '../../app/messages';
+import { plusChoiceHandler } from '../lib/plusChooser';
+
+// #13571 removed the big "Message your steward" row, and #13568 (#13600) moved
+// + and its Message choice beside the bottom bar where the bar can carry it (Android here);
+// an iPhone keeps the round header button. A first message from the inbox
+// starts at whichever of the two this platform shows.
+async function startFirstMessage(container: Element, entry: 'inbox' | 'selected committee member'): Promise<void> {
+  if (entry !== 'inbox') { await press(getExposed(container, 'Contact Dana Cole')); return; }
+  const message = plusChoiceHandler('message');
+  if (message) { await act(async () => { message(); }); return; }
+  await press(getExposed(container, 'Start a committee conversation'));
+}
 import { StewardFinderSheet } from './StewardFinderSheet';
 import { NativeMessageActions } from '../components/NativeMessageActions';
 import { ChannelSettingsPanel } from '../components/ChannelControls';
 import { UNAVAILABLE_CHANNEL_CONTROLS, type ChannelControls, type ChannelSetting } from '../lib/channelControlsShared';
+import { MOBILE_CHAPTER_OFFICES } from '../lib/chapterAdministration';
 
 const currentSession = (): Session => ({ user: { id: port.user, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-11-19T12:00:00Z' }, access_token: `synthetic-${port.user}`, refresh_token: 'synthetic-refresh', expires_in: 3600, token_type: 'bearer' });
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 let screen: Rendered | null = null;
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -139,7 +180,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('online write continuations
     const tree = () => entry === 'inbox' ? h(MessagesScreen) : h(StewardFinderSheet, { open: true, onClose: port.close });
     async function send() {
       screen = await render(tree());
-      await press(getExposed(screen.container, entry === 'inbox' ? 'Message the committee' : 'Contact Dana Cole'));
+      await startFirstMessage(screen.container, entry);
       const input = screen.container.querySelector<HTMLTextAreaElement>('textarea')!;
       await type(input, 'A first message');
       await press(getExposed(screen.container, entry === 'inbox' ? 'Start conversation' : 'Send'));
@@ -164,6 +205,17 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('online write continuations
       expect(port.warning).not.toHaveBeenCalled();
       expect(port.rpc).toHaveBeenCalledTimes(1);
       if (screen) expect(screen.container.textContent).not.toContain('A first message');
+    });
+    // #15694: the field clears once the first message is accepted, so it holds until then.
+    it('takes no typing while the first message is being sent, and gives it back when that fails', async () => {
+      const answer = deferred<ReturnType<typeof result>>();
+      port.rpc.mockReturnValueOnce(answer.promise);
+      await send();
+      const field = () => screen!.container.querySelector<HTMLTextAreaElement>('textarea')!;
+      expect([field().disabled, field().value]).toEqual([true, 'A first message']);
+      await act(async () => { answer.reject(new Error('offline')); });
+      await settle();
+      expect([field().disabled, field().value]).toEqual([false, 'A first message']);
     });
     it('checks ownership again when replacement happens during the inbox refresh', async () => {
       const refresh = deferred<void>();
@@ -232,15 +284,95 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('online write continuations
   it('shows an unacknowledged reaction failure when Auth proof is unavailable', async () => {
     port.rpc.mockImplementationOnce(async () => { port.read.mockRejectedValueOnce(new Error('Offline')); return { data: null, error: new Error('Offline') }; });
     await react();
-    expect(screen!.container.textContent).toContain('Action not confirmed. Try again.');
+    expect(screen!.container.textContent).toContain('Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.');
     expect(port.warning).toHaveBeenCalledTimes(1);
     expect(port.confirmed).not.toHaveBeenCalled();
+  });
+  // Ledger 594: an acknowledged action is said even when the Auth proof after it is unavailable.
+  // Ledger 1115: the applied action and its success haptic are the confirmation;
+  // an unavailable Auth proof adds no "reopen" line beside them.
+  it('applies an acknowledged action without a reopen line when the Auth proof after it is unavailable', async () => {
+    port.rpc.mockImplementationOnce(async () => { port.read.mockRejectedValueOnce(new Error('Offline')); return result(); });
+    await react();
+    expect(port.confirmed).toHaveBeenCalledTimes(1);
+    expect(port.success).toHaveBeenCalledTimes(1);
+    expect(screen!.container.textContent).not.toContain('The change was saved. Reopen this screen to see it.');
+    expect(screen!.container.textContent).not.toContain('Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.');
+    expect(port.warning).not.toHaveBeenCalled();
+  });
+  // Ledger 1115: a reminder the server saved is said as saved when the state
+  // read after it fails; only an unsaved reminder is a failure with a warning.
+  // #8477: the reminder time is a whole hour two days ahead of now. A fixed
+  // date became a past time on Dec 7, 2026, and the app refuses a past time
+  // before it saves anything, so these cases could never reach the save.
+  const reminderAt = new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000 + 48 * 3_600_000).toISOString();
+  const reminderRow = { id: 'reminder-a', kind: 'channel_post', sourceId: '11111111-1111-4111-8111-111111111111', remindAt: reminderAt, note: 'Follow up',
+    status: 'pending', snoozeCount: 0, createdAt: '2026-12-05T22:00:00.000Z', updatedAt: '2026-12-05T22:00:00.000Z' };
+  // Whether the state read had failed, and whether the Auth check after it was unavailable.
+  let stateReadFailed = false;
+  let unavailableCheckAfterStateRead = false;
+  async function remind(saved: boolean, proof: 'current' | 'unavailable' = 'current') {
+    stateReadFailed = false;
+    unavailableCheckAfterStateRead = false;
+    port.rpc.mockImplementation(async (name: string) => {
+      if (name === 'save_connected_workflow_reminder') {
+        return saved ? { data: { reminder: reminderRow, created: true, coalesced: false }, error: null } : { data: null, error: new Error('Offline') };
+      }
+      // Ledger 1115: the Auth check that follows this failed state read is the
+      // one made unavailable (an earlier rejection was spent by writer.client()).
+      if (proof === 'unavailable') {
+        port.read.mockImplementationOnce(async () => {
+          unavailableCheckAfterStateRead = stateReadFailed;
+          throw new Error('Offline');
+        });
+      }
+      stateReadFailed = true;
+      return { data: null, error: new Error('The state read failed') };
+    });
+    port.reminderConfirm = null;
+    // A connected reminder names its message by UUID.
+    screen = await render(actionTree('11111111-1111-4111-8111-111111111111'));
+    expect(port.reminderConfirm).not.toBeNull();
+    await act(async () => { await port.reminderConfirm?.({ iso: reminderAt, note: 'Follow up' }); });
+    await settle();
+    return screen.container.textContent ?? '';
+  }
+  it.each<'current' | 'unavailable'>(['current', 'unavailable'])('says a saved reminder was saved when its state read fails (Auth proof %s)', async (proof) => {
+    const text = await remind(true, proof);
+    expect(port.rpc).toHaveBeenCalledWith('save_connected_workflow_reminder', expect.objectContaining({ p_note: 'Follow up' }));
+    expect(port.rpc).toHaveBeenCalledWith('get_member_message_actions', expect.anything());
+    expect(stateReadFailed).toBe(true);
+    expect(unavailableCheckAfterStateRead).toBe(proof === 'unavailable');
+    expect(text).toContain('The change was saved. Reopen this screen to see it.');
+    expect(text).not.toContain('Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.');
+    expect(port.warning).not.toHaveBeenCalled();
+    expect(port.confirmed).not.toHaveBeenCalled();
+  });
+  it('says an unsaved reminder was not confirmed, with the warning haptic', async () => {
+    const text = await remind(false);
+    expect(port.rpc).toHaveBeenCalledWith('save_connected_workflow_reminder', expect.objectContaining({ p_note: 'Follow up' }));
+    expect(text).toContain('Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.');
+    expect(text).not.toContain('The change was saved. Reopen this screen to see it.');
+    expect(port.warning).toHaveBeenCalledTimes(1);
   });
   it('suppresses the old failure when Auth proves a replacement', async () => {
     port.rpc.mockImplementationOnce(async () => { port.user = 'member-b'; return { data: null, error: new Error('Offline') }; });
     await react();
-    expect(screen!.container.textContent).not.toContain('Action not confirmed. Try again.');
+    expect(screen!.container.textContent).not.toContain('Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.');
     expect(port.warning).not.toHaveBeenCalled();
+  });
+  // Ledger 594 and 1115: an accepted channel setting is applied and said as saved
+  // when the Auth proof after it is unavailable, with no "reopen" line.
+  it('says an accepted channel setting was saved when the Auth proof after it is unavailable', async () => {
+    const setting: Required<ChannelSetting> = { spaceId: 'space-a', level: 'mentions', muted: false, mutedUntil: null, muteActive: false, keywords: [] };
+    port.setting.mockImplementationOnce(async () => { port.read.mockRejectedValueOnce(new Error('Offline')); return setting; });
+    const controls: ChannelControls = { ...UNAVAILABLE_CHANNEL_CONTROLS, available: true, spaces: { 'space-a': { level: 'all' } }, switches: { ...UNAVAILABLE_CHANNEL_CONTROLS.switches, notificationLevels: true } };
+    screen = await render(h(ChannelSettingsPanel, { spaceID: 'space-a', controls, onSaved: port.saved }));
+    await press(getExposed(screen.container, 'Mentions only'));
+    await settle();
+    expect(port.saved).toHaveBeenCalledWith('space-a', setting);
+    expect(screen.container.textContent).toContain('Saved.');
+    expect(screen.container.textContent).not.toContain('The change was saved. Reopen this screen to see it.');
   });
   it('drops a channel-settings callback after account replacement', async () => {
     const setting: Required<ChannelSetting> = { spaceId: 'space-a', level: 'mentions', muted: false, mutedUntil: null, muteActive: false, keywords: [] };
@@ -278,7 +410,7 @@ function session(userID: string, sid = userID === 'a' ? '11111111-1111-4111-8111
   } as Session;
 }
 
-function providerHarness(platform: 'ios' | 'android') {
+function providerHarness(platform: 'ios' | 'android', demoHat: 'member' | null = null) {
   const ok = vi.fn(async () => undefined);
   const stop = () => undefined;
   const reset = vi.fn();
@@ -310,9 +442,9 @@ function providerHarness(platform: 'ios' | 'android') {
   // Execute the production RPC adapter too: organization-only rows must not be
   // silently replaced with chapter fixtures by this provider integration test.
   const adapterSource = ts.createSourceFile('supabase.ts', readFileSync(resolve(process.cwd(), 'src/services/supabase.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
-  const adapterFunctions = adapterSource.statements.filter((node) => ts.isFunctionDeclaration(node) && ['mobileStaffRoles', 'loadMobileChapterMemberships'].includes(node.name?.text ?? '')).map(node => node.getText(adapterSource)).join('\n');
+  const adapterFunctions = adapterSource.statements.filter((node) => ts.isFunctionDeclaration(node) && ['mobileStaffRoles', 'mobileChapterOffices', 'readChapterMembershipRows', 'confirmSecondStep', 'loadMobileChapterMemberships'].includes(node.name?.text ?? '')).map(node => node.getText(adapterSource)).join('\n');
   const adapterExports: { loadMobileChapterMemberships?: (...args: unknown[]) => Promise<unknown[]> } = {};
-  runInNewContext(ts.transpileModule(adapterFunctions, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: adapterExports, getSupabaseClient: () => ({ rpc: async () => ({ data: membershipRows.current, error: null }) }) });
+  runInNewContext(ts.transpileModule(adapterFunctions, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: adapterExports, MOBILE_CHAPTER_OFFICES, secondStepNeededError: readRefusal.secondStepNeededError, getSupabaseClient: () => ({ rpc: async () => ({ data: membershipRows.current, error: null }) }) });
   const readMemberships = async (...args: unknown[]) => await adapterExports.loadMobileChapterMemberships!(...args);
   const loadMemberships = vi.fn(readMemberships);
   const switchMobileChapter = vi.fn(async (chapterID: string) => { membershipRows.current = membershipRows.current.map(row => ({ ...row, selected: row.chapterId === chapterID })); });
@@ -351,7 +483,7 @@ function providerHarness(platform: 'ios' | 'android') {
     && ['switchMobileChapter', 'setNotificationReadState', 'memberNotification'].includes(node.name?.text ?? '')).map(node => node.getText(adapterSource)).join('\n');
   const businessExports: Record<string, unknown> = {};
   runInNewContext(ts.transpileModule(businessSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
-    { exports: businessExports, getSupabaseClient: () => client, notificationDestination, Date });
+    { exports: businessExports, storedNoticeText, getSupabaseClient: () => client, notificationDestination, isOrganizationScopedNotice, Date });
   const activateOfflineScope = vi.fn(async (_scope: { accountID: string; organizationID: string }, _sessionID?: string) => undefined);
   const noIO: Record<string, unknown> = Object.fromEntries([
     'purgeHomeWidgets', 'suspendHomeWidgets', 'activateOfflineScope', 'purgeOfflineAvailability', 'suspendOfflineAvailability',
@@ -359,13 +491,14 @@ function providerHarness(platform: 'ios' | 'android') {
     'purgeAttachmentCache', 'purgeAttachmentCacheForSessionLoss', 'purgeAttachmentCacheForSignOut',
     'saveBiometricLockPreference', 'preparePendingSharedAttachmentUploadForSessionEstablishment',
     'preparePendingSharedAttachmentUploadForSessionLoss', 'discardAllPendingSharedAttachments',
-    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember',
+    'retryPendingSharedAttachmentCleanup', 'purgeQuickCaptureForUser', 'setNativeAnalyticsMember', 'openBlockedPeople',
     'syncNativePushRegistration', 'clearLocalNotificationPreference',
     'clearNativePushPreferenceForSignOut', 'recordLifecycleEvent',
   ].map(name => [name, ok]));
   noIO.activateOfflineScope = activateOfflineScope;
   const suspendOfflineAvailability = vi.fn(); noIO.suspendOfflineAvailability = suspendOfflineAvailability;
   const modules: Record<string, object> = {
+    '../features/useUnreadDirectConversations': unreadDirectProviderFixture,
     react: React, 'react-native': { Platform: { OS: platform }, AppState: { currentState: 'active', addEventListener: () => ({ remove: stop }) } },
     'expo-crypto': { randomUUID: () => 'test-id' },
     'expo-secure-store': { getItemAsync: async () => null, setItemAsync: ok },
@@ -380,6 +513,7 @@ function providerHarness(platform: 'ios' | 'android') {
     '../lib/appStatePrivacyCover': privacy,
     '../lib/sessionUnavailableCopy': unavailable,
     '../lib/resumeDraftHolder': resumeDraftHolder,
+    '../lib/typedTextStore': typedTextStore,
     '../lib/resumeDraftOwnership': resumeDraftOwnership,
     '../lib/readRefusal': readRefusal,
     '../lib/readDeadline': readDeadline,
@@ -388,7 +522,7 @@ function providerHarness(platform: 'ios' | 'android') {
     '../state/useLowData': { useLowData: () => ({ mode: 'off', signals: { connected: true } }) },
     './useLowData': { useLowData: () => ({ mode: 'off', signals: { connected: true } }) },
     './useSessionCheckRecovery': { useSessionCheckRecovery },
-    './useSharedDemoVisit': { useSharedDemoVisit },
+    './useSharedDemoVisit': { applyDemoNotificationReads, useSharedDemoVisit },
     '../lib/lowDataPolicy': { pollIntervalMsFor: () => 120_000 },
     '../services/lowData': { ...noIO, startLowDataMonitoring: () => stop },
     '../services/authRefreshLifecycle': { startSupabaseAuthRefreshLifecycle: () => stop },
@@ -409,14 +543,16 @@ function providerHarness(platform: 'ios' | 'android') {
       loadMobileDuesContext: async () => null, readPersistedMobileSession: async () => server.session,
       clearCapturedMobileSessionLocally: async () => true,
     },
-    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false },
-    '../services/sampleSession': { isLiveSampleBackend: () => false, sampleHatForSession: () => null },
+    '../lib/duesNavigation': { loadMobileOrganizationRunsDues: async () => false, loadMobileOrganizationDuesStanding: async () => ({ runsDues: false, nextDueOn: null }) },
+    '../services/sampleSession': { isLiveSampleBackend: () => Boolean(demoHat), sampleHatForSession: () => demoHat },
+    '../lib/demoPersonaLanguage': { demoVisitorLanguage: () => 'en', shownDemoMember: (_demo: boolean, member: unknown) => member,
+      resetDemoVisitorLanguage: stop },
     '../lib/storeDemo': { isStoreDemo: () => false, endStoreDemo: async () => undefined },
     '../lib/conversationUnread': { conversationUnreadStore: { reset, publish: reset, conversations: () => [] },
       createConversationUnreadPoller: () => ({ start: stop, stop, invalidate: stop, dispose: stop, setPolicy: stop }) },
     '../lib/foregroundSessionRevocationWatch': { createForegroundSessionRevocationWatch: () => ({ start: stop, stop }) },
     '../services/stewardDirectInbox': { nativeDirectAudience: () => 'member', setNativeDirectAudience: () => false, replaceDirectRows: (rows: unknown) => rows, stewardDirectRefusalEpoch: () => 0 },
-    '../data/liveChannels': { liveChannelStore: { resetForSession: reset } },
+    '../data/liveChannels': { liveChannelStore: { resetForSession: reset, bindOpenChapter: () => () => undefined, openChapterPublished: () => undefined } },
     '../lib/noBackendMode': { noBackendMode: () => 'signedOut' },
   };
   const exports: Record<string, unknown> = {};
@@ -458,7 +594,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('real AppProvider first-mes
       await act(async () => { f.authEvent('SIGNED_IN', f.server.session); });
       await settle();
       expect(f.snapshot().dashboard?.member.id).toBe('a');
-      await press(getExposed(screen.container, entry === 'inbox' ? 'Message the committee' : 'Contact Dana Cole'));
+      await startFirstMessage(screen.container, entry);
       await type(screen.container.querySelector<HTMLTextAreaElement>('textarea')!, 'A first message');
       return f;
     }
@@ -556,7 +692,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('real AppProvider first-mes
       f.membershipRows.current = [{ chapterId: null, organizationId: 'org-a', name: 'Tamarack', joinedAt: '2026-01-01', selected: true }];
       await act(async () => { await f.snapshot().refresh(); });
       // Establish the draft after both reads confirm the starting organization.
-      if (!screen!.container.querySelector('textarea')) await press(getExposed(screen!.container, entry === 'inbox' ? 'Message the committee' : 'Contact Dana Cole'));
+      if (!screen!.container.querySelector('textarea')) await startFirstMessage(screen!.container, entry);
       await type(screen!.container.querySelector<HTMLTextAreaElement>('textarea')!, 'A first message');
       expect(screen!.container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('A first message');
       const answer = deferred<ReturnType<typeof result>>();
@@ -585,7 +721,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('real AppProvider first-mes
       expect(f.snapshot().dashboard?.member.id).toBe('a');
       expect(f.snapshot().staffScopeAvailable).toBe(false);
       expect(f.snapshot().authorizedRoles).toEqual([]);
-      await press(getExposed(screen.container, entry === 'inbox' ? 'Message the committee' : 'Contact Dana Cole'));
+      await startFirstMessage(screen.container, entry);
       await type(screen.container.querySelector<HTMLTextAreaElement>('textarea')!, 'A first message');
       const answer = deferred<ReturnType<typeof result>>();
       if (phase === 'accepted') {
@@ -615,7 +751,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('real AppProvider first-mes
       await act(async () => { f.authEvent('SIGNED_IN', f.server.session); });
       await settle();
       expect(f.snapshot().staffScopeAvailable).toBe(false);
-      await press(getExposed(screen.container, entry === 'inbox' ? 'Message the committee' : 'Contact Dana Cole'));
+      await startFirstMessage(screen.container, entry);
       await type(screen.container.querySelector<HTMLTextAreaElement>('textarea')!, 'A first message');
       const answer = deferred<ReturnType<typeof result>>();
       port.rpc.mockReturnValueOnce(answer.promise);
@@ -880,6 +1016,35 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('R9256F own S1 probe on %s'
     // Report what happened rather than assert a policy: list the authorization ids used after release.
     expect({ activations: after.map(([, sid]) => sid) }).toEqual({ activations: [] });
   });
+});
+
+it('keeps Home’s unread count in sync when an older demo alert is read, refreshed, and undone', async () => {
+  setPlatform('ios');
+  const f = providerHarness('ios', 'member');
+  const recent = Array.from({ length: 200 }, (_, index): MemberNotification => ({
+    id: `recent-${index}`, title: 'Recent update', body: 'Update', kind: 'general',
+    createdAt: '2026-12-02T12:00:00Z', readAt: '2026-12-02T13:00:00Z',
+  }));
+  f.loadDashboard.mockImplementation(async userID => ({
+    member: { id: userID, language: 'en', chapterID: 'chapter-a' },
+    conversations: [], notifications: recent, cases: [], actionLog: [],
+    unreadNotificationsBeyondList: 1,
+  }));
+  screen = await render(h(f.provider.AppProvider, null, h(f.Probe)));
+  await act(async () => f.authEvent('SIGNED_IN', f.server.session));
+  await settle();
+  const unread = () => dashboardUnreadNotificationCount(f.snapshot().dashboard!);
+  expect(unread()).toBe(1);
+
+  const markRead = { silent: true, previouslyRead: false };
+  await act(async () => f.snapshot().setNotificationRead('older-notice', true, markRead));
+  expect(unread()).toBe(0);
+  await act(async () => f.snapshot().refresh('user-refresh'));
+  expect(unread()).toBe(0);
+  const markUnread = { silent: true, previouslyRead: true };
+  await act(async () => f.snapshot().setNotificationRead('older-notice', false, markUnread));
+  expect(unread()).toBe(1);
+  expect(f.wire.attempts).toEqual([]);
 });
 
 describe.each<'ios' | 'android'>(['ios', 'android'])('family 3 real provider composing writer on %s', os => {

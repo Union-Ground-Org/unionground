@@ -9,6 +9,7 @@ export const ACCEPTED = [
   "Harrow Bay Public Employees Union Local 3307 (2026-11-18)",
   "Harrow Bay Local 3307 2026",
   "Harrow Bay Local 1199 (11/18/2026)",
+  "Harrow Bay Local 3307 (18.11.2026)",
 ];
 export const PHONE = [
   "Harrow Bay Local 3307 555-201-4477",
@@ -26,6 +27,8 @@ export const EXAMPLES = [
   ["Harrow Bay Local 3307 11/18/26", false],
   ["Harrow Bay Local 3307 2026.11.18", false],
   ["Harrow Bay Local 3307 11-18-2026", false],
+  ["Harrow Bay Local 3307 (18/11/26)", false],
+  ["Harrow Bay Local 3307 18-11-2026", false],
   ["Harrow Bay 2026-11-18 2026-11-19", false],
   ["Harrow Bay Local 123456", false],
   ["Harrow Bay Local 555 x 1234", false],
@@ -49,5 +52,8 @@ export const EXAMPLES = [
   ["Harrow Bay 2026-11-18-555", true],
   ["Harrow Bay Local 3307 2026-13-18", true],
   ["Harrow Bay Local 3307 13/18/2026", true],
+  ["Harrow Bay Local 3307 32.11.2026", true],
+  ["Harrow Bay Local 3307 18.11.2026-555", true],
+  ["Harrow Bay Local 3307 (18.11.2026) 555-201-4477", true],
   ["Harrow Bay Local 3307 2100", true],
 ];

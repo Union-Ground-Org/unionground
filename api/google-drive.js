@@ -1,5 +1,5 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, requireEnv, SHARED_DEMO_PRACTICE_ONLY_HINT, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import {
   buildGoogleDriveAuthorizationUrl,
   buildGoogleDriveOauthMaterial,
@@ -282,6 +282,9 @@ export default async function handler(request, response) {
     return json(response, 404, { error: "unknown google drive action" });
   } catch (error) {
     const failure = publicFailure(error);
+    if (action === "upload" && error?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT) {
+      return json(response, failure.status, { error: failure.error, hint: SHARED_DEMO_PRACTICE_ONLY_HINT });
+    }
     return json(response, failure.status, { error: failure.error });
   }
 }

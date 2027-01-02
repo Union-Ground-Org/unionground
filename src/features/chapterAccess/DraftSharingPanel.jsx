@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { withLoadDeadline } from "../../lib/loadDeadline.js";
 import "./chapterAccess.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 export function DraftSharingPanel({ api, formId }) {
   const busyWriteRef = useRef(new Set());
@@ -63,7 +64,7 @@ export function DraftSharingPanel({ api, formId }) {
   return <section className="chapter-access draft-share" aria-label={t("access.shareTitle")}>
     {state.phase === "loading" && <p role="status">{t("access.loading")}</p>}
     {state.phase === "error" && <p role="alert">{t("access.shareLoadError")} <button type="button" onClick={() => setRevision((value) => value + 1)}>{t("access.retry")}</button></p>}
-    {state.phase === "ready" && state.stewards.length === 0 && <p role="status">{t("access.shareNoSteward")}</p>}
+    {state.phase === "ready" && state.stewards.length === 0 && <SpokenMessage>{t("access.shareNoSteward")}</SpokenMessage>}
     {state.stewards.length > 0 && <details className="draft-share__details" open={openFor === formId} onToggle={(event) => setOpenFor(event.currentTarget.open ? formId : null)}>
       <summary>{t("access.shareTitle")}{sharedWith.length > 0 && <span className="draft-share__state">{t("access.sharedWith", { names: new Intl.ListFormat(lang, { type: "conjunction" }).format(sharedWith) })}</span>}</summary>
       <p>{t("access.shareHelp")}</p>

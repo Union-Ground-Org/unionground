@@ -10,11 +10,38 @@ import { latestFnBody } from "./helpers/migration.js";
 // #8568: fixture dates are built on the Eastern day, the day the readers count;
 // the session's current_date is the UTC day, tomorrow from 7 PM Eastern.
 
+it("adds only the ballot's Spanish title to turnout", () => {
+  const body = latestFnBody("public.get_advisor_overview");
+  expect(body).toMatch(/'title', b\.title,\s+'titleEs', b\.title_es,\s+'totalVotes', v\.n,\s+'quorumTarget', b\.quorum_target\)/);
+});
+
 it("counts active chapter and organization memberships for owned chapters", () => {
   const body = latestFnBody("public.get_advisor_overview");
   expect(body).toMatch(/from public\.member_chapter_memberships membership\s+join public\.organization_memberships organization_membership/);
   expect(body).toContain("organization_membership.status = 'active'");
   expect(body).toContain("and membership.status = 'active'");
+});
+
+// #9533 walk row 87: Admin counted 7 stewards for a chapter while Advisor
+// Chapter health counted 9, because an organization-wide steward grant held
+// by someone outside the chapter counted in every chapter.
+it("counts as stewards only active members of the selected chapter", () => {
+  const body = latestFnBody("public.get_advisor_overview");
+  const stewards = body.slice(body.indexOf("select pg_catalog.count(*) into steward_count"), body.indexOf("@> '[\"steward\"]'::jsonb"));
+  expect(stewards).toMatch(/exists \(\s*select 1 from public\.member_chapter_memberships chapter_membership\s+where chapter_membership\.user_id = membership\.user_id\s+and chapter_membership\.chapter_id = caller_chapter\s+and chapter_membership\.status = 'active'/);
+});
+
+// #10059: the member-steward count alone must not raise
+// the unstaffed warning while a retained organization-backed steward
+// assignment (20261113115000, no chapter membership) still covers the chapter.
+it("derives unstaffed from member stewards and live organization-backed assignments", () => {
+  const body = latestFnBody("public.get_advisor_overview");
+  expect(body).toContain("'unstaffed', steward_count = 0 and not organization_steward_assigned");
+  const assigned = body.slice(body.indexOf("organization_steward_assigned := exists ("), body.indexOf("'unstaffed'"));
+  expect(assigned).toMatch(/from private\.organization_steward_unit_assignments assignment\s+join public\.organization_role_grants steward_grant/);
+  expect(assigned).toContain("and assignee.status = 'active'");
+  expect(assigned).toContain("where assignment.organization_id = caller_org");
+  expect(assigned).toContain("and assignment.chapter_id = caller_chapter");
 });
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -101,7 +128,10 @@ live("Advisor overview tenant boundary", () => {
     const formerOrgMember = await person(f.cb,f.b);
     const secondary = await person(f.ca,f.a);
     await db.query("insert into public.organization_memberships(user_id,organization_id,status) values($1,$2,'active')", [secondary.id,f.b]);
+    // An organization-wide steward outside the chapter is not one of its
+    // stewards (#9533 walk row 87); the chapter member with the same grant is.
     await person(f.other,f.b,'steward',true);
+    await db.query("insert into public.organization_role_grants(user_id,organization_id,role) values($1,$2,'steward')", [f.member.id,f.b]);
     await db.query("update public.member_chapter_memberships set status='revoked',revoked_at=now() where user_id=$1 and chapter_id=$2", [formerChapterMember.id,f.cb]);
     await db.query("update public.organization_memberships set status='revoked',revoked_at=now() where user_id=$1 and organization_id=$2", [formerOrgMember.id,f.b]);
     await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [secondary.id,f.cb]);
@@ -115,7 +145,9 @@ live("Advisor overview tenant boundary", () => {
     await db.query("insert into public.organization_role_grants(user_id,organization_id,role) values($1,$2,'admin')", [f.member.id,f.b]);
     await as(f.member);
     const { chapters } = (await db.query("select public.get_admin_org_structure() value")).rows[0].value;
-    expect(chapters.find(({ id }) => id === f.cb).memberCount).toBe(3);
+    const admin = chapters.find(({ id }) => id === f.cb);
+    expect(admin.memberCount).toBe(3);
+    expect(admin.roleCounts.steward).toBe(1);
     expect(result).toMatchObject({ membersCovered: 3, stewardCount: 1, coverageRatio: 3 });
   });
 
@@ -141,16 +173,47 @@ live("Advisor overview tenant boundary", () => {
     await ballot(f.b,f.other,'Other Harbor vote',2,4);
     await as(); const result = await overview();
     expect(result.stewardCount).toBe(1);
-    expect(result.turnout).toEqual({ title: "Own Harbor vote", totalVotes: 2, quorumTarget: 7 });
+    expect(result.turnout).toEqual({ title: "Own Harbor vote", titleEs: null, totalVotes: 2, quorumTarget: 7 });
     expect(result.atRisk.unstaffed).toBe(false);
   });
   it("keeps a completed organization-wide ballot of the selected organization visible", async () => {
     await owner(); await ballot(f.b,null,'Harbor organization vote',3,2);
-    await as(); expect((await overview()).turnout).toEqual({ title: "Harbor organization vote", totalVotes: 2, quorumTarget: 7 });
+    await as(); expect((await overview()).turnout).toEqual({ title: "Harbor organization vote", titleEs: null, totalVotes: 2, quorumTarget: 7 });
   });
-  it("counts an active steward grant in the selected organization without a legacy role row", async () => {
-    await owner(); await person(f.other,f.b,'steward',true);
+  // #12331 (Website Advisor, Last ballot turnout): the card needs the Spanish
+  // title the ballot was written with; nothing else in turnout changes.
+  it("returns the last ballot's Spanish title beside the stored one", async () => {
+    await owner(); const id = await ballot(f.b,f.cb,'Harbor relief coverage vote',3,1);
+    await db.query("update public.member_ballots set title_es=$2 where id=$1", [id,'Votación de cobertura de relevos del puerto']);
+    await as(); expect((await overview()).turnout).toEqual({ title: "Harbor relief coverage vote", titleEs: "Votación de cobertura de relevos del puerto", totalVotes: 1, quorumTarget: 7 });
+  });
+  it("counts an active chapter member's organization steward grant without a legacy role row", async () => {
+    await owner(); await person(f.cb,f.b,'steward',true);
     await as(); expect((await overview()).stewardCount).toBe(1);
+  });
+  it("does not count an organization steward grant held outside the selected chapter (#9533 walk row 87)", async () => {
+    await owner(); const outside = await person(f.other,f.b,'steward',true);
+    await as(); expect((await overview()).stewardCount).toBe(0);
+    expect((await overview()).atRisk.unstaffed).toBe(true);
+    await owner(); await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [outside.id,f.cb]);
+    await as(); expect((await overview()).stewardCount).toBe(1);
+    await owner(); await db.query("update public.member_chapter_memberships set status='revoked',revoked_at=now() where user_id=$1 and chapter_id=$2", [outside.id,f.cb]);
+    await as(); expect((await overview()).stewardCount).toBe(0);
+  });
+  it("keeps a chapter covered by a retained organization-backed steward assignment out of the unstaffed warning (#10059)", async () => {
+    await owner();
+    const assigned = await person(f.other,f.b,'steward',true);
+    const { rows: [unit] } = await db.query("select id from private.chapter_units where chapter_id=$1 and is_default", [f.cb]);
+    // Model the 20261113115000 carry-over row; runtime writers refuse new ones.
+    await db.query("set local session_replication_role=replica");
+    await db.query("insert into private.organization_steward_unit_assignments(organization_id,user_id,role,chapter_id,unit_id,legacy_chapter_coverage) values($1,$2,'steward',$3,$4,true)", [f.b,assigned.id,f.cb,unit.id]);
+    await db.query("set local session_replication_role=origin");
+    await as();
+    expect(await overview()).toMatchObject({ stewardCount: 0, coverageRatio: null, atRisk: { unstaffed: false } });
+
+    await owner(); await db.query("update public.organization_memberships set status='revoked',revoked_at=now() where user_id=$1 and organization_id=$2", [assigned.id,f.b]);
+    await as();
+    expect(await overview()).toMatchObject({ stewardCount: 0, atRisk: { unstaffed: true } });
   });
   it("does not publish a newer draft or accept an advisor grant from a previous selected organization", async () => {
     await owner(); const draft = await ballot(f.b,f.cb,'Unpublished draft',1);
@@ -222,7 +285,9 @@ live("Advisor overview tenant boundary", () => {
     const leadership = (await db.query("select public.get_chapter_leadership() value")).rows[0].value;
     expect(leadership.chapterId).toBe(f.cb);
     const coordinator = (await db.query("select public.get_coordinator_kpis() value")).rows[0].value;
-    expect(coordinator).toMatchObject({ openCases: 0, resolved: 0, byStep: [], byArticle: [] });
+    // #13913: zero is under the floor too, so the counts are withheld; the
+    // empty byStep and byArticle still show no foreign case was counted.
+    expect(coordinator).toMatchObject({ openCases: null, resolved: null, floor: 25, byStep: [], byArticle: [] });
   });
   it("isolates an explicitly selected ownerless legacy chapter and refuses an unresolved scope", async () => {
     await owner();
@@ -241,7 +306,7 @@ live("Advisor overview tenant boundary", () => {
     await as(); const result = await overview();
     expect(result.membersCovered).toBe(1);
     expect(result.stewardCount).toBe(1);
-    expect(result.turnout).toEqual({ title: "Legacy chapter vote", totalVotes: 1, quorumTarget: 7 });
+    expect(result.turnout).toEqual({ title: "Legacy chapter vote", titleEs: null, totalVotes: 1, quorumTarget: 7 });
     await owner(); await db.query("set local session_replication_role=replica");
     await db.query("update public.member_profiles set chapter_id=null where id=$1", [f.advisor.id]);
     await db.query("set local session_replication_role=origin");

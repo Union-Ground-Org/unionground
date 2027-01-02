@@ -2,7 +2,8 @@ import type { MobileSessionWriter } from './supabase';
 
 // The sensitive-file HTTP helpers consume only auth.getSession. Give them the
 // binder's checked session read, never the mutable shared Auth namespace. Each
-// upload/download pins that exact read for all of its chunks.
+// upload pins that exact read; case packet downloads request a new proof on
+// each chunk.
 export function attachmentHttpClient(writer?: MobileSessionWriter) {
   return {
     auth: {

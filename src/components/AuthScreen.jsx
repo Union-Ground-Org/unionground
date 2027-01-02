@@ -120,6 +120,7 @@ export function AuthScreen({ client, lang = "en", onLanguageChange, onDemo, demo
             <label><span>{t("auth.email")}</span><div><Mail size={18} /><input name="email" type="email" autoComplete="email" placeholder={t("authlink.emailPlaceholder")} required value={email} onChange={(event) => setEmail(event.target.value)} /></div></label>
             <label><span>{t("auth.password")}</span><div><Lock size={18} /><input name="password" type={passwordVisible ? "text" : "password"} autoComplete="current-password" required minLength="10" aria-describedby={submitRequirementsId} value={password} onChange={(event) => setPassword(event.target.value)} /><button className="sgauth-password-toggle" type="button" aria-label={t(passwordVisible ? "auth.hidePassword" : "auth.showPassword")} aria-pressed={passwordVisible} onClick={() => setPasswordVisible((visible) => !visible)}>{passwordVisible ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>
             <p className="auth-requirements" id={submitRequirementsId}>{t("auth.submitRequirements")}</p>
+            {/* blocked-control: the line above says what the email and password still need */}
             <BusyButton className="auth-submit" type="submit" pending={busy} disabled={!canSubmit} aria-describedby={submitRequirementsId}>{busy === "password" ? t("auth.working") : t("auth.passwordCta")}</BusyButton>
           </form>
           {message && (

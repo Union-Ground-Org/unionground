@@ -1,6 +1,7 @@
 // Catalogue-free workload value checks, shared by the web app and the native
 // app (which must not import the web catalogue). The database validates again.
 import { WORKLOAD_CATEGORY_KEYS } from "./workloadCategories.js";
+import { groupTimeZone, zoneDay } from "./zoneTime.js";
 
 export const visibleWorkloadFields = (definition) => definition.fields.filter((f) => f.visible && !f.retired);
 
@@ -29,7 +30,7 @@ function wholeNumberLimit(key) {
   if ([...WORKLOAD_CATEGORY_KEYS, "weeklyAssigned"].includes(key)) return 300;
   return WHOLE_NUMBER_LIMITS.get(key) ?? null;
 }
-function workloadFieldProblem(f, v, legacy) {
+function workloadFieldProblem(f, v, legacy, today) {
   const empty = v === undefined || v === null || v === "";
   if (empty) return f.required ? { rule: "required" } : null;
   const textLimit = legacy && f.key === "note" ? 4000 : 500;
@@ -41,7 +42,7 @@ function workloadFieldProblem(f, v, legacy) {
   const whole = wholeNumberLimit(f.key);
   const wholeBroken = whole !== null && (!Number.isInteger(v) || v > whole);
   const dayBroken = f.key === "hoursWorked" && (v > 24 || !Number.isInteger(v * 4));
-  const futureBroken = f.key === "workedOn" && v > new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const futureBroken = f.key === "workedOn" && v > today;
   if (!basic && !wholeBroken && !dayBroken && !futureBroken) return null;
   // Name the rule that tells the member what to type.
   if (whole !== null && (wholeBroken || basic === "number")) return { rule: "wholeNumber", limit: whole };
@@ -52,16 +53,19 @@ function workloadFieldProblem(f, v, legacy) {
   return { rule: "futureDate" };
 }
 
-export function workloadValueProblems(definition, values, status, legacy = false) {
+export function workloadValueProblems(definition, values, status, legacy = false, { now = new Date(), timeZone = groupTimeZone() } = {}) {
   if (!definition.statuses.includes(status) || !values || Array.isArray(values) || typeof values !== "object") return { form: "status", fields: [] };
   const fields = visibleWorkloadFields(definition);
   if (Object.keys(values).some((key) => !fields.some((f) => f.key === key))) return { form: "unknown", fields: [] };
   values = canonicalWorkloadValues(definition, values);
+  // The website supplies the server's person/group clock.
+  // Existing callers without that context retain the held-group fallback.
+  const today = zoneDay(now, timeZone);
   const problems = [];
   for (const f of fields) {
     // Own answers only: an empty field keyed constructor, valueOf or toString
-    // is empty, not the inherited Object.prototype function .
-    const problem = workloadFieldProblem(f, Object.hasOwn(values, f.key) ? values[f.key] : undefined, legacy);
+    // is empty, not the inherited Object.prototype function.
+    const problem = workloadFieldProblem(f, Object.hasOwn(values, f.key) ? values[f.key] : undefined, legacy, today);
     if (problem) problems.push({ key: f.key, ...problem });
   }
   const add = (key, rule) => { if (!problems.some((p) => p.key === key)) problems.push({ key, rule }); };
@@ -73,7 +77,7 @@ export function workloadValueProblems(definition, values, status, legacy = false
   return { form: new TextEncoder().encode(JSON.stringify(values)).length > (legacy ? 24000 : 3500) ? "size" : null, fields: [] };
 }
 
-export function workloadValuesError(definition, values, status, legacy = false) {
-  const { form, fields } = workloadValueProblems(definition, values, status, legacy);
+export function workloadValuesError(definition, values, status, legacy = false, clock = undefined) {
+  const { form, fields } = workloadValueProblems(definition, values, status, legacy, clock);
   return form ?? fields[0]?.key ?? null;
 }

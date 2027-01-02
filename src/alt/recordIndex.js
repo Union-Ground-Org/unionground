@@ -12,6 +12,7 @@
 // does not say (broadcasts and case notes; the page reads those itself).
 
 import { notePreview } from "../lib/notePreview.js";
+import { zoneDay } from "../lib/zoneTime.js";
 
 export const RECORD_TYPES = ["update", "event", "vote", "case"];
 
@@ -42,17 +43,33 @@ export function dayKey(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
-export function recordItems(data) {
+// A day on the reader's group clock, as the UTC midnight of its civil
+// date, so day arithmetic and labels (formatted in UTC) share one calendar
+// with no device clock change in it. A date-only event keeps its stored date.
+const CIVIL_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const civilKey = (day) => (day ? Date.parse(`${day}T00:00:00Z`) : NaN);
+
+export function zoneDayKey(value, zone) {
+  return civilKey(zoneDay(value, zone));
+}
+
+export function civilDayKey(item, zone) {
+  return CIVIL_DAY.test(item.calendarDate ?? "") ? civilKey(item.calendarDate) : zoneDayKey(item.at, zone);
+}
+
+export function recordItems(data, { eventCalendar = false } = {}) {
   const items = [];
   for (const row of data?.broadcasts ?? []) {
     const when = at(row.publishedAt);
     if (when) items.push({ type: "update", id: `update-${row.id}`, chapterId: row.chapterId, title: row.title || "", sub: row.sender || "", at: when, source: row });
   }
   for (const row of data?.events ?? []) {
-    if (row.cancelledAt) continue;
-    const when = at(row.startsAt) ?? at(row.eventDate);
+    if (row.cancelledAt && !eventCalendar) continue;
+    const start = at(row.startsAt);
+    const calendarDate = eventCalendar || !start ? row.eventDate : null;
+    const when = at(calendarDate) ?? start;
     // The event keeps its own kind: only a "meeting" can be attended.
-    if (when) items.push({ type: "event", kind: row.eventKind ?? "meeting", id: `event-${row.id}`, chapterId: row.chapterId, title: row.title || "", sub: [row.chapterName, row.location].filter(Boolean).join(" · "), at: when, source: row });
+    if (when) items.push({ type: "event", kind: row.eventKind ?? "meeting", id: `event-${row.id}`, chapterId: row.chapterId, title: row.title || "", sub: [row.chapterName, row.location].filter(Boolean).join(" · "), at: when, calendarDate, source: row });
   }
   for (const row of data?.planItems ?? []) {
     if (row.kind !== "ballot") continue;
@@ -80,11 +97,11 @@ export function recordTarget(item) {
   return { navigate: ["cases", "/m/cases", { view: "cases", caseId: source.id }] };
 }
 
-// Items grouped by local calendar day (components.js C.dayIndex).
-export function dayIndex(items) {
+// Items grouped by day. A group calendar supplies its own civil-day key.
+export function dayIndex(items, keyOf = (item) => dayKey(item.at)) {
   const map = new Map();
   for (const item of items) {
-    const key = dayKey(item.at);
+    const key = keyOf(item);
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(item);
   }

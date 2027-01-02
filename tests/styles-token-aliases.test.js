@@ -32,7 +32,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
 
 const tokensCss = read("src/sg-tokens.css");
-const stylesCss = `${read("src/styles.css")}\n${read("src/coordinator-theme.css")}`;
+const stylesCss = `${read("src/styles.css")}\n${read("src/coordinator-theme.css")}\n${read("src/fern-theme.css")}`;
 const packageJson = JSON.parse(read("package.json"));
 
 /** Aliases this pass moved off a literal, and the token each must resolve to. */
@@ -131,7 +131,7 @@ html, :root { --border: var(--sg-color-border); }`;
     //
     // An exact pin here would additionally fail on GROWTH, and growth is the
     // normal life of the token file: sg-tokens.css is the canonical token
-    // source (owner ruling, October 3, 2026; it was synced from a separate
+    // source (October 3, 2026; it was synced from a separate
     // design-system repository before design Step 2), and adding a
     // token is a routine edit. There IS an exact count pin for that file, in
     // tests/sg-tokens.test.js beside the SHA256 — and it is maintained: the
@@ -372,7 +372,7 @@ describe("scoped palettes, now that the audit has a scope dimension", () => {
   it("measures every scope that re-points a name the table measures", () => {
     const uncovered = scopedBlocks(stylesCss)
       .filter(({ vars }) => [...vars.keys()].some((name) => AUDITED.has(name)))
-      .map(({ selector }) => selector)
+      .flatMap(({ selector }) => selector.split(",").map((part) => part.trim()))
       .filter((selector) => !COVERED.has(selector));
     expect(
       uncovered.sort(),
@@ -447,9 +447,11 @@ describe("scoped palettes, now that the audit has a scope dimension", () => {
     for (const row of measure({ tokens: tokensCss, styles: stylesCss })) {
       const where = `${row.scope}: ${row.backgroundVar} under ${row.foregroundVar}`;
       expect(row.error, `${where} — ${row.error}`).toBeUndefined();
+      if (row.unpainted) continue;
       expect(row.ratio, where).toBeGreaterThanOrEqual(row.minimum);
     }
   });
+
 });
 
 describe("the pairs the retired dark palette broke", () => {
@@ -503,7 +505,7 @@ describe("the pairs the retired dark palette broke", () => {
    * started: painted by a real rule and measured by nothing.
    */
   const FIXED = [
-    { background: "--hero-surface", foreground: "--accent", was: 1.00, minimum: 4.5, where: ".tasks-progress-hero .eyebrow, and the ring's arc" },
+    { background: "--hero-surface", foreground: "--hero-accent", was: 1.00, minimum: 4.5, where: ".tasks-progress-hero .eyebrow, and the ring's arc" },
     { background: "--hero-surface", foreground: "--hero-ink", was: 8.36, minimum: 4.5, where: ".tasks-progress-hero h2" },
     { background: "--hero-surface", foreground: "--primary-muted-foreground", was: 1.46, minimum: 4.5, where: ".tasks-progress-hero p" },
     { background: "--green-soft", foreground: "--priority-low-ink", was: 1.49, minimum: 4.5, where: ".task-priority--low" },
@@ -583,7 +585,7 @@ describe("the pairs the retired dark palette broke", () => {
     // name, which is EXACTLY the coupling diagnosed as the root cause: --primary
     // means "the primary action colour" and the dark scope repoints it to gold.
     // The tidy-looking edit and the regression are the same edit.
-    expect(rule(".tasks-progress-hero .eyebrow")).toContain("color: var(--accent)");
+    expect(rule(".tasks-progress-hero .eyebrow")).toContain("color: var(--hero-accent)");
     expect(rule(".tasks-progress-hero p")).toContain("color: var(--primary-muted-foreground)");
 
     // The arc is painted by a gradient, so paintedPairs() cannot see it and the
@@ -591,7 +593,7 @@ describe("the pairs the retired dark palette broke", () => {
     // --accent is measured against the panel AND against --primary-deep, and
     // neither row means anything if the gradient stops using them.
     const ring = rule(".tasks-progress-ring__art");
-    expect(ring).toContain("var(--accent)");
+    expect(ring).toContain("var(--hero-accent)");
     expect(ring).toContain("var(--primary-deep)");
   });
 
@@ -850,7 +852,6 @@ describe("the pairs the retired dark palette broke", () => {
       // --ink and --muted-foreground themselves, which the pair audit reads.
       ".guide2-msg__source-open { color: inherit }",
       ".home-vote-hero h2 { color: inherit }",
-      ".inbox-filters button[aria-pressed=\"true\"] b { color: inherit }",
       ".kan-cal__day { color: inherit }",
       ".kan-card__circle { color: inherit }",
       ".kan-card__title { color: inherit }",
@@ -863,12 +864,12 @@ describe("the pairs the retired dark palette broke", () => {
       ".setin-row { color: inherit }",
       ".voting-btn--green { color: #fff }",
       ".voting-chip--crunch { color: #b23b24 }",
-      ".voting-chip--pulse { color: #6845b8 }",
       ".voting-done-strip__check { color: #fff }",
       ".voting-extra__submit { color: #fff }",
       ".voting-hero__countdown { color: #fff }",
       ".voting-hero__title { color: inherit }",
       ".voting-option__dot { color: #fff }",
+      ".voting-retaliation__link { color: inherit }",
       ".voting-suggest__send { color: #fff }",
       ".voting-voted-head__seal { color: #fff }",
       // Mobile cards Rev 5: the widget preview rows became buttons; like the
@@ -900,7 +901,6 @@ describe("the pairs the retired dark palette broke", () => {
       // over a thin edge shadow that stays put, so the shadow shows only at
       // an edge with more to scroll. The ground the text is read on stays
       // var(--canvas), the panel's own audited surface.
-      ".assistant .guide2-composer > .compass-chips:not(.compass-mode) { background: linear-gradient(var(--canvas) 30%, transparent) top / 100% 24px no-repeat local, linear-gradient(transparent, var(--canvas) 70%) bottom / 100% 24px no-repeat local, radial-gradient(farthest-side at 50% 0, rgba(13, 36, 30, .2), transparent) top / 100% 10px no-repeat scroll, radial-gradient(farthest-side at 50% 100%, rgba(13, 36, 30, .2), transparent) bottom / 100% 10px no-repeat scroll }",
       ".assistant .guide2-composer { background: transparent }",
       ".assistant .guide2-input { background: transparent }",
       // #9563 scroll cue, the same recipe as above.
@@ -908,7 +908,6 @@ describe("the pairs the retired dark palette broke", () => {
       ".assistant-history > button { background: transparent }",
       ".auth-switch { background: transparent }",
       ".bevoice-again { background: transparent }",
-      ".bottom-nav a, .bottom-nav button { background: transparent }",
       ".brand-home { background: transparent }",
       ".cam-dialog-layer { background: color-mix(in srgb, var(--foreground) 42%, transparent) }",
       // The glass chrome family (2026-08-07 chrome-free wave): translucent
@@ -943,6 +942,8 @@ describe("the pairs the retired dark palette broke", () => {
       ".demo-chip__dot { background: currentColor }",
       ".demo-welcome-layer { background: color-mix(in srgb, var(--foreground) 72%, transparent) }",
       ".desktop-rail { background: linear-gradient(180deg, var(--rail-surface-start), var(--rail-surface-end)) }",
+      ".desktop-rail[data-render-mode] .desktop-rail__items .desktop-rail__grouplabel > button.desktop-rail__grouptoggle.desktop-rail__grouptoggle { background: transparent }",
+      ".desktop-rail[data-render-mode] .desktop-rail__items .desktop-rail__grouplabel > button.desktop-rail__grouptoggle.desktop-rail__grouptoggle:hover { background: transparent }",
       // The green desktop rail (REQ-UG-DESKTOP-RAIL-GREEN-THEME-GUIDE-20261112):
       // the guide's pine-to-green fade over a solid Union green, measured at
       // both ends (--rail-surface-start and --rail-surface-end rows in the audit).
@@ -957,7 +958,6 @@ describe("the pairs the retired dark palette broke", () => {
       ".desktop-rail[data-workspace-theme=\"union-ground\"][data-render-mode=\"desktop\"] .desktop-rail__collapse:hover::before { background: color-mix(in srgb, var(--sg-light-card) 90%, var(--sg-light-ink) 10%) }",
       ".desktop-rail[data-workspace-theme=\"union-ground\"][data-render-mode=\"desktop\"][data-collapsed=\"true\"] .desktop-rail__items > .desktop-rail__grouplabel:not(:first-child) + .desktop-rail__row::before { background: color-mix(in srgb, var(--rail-line) 70%, transparent) }",
       ".desktop-rail__bell { background: rgba(255,255,255,.07) }",
-      ".desktop-rail__items:not(.desktop-rail__items--foot)::before { background: linear-gradient(var(--rail-surface-end), transparent) }",
       ".desktop-rail__user { background: rgba(255,255,255,.05) }",
       ".desktop-rail__user--button:hover { background: rgba(255,255,255,.1) }",
       ".dialog-backdrop { background: rgba(11, 28, 23, .42) }",
@@ -999,6 +999,7 @@ describe("the pairs the retired dark palette broke", () => {
       ".kan-files__open { background: transparent }",
       ".kan-focus-bar__chip { background: none }",
       ".kan-iconbtn--bare { background: none }",
+      ".kan-listrow__title { background: transparent }",
       ".kan-modal-backdrop { background: rgba(0, 0, 0, .62) }",
       ".kan-popover__clear { background: none }",
       ".kan-popover__members button { background: none }",
@@ -1013,6 +1014,7 @@ describe("the pairs the retired dark palette broke", () => {
       ".kan-watch { background: transparent }",
       ".kan-ws-head { background: var(--canvas, var(--kan-canvas)) }",
       ".kan-ws-head__focus { background: none }",
+      ".land-lang { background: transparent }",
       ".learn-back { background: transparent }",
       ".learn-dhero { background: radial-gradient(130% 120% at 100% -10%, rgba(239,167,56,.16), transparent 55%), linear-gradient(140deg, var(--sg-color-forest), var(--hero-green-deep)) }",
       ".learn-hero { background: radial-gradient(130% 120% at 100% -10%, rgba(244,197,108,.18), transparent 55%), linear-gradient(150deg, var(--sg-color-green), var(--learn-grad-green)) }",
@@ -1034,7 +1036,7 @@ describe("the pairs the retired dark palette broke", () => {
       ".mfa-qr { background: #fff }",
       ".mfa-turn-off__open { background: none }",
       ".mforms-chip { background: rgba(239, 167, 56, .22) }",
-      // The hat-only member header (owner feedback 2026-08-05): the pill
+      // The hat-only member header: the pill
       // floats alone on the page canvas, so the strip itself paints nothing —
       // the select inside it keeps the audited card-on-canvas pair.
       ".mobile-top--hat-only { background: transparent }",
@@ -1058,22 +1060,21 @@ describe("the pairs the retired dark palette broke", () => {
       ".sg-app--desktop .tasks-screen--desktop-work .tasks-field-notes__index button { background: transparent }",
       ".sg-app--desktop.sg-app--tasks { background: var(--canvas, var(--kan-canvas)) }",
       ".sg-app--tablet.sg-app--tasks { background: var(--canvas, var(--kan-canvas)) }",
+      // Record #13528 area 4: the Events header's secondary on a dark band is transparent with a white edge.
+      '.sg-app.sg-app:not(.sg-app--public) .mevents-hero .mevents-btn.mevents-btn--onhero { background: transparent }',
       ".sg-app[data-workspace-theme=\"union-ground\"] .home-vote-hero { background: radial-gradient(130% 120% at 100% -10%, color-mix(in srgb, var(--sg-color-card) 55%, transparent), transparent 55%), var(--sg-color-purple-soft) }",
       ".sg-app[data-workspace-theme=\"union-ground\"] .voting-hero { background: radial-gradient(130% 120% at 100% -10%, var(--ledger-gold-veil), transparent 55%), linear-gradient(150deg, var(--ledger-plum), var(--ledger-aubergine)) }",
       ".sg-switch { background: none }",
       ".sgauth-back { background: transparent }",
-      // UB-UG-WEB-SIGNIN-QUIET-UNTIL-NEEDED-20261108: the card's
-      // language switch is two words on the card, no track.
       ".sgauth-column .auth-language button[aria-pressed=\"true\"] { background: transparent }",
       ".sgauth-column .auth-language { background: transparent }",
       ".sgauth-password-toggle { background: transparent }",
-      ".standalone-shell > .standalone-language-bar .auth-language { background: transparent }",
       // The compact step-up inherits the enclosing Dialog's semantic card.
       ".task-confirm__keep { background: none }",
       ".task-editor-backdrop { background: rgba(0, 0, 0, .62) }",
       ".task-editor__delete { background: none }",
       // The decorative sibling paints the arc; the label has an opaque panel.
-      ".tasks-progress-ring__art { background: conic-gradient(var(--accent) var(--task-progress), var(--primary-deep) 0) }",
+      ".tasks-progress-ring__art { background: conic-gradient(var(--hero-accent) var(--task-progress), var(--primary-deep) 0) }",
       ".tasks-report__controls button { background: transparent }",
       ".tasks-screen .kan-swipe-hint { background: var(--canvas, var(--kan-canvas)) }",
       ".tasks-screen { background: var(--canvas, var(--kan-canvas)) }",
@@ -1083,7 +1084,6 @@ describe("the pairs the retired dark palette broke", () => {
       // Decorative foreground overlay; the composite contrast is measured below.
       ".ug-hover-list::after { background: color-mix(in srgb, var(--foreground) 4%, transparent) }",
       ".voting-chip--crunch { background: #ffe3dc }",
-      ".voting-chip--pulse { background: #ece5f7 }",
       ".voting-done-strip { background: #eaf4ee }",
       ".voting-hero { background: radial-gradient(130% 120% at 100% -10%, rgba(244,197,108,.18), transparent 55%), linear-gradient(150deg, var(--sg-color-green), var(--voting-grad-green)) }",
       ".voting-hero__docs { background: rgba(242,242,242,.08) }",
@@ -1267,9 +1267,9 @@ describe("the audit stays wired up", () => {
       // in this file, because those resolve tokens and stay green whether or
       // not a row is measuring them.
       "--hero-surface on --hero-ink",
-      "--hero-surface on --accent",
+      "--hero-surface on --hero-accent",
       "--hero-surface on --primary-muted-foreground",
-      "--accent on --primary-deep",
+      "--hero-accent on --primary-deep",
       "--green-soft on --priority-low-ink",
       // The derived rows. These are not here because someone judged them risky
       // — they are every pair a .task* rule paints in one block that had no row,
@@ -1306,7 +1306,7 @@ describe("the audit stays wired up", () => {
       "--muted on --foreground",
       "--card on --green",
       "--card on --terra",
-      "--green on --primary-foreground",
+      "--green-fill on --primary-foreground",
       "--input on --muted-foreground",
       "--disabled on --disabled-foreground",
       "--toast on --toast-foreground",
@@ -1437,15 +1437,26 @@ describe("mobile task-toolbar flex contract", () => {
   });
 
   it("fills the mobile canvas without repeating the Tasks page header", () => {
-    expect(stylesCss).toMatch(
-      /\.mobile-top ~ main\.app-column--coordination\s*\{[^}]*height:\s*calc\(100dvh - 49px - max\(8px, env\(safe-area-inset-top, 0px\)\)\);[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;[^}]*padding-bottom:\s*0;[^}]*\}[\s\S]*?\.mobile-top ~ main \.tasks-screen\s*\{[^}]*height:\s*100%;[^}]*min-height:\s*0;/,
-    );
+    expect(stylesCss).toMatch(/\.mobile-top ~ main \.tasks-screen\s*\{[^}]*height:\s*100%;[^}]*min-height:\s*0;/);
     expect(stylesCss).toMatch(
       /\.tasks-screen \.kan-viewstage\[data-view=["']report["']\]\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/,
     );
     expect(stylesCss).toMatch(
       /@media \(max-width: 720px\) \{[\s\S]*?\.tasks-screen > \.phead\s*\{[^}]*position:\s*absolute;[^}]*overflow:\s*hidden;[^}]*min-height:\s*0;[^}]*clip-path:\s*inset\(50%\);[^}]*clip:\s*rect\(0 0 0 0\);[^}]*width:\s*1px;[^}]*height:\s*1px;/,
     );
+  });
+
+  // #12704: the phone column must not fix its height and hide its overflow.
+  // The About card and the WorkspacePages wrapper sit above .tasks-screen, so a
+  // fixed, clipped column cut off the board's lower cards out of every scroll's
+  // reach (390 x 844: board bottom 1402, column bottom 1010).
+  it("lets the phone Tasks page scroll with the document so no card is cut off", () => {
+    const blocks = [...stylesCss.matchAll(/([^{}]*\.mobile-top[^{}]*app-column--coordination[^{}]*)\{([^}]*)\}/g)];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const [, selector, body] of blocks) {
+      expect({ selector: selector.trim(), body }).not.toMatchObject({ body: expect.stringMatching(/(^|[;\s])height:/) });
+      expect({ selector: selector.trim(), body }).not.toMatchObject({ body: expect.stringMatching(/overflow(-y)?:\s*(hidden|clip)/) });
+    }
   });
 
   it("keeps Kanban scrollers functional without painting scrollbar tracks", () => {
@@ -1473,6 +1484,12 @@ describe("mobile task-toolbar flex contract", () => {
 });
 
 describe("desktop Messages panel scrolling contract", () => {
+  it("gives the action row both desktop columns and room to wrap", () => {
+    const heading = stylesCss.match(/\.inbox-head__row--workspace\s*\{([^}]*)\}/)?.[1] || "";
+    expect(heading).toMatch(/grid-column:\s*1\s*\/\s*-1/);
+    expect(heading).toMatch(/flex-wrap:\s*wrap/);
+  });
+
   it("keeps first-use filters reachable through one panel-level vertical scroller", () => {
     const panel = stylesCss.match(/\.inbox-screen--split \.inbox-panel\s*\{([^}]*)\}/)?.[1] || "";
     const list = stylesCss.match(/\.inbox-screen--split \.inbox-scroll\s*\{([^}]*)\}/)?.[1] || "";

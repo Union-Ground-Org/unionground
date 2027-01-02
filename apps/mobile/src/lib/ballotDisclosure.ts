@@ -1,5 +1,4 @@
-// REQ-UG-LOVABLE-AUDIT-NATIVE-FIXES-BALLOT-FIRST-20261103 (audit P0
-// MOB-COORDINATOR-04): the Voting screen called the ballot secret beside a
+// REQ-UG-LOVABLE-AUDIT-NATIVE-FIXES-BALLOT-FIRST-20261103 (audit MOB-COORDINATOR-04): the Voting screen called the ballot secret beside a
 // sentence saying choices were recorded on the member record. What the ballot
 // service stores, read from submit_ballot_vote and
 // 20260808230000_ballot_secrecy_unlinkable_votes.sql:
@@ -12,6 +11,8 @@
 //     and its (ballot, member) key is why a vote is final.
 //
 // Each sentence below states only that. Change them only with the storage.
+
+import { nativeUiText, type NativeLanguage } from './nativeUiCopy';
 
 export const BALLOT_STORAGE_SENTENCE = 'Secret vote. Your choice is stored without your name, worker ID or the time you voted. Your worker record keeps only a dated receipt that shows you voted, never how. Votes are final.';
 
@@ -29,11 +30,12 @@ export type BallotCastConfirmation = {
 // The confirmation names the voter's own choice on the voter's own screen,
 // which is the one place it may appear: it is never announced, logged or sent
 // anywhere but the cast itself.
-export function ballotCastConfirmation(choiceLabel: string): BallotCastConfirmation {
+export function ballotCastConfirmation(choiceLabel: string, language: NativeLanguage): BallotCastConfirmation {
+  const t = nativeUiText(language);
   return {
-    title: 'Cast your vote?',
-    body: `You are voting: ${choiceLabel}. You can't change your vote after you cast it.`,
-    confirmLabel: 'Cast vote',
-    cancelLabel: 'Go back',
+    title: t('Cast your vote?'),
+    body: t("You are voting: {choice}. You can't change your vote after you cast it.", { choice: choiceLabel }),
+    confirmLabel: t('Cast vote'),
+    cancelLabel: t('Go back'),
   };
 }

@@ -24,6 +24,7 @@ export const SCIM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const MAX_PAGE = 200;
 export const MAX_GROUP_MEMBERS = 5000;
 
+const GROUP_MEMBER_LIMIT_DETAIL = `A SCIM group can have up to ${MAX_GROUP_MEMBERS.toLocaleString("en-US")} members. Use smaller groups in your identity provider, then retry the sync.`;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Only applyUserPatch can attach this metadata; client JSON cannot forge it.
 const DIRECTORY_USER_NAME = Symbol("SCIM directory userName");
@@ -140,7 +141,7 @@ function memberIds(value) {
     if (typeof id !== "string" || !SCIM_ID.test(id)) throw new ScimError(400, "members[].value must be a User id", "invalidValue");
     if (!ids.includes(id.toLowerCase())) ids.push(id.toLowerCase());
   }
-  if (ids.length > MAX_GROUP_MEMBERS) throw new ScimError(400, "too many group members", "tooMany");
+  if (ids.length > MAX_GROUP_MEMBERS) throw new ScimError(400, GROUP_MEMBER_LIMIT_DETAIL, "tooMany");
   return ids;
 }
 
@@ -313,7 +314,7 @@ export function applyGroupPatch(current, body) {
     }
     // Other attributes are not stored by this service and are ignored.
   }
-  if (next.members.length > MAX_GROUP_MEMBERS) throw new ScimError(400, "too many group members", "tooMany");
+  if (next.members.length > MAX_GROUP_MEMBERS) throw new ScimError(400, GROUP_MEMBER_LIMIT_DETAIL, "tooMany");
   return next;
 }
 

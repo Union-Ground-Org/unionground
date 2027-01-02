@@ -26,7 +26,8 @@ import { releaseCalendarHolds } from "./helpers/release-calendar-holds.js";
 
 const STEM = "selected_chapter_own_organization_only";
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
-const SUPPORT = "public.get_member_support_workspace()";
+// #13841: the no-hat read is Member-only; staff read the directory through a worn hat.
+const SUPPORT = "public.get_member_support_workspace(p_selected_hat text)";
 const SNAPSHOT = "public.get_organization_intelligence_snapshot(p_selected_hat text)";
 
 describe("selected chapter ids stay inside the caller's organization (static)", () => {
@@ -45,7 +46,8 @@ describe("selected chapter ids stay inside the caller's organization (static)", 
     for (const [sig, needle] of [[SUPPORT, "'chapterId', own_chapter.id"], [SNAPSHOT, "'chapterId', scoped.own_chapter_id"]]) {
       const entry = contract.functions.find((row) => row.sig === sig);
       expect(entry?.bodyContains, sig).toContain(needle);
-      for (const pinned of entry.bodyContains) expect(migration, `${sig} ${pinned}`).toContain(pinned);
+      const source = sig === SUPPORT ? stripComments(loadMigrationSql("open_emergency_alert_stays_with_its_union_stewards")) : migration;
+      for (const pinned of entry.bodyContains) expect(source, `${sig} ${pinned}`).toContain(pinned);
     }
   });
 
@@ -82,7 +84,7 @@ live("selected chapter ids stay inside the caller's organization on a disposable
     }
   }
   const select = (chapter, userId = ID.dual) => db.query("update public.member_profiles set chapter_id = $2 where id = $1", [userId, chapter]);
-  const directory = async (staff) => (await as(staff, "select public.get_member_support_workspace() v"))[0].v.mentorshipDirectory;
+  const directory = async (staff) => (await as(staff, "select public.get_member_support_workspace('admin') v"))[0].v.mentorshipDirectory;
   const nodes = async (staff) => (await as(staff, "select public.get_organization_intelligence_snapshot('admin') v"))[0].v.relationshipNodes;
   const chapterOf = (rows, userId, key) => rows.find((row) => row[key] === userId)?.chapterId;
 

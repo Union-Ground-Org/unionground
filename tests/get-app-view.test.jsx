@@ -6,6 +6,7 @@ import { GetAppView } from "../src/views/GetAppView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { APP_DOWNLOADS, appDownloadUrl, getAppPageUrl } from "../src/lib/appDownloads.js";
 import { makeQrMatrix, qrSvgPath } from "../src/lib/qrCode.js";
+import { getAppCatalogue } from "../src/lib/i18n/getApp.js";
 
 function renderPage({ lang = "en", downloads } = {}) {
   return render(
@@ -49,7 +50,8 @@ describe("app download table", () => {
 });
 
 describe("Get Union Ground page", () => {
-  it("offers the website and says honestly that the phone apps are not downloadable yet", () => {
+
+  it("offers the website and the official store badge for each phone", () => {
     const { container } = renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Get Union Ground" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in on the website" })).toHaveAttribute("href", "/auth");
@@ -83,4 +85,5 @@ describe("Get Union Ground page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Obtén Union Ground" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Entrar en el sitio web" })).toHaveAttribute("href", "/auth");
   });
+
 });

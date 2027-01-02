@@ -1,4 +1,5 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { json, methodGuard, requireEnv, supabaseRpc } from "./_lib/http.js";
 import {
   publicInterestEmailScope,
@@ -61,7 +62,7 @@ export default async function handler(request, response) {
     p_email: normalizedEmail,
     p_name: String(body.name || "").trim(),
     p_interest: normalizedInterest,
-    p_locale: body.locale === "es" ? "es" : "en",
+    p_locale: languageOrDefault(body.locale),
     p_source: "public-landing",
     p_website: String(body.website || "").trim(),
     p_scope_hash: scopeHash,

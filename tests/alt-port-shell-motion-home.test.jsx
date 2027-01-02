@@ -199,7 +199,7 @@ describe("AltTimeline", () => {
   });
 });
 
-describe("Codex findings on #6533", () => {
+describe("Home and its timeline (#6533)", () => {
 
   it("keeps every same-day record of a row reachable behind one control", () => {
     const onOpenItem = vi.fn();
@@ -281,7 +281,7 @@ describe("AltShell phone tab bar", () => {
     expect(container.querySelector(".ugalt")).toHaveClass("ug-has-tabbar");
     expect(tabbar.getByRole("link", { name: "Now" })).toHaveAttribute("aria-current", "page");
     expect(tabbar.getByRole("link", { name: "Messages, 4 waiting" })).toBeInTheDocument();
-    fireEvent.click(tabbar.getByRole("link", { name: "Work, 2 waiting" }));
+    fireEvent.click(tabbar.getByRole("link", { name: "Tasks, 2 waiting" }));
     expect(onNavigate).toHaveBeenCalledWith("tasks", "/m/tasks", "");
     const menu = tabbar.getByRole("button", { name: "Menu" });
     fireEvent.click(menu);

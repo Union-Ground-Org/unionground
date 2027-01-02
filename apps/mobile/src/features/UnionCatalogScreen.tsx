@@ -14,6 +14,7 @@ const copy = {
     disclaimer: 'Public records describe existing unions a campaign might join or affiliate with. Listing a union here is not an endorsement and does not connect your campaign to it.',
     continueLabel: 'Read public downloads', unavailable: 'Catalog unavailable', unavailableBody: 'Public catalog data is not available in this environment. Nothing about your campaign has changed.',
     loading: 'Loading public records…', failed: 'Unable to load public records', retry: 'Try again', empty: 'No matching unions',
+    searchEmpty: 'Enter a union name, a city or a local number first.', searchLimit: 'Use 80 characters or fewer.', firstPage: 'This is the first page.', lastPage: 'This is the last page.',
     previous: 'Previous page', next: 'Next page', results: 'Results', details: 'View union structure & resources', noDetails: 'Registry record; detailed catalog profile unavailable.',
     parents: 'Part of', children: 'Related union bodies', subunits: 'Locals & sub-units', seats: 'Seat outlines',
     splitParentNotice: 'More than one parent body is possible for this organization. This listing does not yet say which.',
@@ -31,6 +32,7 @@ const copy = {
     disclaimer: 'Los registros públicos describen sindicatos existentes a los que una campaña podría unirse o afiliarse. Que un sindicato aparezca aquí no es un respaldo ni conecta su campaña con él.',
     continueLabel: 'Leer descargas públicas', unavailable: 'Catálogo no disponible', unavailableBody: 'El catálogo público no está disponible en este entorno. Nada de su campaña ha cambiado.',
     loading: 'Cargando registros públicos…', failed: 'No se pudieron cargar los registros', retry: 'Reintentar', empty: 'No se encontraron sindicatos',
+    searchEmpty: 'Escribe primero un nombre de sindicato, una ciudad o un número de local.', searchLimit: 'Usa 80 caracteres o menos.', firstPage: 'Esta es la primera página.', lastPage: 'Esta es la última página.',
     previous: 'Página anterior', next: 'Página siguiente', results: 'Resultados', details: 'Ver estructura y recursos del sindicato', noDetails: 'Registro sin perfil detallado disponible.',
     parents: 'Forma parte de', children: 'Organizaciones relacionadas', subunits: 'Locales y subunidades', seats: 'Puestos',
     splitParentNotice: 'Esta organización puede depender de más de un organismo superior. Este listado todavía no indica cuál.',
@@ -130,6 +132,7 @@ export function UnionCatalogScreen({ catalogKey }: { catalogKey?: string }) {
     {!catalogKey && state !== 'unavailable' && <>
       <SearchField value={query} onChangeText={setQuery} placeholder={t.hint} accessibilityLabel={t.search} />
       <Button label={t.go} disabled={state === 'loading' || query.trim().length < 1 || query.trim().length > 80}
+        disabledReason={state === 'loading' ? t.loading : query.trim().length < 1 ? t.searchEmpty : t.searchLimit}
         onPress={() => setRequest({ query: query.trim(), page: 0, attempt: request.attempt + 1 })} />
     </>}
     {state === 'loading' && <Body accessibilityRole="alert">{t.loading}</Body>}
@@ -148,8 +151,8 @@ export function UnionCatalogScreen({ catalogKey }: { catalogKey?: string }) {
           : <Body muted>{t.noDetails}</Body>}
         {row.website && <Button label={`${t.open}: ${row.website.host}`} variant="secondary" onPress={() => openSource(row.website!.href)} />}
       </Card>)}
-      <Button label={t.previous} disabled={request.page === 0} variant="secondary" onPress={() => setRequest((r) => ({ ...r, page: r.page - 1 }))} />
-      <Button label={t.next} disabled={!result.hasNext} variant="secondary" onPress={() => setRequest((r) => ({ ...r, page: r.page + 1 }))} />
+      <Button label={t.previous} disabled={request.page === 0} disabledReason={t.firstPage} variant="secondary" onPress={() => setRequest((r) => ({ ...r, page: r.page - 1 }))} />
+      <Button label={t.next} disabled={!result.hasNext} disabledReason={t.lastPage} variant="secondary" onPress={() => setRequest((r) => ({ ...r, page: r.page + 1 }))} />
     </>}
     {state === 'ready' && catalogKey && !details && <StateMessage title={t.notFound} body={t.notFoundBody} />}
     {state === 'ready' && details && <>

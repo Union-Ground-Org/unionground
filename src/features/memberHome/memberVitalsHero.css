@@ -1,0 +1,170 @@
+/* Member Home's Vitals hero on the website (MemberVitalsHero.jsx).
+   Imported by the hero, so it ships with Home's route sheet. The card is
+   Home's own card surface (.fern-home-card); the ring colours are the first
+   three series colours, every word is ink. As in the phone apps, it takes the
+   overview's whole first row and the three stat cards share the row under it. */
+.fern-home-stats:has(> .member-vitals) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+/* A narrow Home keeps its two stat columns (fernHome.css). */
+@container (max-width: 530px) {
+  .fern-home-stats:has(> .member-vitals) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.fern-home-stats > .member-vitals {
+  grid-column: 1 / -1;
+  grid-row: span 3;
+  margin-bottom: 16px;
+}
+
+.member-vitals {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.member-vitals__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+}
+
+.member-vitals__dial {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 168px;
+  height: 168px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sg-radius-round);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+button.member-vitals__dial { cursor: pointer; }
+
+.member-vitals__dial svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+
+.member-vitals__track { stroke: var(--secondary); }
+.member-vitals__arc { stroke-linecap: round; }
+.member-vitals__ring--meetings .member-vitals__arc,
+.member-vitals__row--meetings .member-vitals__swatch { stroke: var(--chart-series-1); background: var(--chart-series-1); }
+.member-vitals__ring--votes .member-vitals__arc,
+.member-vitals__row--votes .member-vitals__swatch { stroke: var(--chart-series-2); background: var(--chart-series-2); }
+.member-vitals__ring--surveys .member-vitals__arc,
+.member-vitals__row--surveys .member-vitals__swatch { stroke: var(--chart-series-3); background: var(--chart-series-3); }
+
+.member-vitals__center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 74px;
+  height: 74px;
+  padding: 4px;
+  border-radius: 50%;
+  /* Glass can make --card transparent. The semantic canvas stays opaque in
+     every look. Its 37px radius stays inside the surveys ring's 38px hole,
+     leaving every track and arc visible. */
+  background: var(--background);
+  color: var(--foreground);
+  text-align: center;
+  pointer-events: none;
+}
+
+.member-vitals__center strong {
+  /* Fit the localized balance inside the clear hole, with no lost digits.
+     Tighter numeric spacing preserves the 11px floor for long balances. */
+  font-size: clamp(11px, calc(104px / var(--vitals-characters, 1)), 22px);
+  font-weight: 650;
+  letter-spacing: clamp(-0.16em, calc(0.36em - 0.04em * var(--vitals-characters, 1)), -0.08em);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.member-vitals__center > span {
+  width: 60px;
+  color: var(--foreground);
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.member-vitals__legend {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 4px;
+  min-width: 0;
+  max-width: 360px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.member-vitals__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--sg-radius-sm);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+}
+
+button.member-vitals__row { cursor: pointer; }
+button.member-vitals__row:hover { background: var(--secondary); }
+
+.member-vitals__swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--sg-radius-round);
+}
+
+.member-vitals__words {
+  display: grid;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.member-vitals__words strong { font-weight: 650; }
+.member-vitals__words span { color: var(--foreground); font-variant-numeric: tabular-nums; }
+
+.member-vitals .member-vitals__note { margin: 0; }
+
+/* The rings sweep round as the card arrives (ChartArrival sets data-arrival),
+   one after another at the meters' timing. Waiting, an arc is hidden; under
+   reduced motion and in print it is always drawn finished. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-arrival="waiting"] .member-vitals__arc { opacity: 0; }
+  [data-arrival="playing"] .member-vitals__arc {
+    animation: member-vitals-sweep var(--sg-motion-duration-arrive-meter) var(--sg-motion-ease-arrive) backwards;
+    animation-delay: calc(var(--arrive-i, 0) * var(--sg-motion-stagger-arrive-meter));
+  }
+}
+
+@keyframes member-vitals-sweep {
+  from { stroke-dashoffset: var(--vitals-pct); }
+}

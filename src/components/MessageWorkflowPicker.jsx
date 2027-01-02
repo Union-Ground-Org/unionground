@@ -1,17 +1,16 @@
 import { useRef } from "react";
 import { MESSAGE_WORKFLOWS } from "../lib/messageWorkflow.js";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { messageWorkflowPickerCopyFor } from "../lib/messageWorkflowPickerCopy.js";
 
-// The roles announce "radio button, N of 3", so the arrows have to work: a
+// The two Messages layouts, Sections and Newest first (the three
+// workflows are retired). The roles announce "radio button, N of 2", so the arrows have to work: a
 // radiogroup is ONE tab stop whose arrow, Home and End keys move focus and the
 // choice together. Without that, a member who hears the role and reaches for
 // ArrowDown gets nothing and has to Tab through every card instead.
 const ARROW_STEPS = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
 export function MessageWorkflowPicker({ value, onChange, compact = false, legendId = null }) {
-  const { t, lang } = useLang();
-  const pickerCopy = messageWorkflowPickerCopyFor(lang);
+  const { t } = useLang();
   const optionRefs = useRef([]);
   const selectedIndex = MESSAGE_WORKFLOWS.findIndex((workflow) => workflow.key === value);
   // An unrecognised value must not leave the group unreachable by Tab.
@@ -53,12 +52,8 @@ export function MessageWorkflowPicker({ value, onChange, compact = false, legend
             <span className="message-workflow-option__number" aria-hidden="true">{workflow.number}</span>
             <span className="message-workflow-option__copy">
               {workflow.recommended && <span className="message-workflow-option__recommended">{t("inbox.workflow.defaultBadge")}</span>}
-              <strong>{t(workflow.labelKey)}</strong>
-              <small>{t(workflow.summaryKey)}</small>
-              {!compact && <span className="message-workflow-option__tradeoffs">
-                <span><b>{t("inbox.workflow.proLabel")}</b> {pickerCopy.pro[workflow.key] ?? t(workflow.proKey)}</span>
-                <span><b>{pickerCopy.conLabel}</b> {t(workflow.conKey)}</span>
-              </span>}
+              <strong>{t(`inbox.workflow.${workflow.key}.title`)}</strong>
+              <small>{t(`inbox.workflow.${workflow.key}.summary`)}</small>
             </span>
           </button>
         );

@@ -4,10 +4,25 @@ import { createActor } from "../src/features/integrations/authorization.js";
 import { IntegrationControlPlane } from "../src/features/integrations/IntegrationControlPlane.jsx";
 import { createIntegrationControlStore } from "../src/features/integrations/store.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { formatDateTimeWithZone } from "../src/lib/i18n/zonedDates.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+import { expectRefusedEveryWay } from "./helpers/blockedPress.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
+// Record 12826 (U09-88): a job's status is a chip inside its line, so the
+// line is matched by its whole text.
+const jobLine = (text) => (_content, element) => Boolean(element?.classList?.contains("integration-job"))
+  && (text instanceof RegExp ? text.test(element.textContent.replace(/\s+/gu, " ").trim()) : element.textContent.replace(/\s+/gu, " ").trim() === text);
+
 
 const ORG_A = "11111111-1111-4111-8111-111111111111";
+// #12771: the delivery history is a table (when, event, result, attempts, sent
+// to); each row reads as "event · result · sent to" as the list line used to.
+function historyLines(container) {
+  const region = within(container).getByRole("region", { name: /Webhook delivery history|Historial de envíos de webhook/u });
+  return within(region).getAllByRole("row").slice(1).map((row) => [row.cells[1], row.cells[2], row.cells[4]].map((cell) => cell.textContent).join(" · "));
+}
 const JORDAN_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 function admin() {
@@ -77,6 +92,37 @@ describe("integration control plane UI", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Rotate / })).not.toBeInTheDocument());
   });
 
+  it.each([
+    { lang: "en", field: "Key name", submit: "Issue key", message: "Enter a name for the key (up to 80 characters)." },
+    { lang: "es", field: "Nombre de la clave", submit: "Emitir clave", message: "Escribe un nombre para la clave (hasta 80 caracteres)." },
+  ])("explains invalid API key names beside the field in $lang", async ({ lang, field, submit, message }) => {
+    const store = createIntegrationControlStore();
+    const issueApiKey = vi.spyOn(store, "issueApiKey");
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
+
+    const name = await screen.findByRole("textbox", { name: field });
+    const form = name.closest("form");
+    const button = within(form).getByRole("button", { name: submit });
+    for (const value of ["", "   ", "x".repeat(81)]) {
+      fireEvent.change(name, { target: { value } });
+      fireEvent.click(button);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(within(form).getByRole("alert")).toHaveTextContent(message);
+      expect(name).toBeRequired();
+      expect(name).toHaveAccessibleDescription(message);
+      expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveFocus();
+      expect(name).toHaveValue(value);
+    }
+    expect(issueApiKey).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: "Tamarack reports" } });
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    expect(name).not.toHaveAttribute("aria-invalid");
+    expect(name).toHaveAccessibleDescription(message);
+  });
+
   it("runs provider, job, and webhook controls through the bounded harness", async () => {
     const store = createIntegrationControlStore();
     render(<IntegrationControlPlane store={store} actor={admin()} notice="No live credentials are configured." />);
@@ -87,14 +133,14 @@ describe("integration control plane UI", () => {
     await waitFor(() => expect(within(twilioRow).getByText(/Setup requested ·/)).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "Queue SMS readiness check" }));
-    expect(await screen.findByText(/Readiness check · Waiting to run/)).toBeInTheDocument();
+    expect(await screen.findByText(jobLine(/Readiness check · Waiting to run/))).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Run next job" }));
-    expect(await screen.findByText(/Readiness check · Done/)).toBeInTheDocument();
+    expect(await screen.findByText(jobLine(/Readiness check · Done/))).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("https://hooks.example.com/union-ground"), {
       target: { value: "https://hooks.example.com/control-plane" },
     });
-    const eventCheckbox = screen.getByRole("checkbox", { name: "case.opened" });
+    const eventCheckbox = screen.getByRole("checkbox", { name: "Issue opened" });
     fireEvent.click(eventCheckbox);
     fireEvent.click(eventCheckbox);
     fireEvent.click(eventCheckbox);
@@ -108,13 +154,97 @@ describe("integration control plane UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
 
     fireEvent.click(screen.getByRole("button", { name: /^Send test event / }));
-    expect(await screen.findByText(/case\.opened · ok · hooks\.example\.com/)).toBeInTheDocument();
+    await waitFor(() => expect(historyLines(document.body)).toContain("Issue opened · Delivered · hooks.example.com"));
     fireEvent.click(screen.getByRole("button", { name: /^Pause / }));
     expect(await screen.findByRole("button", { name: /^Resume / })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Resume / }));
     expect(await screen.findByRole("button", { name: /^Pause / })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Remove / }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ["en", true, "Pause", "Resume", "Test endpoint paused."],
+    ["en", false, "Resume", "Pause", "Test endpoint resumed."],
+    ["es", true, "Pausar", "Reanudar", "Endpoint de prueba en pausa."],
+    ["es", false, "Reanudar", "Pausar", "Endpoint de prueba reanudado."],
+  ])("confirms the webhook state change for %s (previously active: %s)", async (lang, active, label, nextLabel, receipt) => {
+    const store = createIntegrationControlStore();
+    const actor = admin();
+    const url = "https://hooks.example.com/sample";
+    const { webhook } = await store.createWebhook(actor, { url, events: ["case.opened"] });
+    if (!active) await store.toggleWebhook(actor, { webhookId: webhook.id, active: false });
+
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={actor} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: `${label} ${url}` }));
+
+    expect(await screen.findByRole("button", { name: `${nextLabel} ${url}` })).toBeInTheDocument();
+    expect(await screen.findByText(receipt)).toHaveAttribute("aria-live", "polite");
+  });
+
+  it.each([
+    ["en", "Turn off", "Request again", "requested", "Integration turned off."],
+    ["en", "Request again", "Turn off", "disabled", "Setup requested again."],
+    ["es", "Desactivar", "Solicitar de nuevo", "requested", "Integración desactivada."],
+    ["es", "Solicitar de nuevo", "Desactivar", "disabled", "Alta solicitada de nuevo."],
+  ])("confirms the provider action %s / %s", async (lang, label, nextLabel, startingStatus, receipt) => {
+    const store = createIntegrationControlStore();
+    const actor = admin();
+    await store.requestActivation(actor, { provider: "twilio" });
+    if (startingStatus === "disabled") {
+      await store.setProviderStatus(actor, { provider: "twilio", status: startingStatus });
+    }
+
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={actor} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: `${label} SMS (Twilio)` }));
+
+    expect(await screen.findByRole("button", { name: `${nextLabel} SMS (Twilio)` })).toBeInTheDocument();
+    expect(screen.getByText(receipt)).toHaveAttribute("aria-live", "polite");
+  });
+
+  it.each([
+    ["en", "Remove", "Test endpoint removed."],
+    ["es", "Eliminar", "Endpoint de prueba eliminado."],
+  ])("confirms removing a test endpoint (%s)", async (lang, label, receipt) => {
+    const store = createIntegrationControlStore();
+    const actor = admin();
+    const url = "https://hooks.example.com/sample";
+    await store.createWebhook(actor, { url, events: ["case.opened"] });
+
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={actor} /></LanguageProvider>);
+    const removeButton = await screen.findByRole("button", { name: `${label} ${url}` });
+    fireEvent.click(removeButton);
+
+    await waitFor(() => expect(removeButton).not.toBeInTheDocument());
+    expect(screen.getByText(receipt)).toHaveAttribute("aria-live", "polite");
+  });
+
+  it.each([
+    ["en", "Find a worker", "Search", "Message", "Enter at least 2 characters to search for a worker.", "0 of 1,600 characters used", "4 of 1,600 characters used"],
+    ["es", "Buscar trabajador", "Buscar", "Mensaje", "Escribe al menos 2 caracteres para buscar a un trabajador.", "0 de 1600 caracteres usados", "4 de 1600 caracteres usados"],
+  ])("explains the SMS search and message limits (%s)", async (lang, searchLabel, buttonLabel, messageLabel, reason, initialCount, typedCount) => {
+    const store = twilioConnectedStore();
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
+    const search = await screen.findByRole("searchbox", { name: searchLabel });
+    const button = screen.getByRole("button", { name: buttonLabel, exact: true });
+    fireEvent.change(search, { target: { value: " J " } });
+    expectRefusedEveryWay(button, reason, () => store.searchSmsRecipients.mock.calls.length > 0);
+    fireEvent.change(search, { target: { value: "Jo" } });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(button);
+    await screen.findByRole("option", { name: /Jordan Lee/ });
+    expect(store.searchSmsRecipients).toHaveBeenCalledTimes(1);
+
+    const message = screen.getByRole("textbox", { name: messageLabel, exact: true });
+    expect(message).toHaveAttribute("maxlength", "1600");
+    expect(message).toHaveAccessibleDescription(initialCount);
+    const counter = screen.getByText(initialCount);
+    expect(counter).not.toHaveAttribute("role");
+    expect(counter).not.toHaveAttribute("aria-live");
+    fireEvent.change(message, { target: { value: "Hola" } });
+    expect(counter).toHaveTextContent(typedCount);
+    expect(message).toHaveAccessibleDescription(typedCount);
+    expect(store.sendSms).not.toHaveBeenCalled();
   });
 
   it("submits a connected Twilio message through the shipped operator action", async () => {
@@ -178,11 +308,11 @@ describe("integration control plane UI", () => {
     fireEvent.click(within(twilioRow).getByRole("button", { name: "Request setup SMS (Twilio)" }));
     await waitFor(() => expect(within(twilioRow).getByText(/Setup requested ·/)).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Queue SMS readiness check" }));
-    expect(await screen.findByText(/Readiness check · Waiting to run/)).toBeInTheDocument();
+    expect(await screen.findByText(jobLine(/Readiness check · Waiting to run/))).toBeInTheDocument();
     const original = store.runNextJob.bind(store);
     const runNextJob = vi.spyOn(store, "runNextJob").mockImplementation(original);
     await expectHeldWriteFocus(runNextJob, screen.getByRole("button", { name: "Run next job" }));
-    expect(await screen.findByText(/Readiness check · Done/)).toBeInTheDocument();
+    expect(await screen.findByText(jobLine(/Readiness check · Done/))).toBeInTheDocument();
     expect(runNextJob).toHaveBeenCalledTimes(1);
   });
 
@@ -405,7 +535,7 @@ describe("integration control plane UI", () => {
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     expect(await screen.findByText("Alex Rivera")).toBeInTheDocument();
     expect(screen.getAllByText(/8 sends · 5 opens · 2 clicks/)).toHaveLength(2);
-    expect(screen.getByText(/most recent 300 provider activities/)).toBeInTheDocument();
+    expect(screen.getByText(/up to 300 Constant Contact email activities per matched worker/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sync up to 25 workers" }));
     await waitFor(() => expect(syncConstantContact).toHaveBeenCalledWith(admin(), { limit: 25 }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect" })).toBeEnabled());
@@ -413,7 +543,7 @@ describe("integration control plane UI", () => {
     await waitFor(() => expect(disconnectConstantContact).toHaveBeenCalledWith(admin()));
   });
 
-  // #6277 (#5813 round 10, finding 3): the control read returns null totals
+  // #6277 (#5813): the control read returns null totals
   // for a platform organization; the card must say they are withheld, not
   // render a measured zero, and an ordinary union's zero stays zero.
   it("shows withheld Constant Contact totals as withheld and keeps a measured zero", async () => {
@@ -440,16 +570,13 @@ describe("integration control plane UI", () => {
 
   // UX-UG-CONSTANT-CONTACT-RAW-ISO-TIMESTAMPS-AND-STATUS-20260920. The card
   // used to interpolate the store's ISO instants and the provider's own status
-  // token straight into the DOM, so a Spanish administrator read machine UTC
-  // stamps and English words beside translated labels. Expected values come from
-  // the shared formatter rather than literal strings: the runner's time zone is
-  // not pinned, and the point of the record is that the card agrees with that one
-  // locale source rather than inventing its own.
-  it("localizes Constant Contact stamps and sync statuses instead of printing provider ISO and tokens", async () => {
-    const LAST_SYNC = "2026-08-30T12:00:00Z";
-    const RUN_FINISHED = "2026-08-30T11:59:00Z";
-    const LAST_ACTIVITY = "2026-08-29T12:00:00Z";
-    const LAST_DELIVERY = "2026-08-28T09:15:00Z";
+  // token straight into the DOM. Check the group's date and time, including
+  // a late sync that falls on New Year's Day in another browser zone.
+  it("localizes integration stamps in the group zone and translates sync statuses", async () => {
+    const LAST_SYNC = "2026-12-31T23:30:00Z";
+    const RUN_FINISHED = "2026-12-31T23:29:00Z";
+    const LAST_ACTIVITY = "2026-12-30T23:15:00Z";
+    const LAST_DELIVERY = "2026-12-29T23:00:00Z";
     const baseStore = createIntegrationControlStore();
     const data = baseStore.getSnapshot(admin()).data;
     const store = {
@@ -501,16 +628,11 @@ describe("integration control plane UI", () => {
     );
     expect(await screen.findByText("Alex Rivera")).toBeInTheDocument();
 
-    for (const [value, label] of [
-      [LAST_SYNC, "Última sincronización"],
-      [RUN_FINISHED, "sync run"],
-      [LAST_ACTIVITY, "last activity"],
-      [LAST_DELIVERY, "webhook delivery"],
+    for (const stamp of [
+      "31 dic 2026, 6:30 p. m. EST", "31 dic 2026, 6:29 p. m. EST",
+      "30 dic 2026, 6:15 p. m. EST", "29 dic 2026, 6:00 p. m. EST",
     ]) {
-      const formatted = formatDateTimeWithZone(value, "es");
-      expect(formatted).not.toBe("");
-      expect(document.body.textContent, label).toContain(formatted);
-      expect(document.body.textContent, label).not.toContain(value);
+      expect.soft(spanish.container).toHaveTextContent(stamp);
     }
 
     expect(screen.getByText("Correcta")).toBeInTheDocument();
@@ -520,10 +642,15 @@ describe("integration control plane UI", () => {
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
     spanish.unmount();
 
-    render(<LanguageProvider lang="en"><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
+    const english = render(<LanguageProvider lang="en"><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
     expect(await screen.findByText("Success")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
-    expect(document.body.textContent).toContain(formatDateTimeWithZone(LAST_SYNC, "en"));
+    for (const stamp of [
+      "Dec 31, 2026, 6:30 PM EST", "Dec 31, 2026, 6:29 PM EST",
+      "Dec 30, 2026, 6:15 PM EST", "Dec 29, 2026, 6:00 PM EST",
+    ]) {
+      expect.soft(english.container).toHaveTextContent(stamp);
+    }
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
   });
 
@@ -569,7 +696,7 @@ describe("integration control plane UI", () => {
     fireEvent.click(within(twilioRow).getByRole("button", { name: "Enable campaign controls" }));
     expect(await within(twilioRow).findByRole("button", { name: "Disable for this campaign" })).toBeEnabled();
     fireEvent.click(within(twilioRow).getByRole("button", { name: "Disable for this campaign" }));
-    await waitFor(() => expect(within(twilioRow).getByRole("button", { name: "Disable for this campaign" })).toBeDisabled());
+    await waitFor(() => expect(within(twilioRow).getByRole("button", { name: "Disable for this campaign" })).toHaveAttribute("aria-disabled", "true"));
   });
 
   it("saves a Twilio campaign sending number and keeps it across campaign status changes", async () => {
@@ -629,6 +756,33 @@ describe("integration control plane UI", () => {
     }
   });
 
+  it.each([
+    ["en", "Add test endpoint", ["Worker invited", "Worker profile updated", "Issue opened", "Issue updated", "Broadcast published", "Event check-in", "One-on-one scheduled"]],
+    ["es", "Agregar endpoint de prueba", ["Se invitó a un trabajador", "Se actualizó el perfil de un trabajador", "Se abrió un asunto", "Se actualizó un asunto", "Se publicó un comunicado", "Se registró la asistencia a un evento", "Se programó una reunión individual"]],
+  ])("localizes webhook event names and preserves the selected event code in %s", async (lang, submit, labels) => {
+    const baseStore = createIntegrationControlStore();
+    const data = baseStore.getSnapshot(admin()).data;
+    const createWebhook = vi.fn(async () => ({ ok: true }));
+    const store = {
+      ...baseStore,
+      createWebhook,
+      getSnapshot: () => ({ ok: true, data: {
+        ...data,
+        webhooks: [{ id: "hook", url: "https://hooks.example.com/pilot", events: ["case.opened", "case.updated"], active: true }],
+        deliveries: [{ id: "delivery", eventName: "case.updated", status: "ok", destinationHost: "hooks.example.com" }],
+      } }),
+    };
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
+    const card = (await screen.findByText("https://hooks.example.com/pilot")).closest("article");
+    expect(within(card).getByText(`${labels[2]}, ${labels[3]}`)).toBeInTheDocument();
+    expect(historyLines(card).some((line) => line.startsWith(`${labels[3]} ·`) && line.endsWith(" · hooks.example.com"))).toBe(true);
+    for (const label of labels) expect(within(card).getByRole("checkbox", { name: label })).toBeEnabled();
+    fireEvent.change(within(card).getByLabelText("Endpoint"), { target: { value: "https://hooks.example.com/new" } });
+    fireEvent.click(within(card).getByRole("checkbox", { name: labels[3] }));
+    fireEvent.click(within(card).getByRole("button", { name: submit }));
+    await waitFor(() => expect(createWebhook).toHaveBeenCalledWith(expect.anything(), { url: "https://hooks.example.com/new", events: ["case.updated"] }));
+  });
+
   it("loads an older bounded webhook-delivery page", async () => {
     const baseStore = createIntegrationControlStore();
     const data = baseStore.getSnapshot(admin()).data;
@@ -654,7 +808,7 @@ describe("integration control plane UI", () => {
     };
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Load older deliveries" }));
-    expect(await screen.findByText(/case\.updated · failed · old\.example/)).toBeInTheDocument();
+    await waitFor(() => expect(historyLines(document.body)).toContain("Issue updated · Failed · old.example"));
     expect(screen.queryByRole("button", { name: "Load older deliveries" })).not.toBeInTheDocument();
   });
 
@@ -684,7 +838,7 @@ describe("integration control plane UI", () => {
     };
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Load older jobs" }));
-    expect(await screen.findByText(/SMS delivery update · Delivered/)).toBeInTheDocument();
+    expect(await screen.findByText(jobLine(/SMS delivery update · Delivered/))).toBeInTheDocument();
     expect(listIntegrationJobs).toHaveBeenCalledWith(admin(), {
       beforeCreatedAt: "2026-08-24T00:00:00.000Z",
       beforeId: "job-new",
@@ -711,7 +865,7 @@ describe("integration control plane UI", () => {
       retryJob: () => ({ ok: false, reason: "job_not_found" }),
     };
     const { rerender, unmount } = render(<IntegrationControlPlane store={fakeStore} actor={admin()} />);
-    const labels = ["Not set up", "Setup requested", "Configured", "Connected", "Needs attention", "Revoked", "Disabled", "custom", "other"];
+    const labels = ["Not set up", "Setup requested", "Configured", "Connected", "Needs attention", "Revoked", "Disabled"];
     // The catalogue lists fewer providers than there are statuses to show (the
     // CBA ingest entry is gone), so the statuses that found no row the first
     // time are shown on a second pass over the same rows.
@@ -719,7 +873,7 @@ describe("integration control plane UI", () => {
     for (const label of shown) {
       expect(await screen.findByText(new RegExp(`${label} ·`))).toBeInTheDocument();
     }
-    const remaining = statuses.slice(data.providers.length);
+    const remaining = statuses.slice(0, labels.length).slice(data.providers.length);
     expect(remaining.length + shown.length).toBe(labels.length);
     if (remaining.length) {
       const second = { ...snapshot, providers: data.providers.map((row, index) => ({ ...row, status: remaining[index] ?? "unset" })) };
@@ -728,8 +882,10 @@ describe("integration control plane UI", () => {
         expect(await screen.findByText(new RegExp(`${label} ·`))).toBeInTheDocument();
       }
     }
+    // Every status the catalogue does not name reads the same way.
+    expect(screen.getAllByText(/^Status unavailable ·/)).toHaveLength(Math.max(0, data.providers.length - labels.length));
     expect(screen.getAllByRole("button", { name: "Retry SMS (Twilio) Readiness check" })).toHaveLength(1);
-    expect(screen.getByText("provider_rejected")).toBeVisible();
+    expect(screen.getByText("The connected service declined the request.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry SMS (Twilio) Readiness check" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be completed");
     unmount();
@@ -750,13 +906,13 @@ describe("integration control plane UI", () => {
     const steward = createActor({
       userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       selectedOrganizationId: ORG_A,
-      roles: ["committee worker"],
+      roles: ["steward"],
       membershipStatus: "active",
       mfaSatisfied: true,
     });
     render(<IntegrationControlPlane store={store} actor={steward} />);
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(/administrator or president/i);
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(/Admin or campaign chair/i);
     });
     expect(screen.queryByRole("button", { name: "Issue key" })).not.toBeInTheDocument();
   });
@@ -805,20 +961,68 @@ describe("integration control plane UI", () => {
     };
   }
 
+  it.each([
+    ["en", "Jobs", "The other service took too long to respond.", "The connection was revoked.", "The reason is unavailable."],
+    ["es", "Tareas", "El otro servicio tardó demasiado en responder.", "Se revocó la conexión.", "No se conoce el motivo."],
+  ])("explains background job reasons without printing provider codes (%s)", async (lang, tab, timeout, revoked, unknown) => {
+    const base = confirmingStore();
+    const data = base.getSnapshot().data;
+    const jobs = ["connect_timeout", "token_revoked", "unknown_provider_code", null].map((errorCode, index) => ({
+      ...data.jobs[0], id: `job-${index}`, errorCode,
+    }));
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={{ ...base, getSnapshot: () => ({ ok: true, data: { ...data, jobs } }) }} actor={admin()} /></LanguageProvider>);
+    const jobsCard = await waitFor(() => {
+      const card = document.getElementById("integration-jobs");
+      expect(card).toBeInTheDocument();
+      return within(card);
+    });
+    expect(jobsCard.getByRole("heading", { name: tab })).toBeInTheDocument();
+    expect(jobsCard.getByText(timeout)).toBeInTheDocument();
+    expect(jobsCard.getByText(revoked)).toBeInTheDocument();
+    expect(jobsCard.getAllByText(unknown)).toHaveLength(1);
+    expect(document.getElementById("integration-jobs").textContent).not.toMatch(/connect_timeout|token_revoked|unknown_provider_code/);
+  });
+
   function expectTopConfirmation(text) {
     const line = screen.getByText(text);
-    expect(line).toHaveAttribute("role", "status");
+    expect(line).toHaveAttribute("aria-live", "polite");
     expect(line.closest("#integration-jobs")).toBeNull();
     const providers = document.getElementById("integration-providers");
     expect(line.compareDocumentPosition(providers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
+
+  it.each([
+    ["en", "disconnectConstantContact", "Disconnect", "Constant Contact disconnected.", "The integration change could not be completed."],
+    ["es", "disconnectConstantContact", "Desconectar", "Se desconectó Constant Contact.", "No se pudo completar el cambio de integración."],
+    ["en", "revokeApiKey", "Revoke Reporting", "API key revoked.", "The integration change could not be completed."],
+    ["es", "revokeApiKey", "Revocar Reporting", "Se revocó la clave de API.", "No se pudo completar el cambio de integración."],
+  ])("confirms a successful %s %s and never confirms a refusal", async (lang, action, buttonName, confirmation, failure) => {
+    const base = confirmingStore();
+    const data = { ...base.getSnapshot().data, apiKeys: [{ id: "key-1", name: "Reporting", keyPrefix: "ug_test" }] };
+    const perform = vi.fn()
+      .mockResolvedValueOnce({ ok: false, reason: "persistence_unavailable" })
+      .mockResolvedValueOnce({ ok: true });
+    const store = { ...base, getSnapshot: () => ({ ok: true, data }), [action]: perform };
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
+
+    const button = await screen.findByRole("button", { name: buttonName });
+    fireEvent.click(button);
+    expect(await screen.findByText(failure)).toHaveAttribute("role", "alert");
+    expect(screen.queryByText(confirmation)).not.toBeInTheDocument();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText(confirmation);
+    expectTopConfirmation(confirmation);
+    expect(screen.queryByText(failure)).not.toBeInTheDocument();
+    expect(perform).toHaveBeenCalledTimes(2);
+  });
 
   it("confirms Request setup, Sync, Retry and Run next job at the top of the page", async () => {
     const store = confirmingStore();
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     const line = await waitFor(() => { const node = document.querySelector(".xus-note--live"); expect(node).not.toBeNull(); return node; });
     // Mounted, empty, before any action: its text changes, the node stays.
-    expect(line).toHaveAttribute("role", "status");
+    expect(line).toHaveAttribute("aria-live", "polite");
     expect(line).toHaveTextContent("");
     fireEvent.click(await screen.findByRole("button", { name: "Request setup SMS (Twilio)" }));
     await screen.findByText("Setup requested.");
@@ -849,18 +1053,18 @@ describe("integration control plane UI", () => {
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     const url = await screen.findByPlaceholderText("https://hooks.example.com/union-ground");
     fireEvent.change(url, { target: { value: "https://hooks.example.com/fictional" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "case.opened" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Issue opened" }));
     fireEvent.click(screen.getByRole("button", { name: "Add test endpoint" }));
     await waitFor(() => expect(createWebhook).toHaveBeenCalledTimes(1));
     await screen.findByRole("alert");
     expect(url).toHaveValue("https://hooks.example.com/fictional");
-    expect(screen.getByRole("checkbox", { name: "case.opened" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Issue opened" })).toBeChecked();
     expect(screen.queryByText("Test endpoint added.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add test endpoint" }));
     await screen.findByText("Test endpoint added.");
     expectTopConfirmation("Test endpoint added.");
     expect(url).toHaveValue("");
-    expect(screen.getByRole("checkbox", { name: "case.opened" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Issue opened" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
     fireEvent.click(screen.getByRole("button", { name: /^Send test event / }));
     await screen.findByText("Test event queued.");
@@ -870,7 +1074,7 @@ describe("integration control plane UI", () => {
   it("confirms in Spanish", async () => {
     render(<LanguageProvider lang="es"><IntegrationControlPlane store={confirmingStore()} actor={admin()} /></LanguageProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Solicitar alta SMS (Twilio)" }));
-    expect(await screen.findByText("Alta solicitada.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Alta solicitada.")).toHaveAttribute("aria-live", "polite");
   });
 
   // #9936 amend: the route answers after the sync, so ok means it finished;
@@ -880,7 +1084,7 @@ describe("integration control plane UI", () => {
     store.syncConstantContact.mockResolvedValueOnce({ ok: true, skipped: "no_queued_job" });
     render(<IntegrationControlPlane store={store} actor={admin()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sync up to 25 workers" }));
-    expect(await screen.findByText("Nothing was synced.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Nothing was synced.")).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByText("Sync finished.")).toBeNull();
   });
 
@@ -891,7 +1095,7 @@ describe("integration control plane UI", () => {
     render(<IntegrationControlPlane store={{ ...base, createWebhook }} actor={admin()} />);
     const url = await screen.findByPlaceholderText("https://hooks.example.com/union-ground");
     fireEvent.change(url, { target: { value: "https://hooks.example.com/first" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "case.opened" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Issue opened" }));
     fireEvent.click(screen.getByRole("button", { name: "Add test endpoint" }));
     await waitFor(() => expect(createWebhook).toHaveBeenCalledTimes(1));
     // The address is edited while the add is still running; the events are not.
@@ -899,7 +1103,7 @@ describe("integration control plane UI", () => {
     await act(async () => { finish(); });
     await screen.findByText("Test endpoint added.");
     expect(url).toHaveValue("https://hooks.example.com/second");
-    expect(screen.getByRole("checkbox", { name: "case.opened" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Issue opened" })).not.toBeChecked();
   });
 
   it("scrolls the confirmation into view only when it is set off screen", async () => {
@@ -912,11 +1116,12 @@ describe("integration control plane UI", () => {
       line.getBoundingClientRect = () => ({ top: -120, bottom: -100, left: 0, right: 0, width: 0, height: 20 });
       fireEvent.click(await screen.findByRole("button", { name: "Request setup SMS (Twilio)" }));
       await screen.findByText("Setup requested.");
-      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
       expect(scroll.mock.contexts.every((node) => node === line)).toBe(true);
       scroll.mockClear();
       line.getBoundingClientRect = () => ({ top: 10, bottom: 30, left: 0, right: 0, width: 0, height: 20 });
-      fireEvent.click(screen.getByRole("button", { name: "Run next job" }));
+      // Flush the visibility effect before asserting it chose not to scroll.
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Run next job" })); });
       await screen.findByText("The next queued job was processed.");
       expect(scroll).not.toHaveBeenCalled();
     } finally {
@@ -930,16 +1135,30 @@ describe("integration control plane UI", () => {
 // and "the scheduled dispatcher" to a union president. Fictional store only.
 describe("integrations page in plain words (#9942)", () => {
   it.each([
+    ["en", "Once your organization sets up this service, you can connect a work calendar to check availability and see when events start and end. Event titles, attendees, and locations aren’t imported."],
+    ["es", "Cuando tu organización configure este servicio, puedes conectar un calendario de trabajo para consultar tu disponibilidad y saber cuándo empiezan y terminan los eventos. No se importan títulos, asistentes ni ubicaciones."],
+  ])("explains what connecting either calendar shares in %s", async (lang, description) => {
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={createIntegrationControlStore()} actor={admin()} /></LanguageProvider>);
+    const google = (await screen.findByText("Google Calendar")).closest("li");
+    const microsoft = screen.getByText("Microsoft Calendar").closest("li");
+    expect.soft(google).toHaveTextContent(description);
+    expect(microsoft).toHaveTextContent(description);
+  });
+
+  it.each([
     ["en", { tab: "Connections", unset: "Not set up · Not in use", request: "Request setup SMS (Twilio)", requested: "Setup requested · Not in use",
+      help: "See which services your organization uses. Don’t paste passwords or access keys here.",
       webhooks: "Webhooks", apiKeys: "API keys", summary: "Webhooks send test events to HTTPS addresses this organization chooses",
       banned: /control plane|Effective|Degraded|dispatcher|Customer (webhooks|API keys)|\bUnset\b/ }],
     ["es", { tab: "Conexiones", unset: "Sin configurar · Sin uso", request: "Solicitar alta SMS (Twilio)", requested: "Alta solicitada · Sin uso",
+      help: "Consulta qué servicios usa tu organización. No pegues contraseñas ni claves de acceso aquí.",
       webhooks: "Webhooks", apiKeys: "Claves de API", summary: "Los webhooks envían eventos de prueba a las direcciones HTTPS elegidas por esta organización",
       banned: /Panel de|Efectivo|Degradado|proceso programado|(Webhooks|Claves de API) del cliente|Effective|control plane/ }],
   ])("names the connections tab, statuses and webhooks plainly (%s)", async (lang, expected) => {
     const store = createIntegrationControlStore();
     const { container } = render(<LanguageProvider lang={lang}><IntegrationControlPlane store={store} actor={admin()} /></LanguageProvider>);
     expect(await screen.findByRole("heading", { name: expected.tab })).toBeInTheDocument();
+    expect(screen.getByText(expected.help)).toBeInTheDocument();
     expect(screen.getAllByText(expected.unset).length).toBeGreaterThan(0);
     expect(screen.getAllByText(expected.webhooks).length).toBeGreaterThan(0);
     expect(screen.getAllByText(expected.apiKeys).length).toBeGreaterThan(0);
@@ -962,10 +1181,14 @@ describe("integrations Jobs tab in plain words (#10033)", () => {
     { id: "job-sms", provider: "twilio", kind: "sms_send", status: "success", providerStatus: "undelivered", attemptCount: 1 },
     { id: "job-probe", provider: "google_calendar", kind: "connection_probe", status: "failed", attemptCount: 1 },
     { id: "job-consent", provider: "twilio", kind: "sms_consent", status: "success", providerStatus: "opt_out", attemptCount: 1 },
+    { id: "job-unknown", provider: "unmapped_service", kind: "unmapped_kind", status: "unmapped_job_status" },
+    { id: "job-provider-status", provider: "twilio", kind: "sms_status", status: "success", providerStatus: "unmapped_provider_status" },
   ];
   it.each([
     ["en", {
       rows: ["Readiness check · Waiting to run", "Contact sync · Stopped retrying", "SMS send · Not delivered", "Connection test · Failed", "SMS consent update · Opted out"],
+      unknownService: "Service name unavailable", unknownRow: "Activity type unavailable · Status unavailable",
+      unknownDelivery: "SMS delivery update · Status unavailable", unknownConnection: "Status unavailable · Not in use",
       retry: "Retry Google Calendar Connection test",
       sub: "Readiness checks, messages and syncs for your connected services.",
       permission: "Admins and Campaign chairs can queue readiness checks with an active organization account and two-step sign-in turned on.",
@@ -973,6 +1196,8 @@ describe("integrations Jobs tab in plain words (#10033)", () => {
       banned: /provider_health|constant_contact_sync|connection_probe|sms_send|\b(queued|undelivered|dead)\b|privacy-minimized|organization worker|persisted health|\bMFA\b|operations/ }],
     ["es", {
       rows: ["Comprobación de preparación · En espera", "Sincronización de contactos · Sin más reintentos", "Envío SMS · No entregado", "Prueba de conexión · Falló", "Cambio de consentimiento SMS · Retiró su consentimiento para recibir SMS"],
+      unknownService: "Nombre del servicio no disponible", unknownRow: "Tipo de actividad no disponible · Estado no disponible",
+      unknownDelivery: "Estado de entrega SMS · Estado no disponible", unknownConnection: "Estado no disponible · Sin uso",
       retry: "Reintentar Google Calendar Prueba de conexión",
       sub: "Comprobaciones, mensajes y sincronizaciones de tus servicios conectados.",
       permission: "Los administradores y la presidencia de campaña pueden agregar comprobaciones con una cuenta activa en la organización y el inicio de sesión en dos pasos activado.",
@@ -981,11 +1206,20 @@ describe("integrations Jobs tab in plain words (#10033)", () => {
   ])("names each job's service, kind and status and explains the tab plainly (%s)", async (lang, expected) => {
     const baseStore = createIntegrationControlStore();
     const data = baseStore.getSnapshot(admin()).data;
-    const snapshotWith = (capabilities) => ({ ...baseStore, getSnapshot: () => ({ ok: true, data: { ...data, jobs, capabilities: { ...data.capabilities, ...capabilities } } }) });
+    const providers = data.providers.map((row) => row.provider === "google_calendar" ? { ...row, status: "unmapped_connection_status" } : row);
+    const snapshotWith = (capabilities) => ({ ...baseStore, getSnapshot: () => ({ ok: true, data: { ...data, providers, jobs, capabilities: { ...data.capabilities, ...capabilities } } }) });
     const first = render(<LanguageProvider lang={lang}><IntegrationControlPlane store={snapshotWith({})} actor={admin()} /></LanguageProvider>);
-    const jobsCard = (await screen.findByText(expected.rows[0])).closest("article");
-    for (const row of expected.rows) expect(within(jobsCard).getByText(row)).toBeInTheDocument();
-    expect(within(jobsCard).getAllByText("SMS (Twilio)")).toHaveLength(3);
+    const jobsCard = (await screen.findByText(jobLine(expected.rows[0]))).closest("article");
+    for (const row of expected.rows) expect(within(jobsCard).getByText(jobLine(row))).toBeInTheDocument();
+    // Record 12826 (U09-88): a failure no longer looks like a success.
+    const toneOf = (row) => [...within(jobsCard).getByText(jobLine(row)).querySelector(".sg-chip").classList].find((name) => /^sg-chip--(?:ok|due|danger|info|neutral)$/u.test(name));
+    expect(expected.rows.map(toneOf)).toEqual(["sg-chip--info", "sg-chip--danger", "sg-chip--danger", "sg-chip--danger", "sg-chip--neutral"]);
+    expect(within(jobsCard).getAllByText("SMS (Twilio)")).toHaveLength(4);
+    const unknownJob = within(jobsCard).getByText(expected.unknownService).closest("li");
+    expect(within(unknownJob).getByText(jobLine(expected.unknownRow))).toBeInTheDocument();
+    expect(within(jobsCard).getByText(jobLine(expected.unknownDelivery))).toBeInTheDocument();
+    expect(screen.getByText(expected.unknownConnection)).toBeInTheDocument();
+    expect(first.container.textContent).not.toMatch(/unmapped_/);
     expect(within(jobsCard).getByText("Constant Contact")).toBeInTheDocument();
     expect(within(jobsCard).getByRole("button", { name: expected.retry })).toBeInTheDocument();
     expect(within(jobsCard).getByText(new RegExp(expected.sub))).toBeInTheDocument();
@@ -994,8 +1228,80 @@ describe("integrations Jobs tab in plain words (#10033)", () => {
     first.unmount();
 
     render(<LanguageProvider lang={lang}><IntegrationControlPlane store={snapshotWith({ jobsWrite: false })} actor={admin()} /></LanguageProvider>);
-    const readOnlyCard = (await screen.findByText(expected.rows[0])).closest("article");
+    const readOnlyCard = (await screen.findByText(jobLine(expected.rows[0]))).closest("article");
     expect(within(readOnlyCard).getByText(expected.worker)).toBeInTheDocument();
     expect(readOnlyCard.textContent).not.toMatch(expected.banned);
+  });
+});
+
+// UX-UG-INTEGRATIONS-WEBHOOKS-KEYS-AND-CONSTANT-CONTACT-SPEAK-ENGINEER-20261125
+// (#10057, B-56 of #9529): the Webhooks, API keys and Constant Contact tabs read
+// "case.updated · failed", "last dead", "Reserved event filters", "Only the hash is
+// retained", "does not create a tenant" and "The database activation is not
+// available on this deployment yet". Fictional store only.
+describe("integrations Webhooks, API keys and Constant Contact in plain words (#10057)", () => {
+  it.each([
+    ["en", {
+      row: "last delivery: Stopped retrying", eventOpen: "Issue opened", history: "Issue updated · Blocked, not retried · hooks.example.com", skipped: "Issue opened · Skipped (the webhook was paused or the integration was turned off) · hooks.example.com", legend: "Events to subscribe to",
+      keysSub: "A new key is shown only once. Only a fingerprint and the first characters of each key are kept.",
+      noKeys: "No API keys yet. For now, a key only lets your own tool confirm that the key is valid and which organization it belongs to; it cannot read or change your organization's data.",
+      ccSub: "Match your workers with contacts in your organization's Constant Contact account and see how they engage with your emails.",
+      ccLimit: "Counts cover up to 300 Constant Contact email activities per matched worker, not all-time totals.",
+      ccUnavailable: "Constant Contact is not available here right now.",
+      keyName: "Key name", issue: "Issue key", copied: "I have copied it", add: "Add test endpoint",
+      keyOnce: "It is shown only once. Only a fingerprint and the first characters of the key are kept, so the full key cannot be shown again.",
+      secretOnce: "It is shown only once. After that it is kept encrypted on the server and used only to sign the events sent to your address.",
+      banned: /\b(failed|blocked|dead)\b|Reserved|hash|tenant|vendor|Plaintext|custody|Organization-owned|database activation|deployment|provider activities/ }],
+    ["es", {
+      row: "última entrega: Sin más reintentos", eventOpen: "Se abrió un asunto", history: "Se actualizó un asunto · Bloqueada, sin reintento · hooks.example.com", skipped: "Se abrió un asunto · Omitida (el webhook estaba en pausa o la integración estaba desactivada) · hooks.example.com", legend: "Eventos a los que suscribirse",
+      keysSub: "Una clave nueva se muestra una sola vez. Solo se guardan una huella y los primeros caracteres de cada clave.",
+      noKeys: "Todavía no hay claves de API. Por ahora, una clave solo permite que tu propia herramienta confirme que la clave es válida y a qué organización pertenece; no puede leer ni cambiar los datos de tu organización.",
+      ccSub: "Encuentra a tus trabajadores entre los contactos de la cuenta de Constant Contact de tu organización y ve cómo interactúan con tus correos.",
+      ccLimit: "Los conteos cubren hasta 300 actividades de correo de Constant Contact por cada trabajador encontrado, no totales históricos.",
+      ccUnavailable: "Constant Contact no está disponible aquí en este momento.",
+      keyName: "Nombre de la clave", issue: "Emitir clave", copied: "Ya lo copié", add: "Agregar endpoint de prueba",
+      keyOnce: "Se muestra una sola vez. Solo se guardan una huella y los primeros caracteres de la clave, así que la clave completa no se puede volver a mostrar.",
+      secretOnce: "Se muestra una sola vez. Después se guarda cifrado en el servidor y solo se usa para firmar los eventos que se envían a tu dirección.",
+      banned: /\b(failed|blocked|dead)\b|Filtros reservados|hash|organización ni una credencial|proveedor|despliegue|activación de base de datos|obtenidas por contacto/ }],
+  ])("names delivery statuses and explains keys, secrets and Constant Contact plainly (%s)", async (lang, expected) => {
+    const baseStore = createIntegrationControlStore();
+    const data = baseStore.getSnapshot(admin()).data;
+    const snapshot = (constantContact) => ({
+      ...data,
+      webhooks: [{ id: "hook-1", url: "https://hooks.example.com/larkspur", events: ["case.opened"], active: true, lastDeliveryStatus: "dead", lastDeliveryAt: null }],
+      deliveries: [
+        { id: "delivery-1", eventName: "case.updated", status: "blocked", destinationHost: "hooks.example.com" },
+        { id: "delivery-2", eventName: "case.opened", status: "skipped", destinationHost: "hooks.example.com" },
+      ],
+      apiKeys: [],
+      constantContact,
+    });
+    const connected = {
+      available: true, connected: true, accountLabel: "Larkspur Organizing", lastSyncAt: null,
+      memberCount: 1, activeContactCount: 1, sendCount: 2, openCount: 1, clickCount: 0, syncRuns: [], analytics: [],
+    };
+    const first = render(<LanguageProvider lang={lang}><IntegrationControlPlane store={{ ...baseStore, getSnapshot: () => ({ ok: true, data: snapshot(connected) }) }} actor={admin()} /></LanguageProvider>);
+    const webhooksCard = (await screen.findByText(new RegExp(expected.row))).closest("article");
+    expect(historyLines(webhooksCard)).toContain(expected.history);
+    expect(historyLines(webhooksCard)).toContain(expected.skipped);
+    expect(within(webhooksCard).getByText(expected.legend)).toBeInTheDocument();
+    const keysCard = screen.getByText(expected.keysSub).closest("article");
+    expect(within(keysCard).getByText(expected.noKeys)).toBeInTheDocument();
+    const ccCard = screen.getByText(expected.ccSub).closest("article");
+    expect(within(ccCard).getByText(expected.ccLimit)).toBeInTheDocument();
+    for (const card of [webhooksCard, keysCard, ccCard]) expect(card.textContent).not.toMatch(expected.banned);
+
+    fireEvent.change(screen.getByLabelText(expected.keyName), { target: { value: "Larkspur export" } });
+    fireEvent.click(screen.getByRole("button", { name: expected.issue }));
+    expect(await screen.findByText(expected.keyOnce)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: expected.copied }));
+    fireEvent.change(screen.getByPlaceholderText("https://hooks.example.com/union-ground"), { target: { value: "https://hooks.example.com/larkspur-two" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: expected.eventOpen }));
+    fireEvent.click(screen.getByRole("button", { name: expected.add }));
+    expect(await screen.findByText(expected.secretOnce)).toBeInTheDocument();
+    first.unmount();
+
+    render(<LanguageProvider lang={lang}><IntegrationControlPlane store={{ ...baseStore, getSnapshot: () => ({ ok: true, data: snapshot({ available: false, connected: false, status: "unset", syncRuns: [], analytics: [] }) }) }} actor={admin()} /></LanguageProvider>);
+    expect(await screen.findByText(expected.ccUnavailable)).toHaveAttribute("role", "status");
   });
 });

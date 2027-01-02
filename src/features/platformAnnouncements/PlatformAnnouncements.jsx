@@ -6,7 +6,11 @@ import { useAnnouncementFeedWith } from "./useAnnouncementFeed.js";
 import { useLearningUndone } from "../learningPeriod/undoneSignal.js";
 import { PlatformAnnouncementPublisher } from "./PlatformAnnouncementPublisher.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { Button } from "../../components/Button.jsx";
 import { runBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
+import { useGroupTimeZone } from "../../lib/groupTimeZones.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useLang } from "../../lib/LanguageContext.jsx";
 import "./platformAnnouncements.css";
 
 // A captured-session client prevents a late request from adopting another
@@ -19,7 +23,7 @@ function Boundary({ context, locale, settings = false }) {
   const api = useMemo(() => client ? createAnnouncementApi(client, organizationId) : null, [client, organizationId]);
   if (!scope || !api) return null;
   return settings ? <AnnouncementSettingsSession key={scope} api={api} locale={locale} />
-    : <AnnouncementReaderSession key={scope} api={api} locale={locale} />;
+    : <AnnouncementReaderSession key={scope} api={api} locale={locale} chapterId={context?.chapterId} />;
 }
 // Whether the reader below draws anything for this context: a preview, a
 // restricted session or a missing scope or client renders nothing.
@@ -28,10 +32,19 @@ export function platformAnnouncementsShown(context, locale = "en") {
   return Boolean(announcementScope({ ...context, locale }) && !preview && !restricted && typeof createClient === "function");
 }
 export function PlatformAnnouncements({ context, locale = "en" }) { return <Boundary context={context} locale={locale} />; }
-export function PlatformAnnouncementSettings({ context, locale = "en" }) { return <Boundary context={context} locale={locale} settings />; }
+// The settings read the organization's follow choice (organization admins)
+// and the publisher workspace (platform publishers); the server refuses both
+// to anyone else. The Member hat never mounts them, so a member's Settings page
+// does not show "Loading updates…" and a Refresh bar until both reads are
+// refused. A staff hat keeps them: the server still decides who may read.
+export function PlatformAnnouncementSettings({ context, locale = "en" }) {
+  return (context?.hat ?? "member") === "member" ? null : <Boundary context={context} locale={locale} settings />;
+}
 
-export function AnnouncementReaderSession({ api, locale }) {
+export function AnnouncementReaderSession({ api, locale, chapterId }) {
   const c = announcementCopy(locale);
+  const timeZone = useGroupTimeZone({ chapterId });
+  const { regionalFormats } = useLang();
   const { state, refresh, clear, preference } = useAnnouncementFeedWith(React, api, locale, true, { keepOnFailedSave: true });
   // #7027: an undo of hiding or showing updates re-reads whether they are hidden.
   useLearningUndone(["own_platform_update_preference"], () => { void refresh(); });
@@ -94,7 +107,7 @@ export function AnnouncementReaderSession({ api, locale }) {
     {/* #9465: an organization hide clears the list until it re-reads; that is loading, not "no updates". */}
     <p role="status">{state.loading || hiding.size ? c.loading : state.expired ? c.expired : state.saveFailed || localError ? "" : state.error ? c.unavailable : state.hidden ? c.hidden : !state.items.length ? (backgrounded ? c.backgrounded : c.empty) : ""}</p>
     {state.items.map(item => <article key={`${state.generation}:${item.id}`} className="pa-post" data-source-type="platform-announcement">
-      <h4>{item.title}</h4><p>{item.body}</p><time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString(locale)}</time>
+      <h4>{item.title}</h4><p>{item.body}</p><time dateTime={item.publishedAt}>{formatGroupMoment(item.publishedAt, locale, timeZone, regionalFormats)}</time>
       {admin ? <BusyButton className="pa-button" pending={busy || hiding.has(item.id)} onClick={() => { void hideLocal(item); }}>{c.hideLocal}</BusyButton> : null}
     </article>)}
     {state.items.length === ANNOUNCEMENT_PAGE ? <button className="pa-button" onClick={() => { void refresh(state.items.at(-1)); }}>{c.older}</button> : null}
@@ -162,14 +175,20 @@ export function AnnouncementSettingsSession({ api, locale }) {
     {state.error ? <p role="alert">{c.unavailable}</p> : null}
     {state.settings ? <>
       <p>{c.notice}</p>{unconfirmed ? null : <p>{state.settings.enabled ? c.following : c.stopped}</p>}
-      {unconfirmed ? <BusyButton className="pa-button" pending={busy} onClick={() => { void check(); }}>{c.checkFollow}</BusyButton> : confirm ? <div role="group" aria-label={c.revoke}><p>{c.confirm}</p><div className="pa-actions">
-        <BusyButton className="pa-button" pending={busy} onClick={() => { void follow(false); }}>{c.yes}</BusyButton>
-        <BusyButton className="pa-button" pending={busy} onClick={() => setConfirm(false)}>{c.cancel}</BusyButton>
-      </div></div> : <BusyButton className="pa-button" pending={busy} onClick={() => state.settings.enabled ? setConfirm(true) : void follow(true)}>{state.settings.enabled ? c.revoke : c.follow}</BusyButton>}
+      {confirm && !unconfirmed ? <div role="group" aria-label={c.revoke}><p>{c.confirm}</p><div className="pa-actions">
+        <Button pending={busy} onClick={() => { void follow(false); }}>{c.yes}</Button>
+        <Button variant="secondary" pending={busy} onClick={() => setConfirm(false)}>{c.cancel}</Button>
+      </div></div> : null}
       {saved ? <p role="status">{c.saved}</p> : null}
       {followFailed ? <p role="alert">{c[followFailed]}</p> : null}
     </> : null}
-    <BusyButton className="pa-button" pending={busy || state.loading} onClick={() => { setSaved(false); void reload(); }}>{c.refresh}</BusyButton>
+    {/* Follow and Refresh are shared
+        buttons sized to their labels in one row, not two full-width grey bars. */}
+    <div className="pa-actions">
+      {state.settings && unconfirmed ? <Button variant="secondary" pending={busy} onClick={() => { void check(); }}>{c.checkFollow}</Button> : null}
+      {state.settings && !unconfirmed && !confirm ? <Button variant={state.settings.enabled ? "secondary" : "primary"} pending={busy} onClick={() => state.settings.enabled ? setConfirm(true) : void follow(true)}>{state.settings.enabled ? c.revoke : c.follow}</Button> : null}
+      <Button variant="secondary" pending={busy || state.loading} onClick={() => { setSaved(false); void reload(); }}>{c.refresh}</Button>
+    </div>
     {state.publisher ? <PlatformAnnouncementPublisher key={locale} api={api} locale={locale} initial={state.publisher} /> : null}
   </section>;
 }

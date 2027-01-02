@@ -1,5 +1,6 @@
 import { capturedAppClientFixture } from "./helpers/capturedAppClientFixture.js";
 import { expectPendingFocus } from "./helpers/busyWriteFocus.js";
+import { readFileSync } from "node:fs";
 // Authenticated App regression: observing an already-owned push endpoint must
 // not renew its server registration. Enable and explicit refresh own that write.
 import React from 'react';
@@ -52,6 +53,14 @@ afterEach(()=>{
   if(originalWorker)Object.defineProperty(navigator,'serviceWorker',originalWorker);
   else delete navigator.serviceWorker;
 });
+
+it("short-circuits shared-demo push before asking browser permission", () => {
+  const source = readFileSync('src/App.jsx', 'utf8');
+  const start = source.indexOf('async function handlePushSubscribe');
+  const body = source.slice(start, source.indexOf('\n  }', start) + 4);
+  expect(body.indexOf('if (sharedPersonaSession)')).toBeGreaterThan(-1);
+  expect(body.indexOf('if (sharedPersonaSession)')).toBeLessThan(body.indexOf('Notification.requestPermission'));
+});
 async function navigate(path){await act(async()=>{window.history.pushState({},'',path);window.dispatchEvent(new PopStateEvent('popstate'));});}
 
 
@@ -89,7 +98,7 @@ it("keeps an owned endpoint subscribed through mount and token refresh without r
   expect(subscription.unsubscribe).not.toHaveBeenCalled();
 });
 
-it("registers the endpoint only after the member explicitly enables push", async () => {
+it("registers the endpoint only after the worker explicitly enables push", async () => {
   const { manager } = pushDevice({ existing: false });
   render(<App />);
   await screen.findByRole('heading', { name: /Darnell/ });

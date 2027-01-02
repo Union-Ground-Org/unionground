@@ -2,14 +2,14 @@ import { expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MessagesView, briefingFailureKey, localDateTimeInputValue } from "../src/views/MessagesView.jsx";
+import { MessagesView, briefingFailureKey } from "../src/views/MessagesView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { engagementApi } from "../src/features/engagement/api.js";
-import { MemberApiError } from "../src/lib/memberApi.js";
+import { cancelMemberMessageReminder, MemberApiError } from "../src/lib/memberApi.js";
 import { catalogue } from "../src/lib/i18n.js";
 import { chooseReminder } from "./helpers/reminderPicker.js";
 
-// Desktop Messages split (owner direction, 2026-07-31): on the desktop shell
+// Desktop Messages split: on the desktop shell
 // the opened item reads in a pane beside the list — list column, threads
 // area, detail pane — while the phone keeps its modal flow. These tests pin
 // the surface swap and the composer's failure contract at component level.
@@ -20,7 +20,7 @@ function makeData() {
     conversations: [{
       id: "conv-1",
       counterpartRole: "steward",
-      sender: "Chapter steward",
+      sender: "campaign committee member",
       initials: "CS",
       preview: "Now the employer owes a written Step 2 answer.",
       dateLabel: "Jul 12",
@@ -28,7 +28,7 @@ function makeData() {
       messages: [{
         id: "m1",
         sender_kind: "steward",
-        sender_name: "Chapter steward",
+        sender_name: "campaign committee member",
         body: "Now the employer owes a written Step 2 answer.",
         created_at: "2026-07-12T10:00:00.000Z",
         read_at: null,
@@ -68,30 +68,39 @@ function renderView(overrides = {}) {
 describe("desktop Messages split", () => {
   beforeEach(() => window.localStorage.clear());
 
-  it("explains all workflows, defaults to option 2 on skip, and keeps Compass staff-only", () => {
+  it.each([
+    ["en", "Messages", "Contacts", "Write to an officer", "Message your committee contact", "Search people & threads…"],
+    ["es", "Mensajes", "Contactos", "Escribir a un cargo", "Escribe a tu contacto del comité", "Buscar personas e hilos…"],
+  ])("gives the demo inbox actions the full workspace width (%s)", (lang, title, contacts, officer, steward, search) => {
+    const data = { ...makeData(), peerContact: { available: true, incoming: [], conversations: [] } };
+    render(<LanguageProvider lang={lang}>
+      <MessagesView data={data} desktop visitorMessageWorkflow={["people-spaces-work", vi.fn()]}
+        officerDirectoryApi={{ load: vi.fn() }} onStartOfficerConversation={vi.fn()} />
+    </LanguageProvider>);
+
+    const header = screen.getByRole("heading", { name: title, level: 1 }).closest("header");
+    for (const name of [contacts, officer, steward]) {
+      expect(within(header).getByRole("button", { name })).toBeVisible();
+    }
+    expect(header.parentElement).toHaveClass("inbox-screen--split");
+    expect(header).toHaveClass("inbox-head__row", "inbox-head__row--workspace");
+    expect(screen.getByRole("textbox", { name: search }).closest(".inbox-panel")).toBeInTheDocument();
+  });
+
+  // #13571 retired the first-visit chooser and the three workflows: Messages
+  // asks nothing on arrival, names the layout it shows with the way to change
+  // it, and stores nothing until the member chooses in Settings.
+  it("asks nothing on arrival, names its layout, and keeps Compass staff-only", () => {
     const phone = render(<MessagesView data={makeData()} onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
-    expect(screen.getByText("Start with the view that fits your day")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Start with the view that fits your day" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Tradeoff:")).not.toBeInTheDocument();
-    expect(document.querySelector(".message-workflow-picker--compact")).toBeNull();
-    expect(screen.getByRole("button", { name: "Use this workflow" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Skip and use the default" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Show workflow options/ }));
-    expect(document.querySelector(".message-workflow-picker--compact")).not.toBeNull();
-    expect(screen.queryByText("Tradeoff:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Start with the view that fits your day")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Skip and use the default" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sections", level: 2 })).toBeInTheDocument();
+    expect(screen.getByText("Change the layout in Settings")).toBeVisible();
     phone.unmount();
-    window.localStorage.clear();
 
     const view = render(<MessagesView data={makeData()} desktop staffAccess onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
-    expect(screen.getByRole("heading", { name: "Start with the view that fits your day" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /People \/ Spaces \/ Work/ })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("radio", { name: /To-do inbox/ }));
-    expect(screen.getByRole("radio", { name: /To-do inbox/ })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Skip and use the default" }));
-    expect(screen.queryByRole("heading", { name: "Start with the view that fits your day" })).not.toBeInTheDocument();
-    // The choice is stored under the signed-in member, never under a shared browser-wide key.
-    expect(window.localStorage.getItem("unionground:messaging-workflow:v1")).toBeNull();
-    expect(window.localStorage.getItem("unionground:messaging-workflow:v1:member-1")).toBe("people-spaces-work");
+    expect(window.localStorage.length).toBe(0);
     const briefing = screen.getByRole("button", { name: /Expand Guide briefing/ });
     expect(briefing).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(briefing);
@@ -99,30 +108,19 @@ describe("desktop Messages split", () => {
 
     view.unmount();
     render(<MessagesView data={makeData()} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
-    expect(screen.queryByText("Compass briefing")).not.toBeInTheDocument();
+    expect(screen.queryByText("Guide briefing")).not.toBeInTheDocument();
   });
 
-  it("resets the onboarding draft when the mounted view changes accounts", async () => {
-    const handlers = {
-      onSendMessage: vi.fn(),
-      onReadConversation: vi.fn(),
-      onReadBroadcast: vi.fn(),
-      onOpenTopics: vi.fn(),
-    };
-    const firstData = makeData();
-    const view = render(<MessagesView data={firstData} desktop {...handlers} />);
-
-    fireEvent.click(screen.getByRole("radio", { name: /To-do inbox/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Use this workflow" }));
+  it("follows each account's own stored layout when the mounted view changes accounts", () => {
+    window.localStorage.setItem("unionground:messaging-workflow:v1:member-1", "newest");
+    const handlers = { onSendMessage: vi.fn(), onReadConversation: vi.fn(), onReadBroadcast: vi.fn(), onOpenTopics: vi.fn() };
+    const view = render(<MessagesView data={makeData()} desktop {...handlers} />);
+    expect(screen.getByRole("heading", { name: "Newest first", level: 2 })).toBeInTheDocument();
 
     const secondData = makeData();
     secondData.member = { id: "member-2" };
     view.rerender(<MessagesView data={secondData} desktop {...handlers} />);
-
-    await screen.findByRole("heading", { name: "Start with the view that fits your day" });
-    expect(screen.getByRole("radio", { name: /People \/ Spaces \/ Work/ })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Use this workflow" }));
-    expect(window.localStorage.getItem("unionground:messaging-workflow:v1:member-2")).toBe("people-spaces-work");
+    expect(screen.getByRole("heading", { name: "Sections", level: 2 })).toBeInTheDocument();
   });
 
   it("hides member steward-request controls for staff and keeps them on a truly empty member inbox", () => {
@@ -162,11 +160,6 @@ describe("desktop Messages split", () => {
     await waitFor(() => expect(onReadConversation).toHaveBeenCalledWith("conv-1"));
   });
 
-  it("formats scheduling limits in local wall-clock time instead of UTC", () => {
-    const instant = new Date(2026, 7, 12, 12, 1, 45);
-    expect(localDateTimeInputValue(instant)).toBe("2026-08-12T12:01");
-  });
-
   it("renders list, threads area, and an empty detail pane — no dialog", () => {
     renderView();
     const pane = screen.getByRole("region", { name: "Message detail" });
@@ -174,8 +167,17 @@ describe("desktop Messages split", () => {
     expect(within(pane).getByText(/Select a conversation, thread, or announcement/)).toBeInTheDocument();
     // Channels are a first-class filter in the same chronological inbox.
     expect(screen.getByRole("button", { name: "Channels" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("# Parking changes")).toBeInTheDocument();
+    expect(screen.getByText("Parking changes")).toBeInTheDocument();
+    expect(screen.queryByText("# Parking changes")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not expose a raw heading marker in a channel preview", () => {
+    const data = makeData();
+    data.product.spaces[0].threads[0].title = "Help the chapter pick its next briefing topic";
+    render(<MessagesView data={data} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
+    expect(screen.getByText("Help the chapter pick its next briefing topic")).toBeInTheDocument();
+    expect(screen.queryByText("# Help the chapter pick its next briefing topic")).not.toBeInTheDocument();
   });
 
   it("keeps the inbox usable when optional initials and timestamps are absent or invalid", () => {
@@ -185,7 +187,7 @@ describe("desktop Messages split", () => {
     data.broadcasts[0].sender = null;
     render(<MessagesView data={data} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
 
-    expect(screen.getByText("CS", { selector: ".inbox-chip--person" })).toBeInTheDocument();
+    expect(screen.getByText("CC", { selector: ".inbox-chip--person" })).toBeInTheDocument();
     expect(screen.getByText("July chapter meeting")).toBeInTheDocument();
   });
 
@@ -195,7 +197,7 @@ describe("desktop Messages split", () => {
       {
         id: "m-valid",
         sender_kind: "steward",
-        sender_name: "Chapter steward",
+        sender_name: "campaign committee member",
         body: "Now the employer owes a written Step 2 answer.",
         created_at: "2026-07-12T10:00:00.000Z",
         read_at: null,
@@ -203,14 +205,13 @@ describe("desktop Messages split", () => {
       {
         id: "m-bad",
         sender_kind: "member",
-        sender_name: "Member",
+        sender_name: "Worker",
         body: "Following up without a usable timestamp.",
         created_at: "not-a-date",
         read_at: null,
       },
     ];
     render(<MessagesView data={data} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Skip and use the default" }));
     fireEvent.click(screen.getByText("Now the employer owes a written Step 2 answer.", { selector: ".inbox-row__preview" }));
 
     const pane = screen.getByRole("region", { name: "Message detail" });
@@ -227,7 +228,7 @@ describe("desktop Messages split", () => {
     const pane = screen.getByRole("region", { name: "Message detail" });
     // The sender names the pane header; the steward's bubble also carries it,
     // so pin the header element.
-    expect(within(pane).getByText("Chapter steward", { selector: ".inbox-detail__head-name" })).toBeInTheDocument();
+    expect(within(pane).getByText("campaign committee member", { selector: ".inbox-detail__head-name" })).toBeInTheDocument();
     expect(within(pane).getByLabelText("Write a message…")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(handlers.onReadConversation).toHaveBeenCalledWith("conv-1"));
@@ -258,13 +259,25 @@ describe("desktop Messages split", () => {
     await waitFor(() => expect(messagingApi.remind).toHaveBeenCalledWith("private", "m1", remindAt));
 
     fireEvent.change(within(pane).getByLabelText("Write a message…"), { target: { value: "Scheduled follow-up" } });
-    fireEvent.change(within(pane).getByLabelText("Schedule for"), { target: { value: "2099-08-12T12:30" } });
+    // Ledger 1482: the field names the group's zone and the time typed is read
+    // in it (New York here, EDT in August), not in the browser's zone (UTC in
+    // this test), so 12:30 is 16:30 UTC.
+    // 2:30 AM on Mar 8, 2099 does not exist in New York (the clocks skip it):
+    // refused before anything is sent, and the text stays.
+    fireEvent.change(within(pane).getByLabelText(/^Schedule for \(/), { target: { value: "2099-03-08T02:30" } });
     fireEvent.click(within(pane).getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(messagingApi.schedule).toHaveBeenCalledWith("conv-1", "Scheduled follow-up", new Date("2099-08-12T12:30").toISOString()));
+    expect(await within(pane).findByText("That time does not exist in this time zone, for example an hour the clocks skip. Choose another time.")).toBeInTheDocument();
+    expect(messagingApi.schedule).not.toHaveBeenCalled();
+    expect(within(pane).getByLabelText("Write a message…")).toHaveValue("Scheduled follow-up");
+    fireEvent.change(within(pane).getByLabelText(/^Schedule for \(/), { target: { value: "2099-08-12T12:30" } });
+    // The label names the zone as it is at the time typed: EDT in August.
+    expect(within(pane).getByLabelText("Schedule for (EDT)")).toHaveValue("2099-08-12T12:30");
+    fireEvent.click(within(pane).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(messagingApi.schedule).toHaveBeenCalledWith("conv-1", "Scheduled follow-up", "2099-08-12T16:30:00.000Z", expect.any(String)));
 
     fireEvent.change(within(pane).getByLabelText("Share resource"), { target: { value: "doc-1" } });
     fireEvent.click(within(pane).getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(messagingApi.sendResource).toHaveBeenCalledWith("conv-1", "doc-1", ""));
+    await waitFor(() => expect(messagingApi.sendResource).toHaveBeenCalledWith("conv-1", "doc-1", "", expect.any(String)));
     expect(within(pane).getByRole("link", { name: /Overtime policy/ })).toHaveAttribute("href", "/m/organize?document=doc-1");
   });
 
@@ -282,7 +295,7 @@ describe("desktop Messages split", () => {
         sendResource: async (conversationId, documentId) => {
           setData((current) => ({ ...current, conversations: current.conversations.map((item) => item.id !== conversationId ? item : {
             ...item,
-            messages: [...item.messages, { id: "resource-message-1", conversation_id: conversationId, sender_kind: "member", sender_name: "Member", body: "Shared resource", created_at: "2026-07-12T11:00:00.000Z", read_at: null, reactions: [], saved: false, resource: { id: "link-1", documentId, title: "Overtime policy", documentType: "policy" } }],
+            messages: [...item.messages, { id: "resource-message-1", conversation_id: conversationId, sender_kind: "member", sender_name: "Worker", body: "Shared resource", created_at: "2026-07-12T11:00:00.000Z", read_at: null, reactions: [], saved: false, resource: { id: "link-1", documentId, title: "Overtime policy", documentType: "policy" } }],
           }) }));
           return { messageId: "resource-message-1", documentId };
         },
@@ -310,7 +323,7 @@ describe("desktop Messages split", () => {
     data.messageReminders = [{ id: "reminder-1", sourceKind: "private", available: true, preview: "", targetId: "conv-1", remindAt: "2026-08-13T12:00:00Z" }];
     const onOpenTopics = vi.fn();
     const view = render(<MessagesView data={data} desktop onProfile={vi.fn()} onAssistant={vi.fn()} onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={onOpenTopics} />);
-    expect(screen.getByRole("button", { name: "Saved" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Later" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "Reminders" })).toHaveAttribute("aria-pressed", "false");
     const saved = screen.getByRole("button", { name: /Saved message.*Campaign channel/ });
     const reminder = screen.getByRole("button", { name: /Message reminder.*Private conversation/ });
@@ -320,7 +333,7 @@ describe("desktop Messages split", () => {
     expect(onOpenTopics).toHaveBeenCalledWith("server-thread-outside-boot-window");
     expect(screen.getByRole("button", { name: /Message unavailable/ })).toBeDisabled();
     fireEvent.click(reminder);
-    expect(within(screen.getByRole("region", { name: "Message detail" })).getByText("Chapter steward", { selector: ".inbox-detail__head-name" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Message detail" })).getByText("campaign committee member", { selector: ".inbox-detail__head-name" })).toBeInTheDocument();
 
     view.unmount();
     render(<LanguageProvider lang="es"><MessagesView data={data} desktop onProfile={vi.fn()} onAssistant={vi.fn()} onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} /></LanguageProvider>);
@@ -342,10 +355,19 @@ describe("desktop Messages split", () => {
     expect(screen.getByText("July chapter meeting")).toBeInTheDocument();
     expect(screen.queryByText("# Parking changes")).not.toBeInTheDocument();
 
-    fireEvent.click(within(toolbar).getByRole("button", { name: "Saved" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Later" }));
     expect(screen.getByText("Parking reference")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Parking reference/ }));
     expect(onOpenTopics).toHaveBeenCalledWith("th1");
+  });
+
+  it("uses singular Spanish for a task preview with one empty message body", () => {
+    const data = makeData();
+    data.tasks = [{ id: "task-1", title: "Aviso de la campaña", status: "in_progress" }];
+    data.taskMessages = [{ id: "task-message-1", taskId: "task-1", senderId: "member-1", recipientId: "steward-1", body: "", createdAt: "2026-08-12T12:00:00Z" }];
+    render(<LanguageProvider lang="es"><MessagesView data={data} desktop visitorMessageWorkflow={["people-spaces-work", vi.fn()]} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Tareas", exact: true }));
+    expect(screen.getByText("1 mensaje privado de tarea")).toBeVisible();
   });
 
   it("keeps task-thread actions on the task source boundary", async () => {
@@ -438,7 +460,9 @@ describe("desktop Messages split", () => {
     expect(within(pane).getByText(/Send this later tonight/)).toBeInTheDocument();
     fireEvent.click(within(pane).getByRole("button", { name: "Cancel scheduled send" }));
     await waitFor(() => expect(messagingApi.cancelScheduled).toHaveBeenCalledWith("sched-1"));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That message action could not be completed."));
+    // Tooling ledger 739: the scheduled row's own alert says it, not the page notice too.
+    expect(await within(pane).findByRole("alert")).toHaveTextContent("That message action could not be completed.");
+    expect(onNotice).not.toHaveBeenCalledWith("That message action could not be completed.");
     const scheduledNotices = onNotice.mock.calls.map(([message]) => String(message));
     expect(scheduledNotices.some((message) => message.includes("Cancel scheduled message"))).toBe(false);
     expect(scheduledNotices.some((message) => message.includes("scheduled message unavailable"))).toBe(false);
@@ -468,17 +492,54 @@ describe("desktop Messages split", () => {
     };
     const onNotice = vi.fn();
     render(<MessagesView data={data} desktop messagingApi={messagingApi} onNotice={onNotice} onSendMessage={vi.fn()} onReadConversation={vi.fn().mockResolvedValue(null)} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel reminder" }));
+    const cancel = screen.getByRole("button", { name: "Cancel reminder" });
+    const row = cancel.closest(".inbox-row-cluster");
+    cancel.focus();
+    fireEvent.click(cancel);
     await waitFor(() => expect(messagingApi.cancelReminder).toHaveBeenCalledWith("reminder-1"));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That message action could not be completed."));
-    const reminderNotices = onNotice.mock.calls.map(([message]) => String(message));
-    expect(reminderNotices.some((message) => message.includes("Cancel reminder"))).toBe(false);
-    expect(reminderNotices.some((message) => message.includes("reminder unavailable"))).toBe(false);
-    expect(screen.getByRole("button", { name: "Cancel reminder" })).toBeInTheDocument();
-    expect(screen.getByText("Follow up on the written answer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel reminder" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent("That message action could not be completed.");
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(cancel).toHaveFocus();
+    expect(within(row).getByText("Follow up on the written answer")).toBeVisible();
+    fireEvent.click(cancel);
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Reminder cancelled"));
     expect(screen.queryByRole("button", { name: "Cancel reminder" })).not.toBeInTheDocument();
+    expect(screen.queryByText("That message action could not be completed.")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", false, "Cancel reminder", "Practice only. The demo did not keep this."],
+    ["es", true, "Cancelar recordatorio", "Solo para practicar. La demostración no guardó esto."],
+  ])("keeps seeded reminders when the shared demo tries to cancel from the list (%s)", async (lang, alt, label, notice) => {
+    const data = makeData();
+    data.messageReminders = ["Follow up on the written answer", "Check the calendar"].map((preview, index) => ({
+      id: `reminder-${index}`, sourceKind: "private", available: true, preview, targetId: "conv-1",
+      remindAt: "2026-09-18T14:00:00.000Z", status: "pending",
+    }));
+    const rpc = vi.fn(async () => ({ data: { cancelled: true }, error: null }));
+    const messagingApi = {
+      practiceMessageAction: vi.fn(),
+      cancelReminder: (id) => cancelMemberMessageReminder({ rpc }, id),
+    };
+    const onNotice = vi.fn();
+    render(<LanguageProvider lang={lang}>
+      <MessagesView data={data} desktop alt={alt} messagingApi={messagingApi} onNotice={onNotice} />
+    </LanguageProvider>);
+
+    const rowSelector = alt ? ".ug-msg-row" : ".inbox-row-cluster";
+    const row = screen.getByText(data.messageReminders[0].preview).closest(rowSelector);
+    const otherRow = screen.getByText(data.messageReminders[1].preview).closest(rowSelector);
+    const cancel = within(row).getByRole("button", { name: label });
+    expect(within(row).queryByText(notice)).not.toBeInTheDocument();
+    cancel.focus();
+    await act(async () => { fireEvent.click(cancel); });
+
+    expect(rpc).not.toHaveBeenCalled();
+    expect(within(row).getByText(notice).closest('[aria-live="polite"]')).toBeVisible();
+    expect(within(otherRow).queryByText(notice)).not.toBeInTheDocument();
+    expect(within(row).getByText(data.messageReminders[0].preview)).toBeVisible();
+    expect(cancel).toHaveFocus();
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it("keeps the phone's modal flow when the shell is not desktop", async () => {
@@ -489,7 +550,7 @@ describe("desktop Messages split", () => {
     render(<MessagesView data={makeData()} {...handlers} />);
     expect(screen.queryByRole("region", { name: "Message detail" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Now the employer owes a written Step 2 answer.", { selector: ".inbox-row__preview" }));
-    expect(await screen.findByRole("dialog", { name: "Chapter steward" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "campaign committee member" })).toBeInTheDocument();
   });
 });
 
@@ -501,7 +562,7 @@ describe("Compass message briefing", () => {
     data.conversations[0].messages.push({
       id: "member-source",
       sender_kind: "member",
-      sender_name: "Member",
+      sender_name: "Worker",
       body: "Please follow up on the written answer.",
       created_at: "2026-07-12T11:00:00.000Z",
       read_at: null,
@@ -513,7 +574,7 @@ describe("Compass message briefing", () => {
     const onNotice = vi.fn();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
-      json: async () => ({ briefing: { summary: "The member needs a written response.", actionItems: ["Track the Step 2 response"] } }),
+      json: async () => ({ briefing: { summary: "The worker needs a written response.", actionItems: ["Track the Step 2 response"] } }),
     });
     const propose = vi.spyOn(engagementApi, "proposeAction").mockResolvedValue({ id: "action", title: "Track the Step 2 response", state: "proposed" });
     const decide = vi.spyOn(engagementApi, "decideAction").mockResolvedValue({ id: "action", title: "Track the Step 2 response", state: decision });
@@ -532,7 +593,7 @@ describe("Compass message briefing", () => {
     fireEvent.click(screen.getByText("Now the employer owes a written Step 2 answer.", { selector: ".inbox-row__preview" }));
     const pane = screen.getByRole("region", { name: "Message detail" });
     fireEvent.click(within(pane).getByRole("button", { name: "Brief this thread" }));
-    expect(await within(pane).findByText("The member needs a written response.")).toBeInTheDocument();
+    expect(await within(pane).findByText("The worker needs a written response.")).toBeInTheDocument();
     fireEvent.click(within(pane).getByRole("button", { name: "Prepare linked task" }));
     expect(await within(pane).findByText(/Approve task creation/)).toBeInTheDocument();
     fireEvent.click(within(pane).getByRole("button", { name: decision === "confirmed" ? "Create task" : "Dismiss" }));
@@ -583,7 +644,7 @@ describe("Compass briefing failure notices", () => {
     data.conversations[0].messages.push({
       id: "member-source",
       sender_kind: "member",
-      sender_name: "Member",
+      sender_name: "Worker",
       body: "Please follow up on the written answer.",
       created_at: "2026-07-12T11:00:00.000Z",
       read_at: null,
@@ -622,15 +683,16 @@ describe("Compass briefing failure notices", () => {
   }
 
   it("paints the Spanish rate-limit sentence, not the endpoint's English one", async () => {
-    const serverSentence = "Compass is at the shared hourly limit. Try again shortly.";
+    const serverSentence = "The Guide is at the shared hourly limit. Try again shortly.";
     const { onNotice, pane } = openPane("es", {
       fetchResponse: { ok: false, status: 429, json: async () => ({ code: "shared_rate_limit", error: serverSentence }) },
       propose: vi.fn(),
     });
     fireEvent.click(pane.querySelector(".inbox-briefing button"));
-    await waitFor(() => expect(onNotice).toHaveBeenCalled());
-    expect(notices(onNotice)).toEqual([catalogue.es["inbox.compassBriefFailure.sharedLimit"]]);
-    expect(notices(onNotice).join(" ")).not.toContain(serverSentence);
+    // Tooling ledger 739: the briefing's own alert says it, once.
+    expect(await within(pane).findByRole("alert")).toHaveTextContent(catalogue.es["inbox.compassBriefFailure.sharedLimit"]);
+    expect(notices(onNotice)).toEqual([]);
+    expect(pane.textContent).not.toContain(serverSentence);
   });
 
   it("names the staff-role refusal in Spanish when the endpoint sends no code", async () => {
@@ -640,9 +702,9 @@ describe("Compass briefing failure notices", () => {
       propose: vi.fn(),
     });
     fireEvent.click(pane.querySelector(".inbox-briefing button"));
-    await waitFor(() => expect(onNotice).toHaveBeenCalled());
-    expect(notices(onNotice)).toEqual([catalogue.es["inbox.compassBriefFailure.staffRole"]]);
-    expect(notices(onNotice).join(" ")).not.toContain(serverSentence);
+    expect(await within(pane).findByRole("alert")).toHaveTextContent(catalogue.es["inbox.compassBriefFailure.staffRole"]);
+    expect(notices(onNotice)).toEqual([]);
+    expect(pane.textContent).not.toContain(serverSentence);
   });
 
   it("never paints the operation label or PostgREST text of a failed task proposal", async () => {
@@ -651,18 +713,37 @@ describe("Compass briefing failure notices", () => {
       code: "42501",
     });
     const { onNotice, pane } = openPane("es", {
-      fetchResponse: { ok: true, json: async () => ({ briefing: { summary: "The member needs a written response.", actionItems: ["Track the Step 2 response"] } }) },
+      fetchResponse: { ok: true, json: async () => ({ briefing: { summary: "The worker needs a written response.", actionItems: ["Track the Step 2 response"] } }) },
       propose: vi.fn().mockRejectedValue(refusal),
     });
     fireEvent.click(pane.querySelector(".inbox-briefing button"));
-    expect(await within(pane).findByText("The member needs a written response.")).toBeInTheDocument();
+    expect(await within(pane).findByText("The worker needs a written response.")).toBeInTheDocument();
     fireEvent.click(pane.querySelector(".inbox-briefing__result button"));
-    // The success notice fires first; the failure notice is the one under test.
-    await waitFor(() => expect(notices(onNotice).length).toBe(2));
-    expect(notices(onNotice).at(-1)).toBe(catalogue.es["inbox.compassTaskPrepareFailed"]);
-    const shown = notices(onNotice).join(" ");
+    // Tooling ledger 739: the failure is said by the briefing's own alert only.
+    expect(await within(pane).findByRole("alert")).toHaveTextContent(catalogue.es["inbox.compassTaskPrepareFailed"]);
+    expect(notices(onNotice)).toEqual([catalogue.es["inbox.compassBriefSaved"]]);
+    const shown = `${notices(onNotice).join(" ")} ${pane.textContent}`;
     expect(shown).not.toContain("Propose Compass action");
     expect(shown).not.toContain("row-level security");
+  });
+
+  // Tooling ledger 739: Prepare task runs one request at a time, so a late
+  // failure of a first press cannot follow a second press that succeeded.
+  it("sends one Prepare task request while the first is still pending", async () => {
+    let finish;
+    const propose = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const { pane } = openPane("en", {
+      fetchResponse: { ok: true, json: async () => ({ briefing: { summary: "The worker needs a written response.", actionItems: ["Track the Step 2 response"] } }) },
+      propose,
+    });
+    fireEvent.click(pane.querySelector(".inbox-briefing button"));
+    expect(await within(pane).findByText("The worker needs a written response.")).toBeInTheDocument();
+    const prepare = pane.querySelector(".inbox-briefing__result button");
+    fireEvent.click(prepare);
+    fireEvent.click(prepare);
+    expect(propose).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ id: "a1", state: "proposed", title: "Track the Step 2 response" }); });
+    expect(propose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps each refusal class the endpoint codes on its own sentence", () => {
@@ -682,7 +763,7 @@ describe("Compass briefing failure notices", () => {
     expect(sentences.every((sentence) => typeof sentence === "string" && sentence.length > 0)).toBe(true);
     expect(new Set(sentences).size).toBe(sentences.length);
     expect(briefingFailureKey({ code: "something_new", status: 500 })).toBe("inbox.compassBriefFailed");
-    expect(catalogue.es[briefingFailureKey({ code: "compass_paused" })]).toBe("Una persona administradora pausó la Guía.");
+    expect(catalogue.es[briefingFailureKey({ code: "compass_paused" })]).toBe("Union Ground o quien es Administrador/a de tu organización pausó la Guía.");
   });
 });
 
@@ -690,14 +771,14 @@ describe("Compass briefing failure notices", () => {
 // locale, in the viewer's language. Same-language rows carry no chip — the
 // flag marks the exception, not the rule.
 describe("broadcast language chip", () => {
-  function renderWithLang(lang, broadcastOverrides = {}) {
+  function renderWithLang(lang, broadcastOverrides = {}, view = { desktop: true }) {
     const data = makeData();
     data.broadcasts = [{ ...data.broadcasts[0], locale: "en", ...broadcastOverrides }];
     render(
       <LanguageProvider lang={lang}>
         <MessagesView
           data={data}
-          desktop
+          {...view}
           onProfile={vi.fn()}
           onAssistant={vi.fn()}
           onSendMessage={vi.fn().mockResolvedValue({})}
@@ -717,6 +798,23 @@ describe("broadcast language chip", () => {
   it("shows 'In Spanish' to an English reader on a Spanish row", () => {
     renderWithLang("en", { locale: "es" });
     expect(screen.getByText("In Spanish")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["classic desktop", { desktop: true }, ".inbox-detail__broadcast", ".inbox-detail__head-name"],
+    ["classic narrow view", {}, ".broadcast-detail", '[role="dialog"] h2 span'],
+    ["alternate layout", { alt: true, desktop: true }, ".ug-msg-body", "#ug-msg-title"],
+  ])("marks only announcement content with its own language in the %s", async (_mode, view, bodySelector, headingSelector) => {
+    renderWithLang("es", {}, view);
+    const row = screen.getByRole("button", { name: /July chapter meeting/ });
+    expect(within(row).getByText("July chapter meeting")).toHaveAttribute("lang", "en");
+    expect(within(row).getByText("Thursday 6pm at the hall.")).toHaveAttribute("lang", "en");
+    expect(within(row).getByText("En inglés")).not.toHaveAttribute("lang", "en");
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(document.querySelector(headingSelector)).toHaveAttribute("lang", "en");
+      expect(within(document.querySelector(bodySelector)).getByText("Thursday 6pm at the hall.")).toHaveAttribute("lang", "en");
+    });
   });
 
   it("stays silent when the row matches the viewer's language", () => {

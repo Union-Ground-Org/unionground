@@ -1,5 +1,5 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
 import { readOperationKey } from "./_lib/operationKey.js";
 import {
   bodyDigest,
@@ -52,6 +52,10 @@ export default async function handler(request, response) {
       },
     );
   } catch (error) {
+    if (withoutVerdict(error)) {
+      json(response, 503, { ok: false, error: "send_unavailable" });
+      return;
+    }
     json(response, error?.status === 401 || error?.status === 403 ? 403 : 409, { ok: false, error: "send_refused" });
     return;
   }

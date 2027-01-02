@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // tests/setup.js registers Spanish only for DOM files; this node file reads it.
 import "../src/lib/i18n/allLanguages.js";
 import { MemberApiError, withSoftRpcDeadline } from "../src/lib/memberApiError.js";
-import { isServiceBusyError, rpcErrorText, rpcErrorTextStrict, rpcRefusalKey } from "../src/lib/rpcErrorText.js";
+import { isServiceBusyError, rpcErrorTextStrict, rpcRefusalKey } from "../src/lib/rpcErrorText.js";
 import { t } from "../src/lib/i18n.js";
 
 // BUG-UG-PAGES-FAIL-HARD-ON-MISSING-OR-SLOW-FUNCTION-20261003: during
@@ -27,22 +27,22 @@ describe("service-busy errors", () => {
   it.each(busy)("%s reads as busy, never as the server's sentence", (code, message) => {
     const error = new MemberApiError("Mark notifications read", { code, message });
     expect(isServiceBusyError(error)).toBe(true);
-    expect(rpcErrorText(tEn, error, "toast.saveFailed")).toBe(BUSY_EN);
+    expect(tEn(rpcRefusalKey(error, "toast.saveFailed"))).toBe(BUSY_EN);
     expect(rpcErrorTextStrict(tEn, error, "fallback")).toBe(BUSY_EN);
     expect(rpcRefusalKey(error, "fallback.key")).toBe("error.serviceBusy");
-    expect(rpcErrorText(tEn, error, "toast.saveFailed")).not.toContain(message);
+    expect(tEn(rpcRefusalKey(error, "toast.saveFailed"))).not.toContain(message);
   });
 
   it("says it in Spanish too", () => {
     const error = new MemberApiError("Mark notifications read", { code: "57014", message: "canceling statement due to statement timeout" });
-    expect(rpcErrorText(tEs, error, "toast.saveFailed")).toBe("Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento.");
+    expect(tEs(rpcRefusalKey(error, "toast.saveFailed"))).toBe("Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento.");
   });
 
   it("leaves other refusals on their existing paths", () => {
     const denied = new MemberApiError("Save", { code: "42501", message: "permission denied" });
     expect(isServiceBusyError(denied)).toBe(false);
     expect(rpcRefusalKey(denied, "fallback.key")).toBe("rpcError.notPermitted");
-    expect(rpcErrorText(tEn, { message: "Plain refusal" }, "toast.saveFailed")).toBe("Plain refusal");
+    expect(rpcRefusalKey({ message: "Plain refusal" }, "toast.saveFailed")).toBe("toast.saveFailed");
   });
 });
 

@@ -22,6 +22,21 @@ const PREDECESSOR_FILE = readFileSync(new URL("../supabase/migrations/2026110622
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const squash = (text) => text.replace(/\s+/g, " ").trim();
 
+// #14655 (advisor_restricted_cases_counts_only) later took the Advisor out of
+// the per-case helpers' restriction clauses, which the predecessor bodies call
+// once per case. This proof compares the performance migration's two versions
+// under the helpers they were written against, so those bodies are replayed
+// with the predecessor and rolled back with it.
+const HELPERS_FILE = readFileSync(new URL("../supabase/migrations/20261125183900_case_scope_helpers_keep_their_plans.sql", import.meta.url), "utf8");
+function helperBodies() {
+  return ["private.member_case_row_visible", "private.casework_staff_can_access"].map((name) => {
+    const start = HELPERS_FILE.indexOf(`CREATE OR REPLACE FUNCTION ${name}(`);
+    const end = HELPERS_FILE.indexOf("$function$;", start);
+    if (start === -1 || end === -1) throw new Error(`missing helper ${name}`);
+    return HELPERS_FILE.slice(start, end + "$function$;".length);
+  });
+}
+
 function predecessor(name) {
   const matches = PREDECESSOR_FILE.match(/^CREATE OR REPLACE FUNCTION [\s\S]*?\n\$function\$\n;/gm) || [];
   const found = matches.find((statement) => statement.startsWith(`CREATE OR REPLACE FUNCTION ${name}(`));
@@ -334,6 +349,8 @@ live("overview optimization preserves its predecessor and installed reads avoid 
     await db.query("savepoint predecessor_body");
     let previous;
     try {
+      await db.query("reset role");
+      for (const body of helperBodies()) await db.query(body);
       await db.query(predecessor(`public.${which}`));
       previous = await readOverview(userNumber, which, aal);
     } finally {

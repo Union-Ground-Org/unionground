@@ -56,7 +56,7 @@ describe("public current legal pack", () => {
         gate.mockResolvedValueOnce(proof);
         let body;
         const response = { statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, end(text) { body = JSON.parse(text); } };
-        await handler({ method: "GET", query: { publication: "1" }, headers: { host: "unionground.net" } }, response);
+        await handler({ method: "GET", query: { publication: "1" }, headers: { host: "unionground.org" } }, response);
         expect(response.statusCode).toBe(proof ? 200 : 503);
         expect(body).toEqual(proof || { error: "legal-release-unavailable" });
       }

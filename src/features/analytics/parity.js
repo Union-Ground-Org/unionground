@@ -155,6 +155,19 @@ function normalizeMember(row, organizationId) {
   };
 }
 
+// The Advisor desk's "Your local" card
+// reads the same chapter health rows as Analytics, under the same floor: a
+// response computed below the browser's floor of 25 is not shown at all, and
+// a chapter under it shows no member count or score.
+export function localChapterHealthRows(workspace, organizationId) {
+  if (!workspace || typeof workspace !== "object" || !organizationId) return null;
+  const healthFloor = Number(workspace.chapterHealthFloor ?? ANALYTICS_COHORT_FLOOR);
+  if (!Number.isInteger(healthFloor) || healthFloor < ANALYTICS_COHORT_FLOOR || healthFloor > 100) return null;
+  if (!Array.isArray(workspace.chapterHealth)) return null;
+  return workspace.chapterHealth.map((row) => normalizeChapterHealth(row, organizationId, healthFloor)).filter(Boolean)
+    .sort((a, b) => a.chapterName.localeCompare(b.chapterName));
+}
+
 function normalizeChapterHealth(row, organizationId, healthFloor = ANALYTICS_COHORT_FLOOR) {
   if (!row || row.organizationId !== organizationId) return null;
   const chapterId = boundedText(row.chapterId, 80);
@@ -197,8 +210,9 @@ function normalizeDataset(dataset, organizationId) {
     rows: Array.isArray(dataset.rows) ? dataset.rows.slice(0, 200).flatMap((row) => {
       const rowLabel = boundedText(row?.label, 120);
       const value = Number(row?.value);
-      const secondaryValue = Number(row?.secondaryValue);
-      if (!rowLabel || !Number.isFinite(value)) return [];
+      const secondaryValue = row?.secondaryValue == null ? NaN : Number(row.secondaryValue);
+      // A value held back is left out of the chart, never drawn as 0.
+      if (!rowLabel || row?.value == null || !Number.isFinite(value)) return [];
       return [{
         label: rowLabel,
         value: Math.round(value * 100) / 100,
@@ -230,7 +244,11 @@ function normalizeLayout(layout, organizationId, datasets) {
 
 function healthTree(members, chapterHealth) {
   const healthByChapter = new Map(chapterHealth.map((chapter) => [chapter.chapterId, chapter]));
-  const groups = new Map();
+  // Named roster authority and aggregate chapter authority are separate.
+  // Leaders may retain a protected health summary without any named rows.
+  const groups = new Map(chapterHealth.map(health => [health.chapterId, {
+    chapterId: health.chapterId, chapterName: health.chapterName, health, members: [],
+  }]));
   for (const member of members) {
     const group = groups.get(member.chapterId) || {
       chapterId: member.chapterId,
@@ -265,10 +283,10 @@ export function composeAnalyticsWorkspace({ workspace = null, viewer = {}, expec
   // The workspace's aggregates were computed by the server at the floor it
   // reports, so that raw floor must itself meet the browser's floor of 25
   // and match what the caller expects; a response produced at 10 is never
-  // taken as satisfying 25 (Lovable audit APP-STEWARD-07, gate r1s2).
+  // taken as satisfying 25 (Lovable audit APP-STEWARD-07).
   if (!Number.isInteger(floor) || floor < ANALYTICS_COHORT_FLOOR || floor > 200
       || (expectedFloor != null && floor !== expectedFloor)
-      || !Number.isInteger(healthFloor) || healthFloor < 5 || healthFloor > 100) {
+      || !Number.isInteger(healthFloor) || healthFloor < ANALYTICS_COHORT_FLOOR || healthFloor > 100) {
     return { state: "unavailable", reason: "privacy_floor_mismatch", members: [], chapters: [], datasets: [], layouts: [] };
   }
   const organizationId = gate.viewer.organizationId;

@@ -17,16 +17,21 @@ const MOBILE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SCANNED_ROOTS = ['app', 'src'];
 
 const BACK_SWIPE_OFF_ALLOWLIST: Readonly<Record<string, string>> = {
-  // This edition's Organizing rights lesson reader keeps the swipe guard it shipped with.
-  'src/features/FeatureScreen.tsx':
-    'Organizing rights lesson reader: while a lesson opened from the index is showing, header Back and Android back return to the index; '
-    + 'the iOS edge swipe would pop the whole feature past the reader, so it stands down only while that lesson shows.',
+  'src/features/LiveAppointmentsFeature.tsx':
+    'One-on-one history: the iOS edge swipe would pop the feature past the open history, so it stands down only while history is open.',
+  'src/features/LiveFeatureScreens.tsx':
+    'Forms: the iOS edge swipe would pop the whole feature past the editor, so it stands down while Back returns to the prior step or the list. '
+    + 'Issue queue (#12818): it would pop the whole queue past an article filter, so it stands down while Back clears the filter.',
   'src/features/LiveLivedInScreens.tsx':
-    'Campaign document reader: while a document opened from the list is showing, header Back and Android back close it and return to the list; '
-    + 'the iOS edge swipe would pop My campaign past the reader, so it stands down only while that document shows.',
+    'Campaign document and rights lesson readers: header Back and Android Back return to the list that opened the reader; '
+    + 'the iOS edge swipe would skip the list, so it stands down only while that reader is showing.',
+  'src/features/PreviewFeatureScreen.tsx':
+    'Preview rights lessons: the iOS edge swipe would skip the lesson list, so it stands down only while a lesson opened from that list is showing.',
   'src/features/learning/LearningContentManager.tsx':
     'Learning content manager: Organizing rights and Account are pushed screens whose edge swipe would pop the whole screen past the '
     + "manager's draft-discard confirmation, so it stands down while the manager is open.",
+  'src/features/mi1/MemberQaScreen.tsx':
+    'Worker questions: the iOS edge swipe would pop the whole screen past the open question, so it stands down only while the question is showing.',
 };
 
 type SwipeOff = { file: string; line: number; text: string };
@@ -96,8 +101,15 @@ describe('back swipe stays on outside the named screens (#9128)', () => {
     expect(outside, 'gestureEnabled false outside the allowlist: restore the back swipe, or add the screen with its reason').toEqual([]);
   });
 
-  it('holds exactly the three screens named here, each with a reason, and each still needs its entry', () => {
-    expect(Object.keys(BACK_SWIPE_OFF_ALLOWLIST).sort()).toEqual(['src/features/FeatureScreen.tsx', 'src/features/LiveLivedInScreens.tsx', 'src/features/learning/LearningContentManager.tsx']);
+  it('holds exactly the approved exceptions, each with a reason, and each still needs its entry', () => {
+    expect(Object.keys(BACK_SWIPE_OFF_ALLOWLIST).sort()).toEqual([
+      'src/features/LiveAppointmentsFeature.tsx',
+      'src/features/LiveFeatureScreens.tsx',
+      'src/features/LiveLivedInScreens.tsx',
+      'src/features/PreviewFeatureScreen.tsx',
+      'src/features/learning/LearningContentManager.tsx',
+      'src/features/mi1/MemberQaScreen.tsx',
+    ]);
     for (const [file, reason] of Object.entries(BACK_SWIPE_OFF_ALLOWLIST)) {
       expect(reason.length, `${file} needs a reason`).toBeGreaterThan(40);
       expect(found.some((hit) => hit.file === file), `${file} no longer turns the swipe off; drop its allowlist entry`).toBe(true);

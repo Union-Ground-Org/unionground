@@ -1,0 +1,15 @@
+/* Retention
+   engine. Kept in the panel's own stylesheet: the full sheet stays as it is.
+
+   A rule's status chip ("Preview only", "Deleted automatically")
+   sits on its title's baseline, not 13px above it. */
+.retention-policy-list .retention-policy__head { align-items: baseline; }
+
+/* U01-R2-12: the two cells of a row are the same height, and each one's
+   controls start at the cell's foot, so a label that wraps to two lines no
+   longer drops one cell's input and buttons 21px below its neighbour's. */
+.retention-policy-list > .retention-policy > .retention-policy__controls { margin-top: auto; }
+
+/* The classes the platform deletes on its own close the list as
+   compact full-width rows instead of short cells beside tall ones. */
+.retention-policy-list > .retention-policy.retention-policy--fixed { grid-column: 1 / -1; gap: 6px; padding-block: 12px; border-right: 0; }

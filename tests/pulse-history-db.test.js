@@ -37,6 +37,7 @@ live('Pulse weekly history on an owned disposable database', () => {
     }
   }
   const history = (user, hat = 'member') => as(user, 'select public.get_pulse_history($1) v', [hat]);
+  const expanded = (user, weeks, hat = 'member') => as(user, 'select public.get_pulse_history($1, $2) v', [hat, weeks]);
   const snapshot = async (at = RUN) => (await db.query('select private.take_pulse_weekly_snapshots($1::timestamptz) v', [at])).rows[0].v;
   const october = async () => { for (const week of OCTOBER_WEEKS) await snapshot(runAfter(week)); };
   const stored = async (organization) => (await db.query(
@@ -178,5 +179,36 @@ live('Pulse weekly history on an owned disposable database', () => {
     catch (error) { code = error.code; }
     await db.query('rollback to savepoint anon_probe');
     expect(code).toBe('42501');
+  });
+
+  it('expands beyond twelve weeks without changing the legacy window or the chapter privacy checks', async () => {
+    await fixture(`
+      insert into private.pulse_weekly_snapshots
+        (organization_id, chapter_id, week_start, measure, value, withheld, privacy_floor)
+      select $1, level.chapter, week::date, 'meeting_checkins', 27, false, 25
+      from generate_series(date '2025-08-11', date '2026-11-16', interval '7 days') week
+      cross join (values ($2::text), (null::text)) level(chapter)
+    `, [org, chapter]);
+    await fixture(`update private.pulse_weekly_snapshots set withheld = true, value = null
+      where organization_id = $1 and week_start = date '2026-05-11'`, [org]);
+    const legacy = await history(member);
+    const first = await expanded(member, 12);
+    expect(first.code, first.message).toBe('');
+    expect(legacy.value).not.toHaveProperty('canLoadOlder');
+    expect(first.value).toEqual({ ...legacy.value, canLoadOlder: true });
+    expect(first.value.weeks).toHaveLength(12);
+    const more = await expanded(member, 53);
+    expect(more.code, more.message).toBe('');
+    expect(more.value.weeks).toHaveLength(53);
+    expect(more.value.weeks.slice(-12)).toEqual(first.value.weeks);
+    expect(more.value.canLoadOlder).toBe(false);
+    const [series] = more.value.series;
+    expect(series.points.find((point) => point.week === '2026-04-13')?.value).toBe(27);
+    expect(series.points.find((point) => point.week === '2026-05-11')).toMatchObject({ value: null, withheld: true });
+    expect(series.points.find((point) => point.week === '2026-05-18')).toMatchObject({ value: null, pending: true });
+    expect((await expanded(member, 100_000)).value.weeks).toEqual(more.value.weeks);
+    expect((await expanded(member, 0)).value).toEqual(first.value);
+    expect((await expanded(member, 53, 'admin')).code).toBe('42501');
+    expect((await expanded(foreign, 53)).value).toMatchObject({ weeks: [], series: [], canLoadOlder: false });
   });
 });

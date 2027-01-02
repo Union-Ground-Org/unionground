@@ -86,7 +86,7 @@ describe("HEIC upload normalization", () => {
     expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.82);
   });
 
-  it("refuses in words the member can act on when the browser cannot decode HEIC", async () => {
+  it("refuses in words the worker can act on when the browser cannot decode HEIC", async () => {
     stubDecoder({ decodes: false });
     const heic = new File(["heic-bytes"], "IMG_0042.heic", { type: "image/heic" });
     await expect(normalizeUploadFile(heic)).rejects.toBeInstanceOf(UnsupportedUploadFormatError);

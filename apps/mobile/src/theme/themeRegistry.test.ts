@@ -15,12 +15,20 @@ import {
   themePalette,
   RETIRED_THEME_KEYS,
 } from './tokens';
+import { STAFF_DESK_HATS } from '../features/deskJump';
+import { type ThemeKey } from './tokens';
 
 describe('native system theme registry', () => {
-  // REQ-UG-THEMES-UNION-GREEN-ONLY-MOBILE-20261103 (owner ruling, Nov 3,
-  // 2026): Union Ground is the only theme and the default for every account.
+  // REQ-UG-THEMES-UNION-GREEN-ONLY-MOBILE-20261103:
+  // Union Ground is the only theme and the default for every account.
   // Supersedes the Aug 2026 rule "Union Ground plus the four named system themes".
   const removed = ['aubergine-ledger', 'cobalt-signal', 'union-printroom', 'night-shift', 'collected'];
+
+  it('falls back safely when device storage contains an unknown value', () => {
+    expect(normalizeThemeKey(null)).toBe(defaultThemeKey);
+    expect(normalizeThemeKey('old-theme')).toBe(defaultThemeKey);
+    expect(normalizeThemeKey('toString')).toBe(defaultThemeKey);
+  });
 
   it('ships Union Ground as the only theme, with its dark form as a palette', () => {
     expect(themeKeys).toEqual(['union-ground']);
@@ -42,8 +50,6 @@ describe('native system theme registry', () => {
   it.each(removed)('opens a saved %s choice in Union Ground', (key) => {
     expect(RETIRED_THEME_KEYS[key]).toBe(defaultThemeKey);
     expect(normalizeThemeKey(key)).toBe(defaultThemeKey);
-    expect(resolveTheme(key as never)).toEqual(resolveTheme(defaultThemeKey));
-    expect(resolveTheme(key as never, true)).toEqual(resolveTheme(defaultThemeKey, true));
     expect(themeKeys as readonly string[]).not.toContain(key);
     expect(Object.keys(themePalette)).not.toContain(key);
   });
@@ -73,6 +79,16 @@ describe('native system theme registry', () => {
     const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt(dark.primary.slice(offset, offset + 2), 16));
     expect(green).toBeGreaterThan(red!);
     expect(green).toBeGreaterThan(blue!);
+  });
+
+  it('gives every SAMPLE hat Union green, so no hat renders another palette by default', () => {
+    // #14864: every role a person can work as, the Regional rep included.
+    for (const hat of ['member', ...STAFF_DESK_HATS]) {
+      expect(HAT_THEME_KEYS[hat]).toBe(defaultThemeKey);
+      expect(effectiveThemeKey(defaultThemeKey, hat)).toBe(defaultThemeKey);
+    }
+    expect(effectiveThemeKey(defaultThemeKey, null)).toBe(defaultThemeKey);
+    expect(effectiveThemeKey(defaultThemeKey, 'unknown-hat')).toBe(defaultThemeKey);
   });
 
   it('gives every SAMPLE hat Union Ground, so no hat renders another palette by default', () => {

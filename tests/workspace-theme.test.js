@@ -9,10 +9,10 @@ const { deriveWorkspaceTheme, HAT_WORKSPACE_THEMES, resolveRenderedWorkspaceThem
 // and native ... The per-role palettes are retired").
 //
 // Superseded rule, quoted from this test until Step 2: "gives every hat its own
-// distinct baseline theme" (owner feedback 2026-08-25, "all hats are using the
+// distinct baseline theme" ("all hats are using the
 // same theme" — they must not), plus "a selected app theme is system-wide with
 // the steward pin" and "selects Union Ground Evergreen only for the outer
-// desktop shell". The owner's rulings of October 3, 2026 1:40 PM ET retire the
+// desktop shell". Since October 3, 2026 that retires the
 // five selectable palettes and fold Night Shift into dark mode; the owner's
 // ruling of November 3, 2026 (Union green is the only theme and the default
 // for every account) retires the steward's Harbor Ledger exception.
@@ -23,7 +23,7 @@ describe("deriveWorkspaceTheme", () => {
     }
     expect(deriveWorkspaceTheme("steward", "steward", "member")).toBe("union-ground");
     expect(new Set(Object.values(HAT_WORKSPACE_THEMES))).toEqual(new Set(["union-ground"]));
-    expect(Object.keys(HAT_WORKSPACE_THEMES).sort()).toEqual(["admin", "advisor", "coordinator", "member", "steward", "vp"]);
+    expect(Object.keys(HAT_WORKSPACE_THEMES).sort()).toEqual(["admin", "advisor", "coordinator", "member", "records", "roster", "secretary", "steward", "treasurer", "vp"]);
     expect(workspaceThemes).not.toHaveProperty("STEWARD_WORKSPACE_THEME");
   });
 

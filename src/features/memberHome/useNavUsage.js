@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isFeatureEnabled } from "../../lib/featureSwitches.js";
 import {
   NAV_USAGE_SWITCH,
@@ -150,13 +150,30 @@ export function useNavPins({ userId = null, organizationId = null, enabled = tru
 // `view` is the app view the member is on; `tracking` is false whenever a
 // staff hat is worn (only member destinations are ranked); `persist` is false
 // for demo sessions.
+//
+// `weights` is the live ranking, counting every visit. `navWeights` is the order
+// the menus draw:
+// ranked once when the member's counts are read, with the page being opened
+// already counted, so the first frame is the final order; after that it moves
+// only when the counts change outside this page (a reset, another tab). The
+// member's own visits keep counting but never regroup the rail under them.
 export function useNavUsage({ userId = null, organizationId = null, configuration = null, view = null, tracking = true, persist = true }) {
   const enabled = navUsageEnabled(configuration);
   const key = enabled ? navUsageStorageKey(userId, organizationId) : null;
   const [usage, setUsage] = useState(() => (persist ? readUsage(key) : emptyNavUsage()));
+  const opening = useRef({ view, tracking });
+  opening.current = { view, tracking };
+  const rankForMenus = useCallback((counts, { withOpenPage = false } = {}) => {
+    if (!key) return [];
+    const { view: openView, tracking: counting } = opening.current;
+    const seeded = withOpenPage && counting && typeof openView === "string" && openView ? recordNavVisit(counts, openView) : counts;
+    return computeNavWeights(seeded);
+  }, [key]);
+  const [navWeights, setNavWeights] = useState(() => rankForMenus(persist ? readUsage(key) : emptyNavUsage(), { withOpenPage: true }));
 
   useEffect(() => {
     setUsage(persist ? readUsage(key) : emptyNavUsage());
+    setNavWeights(rankForMenus(persist ? readUsage(key) : emptyNavUsage(), { withOpenPage: true }));
     if (!key || typeof window === "undefined") return undefined;
     const refresh = (event) => {
       if (event?.type === "storage" && event.key !== null && event.key !== key) return;
@@ -165,7 +182,9 @@ export function useNavUsage({ userId = null, organizationId = null, configuratio
         if (event.key === null) memoryUsage.clear();
         memoryUsage.set(key, parseNavUsage(event.newValue));
       }
-      setUsage(persist ? readUsage(key) : emptyNavUsage());
+      const counts = persist ? readUsage(key) : emptyNavUsage();
+      setUsage(counts);
+      setNavWeights(rankForMenus(counts));
     };
     window.addEventListener("storage", refresh);
     window.addEventListener(NAV_USAGE_CHANGED_EVENT, refresh);
@@ -173,7 +192,7 @@ export function useNavUsage({ userId = null, organizationId = null, configuratio
       window.removeEventListener("storage", refresh);
       window.removeEventListener(NAV_USAGE_CHANGED_EVENT, refresh);
     };
-  }, [key, persist, userId]);
+  }, [key, persist, userId, rankForMenus]);
 
   useEffect(() => {
     if (!key || !tracking || typeof view !== "string" || !view) return;
@@ -196,5 +215,5 @@ export function useNavUsage({ userId = null, organizationId = null, configuratio
   const weights = useMemo(() => (key ? computeNavWeights(usage) : []), [key, usage]);
   const reset = useCallback(() => clearNavUsageForUser(userId), [userId]);
   const { pins, togglePin } = useNavPins({ userId, organizationId, enabled, persist });
-  return { enabled, weights, reset, pins, togglePin };
+  return { enabled, weights, navWeights: key ? navWeights : [], reset, pins, togglePin };
 }

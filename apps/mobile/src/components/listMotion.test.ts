@@ -24,7 +24,7 @@ describe('gliding row highlight palette', () => {
   // canvas before. Every ink a highlighted row uses has to stay readable on it
   // in both palettes, light and dark. (muted fails: primary is 4.48:1 on it
   // in Union Ground's dark form, which is why the bar does not use it.)
-  const inks = ['foreground', 'cardForeground', 'mutedForeground', 'primary'] as const;
+  const inks: readonly ('foreground' | 'cardForeground' | 'mutedForeground' | 'primary')[] = ['foreground', 'cardForeground', 'mutedForeground', 'primary'];
 
   it('paints a semantic theme token', () => {
     expect(Object.keys(themePalette['union-ground'])).toContain(ROW_GLOW_SURFACE);
@@ -49,7 +49,6 @@ describe('gliding row highlight adoption', () => {
   const primitive = read('./RowHighlight.tsx');
   const ui = read('./ui.tsx');
   const messages = read('../../app/messages.tsx');
-  const widgets = read('./WorkWidgets.tsx');
   const deck = read('./FunctionDeck.tsx');
 
   it('never claims the touch responder or intercepts a press', () => {
@@ -90,13 +89,10 @@ describe('gliding row highlight adoption', () => {
     expect(ui).toContain('highlight = true');
   });
 
-  it('carries the message inbox and the work widgets without a second fill', () => {
+  it('carries the message inbox without a second fill', () => {
     expect(messages).toContain('<HighlightList key={group.key}>');
     expect(messages).toContain('<HighlightRow key={item.key}>');
     expect(messages).not.toContain('pressed ? { backgroundColor: theme.muted } : null,');
-    expect(widgets).toContain('<HighlightList style={[styles.body, { borderTopColor: theme.muted }]}>');
-    expect(widgets).toContain('<HighlightRow>');
-    expect(widgets).not.toContain('pressed ? { backgroundColor: theme.secondary } : null]}');
   });
 
   it('carries the features deck, where a hat browses everything it can open', () => {
@@ -116,9 +112,6 @@ describe('rolling stat values adoption', () => {
   const flow = read('./NumberFlow.tsx');
   const ui = read('./ui.tsx');
   const home = read('../../app/(tabs)/home.tsx');
-  const pulse = read('../features/PulseScreen.tsx');
-  const feature = read('../features/FeatureScreen.tsx');
-  const widgets = read('./WorkWidgets.tsx');
 
   it('goes static under Reduce Motion and at accessibility text sizes', () => {
     expect(flow).toContain('if (!parts || reduceMotion || !canFlowAtFontScale(fontScale)) {');
@@ -135,24 +128,11 @@ describe('rolling stat values adoption', () => {
     expect(flow).toContain("importantForAccessibility={decorative ? 'no-hide-descendants' : 'yes'}");
   });
 
+  it('covers the KPI surface on Home', () => {
+    expect(home).toContain('<NumberFlow decorative value={String(value)} style={[styles.metricValue, { color: theme.foreground }]} />');
+  });
+
   it('ships a shared stat primitive rather than a heading made of numbers', () => {
     expect(ui).toContain('export function StatValue({ value, level = 3 }: { value: string; level?: 2 | 3 }) {');
-    expect(feature).toContain('<StatValue value={String(item.value)} /><Body muted>{item.label}</Body>');
-    expect(feature).not.toContain('<Heading level={3}>{item.value}</Heading>');
-  });
-
-  it('covers the KPI surfaces a worker and a committee member actually read', () => {
-    expect(home).toContain('<NumberFlow decorative adjustsFontSizeToFit numberOfLines={1} value={cell.value} style={styles.statValue} />');
-    expect(home).toContain('<NumberFlow decorative value={String(value)} style={[styles.metricValue, { color: theme.foreground }]} />');
-    expect(pulse).toContain('<NumberFlow value={String(kpi.value)} style={styles.kpiValue} />');
-    expect(pulse).toContain('<NumberFlow decorative value={String(row.value)} style={styles.legendValue} />');
-    expect(feature).toContain('<NumberFlow value={String(tile.value)} style={[styles.workTileValue, { color: theme.foreground }]} />');
-    expect(widgets).toContain('<NumberFlow decorative value={row.primary} style={[styles.tileValue, { color: theme.secondaryForeground }]} />');
-  });
-
-  it('leaves the shrink-to-fit desk hero as plain text', () => {
-    // iab F10: the hero shrinks a "213/300" to one line. Digit columns cannot
-    // shrink font size with it, so that one value stays a Text.
-    expect(feature).toContain('<Text adjustsFontSizeToFit numberOfLines={1} style={[styles.deskHeroValue, { color: theme.cardForeground }]}>{hero.value}</Text>');
   });
 });

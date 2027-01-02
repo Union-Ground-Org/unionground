@@ -29,7 +29,7 @@ afterEach(() => {
 
 describe("the shared case stage rule", () => {
 
-  it("matches only whole app-known values, whatever their case", () => {
+  it("matches only whole app-known values, whatever their issue", () => {
     expect(knownCaseStep("arbitration")).toEqual({ key: "coordinator.stepArbitration" });
     expect(knownCaseStep("Arbitration referral")).toBeNull();
     expect(knownCaseStep("Pre-mediation")).toBeNull();

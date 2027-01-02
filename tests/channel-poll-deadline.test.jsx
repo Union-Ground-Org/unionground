@@ -19,6 +19,19 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeo
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("channel poll deadline scheduling", () => {
+  it.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST"],
+    ["es", "31 dic 2026, 6:30 p. m. EST"],
+  ])("labels the closing time in the group zone and closes at that instant in %s", async (lang, stamp) => {
+    vi.setSystemTime(new Date("2026-12-31T23:29:45Z"));
+    render(<LanguageProvider lang={lang}><ChannelPollCard poll={{ ...poll(null), closesAt: "2026-12-31T23:30:45Z" }} onVote={vi.fn()} /></LanguageProvider>);
+    expect(screen.getByRole("region")).toHaveTextContent(stamp);
+    await advance(59_999);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    await advance(100);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
   it("closes a thirty-day poll after crossing the capped timeout without a parent refresh", async () => {
     render(card(poll(30 * DAY)));
     expect(screen.getAllByRole("button")).toHaveLength(2);

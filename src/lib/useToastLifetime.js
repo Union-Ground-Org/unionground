@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-// The prototype's toast clock (an owner decision, core.js
+// The prototype's toast clock (core.js
 // UG.toast): a toast stays 4.2 s, then fades over .3s and is removed at
 // 320 ms. The classic shell's toasts share it; the alternate shell's
 // AltToast keeps the same numbers on its own markup.

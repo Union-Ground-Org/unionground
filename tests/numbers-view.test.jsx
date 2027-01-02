@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { catalogue } from "../src/lib/i18n.js";
+import { catalogue, t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { NumbersView } from "../src/views/NumbersView.jsx";
 import { WORKLOAD_CATEGORY_KEYS } from "../src/lib/workloadCategories.js";
-
+import { WorkloadView } from "../src/views/WorkloadView.jsx";
+import { defaultWorkloadDefinition } from "../src/lib/workloadConfiguration.js";
 const DATA = {
   member: { initials: "DF" },
   metrics: {
@@ -29,17 +31,312 @@ function renderEditable(props = {}) {
   render(<LanguageProvider lang="en"><NumbersView data={data} {...props} /></LanguageProvider>);
 }
 
+const EMPTY_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  .map((label) => ({ label, active: false }));
+const FIRST_DAY = {
+  member: { id: "new-member" },
+  metrics: { tasksDone: 0, openCases: 0, resolvedCases: 0, casesHandled: 0, caseTypes: [] },
+  rewards: { weekStreak: 0, totalPoints: 0, actionsYtd: 0 },
+  weekly: { done: 0, goal: 5 },
+  weekDays: EMPTY_WEEK,
+  rights: { lessonRecords: [{ label: "PIP / Accuracy Notice", steps: ["Read"], completedSteps: [] }] },
+};
+
+const receiptText = (code) => new RegExp(`^(?:Receipt|Recibo) #${code}$`, "u");
+
 describe("numbers view", () => {
+  it.each([
+    ["en", false, "Participation report card", "Your participation report card could not be loaded.", "Try again"],
+    ["es", true, "Reporte de participación", "No se pudo cargar tu reporte de participación.", "Intentar de nuevo"],
+  ])("retries a failed report without calling it empty (%s)", async (lang, alt, title, error, retry) => {
+    let finish;
+    const onRetryReport = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const view = (unavailable, reportCard = null) => <LanguageProvider lang={lang}><NumbersView alt={alt} data={{ ...FIRST_DAY, reportCardUnavailable: unavailable, reportCard }} onRetryReport={onRetryReport} /></LanguageProvider>;
+    const { rerender } = render(view(true));
+    const report = within(screen.getByRole("region", { name: title }));
+    expect(report.getByRole("alert")).toHaveTextContent(error);
+    expect(report.queryByText(/(?:Your report card appears|Tu reporte aparecerá)/u)).toBeNull();
+    const button = report.getByRole("button", { name: retry });
+    fireEvent.click(button);
+    expect(onRetryReport).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    await act(async () => { finish(); });
+    expect(button).toBeEnabled();
+    expect(report.getByRole("alert")).toBeVisible();
+    onRetryReport.mockRejectedValueOnce(new Error("still unavailable"));
+    await act(async () => { fireEvent.click(button); });
+    expect(onRetryReport).toHaveBeenCalledTimes(2);
+    expect(button).toBeEnabled();
+    expect(report.getByRole("alert")).toBeVisible();
+    rerender(view(false, { overall: 70, participation: 60 }));
+    expect(report.queryByRole("alert")).toBeNull();
+    expect(report.getByText("70")).toBeVisible();
+    rerender(view(false));
+    expect(report.getByText(/(?:Your report card appears|Tu reporte aparecerá)/u)).toBeVisible();
+  });
+
+  it.each([false, true])("uses the six ordered chart series and one workload colour (alt=%s)", (alt) => {
+    const data = { ...DATA, metrics: { ...DATA.metrics, caseTypes: ["A", "B", "C", "D", "E", "F"].map((label) => ({ label, value: 2 })) }, workload: { entries: [{ counts: workloadCounts(1), dateLabel: "One" }, { counts: workloadCounts(2), dateLabel: "Two" }] } };
+    render(<LanguageProvider lang="en"><NumbersView alt={alt} data={data} /></LanguageProvider>);
+    const cases = screen.getByText("My issues", { exact: true }).closest("article");
+    const bars = [...cases.querySelectorAll(alt ? ".ug-ta-hbar-track i" : ".reports-row__track > span")];
+    expect(bars.map((bar) => bar.style.background)).toEqual([1, 2, 3].map((n) => `var(--chart-series-${n})`).concat([4, 5, 6].map((n) => `var(--sg-theme-chart-${n})`)));
+    const workload = screen.getByText("Logged workplace conditions").closest("article");
+    const marks = [...workload.querySelectorAll(alt ? "rect.arrive-y" : ".reports-spark > span")];
+    expect(marks).toHaveLength(2);
+    expect(marks.map((bar) => alt ? bar.getAttribute("fill") : bar.style.background)).toEqual(["var(--chart-series-1)", "var(--chart-series-1)"]);
+  });
+
+  it.each([false, true])("shows loaded report figures and leaves out missing values in Fern (alt=%s)", (alt) => {
+    const { container } = render(
+      <LanguageProvider lang="es">
+        <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+          <NumbersView alt={alt} data={{ member: {}, metrics: { openCases: 0, tasksDone: 7 } }} />
+        </WorkspaceThemeContext.Provider>
+      </LanguageProvider>,
+    );
+    expect([...container.querySelectorAll(".fern-numbers-figures dt")].map((label) => [
+      label.textContent, label.nextElementSibling.textContent,
+    ])).toEqual([["Asuntos abiertos", "0"], ["Acciones realizadas", "7"]]);
+  });
+
+  it.each([
+    ["en", false, 6, "Learning progress", "This card lists up to 5 guides. The percentage is based on steps across all guides in this report."],
+    ["es", true, 6, "Progreso de aprendizaje", "Esta tarjeta muestra hasta 5 guías. El porcentaje se calcula con los pasos de todas las guías de este informe."],
+    ["en", true, 1, "Learning progress", "This card lists up to 5 guides. The percentage is based on steps across all guides in this report."],
+    ["es", false, 1, "Progreso de aprendizaje", "Esta tarjeta muestra hasta 5 guías. El porcentaje se calcula con los pasos de todas las guías de este informe."],
+  ])("explains the guide preview limit and preserves the full learning percentage (%s, alt=%s, %i guides)", (lang, alt, count, title, note) => {
+    const lessonRecords = Array.from({ length: count }, (_, index) => ({
+      label: `Guide ${index + 1}`,
+      steps: ["Read"],
+      completedSteps: index === count - 1 ? ["Read"] : [],
+    }));
+    render(<LanguageProvider lang={lang}><NumbersView alt={alt} data={{ ...DATA, rights: { lessonRecords } }} /></LanguageProvider>);
+    const card = within(screen.getByText(title, { exact: true }).closest("article"));
+    const disclosure = card.getByRole("status");
+    expect(disclosure).toHaveTextContent(note);
+    expect(card.getByText(count === 6 ? "17%" : "100%")).toBeVisible();
+    const guideRows = card.getAllByText(/^Guide \d+$/).filter((row) => !row.closest("[hidden]"));
+    expect(guideRows.map((row) => row.textContent)).toEqual(count === 6
+      ? ["Guide 1", "Guide 2", "Guide 3", "Guide 4", "Guide 5"] : ["Guide 1"]);
+    expect(disclosure.compareDocumentPosition(guideRows[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    { lang: "en", alt: false, exportLabel: "Export reports", empty: "There are no reports to export yet." },
+    { lang: "es", alt: true, exportLabel: "Exportar informes", empty: "Todavía no hay informes para exportar." },
+  ])("explains why there is no export for a new member ($lang, alternate shell: $alt)", ({ lang, alt, exportLabel, empty }) => {
+    render(<LanguageProvider lang={lang}><NumbersView alt={alt} data={FIRST_DAY} /></LanguageProvider>);
+    expect(screen.queryByRole("button", { name: exportLabel })).not.toBeInTheDocument();
+    expect(screen.getByText(empty)).toBeVisible();
+  });
+
+  it("shows a new member when the participation report begins", () => {
+    render(<LanguageProvider lang="en"><NumbersView data={FIRST_DAY} /></LanguageProvider>);
+    expect(screen.getByText("Your report card appears after your first recorded activity, such as voting or signing up for a campaign event.")).toBeVisible();
+  });
+
+  it("shows seven empty tracks for a week without activity and fills only an active day", () => {
+    const show = (weekDays) => <LanguageProvider lang="en"><NumbersView data={{ ...FIRST_DAY, weekDays }} /></LanguageProvider>;
+    const { rerender } = render(show(EMPTY_WEEK));
+    const tracks = screen.getAllByTitle(/ · —$/u);
+    expect(tracks).toHaveLength(7);
+    expect(tracks.every((track) => track.style.background === "none" && track.style.boxShadow.includes("--border"))).toBe(true);
+
+    rerender(show(EMPTY_WEEK.map((day) => ({ ...day, active: day.label === "Mon" }))));
+    expect(screen.getByTitle("Mon · ✓").style.background).toBe("var(--gold)");
+    expect(screen.getByTitle("Tue · —").style.background).toBe("none");
+  });
+
   it.each([1, 2])("localizes the Spanish case breakdown and %s open cases", (openCases) => {
     const types = ["Discipline", "Scheduling", "Telework", "Safety", "Pay", "Other", "Tamarack custom"];
     render(<LanguageProvider lang="es"><NumbersView data={{ ...DATA, metrics: { ...DATA.metrics, openCases, caseTypes: types.map(label => ({ label, value: 1 })) } }} /></LanguageProvider>);
     expect(screen.getByText(`${openCases} ${openCases === 1 ? "abierto" : "abiertos"}`)).toBeInTheDocument();
     ["Disciplina", "Horarios", "Teletrabajo", "Seguridad", "Salario", "Otro", "Tamarack custom"].forEach(label => expect(screen.getByText(label)).toBeInTheDocument());
   });
+
+  it.each([
+    ["en", false, "Logged workplace conditions", "36.5"],
+    ["es", false, "Condiciones registradas en el centro de trabajo", "36,5"],
+    ["es", true, "Condiciones registradas en el centro de trabajo", "36,5"],
+  ])("shows the workload average in %s (alt=%s)", (lang, alt, title, average) => {
+    const entries = [36, 37].map((count, index) => ({
+      id: `workload-${index}`,
+      counts: { ...workloadCounts(0), [WORKLOAD_CATEGORY_KEYS[0]]: count },
+    }));
+    render(<LanguageProvider lang={lang}><NumbersView alt={alt} data={{ workload: { entries } }} /></LanguageProvider>);
+    const card = screen.getByText(title, { exact: true }).closest("article");
+    expect(within(card).getByText(average)).toBeVisible();
+  });
+
+  it.each([
+    ["en", false, "Participation report card", "History", "Sun, Nov 22",
+      "Days since your last recorded participation", "Workload submissions are counted separately."],
+    ["es", true, "Reporte de participación", "Historial", "dom, 22 nov",
+      "Días desde tu última participación registrada", "Tus registros de carga se cuentan por separado."],
+  ])("distinguishes report-card participation recency from the latest workload submission (%s)", (lang, alt, title, history, dateLabel, signalLabel, note) => {
+    const data = {
+      ...FIRST_DAY,
+      reportCard: {
+        overall: 70,
+        participation: 60,
+        profileReadiness: 100,
+        followThrough: 50,
+        signals: [
+          { label: "Protected activities (180 days)", value: 6 },
+          { label: "Days since last activity", value: 13 },
+        ],
+      },
+      workload: { entries: [{
+        id: "newest-workload",
+        createdAt: "2026-11-22T17:00:00Z",
+        dateLabel,
+        receipt: "latest-workload",
+        counts: workloadCounts(1),
+      }] },
+    };
+    render(<LanguageProvider lang={lang}>
+      <NumbersView alt={alt} data={data} />
+      <WorkloadView data={data} />
+    </LanguageProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: history, exact: true }));
+    expect(screen.getByText(receiptText("latest-workload")).closest("article")).toHaveTextContent(dateLabel);
+    const report = within(screen.getByRole("region", { name: title }));
+    expect(report.getByText(signalLabel + ":")).toHaveTextContent("13");
+    expect(report.getByText(lang === "es" ? "Actividades protegidas (180 días):" : "Protected activities (180 days):")).toHaveTextContent("6");
+    expect(report.getByText((text) => text.includes(note))).toBeVisible();
+  });
+
+  it("excludes unknown original measurements from workload totals, counts, series and exports", () => {
+    const onExport = vi.fn();
+    const entries = [{ counts: workloadCounts(null), dateLabel: 'Unknown' }, { counts: { ...workloadCounts(7), custom: 900 }, dateLabel: 'Measured' }];
+    render(<LanguageProvider lang="en"><NumbersView data={{ workload: { entries } }} onExport={onExport} /></LanguageProvider>);
+    const card = screen.getByText('Logged workplace conditions').closest('.reports-card');
+    expect(card.querySelector('.reports-card__big strong')).toHaveTextContent('56');
+    expect(card.querySelectorAll('.reports-spark > *')).toHaveLength(1);
+    expect(card.textContent).toContain('1 log');
+    fireEvent.click(screen.getByRole('button', { name: 'Export reports' }));
+    expect(onExport).toHaveBeenCalledWith([expect.objectContaining({ key: 'hours', value: '56' })]);
+  });
+
+  it.each([
+    ["en", false, "Logged workplace conditions", "History", "1 log",
+      "This report uses 1 of the 2 submissions shown in Workload history. It needs a count for every standard workload field.",
+      "Latest submission in Workload history"],
+    ["es", true, "Condiciones registradas en el centro de trabajo", "Historial", "1 registro",
+      "Este informe usa 1 de los 2 registros que aparecen en tu historial de carga de trabajo. Necesita un recuento para cada campo estándar de carga de trabajo.",
+      "Último registro en el historial de carga de trabajo"],
+  ])("explains why the latest Workload history date may be newer than the chart in %s", (lang, alt, title, history, measured, scope, latestLabel) => {
+    const entries = [{
+      id: "newer-configured", receipt: "newer-configured", counts: workloadCounts(null),
+      configurationSnapshot: { version: 1, definition: defaultWorkloadDefinition() },
+      values: { pending: 4 }, status: "logged",
+      createdAt: "2026-11-24T06:30:00Z", timeZone: "America/Los_Angeles", dateLabel: "Nov 24 in another zone",
+    }, {
+      id: "older-measured", receipt: "older-measured", counts: workloadCounts(7),
+      createdAt: "2026-11-22T17:00:00Z", timeZone: "America/Los_Angeles",
+    }];
+    const data = { workload: { entries } };
+    render(<LanguageProvider lang={lang}>
+      <NumbersView alt={alt} data={data} />
+      <WorkloadView data={data} />
+    </LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: history, exact: true }));
+    const localDay = new Intl.DateTimeFormat(lang, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+      .format(new Date("2026-11-23T12:00:00Z"));
+    expect(screen.getByText(receiptText("newer-configured")).closest("article")).toHaveTextContent(localDay);
+    expect(screen.getByText(receiptText("older-measured"))).toBeVisible();
+    const report = within(screen.getByText(title).closest("article"));
+    expect(report.getByText(scope + " " + latestLabel + ": " + localDay + ".")).toBeVisible();
+    expect(report.getByText(measured)).toBeVisible();
+  });
+
+  it("keeps the submission scope on a custom workload chart when the latest log is already charted", () => {
+    const entries = [
+      { counts: workloadCounts(7), createdAt: "2026-11-24T17:00:00Z", timeZone: "America/Los_Angeles" },
+      { counts: workloadCounts(null), createdAt: "2026-11-22T17:00:00Z", timeZone: "America/Los_Angeles" },
+    ];
+    const custom = [{ id: "custom-workload", metric: "hours", kind: "spark", range: "recent" }];
+    const data = { workload: { entries }, reportPreferences: { order: [], hidden: [], custom } };
+    render(<LanguageProvider lang="en"><NumbersView data={data} /></LanguageProvider>);
+    const customCard = screen.getByText("Custom chart for My reports. It does not appear in Pulse.").closest("article");
+    const scope = "This report uses 1 of the 2 submissions shown in Workload history. It needs a count for every standard workload field.";
+    expect(within(customCard).getByText(scope)).toBeVisible();
+    expect(screen.getAllByText(scope)).toHaveLength(2);
+    expect(screen.queryByText(/Latest submission in Workload history/)).not.toBeInTheDocument();
+  });
   const workloadCounts = value => Object.fromEntries(WORKLOAD_CATEGORY_KEYS.map(key => [key, value]));
   it.each([null, undefined, '7', NaN, Infinity])("omits workload reports without complete finite counts (%s)", value => {
     render(<LanguageProvider lang="en"><NumbersView data={{ workload: { entries: [{ counts: { ...workloadCounts(7), priority: value } }] } }} /></LanguageProvider>);
-    expect(screen.queryByText('Logged workload')).toBeNull();
+    expect(screen.queryByText('Logged workplace conditions')).toBeNull();
+  });
+
+  it.each([
+    ["en", false, "History", "Logged workplace conditions",
+      "The workload chart needs a count for every standard workload field. You can see your entries in Workload history."],
+    ["es", true, "Historial", "Condiciones registradas en el centro de trabajo",
+      "La gráfica de carga de trabajo necesita un recuento para cada campo estándar. Puedes ver tus registros en el historial de carga de trabajo."],
+  ])("explains why an existing Workload history entry does not appear in a chart (%s)", (lang, alt, historyTab, title, note) => {
+    const entries = [{
+      id: "configured-only", receipt: "configured-only", counts: workloadCounts(null),
+      createdAt: "2026-11-24T17:00:00Z", configurationSnapshot: { version: 1, definition: defaultWorkloadDefinition() },
+      values: { priority: 4 }, status: "logged",
+    }];
+    const data = { ...FIRST_DAY, workload: { entries }, reportPreferences: { hidden: [] } };
+    const { rerender } = render(<LanguageProvider lang={lang}>
+      <NumbersView data={data} alt={alt} />
+      <WorkloadView data={data} />
+    </LanguageProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: historyTab, exact: true }));
+    expect(screen.getByText(receiptText("configured-only"))).toBeVisible();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect(screen.getByText(note).closest('[role="status"]')).toBeVisible();
+
+    rerender(<LanguageProvider lang={lang}>
+      <NumbersView data={{ ...data, reportPreferences: { hidden: ["hours"] } }} alt={alt} />
+      <WorkloadView data={data} />
+    </LanguageProvider>);
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
+  const weeklyLogs = count => Array.from({ length: count }, (_, index) => ({
+    counts: workloadCounts(index + 1),
+    createdAt: new Date(Date.UTC(2026, 10, 22, 17) - index * 7 * 86_400_000).toISOString(),
+  }));
+
+  it.each([
+    ["en", false, "History", /^13 submissions /u, "13 logs",
+      "The chart shows the 8 most recent logs included in the average."],
+    ["es", true, "Historial", /^13 envíos /u, "13 registros",
+      "La gráfica muestra los 8 registros más recientes incluidos en el promedio."],
+  ])("explains the shorter workload chart while History and the average use all logs (%s)", (lang, alt, historyTab, historyCount, reportCount, note) => {
+    const entries = weeklyLogs(13).map((entry, index) => ({ ...entry, id: `log-${index}`, receipt: `log-${index}` }));
+    const custom = [
+      { id: "workload-chart", metric: "hours", kind: "spark", range: "recent" },
+      { id: "workload-stat", metric: "hours", kind: "stat", range: "recent" },
+    ];
+    const data = { workload: { entries }, reportPreferences: { custom } };
+    render(<LanguageProvider lang={lang}>
+      <NumbersView data={data} alt={alt} />
+      <WorkloadView data={data} />
+    </LanguageProvider>);
+
+    fireEvent.click(screen.getByRole("button", { name: historyTab, exact: true }));
+    expect(screen.getByText(historyCount)).toBeVisible();
+    const reports = screen.getAllByText(reportCount).map((label) => label.closest("article"));
+    expect(reports).toHaveLength(3);
+    reports.forEach((report) => expect(within(report).getByText("56", { selector: alt ? "b" : "strong" })).toBeVisible());
+    expect(screen.getAllByText(note)).toHaveLength(2);
+  });
+
+  it("keeps a complete zero-count measurement", () => {
+    const onExport = vi.fn();
+    render(<LanguageProvider lang="en"><NumbersView onExport={onExport} data={{ workload: { entries: [{ counts: workloadCounts(0), dateLabel: 'Measured zero' }] } }} /></LanguageProvider>);
+    expect(screen.getByText('Logged workplace conditions').closest('.reports-card').querySelector('.reports-card__big strong')).toHaveTextContent('0');
+    fireEvent.click(screen.getByRole("button", { name: "Export reports" }));
+    expect(onExport).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ key: "hours", value: "0" })]);
   });
   it("renders the real metrics from the member's own counts", () => {
     renderNumbers();
@@ -57,6 +354,24 @@ describe("numbers view", () => {
     const actions = screen.getByText("Actions completed").closest(".reports-card");
     expect(actions.querySelector(".reports-card__big strong").textContent).toBe("3");
     expect(actions.textContent).toContain("7 days");
+  });
+
+  it.each([
+    ["recent", { tasksDone: 3 }, "3", "7 days", "From your activity log"],
+    ["recent", {}, "12", "YTD", "From your points history"],
+    ["ytd", { tasksDone: 3 }, "12", "YTD", "From your points history"],
+  ])("labels the actual source on a saved actions chart (%s, %j)", (range, metrics, count, window, source) => {
+    const data = {
+      ...DATA,
+      metrics,
+      rewards: { totalPoints: 80, tierNumber: 1, actionsYtd: 12 },
+      reportPreferences: { order: [], hidden: [], custom: [{ id: "action-scope", metric: "actions", kind: "stat", range }] },
+    };
+    render(<LanguageProvider lang="en"><NumbersView data={data} /></LanguageProvider>);
+    const custom = screen.getByText(/Custom chart for My reports/).closest("article");
+    expect(within(custom).getByText(count)).toBeVisible();
+    expect(custom).toHaveTextContent(window);
+    expect(within(custom).getByText(source)).toBeVisible();
   });
 
   it("uses a real button for each report-card drill-in", () => {
@@ -77,7 +392,7 @@ describe("numbers view", () => {
   it("renders no fabricated data series against the reports grid", () => {
     renderNumbers();
     expect(document.querySelectorAll(".reports-card")).toHaveLength(2);
-    for (const title of ["Points earned", "Weekly goal", "Action streak", "Voting record", "Logged workload", "Learning progress"]) {
+    for (const title of ["Points earned", "Weekly goal", "Action streak", "Voting record", "Logged workplace conditions", "Learning progress"]) {
       expect(screen.queryByText(title)).not.toBeInTheDocument();
     }
     // No time-series bars anywhere: drawing one here would require inventing
@@ -187,9 +502,29 @@ describe("numbers view", () => {
     const cases = screen.getByText("My issues").closest(".reports-card");
     fireEvent.click(cases.querySelector('[aria-label="Hide this card"]'));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The report layout could not be saved."));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("en", "reports.saveFailed"));
     expect(onSavePreferences).not.toHaveBeenCalled();
     expect(onSavePreferences).not.toHaveBeenCalledWith(expect.objectContaining({ order: [], custom: deviceCustom }));
+  });
+
+  it.each([
+    ["en", "Reload this page and make your changes again if needed."],
+    ["es", "Recarga esta página y vuelve a hacer los cambios si es necesario."],
+  ])("explains an unconfirmed layout save in %s", async (lang, nextStep) => {
+    const detail = "save_my_report_preferences failed with code PGRST202";
+    const onSavePreferences = vi.fn().mockRejectedValue(new Error(detail));
+    const reportPreferences = { order: ["actions", "cases"], hidden: [], custom: [] };
+    render(
+      <LanguageProvider lang={lang}>
+        <NumbersView data={{ ...DATA, reportPreferences }} onSavePreferences={onSavePreferences} />
+      </LanguageProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: `⚙ ${t(lang, "reports.customize")}` }));
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "reports.moveUp", { title: t(lang, "reports.casesTitle") }) }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(nextStep);
+    expect(alert).not.toHaveTextContent(detail);
   });
 
   it("serializes rapid layout saves so an older request cannot land last", async () => {
@@ -213,11 +548,12 @@ describe("numbers view", () => {
     const onSavePreferences = vi.fn().mockResolvedValue({});
     render(<LanguageProvider lang="en"><NumbersView data={{ ...DATA, reportPreferences: { order: ["c-one"], hidden: [], custom } }} onSavePreferences={onSavePreferences} /></LanguageProvider>);
     fireEvent.click(screen.getByRole("button", { name: /Customize/ }));
-    const customCard = screen.getByText("custom chart — kept in this browser only, yours to keep or remove").closest(".reports-card");
+    const scope = "Custom chart for My reports. It does not appear in Pulse.";
+    const customCard = screen.getByText(scope).closest(".reports-card");
     fireEvent.click(customCard.querySelector('[aria-label="Hide this card"]'));
-    expect(screen.queryByText("custom chart — kept in this browser only, yours to keep or remove")).toBeNull();
+    expect(screen.queryByText(scope)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Restore Actions completed/ }));
-    expect(screen.getByText("custom chart — kept in this browser only, yours to keep or remove")).toBeInTheDocument();
+    expect(screen.getByText(scope)).toBeInTheDocument();
     await waitFor(() => expect(onSavePreferences).toHaveBeenCalledTimes(2));
     expect(onSavePreferences).toHaveBeenLastCalledWith(expect.objectContaining({ custom }));
   });
@@ -263,23 +599,15 @@ describe("numbers view", () => {
       expect.objectContaining({ key: "cases", title: "My issues" }),
     ]);
   });
-  // The card and the detail view both used to branch on a ▼ delta and paint it
-  // destructive, but no builder here can produce one: every delta is a catalogue
-  // string, a percentage, an empty string, or the ▲ weekly form, and a custom
-  // card only forwards a base card's delta. These two cases hold the reachable
-  // ▲ form to the styling it has today and fail if a delta branch — or the CSS
-  // class it would need — comes back for a glyph nothing in the module emits.
-  it("renders the weekly ▲ delta in the card's own delta colour", () => {
+  it("names the seven-day activity log in the card and its detail", () => {
     renderNumbers();
     const actions = screen.getByText("Actions completed").closest(".reports-card");
-    const delta = actions.querySelector(".reports-card__big span");
-    expect(delta.textContent).toBe("▲ 3");
-    expect(delta.className).toBe("");
+    expect(within(actions).getByText("From your activity log")).toBeVisible();
+    expect(actions.querySelector(".reports-card__big span")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Actions completed" }));
-    const detailDelta = document.querySelector(".reports-detail__big span");
-    expect(detailDelta.textContent).toBe("▲ 3");
-    expect(detailDelta.className).toBe("");
+    expect(screen.getByText("From your activity log")).toBeVisible();
+    expect(document.querySelector(".reports-detail__big span")).toBeNull();
     expect(document.querySelector(".is-down")).toBeNull();
 
     const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
@@ -309,7 +637,6 @@ describe("numbers view", () => {
         }
       }
     }
-    expect(produced.has("▲")).toBe(true);
 
     // Everything the views compare a delta against. A custom card forwards a
     // base card's delta untouched, so the producer set above is the whole set.

@@ -1,0 +1,15 @@
+{
+  "note": "the phone Case queue's page, pinned to the chapter the phone shows.",
+  "functions": {
+    "list_coordinator_cases_in_chapter(p_chapter_id text, p_focus text, p_after_deadline date, p_after_id uuid, p_limit integer)": {
+      "reason": "Returns the four-argument Coordinator queue page only when the caller's selected chapter is the chapter passed. Generic arguments pass no chapter, which the body refuses. The probe names the variant's chapter: the persona's own selected chapter in the own variant, so the page is read and compared, and another chapter in the neighbour variant, which the selection check refuses.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_focus": "all",
+        "p_after_deadline": null,
+        "p_after_id": null,
+        "p_limit": 200
+      }
+    }
+  }
+}

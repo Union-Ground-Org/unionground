@@ -51,7 +51,7 @@ afterAll(async () => { await browser?.close(); await server?.close(); }, 30000);
       expect(pageErrors).toEqual([]);
       const dimensions = await page.evaluate(() => {
         const h = (selector) => { const element = document.querySelector(selector); if (!element) throw new Error(`Missing ${selector}`); return Math.round(element.getBoundingClientRect().height); };
-        const targets = [...document.querySelectorAll(".sg-button, .sg-field :is(input,select,textarea), .workspace-routed-tab, .sg-segments__item, .sg-filters__item, .sg-pager__number, .sg-tracker-stage__toggle, .sg-tracker-stage__show, .sg-tracker-row .kan-listrow__title, .sg-tracker-row .kan-listrow__cycle")].map((element) => {
+        const targets = [...document.querySelectorAll(".sg-button, .sg-field :is(input,select,textarea), .workspace-routed-tab, .sg-pager__number, .sg-tracker-stage__toggle, .sg-tracker-stage__show, .sg-tracker-row .kan-listrow__title, .sg-tracker-row .kan-listrow__cycle")].map((element) => {
           const { width, height } = element.getBoundingClientRect();
           return { name: element.getAttribute("aria-label") || element.textContent.trim(), width, height };
         });
@@ -61,7 +61,7 @@ afterAll(async () => { await browser?.close(); await server?.close(); }, 30000);
         ).map((element) => ({ text: element.textContent.trim(), fontSize: parseFloat(getComputedStyle(element).fontSize) }));
         return { overflow: document.documentElement.scrollWidth - window.innerWidth, targets, trackerText,
           button: h(".sg-button--primary"), small: h(".sg-button--small"), field: h(".sg-field input"),
-          tab: h(".workspace-routed-tab"), segment: h(".sg-segments__item"), filter: h(".sg-filters__item"),
+          tab: h(".workspace-routed-tab"),
           stage: h(".sg-tracker-stage__toggle"), trackerAction: h(".sg-tracker-row .kan-listrow__cycle"),
           chip: h(".sg-chip"), pageNumber: h(".sg-pager__number"), ring: Math.round(document.querySelector(".sg-tracker-ring").getBoundingClientRect().width),
           titleSize: parseFloat(getComputedStyle(document.querySelector(".sg-page-header h1")).fontSize) };
@@ -80,12 +80,6 @@ afterAll(async () => { await browser?.close(); await server?.close(); }, 30000);
       expect(dimensions.titleSize).toBe(28);
       const shot = { 1440: "desktop.png", 1280: "desktop-1280.png", 768: "tablet-768.png", 390: "narrow-reflow.png" }[width];
       if (shot) await page.screenshot({ path: resolve(proofDir, shot), fullPage: true });
-      const openView = page.getByRole("group", { name: "View" }).getByRole("button", { name: "Open" });
-      await openView.focus(); await page.keyboard.press("Enter");
-      expect(await openView.getAttribute("aria-pressed")).toBe("true");
-      const allFilter = page.getByRole("group", { name: "Filter" }).getByRole("button", { name: /All ?30/ });
-      await allFilter.focus(); await page.keyboard.press("Space");
-      expect(await allFilter.getAttribute("aria-pressed")).toBe("true");
       const next = page.getByRole("button", { name: "Next" });
       await next.focus(); await page.keyboard.press("Enter");
       expect(await page.getByRole("button", { name: "Page 2" }).getAttribute("aria-current")).toBe("page");

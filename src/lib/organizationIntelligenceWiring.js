@@ -1,5 +1,7 @@
 import { createOrganizationIntelligenceAdapter } from "../features/organizationIntelligence/adapter.js";
 import { ORGANIZATION_INTELLIGENCE_RPCS } from "../features/organizationIntelligence/contract.js";
+import { withLoadDeadline } from "./loadDeadline.js";
+import { currencyRpcArgs } from "./money.js";
 import { buildMi1AnalyticsActor, useMi1AnalyticsActor } from "./mi1AnalyticsWiring.js";
 
 export const buildOrganizationIntelligenceActor = buildMi1AnalyticsActor;
@@ -34,10 +36,30 @@ async function fetchCollectiveActions(client, actor, { limit = 25, offset = 0 } 
   throw error;
 }
 
+// The server answers a table read with at most this many rows.
+const CHAPTER_PAGE = 1000;
+
+// Every chapter of the organization, for the chart editor's choice. The policy
+// on the table shows a person their own organization's chapters only, and
+// save_organization_chart_node refuses any other.
+async function fetchChapters(client, organizationId) {
+  if (!client?.from || !organizationId) throw new Error("organization chapters are unavailable");
+  const chapters = [];
+  for (let from = 0; ; from += CHAPTER_PAGE) {
+    const { data, error } = await withLoadDeadline(client.from("chapters").select("id,name")
+      .eq("organization_id", organizationId).order("name").order("id").range(from, from + CHAPTER_PAGE - 1));
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error("organization chapters are unreadable");
+    chapters.push(...data);
+    if (data.length < CHAPTER_PAGE) return chapters;
+  }
+}
+
 export function createWiredOrganizationIntelligenceAdapter(client) {
   return createOrganizationIntelligenceAdapter({
     fetchIntelligence: (actor) => call(client, ORGANIZATION_INTELLIGENCE_RPCS.intelligenceSnapshot, hat(actor)),
     fetchActions: (actor, request) => fetchCollectiveActions(client, actor, request),
+    fetchChapters: (organizationId) => fetchChapters(client, organizationId),
     saveChartNode: async ({ actor, ...input }) => {
       const saved = await call(client, ORGANIZATION_INTELLIGENCE_RPCS.saveChartNode, {
         ...hat(actor), p_id: input.id || null, p_chart_kind: input.chartKind,
@@ -84,6 +106,7 @@ export function createWiredOrganizationIntelligenceAdapter(client) {
       p_amount_cents: input.amountCents == null ? null : Number(input.amountCents),
       p_amount_basis: input.amountBasis || null, p_source_label: input.sourceLabel || null,
       p_source_as_of: input.sourceAsOf || null,
+      ...(input.amountCents == null ? {} : currencyRpcArgs(input.currency)),
     }),
     saveAction: ({ actor, ...input }) => call(client, ORGANIZATION_INTELLIGENCE_RPCS.saveAction, {
       ...hat(actor), p_id: input.id || null, p_chapter_id: input.chapterId || null,

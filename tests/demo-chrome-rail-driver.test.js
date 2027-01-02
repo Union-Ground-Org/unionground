@@ -53,7 +53,7 @@ function fullReport() {
     ["wide-1920x1080",1920,1080], ["short-1024x450",1024,450]]) {
     for (const language of ["en", "es"]) {
       for (const [hat, route] of [["member","/m"], ["steward","/m/steward"], ["coordinator","/m/coordinator"],
-        ["advisor","/m/advisor"], ["admin","/m/admin"], ["vp","/m/vp"], ["coordinator","/m/tasks"]]) {
+        ["regional_rep","/m/regional-rep"], ["advisor","/m/advisor"], ["admin","/m/admin"], ["vp","/m/vp"], ["coordinator","/m/tasks"]]) {
         for (const railState of ["expanded", "collapsed"]) {
           surfaces.push({ hat, route, language, viewport: { name, width, height }, railState, check: "geometry", documentSha: sha });
         }
@@ -65,11 +65,11 @@ function fullReport() {
 }
 
 describe("covenant required matrix", () => {
-  it("requires 56 fresh contexts and 126 observed geometry/control rows", () => {
+  it("requires 64 fresh contexts and 144 observed geometry/control rows", () => {
     const cases = demoChromeGeometryCases();
-    expect(cases).toHaveLength(56);
-    expect([...new Set(cases.map((c) => c.hat.key))]).toEqual(["member", "steward", "coordinator", "advisor", "admin", "vp"]);
-    expect(fullReport().surfaces).toHaveLength(126);
+    expect(cases).toHaveLength(64);
+    expect([...new Set(cases.map((c) => c.hat.key))]).toEqual(["member", "steward", "coordinator", "regional_rep", "advisor", "admin", "vp"]);
+    expect(fullReport().surfaces).toHaveLength(144);
     expect(classifyCovenantCoverage(fullReport())).toEqual([]);
   });
   for (const mutation of ["whole-hat", "spanish", "work", "collapsed", "short-height", "duplicate", "sha", "dimensions", "unexpected"]) {

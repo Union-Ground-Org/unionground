@@ -80,6 +80,31 @@ live('native dispatch live-session and exact-lease guards',()=>{
     const row=await claimed(client);
     expect(await authorize(client,row,row.nativeInstallations[0])).toBe(true);
   }));
+  it('honors the deadline focus rule at claim and native authorization for a leadership notice', async () => rollback(async (client) => {
+    await client.query('update public.member_profiles set dnd_enabled=true, urgent_notifications_enabled=true where id=$1', [user]);
+    await client.query(`insert into public.member_notifications(user_id,title,body,kind,copy_key)
+      values($1,'Fictional deadline','Fictional deadline','general','governance.leadership_claim.submitted')`, [user]);
+    const row = await claimed(client);
+    expect(row).toMatchObject({ kind: 'general', copyKey: 'governance.leadership_claim.submitted' });
+    const target = row.nativeInstallations[0];
+    expect(await authorize(client, row, target)).toBe(true);
+
+    await client.query('update public.member_profiles set urgent_notifications_enabled=false where id=$1', [user]);
+    expect(await authorize(client, row, target)).toBe(false);
+  }));
+  it.each([['deadlines', null], ['general', 'contract.expiry.60']])('asks for the choice about deadlines again before a %s push (%s) goes out (#16228)', async (kind, copyKey) => rollback(async (client) => {
+    await client.query('delete from public.member_notification_deliveries where user_id=$1', [user]);
+    await client.query("insert into public.member_notifications(user_id,title,body,kind,copy_key) values($1,'Fictional deadline','Fictional deadline',$2,$3)", [user, kind, copyKey]);
+    const choose = (topic, on) => client.query("update public.member_profiles set notification_prefs=coalesce(notification_prefs,'{}'::jsonb)||jsonb_build_object($2::text,$3::boolean) where id=$1", [user, topic, on]);
+    const row = await claimed(client);
+    const target = row.nativeInstallations[0];
+    await choose('cases', false);
+    expect(await authorize(client, row, target)).toBe(true);
+    await choose('deadlines', false);
+    expect(await authorize(client, row, target)).toBe(false);
+    await choose('deadlines', true);
+    expect(await authorize(client, row, target)).toBe(true);
+  }));
   it('excludes a removed Auth session from the native claim without deleting its installation',async()=>rollback(async(client)=>{
     await client.query('delete from auth.sessions where id=$1',[session]);
     await client.query('update public.member_notification_deliveries set next_attempt_at=now()+interval \'1 day\' where user_id<>$1',[user]);

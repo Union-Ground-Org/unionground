@@ -12,8 +12,12 @@ it("places the reserved article migration after 20261105173000 and replaces the 
   expect(findMigrationName("case_article_write_intent_and_audit_scope") > findMigrationName("case_contract_articles")).toBe(true);
   const contract = JSON.parse(readFileSync("scripts/db-contract.json", "utf8"));
   const entries = contract.functions.filter((fn) => fn.sig.startsWith("public.coordinator_update_case("));
-  expect(entries).toHaveLength(1);
-  expect(entries[0]).toMatchObject({ sig: "public.coordinator_update_case(p_case_id uuid, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)", exec: "authenticated" });
+  // The second form, for the version of the case a page showed, came with #16618, and one for its deadline with #15869.
+  expect(entries.map(({ sig, exec }) => [sig, exec])).toEqual([
+    ["public.coordinator_update_case(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_expected_deadline date, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)", "authenticated"],
+    ["public.coordinator_update_case(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)", "authenticated"],
+    ["public.coordinator_update_case(p_case_id uuid, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)", "authenticated"],
+  ]);
 });
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -71,7 +75,7 @@ live("case articles through the existing staff update RPC", () => {
         await client.query("insert into public.member_roles(user_id,role,chapter_id) values($1,$2,$3) on conflict do nothing", [id[person], role, ch]);
       }
     }
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
     // assignments; an organization grant reaches only chapters it has one in.
     await migrateLegacyStewardFixtures(client);
   });

@@ -122,11 +122,12 @@ describe("api/form-filing.js step-up and failure answers", () => {
     expect(out.body.toString("latin1")).toMatch(/^%PDF-1\.4/);
   });
 
-  it("answers 401 when the identity check itself throws", async () => {
-    stubFetch({ "/auth/v1/user": new TypeError("offline") });
+  it("answers 503 when the identity check itself throws, and serves nothing", async () => {
+    const calls = stubFetch({ "/auth/v1/user": new TypeError("offline") });
     const out = await run();
-    expect(out.status).toBe(401);
-    expect(parsed(out).error).toBe("Your session expired. Sign in again.");
+    expect(out.status).toBe(503);
+    expect(parsed(out).error).toBe("Filing copy unavailable right now.");
+    expect(calls.some((url) => url.includes("can_access_form_filing") || url.includes("get_form_filing_payload"))).toBe(false);
   });
 
   it("never asks for a PIN step-up, even when a restriction record says restricted", async () => {
@@ -167,14 +168,16 @@ describe("api/form-filing.js step-up and failure answers", () => {
     expect(out.status).toBe(200);
   });
 
-  it("collapses a thrown authorization call to 404", async () => {
-    stubFetch({
-      "/auth/v1/user": reply({ id: USER_ID }),
-      can_access_form_filing: new TypeError("offline"),
-    });
+  it.each([
+    ["a lost authorization call", new TypeError("offline"), 503, "Filing copy unavailable right now."],
+    ["a failed authorization call", reply({}, 503), 503, "Filing copy unavailable right now."],
+    ["a refused authorization call", reply({ code: "42501" }, 403), 404, "Filing copy unavailable."],
+  ])("answers %s without reading the filing", async (_label, answer, status, error) => {
+    const calls = stubFetch({ "/auth/v1/user": reply({ id: USER_ID }), can_access_form_filing: answer });
     const out = await run();
-    expect(out.status).toBe(404);
-    expect(parsed(out).error).toBe("Filing copy unavailable.");
+    expect(out.status).toBe(status);
+    expect(parsed(out).error).toBe(error);
+    expect(calls.some((url) => url.includes("get_form_filing_payload"))).toBe(false);
   });
 
   it("logs a bare name and message-less failure as nulls and still answers 503", async () => {

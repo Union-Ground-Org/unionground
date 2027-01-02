@@ -8,6 +8,8 @@ import {
   requestConstantContactToken,
 } from "./_lib/constantContact.js";
 import { bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
+import { scheduleMailDispatchAlert } from "./_lib/scheduledMailDispatchAlerts.js";
 
 const INVOCATION_BUDGET_MS = 50_000;
 
@@ -121,9 +123,30 @@ export default async function handler(request, response) {
   if (!validateMutationOrigin(request)) return json(response, 403, { error: "untrusted-origin" });
   if (methodGuard(request, ["GET", "POST"], () => json(response, 405, { ok: false, error: "method_not_allowed" }))) return;
   const backend = resolveSupabaseBackend(request);
-  if (requireEnv([backend.url, backend.publishableKey, backend.serviceRoleKey],
-    () => json(response, 503, { ok: false, error: "not_configured" }))) return;
+  const isCron = request.method === "GET" && cronAuthorization(request).ok;
+  const alert = (reason) => {
+    if (isCron) scheduleMailDispatchAlert("constant-contact-sync", reason, backend.surface);
+  };
+  if (requireEnv([backend.url, backend.publishableKey, backend.serviceRoleKey], () => {
+    alert("backend-unavailable");
+    return json(response, 503, { ok: false, error: "not_configured" });
+  })) return;
+  // Record each authenticated Production cron tick as constant-contact-sync-tick
+  // (#9562), so the central monitor sees a failed or missing daily run. An
+  // unset integration and an empty queue are healthy ticks. Manual syncs and
+  // preview deployments record nothing.
+  const recordTick = isCron && process.env.VERCEL_ENV === "production" && backend.surface === "saas";
+  const settleRun = recordTick
+    ? await beginOptionalScheduledRun(backend, "record_constant_contact_sync_run", (status) => safeLog("run_record_unconfirmed", { status }))
+    : null;
+  const finishRun = async (failure = null) => {
+    if (failure) alert(failure);
+    if (!settleRun) return;
+    const recorded = await settleRun(failure ? "failed" : "completed");
+    if (!recorded && !failure) alert("sync-run-unconfirmed");
+  };
   if (!constantContactPublicStatus(process.env, backend.surface).configured) {
+    await finishRun();
     json(response, 200, { ok: true, skipped: "activation_unset" });
     return;
   }
@@ -140,6 +163,7 @@ export default async function handler(request, response) {
       requestedJobId = queued?.jobId || null;
     } catch {
       safeLog("cron_enqueue_failed", { reason: "worker_error" });
+      await finishRun("sync-enqueue-failed");
       json(response, 502, { ok: false, error: "worker_error" });
       return;
     }
@@ -164,9 +188,11 @@ export default async function handler(request, response) {
 
   try {
     const result = await processOneJob(backend, requestedJobId);
+    await finishRun(result.ok ? null : "sync-incomplete");
     json(response, result.ok ? 200 : 207, result);
   } catch {
     safeLog("job_failed", { reason: "worker_error" });
+    await finishRun("sync-worker-failed");
     json(response, 502, { ok: false, error: "worker_error" });
   }
 }

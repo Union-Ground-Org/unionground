@@ -1,0 +1,15 @@
+{
+  "note": "#9491 S4 (notices and broadcast audiences follow the group chain). The group publisher's probe gives the arguments a permitted persona needs to get past its checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "publish_group_notice(p_group uuid, p_title text, p_body text, p_locale text, p_idempotency_key uuid)": {
+      "reason": "Whoever may already post to the whole organization retries a notice to the organization's region group under the operation key of a first try that stored its receipt, and gets that try's notice back.",
+      "arguments": {
+        "p_group": "b8359d00-0000-4000-8000-000000000251",
+        "p_title": "Fictional area D group notice",
+        "p_body": "Fictional area D group notice body",
+        "p_locale": "en",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000253"
+      }
+    }
+  }
+}

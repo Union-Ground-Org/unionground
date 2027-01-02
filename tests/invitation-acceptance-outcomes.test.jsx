@@ -133,7 +133,7 @@ function mountFlow({ failAt, mark = "recorded", lang = "en", recover = false } =
   // D-08: the versioned clickwrap comes first and only the agree button
   // exchanges the invitation. In that state the agree button is the only
   // button on the page.
-  // A state, then both boxes: the terms and, since the owner decision of
+  // A state, then both boxes: the terms and, since
   // October 16, 2026, the age attestation that state selects.
   const state = screen.queryByRole("combobox");
   if (state) fireEvent.change(state, { target: { value: "TX" } });

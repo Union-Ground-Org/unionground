@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, it } from 'vitest';
 import { assertDisposableProofUrl } from '../scripts/run-required-db-proofs.mjs';
+import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 const live = process.env.RUN_MEMBER_STEWARD_COMPOSITION_DB_TESTS === '1' ? it : it.skip;
 
 async function fixture(c) {
@@ -35,6 +36,7 @@ async function fixture(c) {
   // read. The tenant read policy needs the chapter-scoped grant, so this
   // steward holds it for chapter A, where the members write.
   await c.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'steward',$2) on conflict do nothing", [steward, chapterA]);
+  await scopeFixtureSteward(c, steward, chapterA);
   const stewardSession = randomUUID();
   await c.query("insert into auth.mfa_factors(id,user_id,factor_type,status,created_at,updated_at) values ($1,$2,'totp','verified',now(),now())", [randomUUID(), steward]);
   await c.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [stewardSession, steward]);
@@ -146,12 +148,14 @@ live('a detached selected-steward thread drops the departed steward identity and
   await c.query("select set_config('request.jwt.claims','',true)");
   await c.query('insert into auth.users(id,email) values ($1,$2)', [reader, `${reader}@example.invalid`]);
   await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [f.org, reader]);
-  await c.query("insert into public.organization_role_grants(organization_id,user_id,role) values ($1,$2,'steward')", [f.org, reader]);
   // The read policy takes the steward's organization from their own active
   // profile chapter and needs a staff second factor, so give them both.
-  await c.query("update public.member_profiles set chapter_id=(select id from public.chapters where organization_id=$1 order by id limit 1) where id=$2", [f.org, reader]);
+  await c.query("update public.member_profiles set chapter_id=$1 where id=$2", [f.chapterA, reader]);
   await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) select id, chapter_id, 'active' from public.member_profiles where id=$1 on conflict do nothing", [reader]);
   await c.query("insert into auth.mfa_factors(id,user_id,factor_type,status,created_at,updated_at) values (gen_random_uuid(),$1,'totp','verified',now(),now())", [reader]);
+  await c.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,'steward',$2)", [reader, f.chapterA]);
+  await c.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'steward',$2)", [reader, f.chapterA]);
+  await scopeFixtureSteward(c, reader, f.chapterA);
   await f.as(onlySelected, 'select public.send_member_message($1,$2) r', [selectedOnlyId, 'Synthetic reuse after detach']);
   expect((await rows(onlySelected)).map(({ id, title, initials }) => ({ id, title, initials })))
     .toEqual([{ id: selectedOnlyId, title: 'Chapter steward', initials: 'CS' }]);

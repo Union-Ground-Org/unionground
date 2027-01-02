@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { BusyButton, BusySelect } from "../../components/BusyControls.jsx";
 import { runBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
+import "./integrations.css";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
 import { SCIM_MAPPABLE_ROLES, scimEndpointUrl, scimSetupSteps } from "./scim.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // Integrations > SCIM (REQ-UG-SCIM-PROVISIONING-20261001). Every value on
 // this page is read from public.get_scim_control(); every control calls an
@@ -95,7 +97,7 @@ export function ScimSetup({ store, actor, onHeld }) {
   useEffect(() => { if (held) onHeld?.(); }, [held, onHeld]);
   if (held) return null;
   if (!control) {
-    return <p className="xus-note" role="status">{error || t("integrations.loading")}</p>;
+    return <SpokenMessage className="xus-note">{error || t("integrations.loading")}</SpokenMessage>;
   }
 
   const canManage = control.canManage === true;
@@ -151,7 +153,7 @@ export function ScimSetup({ store, actor, onHeld }) {
               {control.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}
             </select>
           </label>
-          <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy} disabled={!selectedChapter || selectedChapter === control.defaultChapterId}>
+          <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy} disabled={!selectedChapter || selectedChapter === control.defaultChapterId} disabledReason={t(selectedChapter ? "integrations.scimCurrent" : "integrations.scimChoose")}>
             {t("integrations.scimChapterSave")}
           </BusyButton>
         </form>
@@ -168,13 +170,13 @@ export function ScimSetup({ store, actor, onHeld }) {
         </div>
       ) : null}
       {control.tokens.length === 0 ? <p className="xus-note">{t("integrations.scimNoTokens")}</p> : (
-        <ul>
+        <ul className="integration-rows">
           {control.tokens.map((token) => (
             <li className="xus-row" key={token.id}>
               <strong>{token.label}</strong>
               <span> {token.tokenPrefix}… · {t("integrations.scimTokenExpires")} {stamp(token.expiresAt)} · {t("integrations.scimTokenUsed")} {stamp(token.lastUsedAt)}{token.revokedAt ? ` · ${t("integrations.revoked")}` : ""}</span>
               {canManage && !token.revokedAt ? (
-                <BusyButton type="button" className="xus-btn" aria-label={`${t("integrations.revoke")} ${token.label}`} pending={busy}
+                <BusyButton type="button" className="xus-btn xus-btn--destructive" aria-label={`${t("integrations.revoke")} ${token.label}`} pending={busy}
                   onClick={() => run(() => store.revokeScimToken(actor, { tokenId: token.id }))}>
                   {t("integrations.revoke")}
                 </BusyButton>
@@ -197,13 +199,14 @@ export function ScimSetup({ store, actor, onHeld }) {
             {t("integrations.scimTokenLabel")}
             <input maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} placeholder={t("integrations.scimTokenPlaceholder")} />
           </label>
+          {/* blocked-control: scim-issue-help below names the missing switch, chapter or token name */}
           <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy} disabled={!canIssue || !label.trim()} aria-describedby="scim-issue-help">
             {t("integrations.issueScim")}
           </BusyButton>
           <p className="xus-note" id="scim-issue-help">
             {!control.enabled ? t("integrations.scimErrorSwitchedOff")
               : !control.defaultChapterId ? t("integrations.scimErrorNoChapter")
-                : t("integrations.scimTokenHelp", { count: liveTokens.length })}
+                : <>{!label.trim() && t("integrations.scimName")} {t("integrations.scimTokenHelp", { count: liveTokens.length })}</>}
           </p>
         </form>
       ) : null}
@@ -211,7 +214,7 @@ export function ScimSetup({ store, actor, onHeld }) {
       <h3 className="xus-eyebrow">{t("integrations.scimGroupsTitle")}</h3>
       <p className="xus-note">{t("integrations.scimGroupsRule")}</p>
       {control.groups.length === 0 ? <p className="xus-note">{t("integrations.scimNoGroups")}</p> : (
-        <ul>
+        <ul className="integration-rows">
           {control.groups.map((group) => (
             <li className="xus-row" key={group.id}>
               <strong>{group.displayName}</strong>
@@ -239,7 +242,7 @@ export function ScimSetup({ store, actor, onHeld }) {
         reactivation: control.users.reactivationInvited, attention: control.users.needsAdmin, removed: control.users.deprovisioned,
       })}</p>
       {control.attention.length ? (
-        <ul aria-label={t("integrations.scimAttentionTitle")}>
+        <ul className="integration-rows" aria-label={t("integrations.scimAttentionTitle")}>
           {control.attention.map((person) => (
             <li className="xus-row" key={person.id}>
               <strong>{person.userName}</strong>

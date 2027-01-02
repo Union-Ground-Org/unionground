@@ -53,8 +53,8 @@ describe("form cards (sign in, /join, /request-invite, /contribute, /get-app)", 
 
   it("draws the form card's edge in the theme's line, not a translucent ink", () => {
     expect(motion).toMatch(/\n\.auth-card \{ border: 1px solid var\(--sg-light-line\); \}/);
-    const elevation = rule(motion, ".stat-card, .case-card, .rights-card,");
-    expect(motion.slice(motion.indexOf(".stat-card, .case-card"), motion.indexOf(elevation))).not.toContain(".auth-card");
+    const elevation = rule(motion, ".case-card, .rights-card,");
+    expect(motion.slice(motion.indexOf(".case-card, .rights-card"), motion.indexOf(elevation))).not.toContain(".auth-card");
   });
 
 });
@@ -109,14 +109,13 @@ describe("page headings are Archivo 800 in ink", () => {
 });
 
 describe("the desktop rail's scrolled top row", () => {
+  // #12793: the fade is now a mask on the list itself (src/components/desktopRail.css),
+  // 28px and only while rows are scrolled past the top; still static.
   it("fades under the chapter card inside the list's top padding, with no animation", () => {
-    const list = rule(styles, ".desktop-rail__items:not(.desktop-rail__items--foot) {");
-    expect(list).toContain("padding-top: 10px;");
-    const fade = rule(styles, ".desktop-rail__items:not(.desktop-rail__items--foot)::before {");
-    expect(fade).toContain("position: sticky; top: 0;");
-    expect(fade).toContain("height: 10px; margin-top: -10px;");
-    expect(fade).toContain("pointer-events: none;");
-    expect(fade).not.toContain("animation");
+    const edges = readFileSync("src/components/desktopRail.css", "utf8");
+    expect(edges).toMatch(/padding-top: 16px;/);
+    expect(edges).toMatch(/mask-image: linear-gradient\(to bottom, transparent 0, #000 var\(--rail-fade-top\)/);
+    expect(edges).not.toMatch(/animation|transition/);
     // A scroll-driven animation never finishes while the list is unscrolled,
     // which held the assurance smoke's page-settled wait (CI run 44196152997).
     expect(styles).not.toMatch(/animation-timeline|scroll-timeline|rail-items-top-fade/);

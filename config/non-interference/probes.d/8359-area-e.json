@@ -1,0 +1,169 @@
+{
+  "note": "#8359 area E (voting, elections, campaigns and engagement). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "ask_member_qa_question(p_title text, p_body text, p_idempotency_key uuid)": {
+      "reason": "A member of the chapter retries the ask that created the chapter member's Q&A question (area E fixture key), which returns that question.",
+      "arguments": {
+        "p_title": "Fictional area E question",
+        "p_body": "Fictional area E question body for the proof.",
+        "p_idempotency_key": "b8359e00-0000-4000-8000-000000000001"
+      }
+    },
+    "enroll_member_in_welcome_campaign(p_campaign_id uuid, p_member_user_id uuid, p_idempotency_key uuid)": {
+      "reason": "An organization admin enrolls the batch 34 member in the organization's active welcome campaign, where the member is already enrolled, which returns that enrollment.",
+      "arguments": {
+        "p_campaign_id": "@b34__campaign",
+        "p_member_user_id": "@b34__member",
+        "p_idempotency_key": "b8359e00-0000-4000-8000-000000000002"
+      }
+    },
+    "evaluate_contextual_pulse_in_context(p_context_key text, p_session_key uuid, p_dwell_seconds integer, p_scroll_percent integer)": {
+      "reason": "A member who read the rights page long enough is offered the organization's active rights-page quick check (area E fixture, every member sampled).",
+      "arguments": {
+        "p_context_key": "rights.page",
+        "p_session_key": "b8359e00-0000-4000-8000-000000000003",
+        "p_dwell_seconds": 120,
+        "p_scroll_percent": 100
+      }
+    },
+    "execute_administrative_object_action(p_target_kind text, p_target_id uuid, p_action_key text, p_note text)": {
+      "reason": "An organization admin records a review of an active member of the organization.",
+      "arguments": {
+        "p_target_kind": "member_profile",
+        "p_target_id": "@b37__member",
+        "p_action_key": "member_record_review",
+        "p_note": "Fictional area E review"
+      }
+    },
+    "export_organization_survey_window(p_survey_id uuid, p_from timestamp with time zone, p_to timestamp with time zone, p_format text)": {
+      "reason": "Organization staff export the organization's survey whose submitted responses meet the privacy floor (area E fixture).",
+      "arguments": {
+        "p_survey_id": "@b8359e__exportSurvey",
+        "p_from": null,
+        "p_to": null,
+        "p_format": "json"
+      }
+    },
+    "get_campaign_pulse_tally(p_survey_id text)": {
+      "reason": "Chapter staff read the tally of the chapter's closed campaign poll, whose responses meet the floor in every option.",
+      "arguments": {
+        "p_survey_id": "@campaign_pulse_to_publish"
+      }
+    },
+    "grant_reward(p_user_id uuid, p_item_key text, p_reason text)": {
+      "reason": "An organization admin grants an instant tier 2 item to an active member of the organization who has reached tier 2 (area E fixture).",
+      "arguments": {
+        "p_user_id": "@b37__member",
+        "p_item_key": "custom-theme",
+        "p_reason": "Fictional area E grant"
+      }
+    },
+    "nominate_for_ballot(p_ballot_id text, p_nominee_name text, p_statement text)": {
+      "reason": "A member of the chapter nominates someone on the chapter's draft ballot while its nominations are open.",
+      "arguments": {
+        "p_ballot_id": "@b29__ballot_draft",
+        "p_nominee_name": "Fictional area E nominee",
+        "p_statement": "Fictional area E statement"
+      }
+    },
+    "propose_compass_workspace_action(p_source_kind text, p_source_id text, p_title text)": {
+      "reason": "Organization staff propose a follow-up task from a grievance case of their organization (the case is checked when the proposal is decided).",
+      "arguments": {
+        "p_source_kind": "case",
+        "p_source_id": "@member_cases",
+        "p_title": "Fictional area E follow-up"
+      }
+    },
+    "publish_organization_survey_with_operations(p_draft jsonb, p_operations jsonb)": {
+      "reason": "Organization staff publish the organization's draft survey (area E fixture) with one choice question and the default operations.",
+      "arguments": {
+        "p_draft": "@b8359e__surveyDraft",
+        "p_operations": "{}"
+      }
+    },
+    "publish_weekly_poll_question(p_question_id uuid, p_privacy_min_responses integer)": {
+      "reason": "Organization staff publish a submitted weekly question of their own chapter as a survey.",
+      "arguments": {
+        "p_question_id": "@b38__question",
+        "p_privacy_min_responses": 5
+      }
+    },
+    "request_digital_action_participant_export(p_selected_hat text, p_action_id uuid, p_participation_kind text)": {
+      "reason": "An organization admin exports the signatures of the organization's batch 32 petition.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_action_id": "@b32__action",
+        "p_participation_kind": "signature"
+      }
+    },
+    "run_weekly_question_selection(p_idempotency_key uuid)": {
+      "reason": "Organization staff retry the chapter's weekly question selection under the key of a run already made (area E fixture receipt), which returns that run.",
+      "arguments": {
+        "p_idempotency_key": "@b8359e__selectionKey"
+      }
+    },
+    "save_digital_action(p_selected_hat text, p_id uuid, p_chapter_id text, p_action_kind text, p_title text, p_summary text, p_status text, p_target_count integer, p_starts_at timestamp with time zone, p_ends_at timestamp with time zone)": {
+      "reason": "An organization admin edits the organization's batch 32 petition, organization-wide.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_id": "@b32__action",
+        "p_chapter_id": null,
+        "p_action_kind": "petition",
+        "p_title": "Fictional area E petition",
+        "p_summary": "Fictional area E petition summary",
+        "p_status": "published",
+        "p_target_count": 12,
+        "p_starts_at": null,
+        "p_ends_at": null
+      }
+    },
+    "save_officer_removal_ballot_draft(p_campaign_id text, p_scope text, p_target_user_id uuid, p_reason text, p_title_en text, p_title_es text, p_body_en text, p_body_es text, p_closes_at timestamp with time zone, p_quorum_target integer)": {
+      "reason": "Chapter staff edit the chapter's draft officer removal ballot (area E fixture), naming the chapter steward, who holds a chapter office.",
+      "arguments": {
+        "p_campaign_id": "@b8359e__removalDraft",
+        "p_scope": "chapter",
+        "p_target_user_id": "@b8359e__removalTarget",
+        "p_reason": "Fictional area E removal reason",
+        "p_title_en": "Fictional area E removal ballot",
+        "p_title_es": "Votacion ficticia de destitucion E",
+        "p_body_en": "Fictional area E details",
+        "p_body_es": "Detalles ficticios E",
+        "p_closes_at": "2030-01-15T17:00:00+00:00",
+        "p_quorum_target": 10
+      }
+    },
+    "save_organization_live_poll(p_poll jsonb)": {
+      "reason": "Organization staff edit the organization's draft live poll (area E fixture) with two options.",
+      "arguments": {
+        "p_poll": "@b8359e__livePollEdit"
+      }
+    },
+    "save_organization_pulse_prompt(p_prompt jsonb)": {
+      "reason": "Organization staff edit the organization's rights-page quick check (area E fixture).",
+      "arguments": {
+        "p_prompt": "@b8359e__promptEdit"
+      }
+    },
+    "save_organization_survey_draft(p_draft jsonb)": {
+      "reason": "Organization staff save the organization's draft survey (area E fixture) with one choice question.",
+      "arguments": {
+        "p_draft": "@b8359e__surveyDraft"
+      }
+    },
+    "save_vote_campaign_draft(p_kind text, p_campaign_id text, p_scope text, p_title_en text, p_title_es text, p_closes_at timestamp with time zone, p_quorum_target integer, p_body_en text, p_body_es text, p_options jsonb)": {
+      "reason": "Chapter staff edit the chapter's draft ballot with two options.",
+      "arguments": {
+        "p_kind": "ballot",
+        "p_campaign_id": "@b29__ballot_draft",
+        "p_scope": "chapter",
+        "p_title_en": "Fictional area E ballot",
+        "p_title_es": "Votacion ficticia E",
+        "p_closes_at": "2030-01-15T17:00:00+00:00",
+        "p_quorum_target": 10,
+        "p_body_en": "Fictional area E ballot details",
+        "p_body_es": "Detalles ficticios E",
+        "p_options": "[{\"labelEn\": \"Yes\", \"labelEs\": \"Si\"}, {\"labelEn\": \"No\", \"labelEs\": \"No\"}]"
+      }
+    }
+  }
+}

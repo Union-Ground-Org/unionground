@@ -14,3 +14,11 @@ export function quorumProgress(totalVotes, quorumTarget) {
 export function quorumProgressText(t, progress) {
   return t(progress.reached ? "vp.turnoutQuorumReached" : "vp.turnoutVotesOf", { votes: progress.votes, target: progress.target });
 }
+
+// Past 100% the full bar stands for every vote cast, so the quorum line sits
+// inside it: 602 needed of 828 cast is 72.71% along. At or under 100% the bar's
+// own end is the quorum, and there is no mark. Read from the counts, not the
+// rounded share.
+export function quorumMark(progress) {
+  return progress && progress.votes > progress.target ? Math.round((progress.target / progress.votes) * 10000) / 100 : null;
+}

@@ -19,8 +19,8 @@ const SESSION_ID = "11111111-2222-4333-8444-555555555555";
 let minted = 0;
 // A one-time-code sign-in; verification adds totp at aal2. Each mint is a
 // distinct token string for the same session.
-const token = (aal, sessionId = SESSION_ID) => `e30.${Buffer.from(JSON.stringify({
-  sub: "local-staff", aal, session_id: sessionId, n: (minted += 1),
+const token = (aal, sessionId = SESSION_ID, sub = "local-staff") => `e30.${Buffer.from(JSON.stringify({
+  sub, aal, session_id: sessionId, n: (minted += 1),
   amr: aal === "aal2" ? [{ method: "totp" }, { method: "otp" }] : [{ method: "otp" }],
 })).toString("base64url")}.local`;
 
@@ -250,4 +250,5 @@ describe("two-step verification on Security restores staff roles without remount
     expect(screen.queryByText("synthetic-code-1")).toBeNull();
     expect(document.querySelector('input[autocomplete="new-password"]')).toHaveValue("");
   }, 20000);
+
 });

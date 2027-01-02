@@ -40,8 +40,8 @@ enum UnionGroundMessagesTarget: String, AppEnum {
 enum UnionGroundWorkTarget: String, AppEnum {
   case work
 
-  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Union Ground Work destination"
-  static let caseDisplayRepresentations: [UnionGroundWorkTarget: DisplayRepresentation] = [.work: "Work"]
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Union Ground My work destination"
+  static let caseDisplayRepresentations: [UnionGroundWorkTarget: DisplayRepresentation] = [.work: "My work"]
 }
 
 @available(iOS 16.0, *)
@@ -104,8 +104,8 @@ struct OpenUnionGroundMessagesIntent: UnionGroundQuickActionIntent {
 
 @available(iOS 16.0, *)
 struct OpenUnionGroundWorkIntent: UnionGroundQuickActionIntent {
-  static let title: LocalizedStringResource = "Open Work"
-  static let description = IntentDescription("Open the Union Ground Work workspace.")
+  static let title: LocalizedStringResource = "Open My work"
+  static let description = IntentDescription("Open the Union Ground My work workspace.")
   static let quickActionIdentifier = "work"
   static let openAppWhenRun = true
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
@@ -152,10 +152,10 @@ struct UnionGroundAppShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: OpenUnionGroundWorkIntent(),
       phrases: [
-        "Open \(.applicationName) Work",
-        "Go to Work in \(.applicationName)",
+        "Open \(.applicationName) My work",
+        "Go to My work in \(.applicationName)",
       ],
-      shortTitle: "Work",
+      shortTitle: "My work",
       systemImageName: "briefcase"
     )
   }

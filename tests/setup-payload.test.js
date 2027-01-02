@@ -83,14 +83,26 @@ function rawProfile(overrides = {}) {
 const attestation = { suppliedBy: "Example Admin", suppliedOn: "2026-09-25", authority: "Accepted in setup review by the organization's admin" };
 
 describe("kind mapping and review rows", () => {
-  it("maps every catalog sub-unit kind to one of the five row types", () => {
+  it("maps every catalog sub-unit kind to one of the nine row types", () => {
     expect(Object.fromEntries(["chapter", "local", "unit", "bargaining_unit", "retiree_chapter", "council", "district",
       "division", "region", "sector", "department", "committee", "other", "unexpected"].map((kind) => [kind, rowTypeForKind(kind)])))
       .toEqual({
         chapter: "chapter", local: "chapter", unit: "unit", bargaining_unit: "unit", retiree_chapter: "retiree_chapter",
-        council: "council", district: "council", division: "council", region: "council", sector: "council",
-        department: "office", committee: "office", other: "office", unexpected: "office",
+        council: "council", district: "district", division: "division", region: "region", sector: "council",
+        department: "department", committee: "office", other: "office", unexpected: "office",
       });
+  });
+
+  it("gives no source and no source date for a row whose source is held back, and keeps the row", () => {
+    for (const held of [{ sourceUrl: null, sourceWithheld: true }]) {
+      const raw = rawProfile();
+      Object.assign(raw.subunits[0], held);
+      Object.assign(raw.seatOutlines[0], held);
+      const profile = normalizeSetupProfile(raw);
+      expect(rowsFromProfile(profile)[0]).toMatchObject({ id: "sub-a", name: "Example Workers North Council", sourceHost: null, sourceAsOf: null });
+      expect(seatsFromProfile(profile)[0]).toMatchObject({ key: "seat-1", title: "President", asOf: null });
+      expect(rowsFromProfile(profile)[2].sourceHost).toBe("committee.example.invalid");
+    }
   });
 
   it("builds included rows from the profile and never from children", () => {
@@ -186,7 +198,7 @@ describe("buildSetupPayload", () => {
   });
 
   it("never reuses a chapter key the organization already has, so a second confirm adds instead of renaming", async () => {
-    // Gate round 1 on: keys are deterministic, and the import
+    // Keys are deterministic, and the import
     // updates the chapter that owns a reused key.
     const first = await build();
     const [reused, untouched] = first.chapters;
@@ -222,7 +234,7 @@ describe("buildSetupPayload", () => {
   });
 
   it("never repeats a node key across builds, even when the chart title changed", async () => {
-    // Gate round 2 on: the import upserts by node key and
+    // The import upserts by node key and
     // replaces a matched node's notes and metrics, and a re-import under a new
     // title used to reproduce every node key while its chapter keys changed.
     const profile = normalizeSetupProfile(rawProfile());
@@ -337,8 +349,8 @@ describe("row and attestation checks", () => {
   });
 
   it("flags duplicates within the list and against existing chapters, ignoring case", () => {
-    const rows = [newOwnRow("Harbor", "chapter", "a"), newOwnRow("harbor ", "office", "b"), newOwnRow("Main Chapter", "chapter", "c")];
-    expect(rowIssues(rows, ["MAIN CHAPTER"])).toEqual({ a: ["duplicateName"], b: ["duplicateName"], c: ["duplicateName"] });
+    const rows = [newOwnRow("Harbor", "chapter", "a"), newOwnRow("harbor ", "office", "b"), newOwnRow("main campaign", "chapter", "c")];
+    expect(rowIssues(rows, ["main campaign"])).toEqual({ a: ["duplicateName"], b: ["duplicateName"], c: ["duplicateName"] });
   });
 
   it("requires suppliedBy 1-160 and authority 1-240", () => {

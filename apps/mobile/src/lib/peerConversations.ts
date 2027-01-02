@@ -16,12 +16,16 @@
 // they are kept in memory only, never in device storage or the offline cache.
 
 import { callPeerMessageRpc } from '../../../../src/features/messaging/peerMessageRpc.js';
+import { compareCodeUnits } from './compareText';
 
 export const PEER_MESSAGE_LIMIT = 4000;
 // The server returns at most this many of a conversation's newest messages.
 export const PEER_THREAD_WINDOW = 100;
 
-export type PeerMessage = { id: string; body: string; createdAt: string; sentByMe: boolean };
+// #13650: `unread` is the viewer's own read state, true only for the other
+// person's messages the viewer has not read; nothing says whether the other
+// person read the viewer's messages.
+export type PeerMessage = { id: string; body: string; createdAt: string; sentByMe: boolean; unread?: boolean };
 
 // Whether the viewer may still write (#9189, PR #9201): 'closed' when either
 // person left, or the other person blocked (it never says which);
@@ -38,12 +42,15 @@ export type PeerConversation = {
   // An older server sends none: the conversation is open and no Block control
   // is offered, since the call could only fail.
   blockable: boolean;
+  // #13650: the viewer's unread messages in the whole conversation (the
+  // server counts past the 100 messages it sends); 0 from an older server.
+  unreadCount: number;
   messages: PeerMessage[];
 };
 
 export type PeerRpc = (
-  name: 'list_reward_peer_contact' | 'send_reward_peer_message' | 'set_peer_conversation_block' | 'get_chapter_leadership' | 'start_officer_conversation',
-  args?: Record<string, string | boolean>,
+  name: 'list_reward_peer_contact' | 'send_reward_peer_message' | 'set_peer_conversation_block' | 'mark_peer_conversation_read' | 'mark_peer_conversation_unread' | 'get_chapter_leadership' | 'get_region_chapter_officers' | 'start_officer_conversation',
+  args?: Record<string, string | boolean | null>,
 ) => PromiseLike<{ data: unknown; error: unknown; status?: number }>;
 
 export class PeerMessageNotSent extends Error {
@@ -63,6 +70,11 @@ export class PeerConversationClosed extends Error {
 
 export class PeerBlockNotChanged extends Error {
   constructor() { super('Block not changed'); this.name = 'PeerBlockNotChanged'; }
+}
+
+// The answer to a block never came or could not be read, so it may be stored.
+export class PeerBlockUnconfirmed extends PeerBlockNotChanged {
+  constructor() { super(); this.name = 'PeerBlockUnconfirmed'; }
 }
 
 function errorDetail(error: unknown): string | null {
@@ -90,14 +102,16 @@ function text(value: unknown): string {
 // A message with no usable time is kept with an empty time, which the screen
 // shows as "time unavailable"; no time is ever invented for it.
 function peerMessage(value: unknown): PeerMessage | null {
-  const row = value as { id?: unknown; body?: unknown; createdAt?: unknown; sentByMe?: unknown } | null;
+  const row = value as { id?: unknown; body?: unknown; createdAt?: unknown; sentByMe?: unknown; unread?: unknown } | null;
   if (!row || typeof row.id !== 'string' || !row.id) return null;
-  return { id: row.id, body: text(row.body), createdAt: text(row.createdAt), sentByMe: row.sentByMe === true };
+  const message: PeerMessage = { id: row.id, body: text(row.body), createdAt: text(row.createdAt), sentByMe: row.sentByMe === true };
+  // Only the other person's unread messages carry the mark (#13650).
+  return row.sentByMe === false && row.unread === true ? { ...message, unread: true } : message;
 }
 
 // Oldest first; a message with no readable time sorts first, then by id.
 function byTime(left: { createdAt: string; id: string }, right: { createdAt: string; id: string }): number {
-  return (Date.parse(left.createdAt) || 0) - (Date.parse(right.createdAt) || 0) || left.id.localeCompare(right.id);
+  return (Date.parse(left.createdAt) || 0) - (Date.parse(right.createdAt) || 0) || compareCodeUnits(left.id, right.id);
 }
 
 // The conversations of a list_reward_peer_contact() answer, newest first, each
@@ -108,7 +122,7 @@ export function peerConversationsFrom(payload: unknown): PeerConversation[] {
   if (!Array.isArray(list)) return [];
   const conversations: PeerConversation[] = [];
   for (const value of list) {
-    const row = value as { id?: unknown; peerName?: unknown; peerInitials?: unknown; updatedAt?: unknown; state?: unknown; messages?: unknown } | null;
+    const row = value as { id?: unknown; peerName?: unknown; peerInitials?: unknown; updatedAt?: unknown; state?: unknown; unreadCount?: unknown; messages?: unknown } | null;
     if (!row || typeof row.id !== 'string') continue;
     const messages = (Array.isArray(row.messages) ? row.messages : [])
       .map(peerMessage)
@@ -121,10 +135,11 @@ export function peerConversationsFrom(payload: unknown): PeerConversation[] {
       updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : messages.at(-1)?.createdAt || null,
       state: peerConversationState(row.state),
       blockable: row.state !== undefined && row.state !== null,
+      unreadCount: peerUnreadCount(row.unreadCount),
       messages,
     });
   }
-  return conversations.sort((left, right) => (Date.parse(right.updatedAt ?? '') || 0) - (Date.parse(left.updatedAt ?? '') || 0) || left.id.localeCompare(right.id));
+  return conversations.sort((left, right) => (Date.parse(right.updatedAt ?? '') || 0) - (Date.parse(left.updatedAt ?? '') || 0) || compareCodeUnits(left.id, right.id));
 }
 
 export async function loadPeerConversations(rpc: PeerRpc | null): Promise<PeerConversation[]> {
@@ -175,16 +190,78 @@ export function peerInitials(conversation: Pick<PeerConversation, 'peerInitials'
   return parts.length ? parts.slice(0, 2).map((part) => part[0]!.toUpperCase()).join('') : '·';
 }
 
+// Shared demo personas practise in this visit only. Tie the choice to the
+// latest message so new mail cannot be hidden by a previous visit action.
+function practiceKey(chat: PeerConversation): string {
+  return JSON.stringify(['peer-read', chat.id, chat.messages.at(-1)?.id]);
+}
+
+type Practice = { choices: Readonly<Record<string, string>>; choose: (key: string, value: string) => void };
+
+export function practicePeerMark(visit: Practice, chat: PeerConversation, action: 'read' | 'unread'): number {
+  if (action === 'unread' && !chat.messages.some((message) => !message.sentByMe)) return 0;
+  visit.choose(practiceKey(chat), action);
+  return action === 'read' ? 0 : 1;
+}
+
+export function peerInboxForVisit(chats: PeerConversation[], visit: Practice | null): PeerConversation[] {
+  if (!visit) return chats;
+  return chats.map((chat) => {
+    const choice = visit.choices[practiceKey(chat)];
+    return choice ? { ...chat, unreadCount: choice === 'unread' ? 1 : 0 } : chat;
+  });
+}
+
+// #13650: a count the server sent, or 0 for anything else (an older server
+// sends none, and a malformed count never shows as unread).
+export function peerUnreadCount(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+// Both actions answer the viewer's resulting count. Zero after Mark as
+// unread means there was no incoming message, even outside the window.
+// Missing and malformed acknowledgements are never success.
+export async function markPeerConversationRead(rpc: PeerRpc | null, conversationID: string, action: 'read' | 'unread' = 'read'): Promise<number> {
+  if (!rpc || !conversationID) throw new Error('Private conversation not marked read');
+  const { data, error } = await rpc(action === 'read' ? 'mark_peer_conversation_read' : 'mark_peer_conversation_unread', { p_conversation_id: conversationID });
+  if (error) throw error;
+  const count = (data as { unreadCount?: unknown } | null)?.unreadCount;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || (action === 'read' && count !== 0)) {
+    throw new Error('Unconfirmed private conversation mark');
+  }
+  return count;
+}
+
 // Blocks or unblocks the other person of one of the caller's own
 // conversations (set_peer_conversation_block, #9189) and returns the caller's
-// new state. Any refusal, or an answer without a known state, throws
-// PeerBlockNotChanged.
-export async function setPeerConversationBlock(rpc: PeerRpc | null, conversationID: string, blocked: boolean): Promise<PeerConversationState> {
+// new state, and after a block whom it was (#15989; an older server names
+// nobody). A refusal throws PeerBlockNotChanged; an answer that never came or
+// has no known state throws PeerBlockUnconfirmed.
+export async function setPeerConversationBlock(rpc: PeerRpc | null, conversationID: string, blocked: boolean): Promise<{
+  state: PeerConversationState; blockedID: string | null; unblockedID?: string; officialChapterID?: string;
+}> {
   if (!rpc || !conversationID) throw new PeerBlockNotChanged();
-  const { data, error } = await rpc('set_peer_conversation_block', { p_conversation_id: conversationID, p_blocked: blocked });
-  const answer = error ? null : (data as { id?: unknown; state?: unknown } | null);
-  if (!answer || answer.id !== conversationID || (answer.state !== 'open' && answer.state !== 'closed' && answer.state !== 'blocked_by_viewer')) throw new PeerBlockNotChanged();
-  return answer.state;
+  const { data, error, status } = await Promise.resolve(rpc('set_peer_conversation_block', { p_conversation_id: conversationID, p_blocked: blocked }))
+    .catch(() => { throw new PeerBlockUnconfirmed(); });
+  // Only an answer with the database's own code proves that nothing was stored;
+  // a gateway's 5xx can come back after the write landed.
+  if (error && hasErrorCode(error) && !(typeof status === 'number' && status >= 500)) throw new PeerBlockNotChanged();
+  const answer = error ? null : (data as { id?: unknown; state?: unknown; blockedId?: unknown; unblockedId?: unknown;
+    blockedOfficialId?: unknown; chapterId?: unknown } | null);
+  if (!answer || answer.id !== conversationID || (answer.state !== 'open' && answer.state !== 'closed' && answer.state !== 'blocked_by_viewer')) throw new PeerBlockUnconfirmed();
+  if (blocked !== (answer.state === 'blocked_by_viewer')) throw new PeerBlockUnconfirmed();
+  // A malformed or old acknowledgement can never confer an office or lift a block.
+  const validPeer = (id: unknown): string | null => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+  const unblockedID = !blocked && answer.blockedId == null ? validPeer(answer.unblockedId) : null;
+  const chapter = typeof answer.chapterId === 'string' ? answer.chapterId.trim() : '';
+  // An officer is named apart (#16465): an installed app that knows only
+  // blockedId never puts an official notice away before it reads again.
+  const officer = blocked && answer.unblockedId == null && chapter && chapter === answer.chapterId ? validPeer(answer.blockedOfficialId) : null;
+  const blockedID = officer ?? (blocked && typeof answer.blockedId === 'string' && answer.blockedId.trim() ? answer.blockedId : null);
+  return { state: answer.state, blockedID,
+    ...(unblockedID ? { unblockedID } : {}),
+    ...(officer ? { officialChapterID: chapter } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -204,10 +281,10 @@ export type ContactableOfficer = {
 };
 
 export function contactableOfficers(payload: unknown): ContactableOfficer[] {
-  const people = (payload as { people?: unknown } | null)?.people;
-  if (!Array.isArray(people)) return [];
+  const answer = payload as { people?: unknown } | null;
+  const people = Array.isArray(answer?.people) ? answer.people as unknown[] : [];
   const officers: ContactableOfficer[] = [];
-  for (const value of people as unknown[]) {
+  for (const value of people) {
     const row = value as Record<string, unknown> | null;
     if (!row || row.canMessage !== true || typeof row.id !== 'string' || !row.id) continue;
     const name = text(row.name).trim();
@@ -236,7 +313,7 @@ export async function loadContactableOfficers(rpc: PeerRpc | null): Promise<Cont
 // src/lib/chapterLeadership.js ROLE_TITLE_WORDS: a title that is a role's own
 // name on someone without that role reads as a title only, never as the role.
 const ROLE_TITLE_WORDS: Record<'president' | 'administrator', readonly string[]> = {
-  president: ['president', 'campaign chair', 'presidente', 'presidenta', 'presidente/a', 'campaign lead', 'líder de la campaña'],
+  president: ['president', 'campaign chair', 'presidente', 'presidenta', 'presidente/a', 'campaign lead', 'líder de campaña'],
   administrator: [
     'administrator', 'admin', 'campaign administrator', 'campaign admin',
     'administrador', 'administradora', 'administrador/a', 'administrador/a de la campaña',
@@ -314,6 +391,7 @@ export async function startOfficerConversation(rpc: PeerRpc | null, officerID: s
     updatedAt: typeof conversation.updatedAt === 'string' ? conversation.updatedAt : message.createdAt || null,
     state: 'open',
     blockable: false,
+    unreadCount: 0,
     messages: [{ ...message, body: message.body || body, sentByMe: true }],
   };
 }

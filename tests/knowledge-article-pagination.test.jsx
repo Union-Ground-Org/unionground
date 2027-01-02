@@ -89,7 +89,7 @@ function deferredKnowledgeClient() {
 
 function chapterSwitchingKnowledgeClient() {
   const home = articleRow(1, { chapter_id: "chapter-a", title: "Home chapter source" });
-  const selected = articleRow(2, { chapter_id: "chapter-b", title: "Selected chapter source" });
+  const selected = articleRow(2, { chapter_id: "chapter-b", title: "Selected campaign source" });
   const rpc = vi.fn((name, args = {}) => {
     if (name === KNOWLEDGE_ARTICLE_SNAPSHOT_RPC) {
       const rows = args.p_chapter_id === "chapter-b" ? [selected] : [home];
@@ -196,7 +196,7 @@ describe("complete knowledge article snapshot", () => {
       .resolves.toEqual([expect.objectContaining({ id: "kb-001" })]);
   });
 
-  it("requests and defensively keeps only the explicitly selected staff chapter", async () => {
+  it("requests and defensively keeps only the explicitly selected staff campaign", async () => {
     const rows = [
       articleRow(1, { chapter_id: "chapter-a" }),
       articleRow(2, { chapter_id: "chapter-b" }),
@@ -329,7 +329,7 @@ describe("complete knowledge article snapshot", () => {
       target: { value: "chapter-b" },
     });
 
-    const selected = await screen.findByRole("button", { name: /Selected chapter source/ });
+    const selected = await screen.findByRole("button", { name: /Selected campaign source/ });
     expect(screen.queryByRole("button", { name: /Home chapter source/ })).not.toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith(KNOWLEDGE_ARTICLE_SNAPSHOT_RPC, {
       p_published_only: false,
@@ -344,16 +344,18 @@ describe("complete knowledge article snapshot", () => {
     await waitFor(() => expect(onSaveKnowledge).toHaveBeenCalledWith(
       expect.objectContaining({ articleId: "kb-002", chapterId: "chapter-b" }),
     ));
-    await waitFor(() => expect(rpc.mock.calls.filter(([name, args]) => (
-      name === KNOWLEDGE_ARTICLE_SNAPSHOT_RPC && args.p_chapter_id === "chapter-b"
-    ))).toHaveLength(2));
-
-    fireEvent.click(screen.getByRole("button", { name: /Selected chapter source/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Retire source" }));
-    await waitFor(() => expect(onRetireKnowledge).toHaveBeenCalledWith("kb-002", "chapter-b"));
+    // The list, the check just before the save (#15730), and the list again:
+    // each in the selected chapter.
     await waitFor(() => expect(rpc.mock.calls.filter(([name, args]) => (
       name === KNOWLEDGE_ARTICLE_SNAPSHOT_RPC && args.p_chapter_id === "chapter-b"
     ))).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole("button", { name: /Selected campaign source/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive source" }));
+    await waitFor(() => expect(onRetireKnowledge).toHaveBeenCalledWith("kb-002", "chapter-b"));
+    await waitFor(() => expect(rpc.mock.calls.filter(([name, args]) => (
+      name === KNOWLEDGE_ARTICLE_SNAPSHOT_RPC && args.p_chapter_id === "chapter-b"
+    ))).toHaveLength(4));
     confirm.mockRestore();
   });
 

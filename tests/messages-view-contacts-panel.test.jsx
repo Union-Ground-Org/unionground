@@ -155,7 +155,7 @@ describe("the first message to a steward", () => {
   // once the inbox lists the new conversation the empty-inbox form is gone,
   // so a start that finished while Messages was away was never selected.
   const started = {
-    id: "conversation-away", counterpartRole: "committee member", sender: "Campaign committee member", initials: "CS",
+    id: "conversation-away", counterpartRole: "steward", sender: "Campaign committee member", initials: "CS",
     preview: "Night shift swap", dateLabel: "Oct 8", unread: 0,
     messages: [{ id: "m-away", sender_kind: "member", sender_name: "Worker", body: "Night shift swap", created_at: "2026-10-08T15:00:00.000Z", read_at: null }],
   };
@@ -205,6 +205,26 @@ describe("the first message to a steward", () => {
     expect(onStartConversation).toHaveBeenCalledTimes(1);
   });
 
+  // #11150: a notice that lands on a filtered
+  // list (?filter=channel) keeps that list in view; a start that settled
+  // while away is consumed but does not reopen its conversation over it.
+  it.each(["channel", "reminder"])("keeps a ?filter=%s landing ahead of a start that settled while away", async (filter) => {
+    const memberId = `member-filter-landing-${filter}`;
+    let finish;
+    const onStartConversation = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const first = render(view({ memberId, onStartConversation }));
+    fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "Night shift swap" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
+    first.unmount();
+    await act(async () => { finish({ conversationId: started.id }); });
+
+    window.history.replaceState({}, "", `/m/messages?filter=${filter}`);
+    await act(async () => { render(withConversation(memberId, onStartConversation)); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(selectedRow()).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Campaign committee member" })).toBeNull();
+  });
+
   it.each(["URL", "search"])("keeps a %s landing ahead of a start that settled while away under StrictMode", async (source) => {
     const memberId = `member-strict-landing-${source}`;
     let finish;
@@ -215,7 +235,7 @@ describe("the first message to a steward", () => {
     first.unmount();
     await act(async () => { finish({ conversationId: started.id }); });
 
-    const linked = { ...started, id: "conversation-linked", sender: "Other steward", preview: "Linked thread", messages: [] };
+    const linked = { ...started, id: "conversation-linked", sender: "other committee member", preview: "Linked thread", messages: [] };
     if (source === "URL") window.history.replaceState({}, "", `/m/messages?conversation=${linked.id}`);
     let returning;
     await act(async () => {
@@ -226,8 +246,8 @@ describe("the first message to a steward", () => {
         focus: source === "search" ? { conversationId: linked.id } : null,
       })}</StrictMode>);
     });
-    expect(screen.getByRole("dialog", { name: "Other steward" })).toBeInTheDocument();
-    expect(selectedRow()).toHaveTextContent("Other steward");
+    expect(screen.getByRole("dialog", { name: "other committee member" })).toBeInTheDocument();
+    expect(selectedRow()).toHaveTextContent("other committee member");
     expect(screen.queryByRole("dialog", { name: "Campaign committee member" })).toBeNull();
 
     // The suppressed selection still consumed A; it cannot reopen on a later
@@ -286,9 +306,26 @@ describe("the first message to a steward", () => {
   });
 });
 
+// Grade of December 24, 2026: a Grievance coordinator who wrote to a Steward
+// read a member's words, "First message to your Steward" and "What would you
+// like help with?".
+it.each([
+  ["en", "First message to Priya Chandran", "Write your message", "First message to your committee contact"],
+  ["es", "Primer mensaje para Priya Chandran", "Escribe tu mensaje", "Primer mensaje para tu contacto del comité"],
+])("tells a staff member whom the first message goes to in %s, and leaves a member's words", (lang, label, placeholder, memberLabel) => {
+  const focus = { view: "messages", startStewardUserId: "steward-priya", stewardName: "Priya Chandran" };
+  const page = (staffAccess) => <LanguageProvider lang={lang}>{view({ memberId: `first-${lang}-${staffAccess}`, staffAccess, focus, onStartStewardConversation: vi.fn() }).props.children}</LanguageProvider>;
+  const staff = render(page(true));
+  expect(screen.getByLabelText(label)).toHaveAttribute("placeholder", placeholder);
+  staff.unmount();
+  render(page(false));
+  expect(screen.getAllByLabelText(memberLabel)[0]).toBeVisible();
+});
+
 describe("the Contacts panel", () => {
   it("opens as a full-height sheet at phone width, not a short dialog over the message box", () => {
     render(view());
+    fireEvent.click(screen.getByRole("button", { name: /^More in / }));
     fireEvent.click(screen.getByRole("button", { name: /Contacts/ }));
     const panel = screen.getByRole("dialog");
     expect(panel).toHaveClass("app-dialog--detail");

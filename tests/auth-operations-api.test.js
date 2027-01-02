@@ -348,15 +348,26 @@ describe("one-time MFA recovery seam", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("keeps an unavailable claim indistinguishable from a rejected code", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("claim unavailable")));
+  // As api/password-reset.js since 2026-10-21: a claim that never answered is
+  // not a wrong code, whatever the code was, so the answer tells nothing about it.
+  it.each([
+    ["is lost", () => { throw new Error("claim unavailable"); }, 503, "recovery-unavailable", "120"],
+    ["is answered by a gateway failure", () => upstream({}, 503), 503, "recovery-unavailable", "120"],
+    ["is cancelled by the database", () => upstream({ code: "57014" }, 500), 503, "recovery-unavailable", undefined],
+    ["refuses the code", () => upstream({ code: "22023" }, 400), 400, "code-not-accepted", undefined],
+    ["refuses the session", () => upstream({ code: "42501" }, 403), 400, "code-not-accepted", undefined],
+  ])("answers a claim that %s, and touches no factor", async (_label, claim, status, error, retryAfter) => {
+    const fetchMock = vi.fn(async () => claim());
+    vi.stubGlobal("fetch", fetchMock);
 
     const out = await run(recoveryHandler, {
       token: "aal1-member-token",
       body: { code: "RC-1234-5678-90AB-CDEF" },
     });
 
-    expect(out).toMatchObject({ status: 400, body: { error: "code-not-accepted" } });
+    expect(out).toMatchObject({ status, body: { error } });
+    expect(out.headers["Retry-After"]).toBe(retryAfter);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("stops when the factor inventory cannot be read", async () => {

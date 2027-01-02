@@ -31,7 +31,8 @@ function withLocation(hostname, pathname, run) {
   });
 }
 
-const chapter = { id: "tv-alder-falls", name: "Alder Falls Residential", grantsAccess: false };
+// The read as 20261220216000 returns it: a chapter the President presides over (#15250).
+const chapter = { id: "tv-alder-falls", name: "Alder Falls Residential", grantsAccess: false, grantableRoles: [], presides: true };
 const invitation = { id: "44444444-4444-4444-8444-444444444444", kind: "provision", fullName: "Rosa Delgado", normalizedEmail: "rosa.delgado@example.test", chapterId: chapter.id, chapterName: chapter.name, initialRole: null, locale: "en", status: "pending", deliveryVersion: 1, createdAt: "2026-11-20T15:00:00Z", expiresAt: "2026-12-04T15:00:00Z" };
 
 async function bootApp(kind, session) {
@@ -40,6 +41,10 @@ async function bootApp(kind, session) {
   const chain = { on: () => chain, subscribe: () => chain, unsubscribe: () => {} };
   const rpc = vi.fn(async (name) => {
     if (name === "get_my_legal_acceptance_state") return { data: { versions: currentLegalVersions(), acceptedAt: null }, error: null };
+    if (name === "get_vp_overview") return {
+      data: { memberCount: 1, newThisYear: 0, activeGrievances: 0, turnout: [], attention: [], upcomingEvents: [], priorities: [], membershipTrend: [] },
+      error: null,
+    };
     if (name === "get_member_invitations") return { data: { chapter, chapters: [chapter], items: [invitation] }, error: null };
     return { data: [], error: null };
   });
@@ -87,16 +92,21 @@ describe("the President's Invite a worker page in the whole app", () => {
   beforeEach(() => { vi.resetModules(); cleanup(); vi.stubEnv("MODE", "production"); });
   afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.doUnmock("../src/lib/supabase.js"); vi.doUnmock("../src/lib/memberApi.js"); });
 
-  it("opens a demo President session to the demo sentence and the chapter's invitations, with no form", async () => {
+  it("opens a demo President session to the demo sentence, the switched-off form and the chapter's invitations", async () => {
     const president = samplePersonaForHat("vp");
     const session = { user: { id: "persona-vp", email: president.email }, access_token: tokenWithEmail(president.email) };
-    await withLocation(SAMPLE_HOST, "/m/vp/invitations", async () => {
+    await withLocation("unionground.invalid", "/m/vp/invitations", async () => {
       const { App, rpc } = await bootApp("sample", session);
       render(<App />);
       const region = await screen.findByRole("region", { name: "Invite a worker" }, { timeout: 8000 });
-      expect(within(region).getByText("This demo does not send invitations.")).toBeVisible();
+      // #12886 (U04-178, U04-183): the subtitle is the one demo sentence; no
+      // separate notice card that reads as an empty input.
+      expect(within(region).getByText(/The demo doesn’t send invitations\. The form shows/u)).toBeVisible();
+      expect(within(region).queryByText("This demo does not send invitations.")).toBeNull();
       expect(await within(region).findByText("Rosa Delgado")).toBeVisible();
-      expect(within(region).queryByRole("button", { name: "Send invitation" })).toBeNull();
+      // #12775: the form shows, with Send off and saying why.
+      expect(within(region).getByText(/The demo doesn’t send invitations\. The form shows/u)).toBeVisible();
+      expect(within(region).getByRole("button", { name: "Send invitation" })).toHaveAttribute("aria-disabled", "true");
       expect(within(region).queryByRole("button", { name: "Resend" })).toBeNull();
       expect(rpc).toHaveBeenCalledWith("get_member_invitations", { p_limit: 50 });
     });

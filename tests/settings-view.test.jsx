@@ -2,24 +2,37 @@ import { expectPendingFocus } from "./helpers/busyWriteFocus.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/views/SettingsView.jsx";
+import { FormsView } from "../src/views/FormsView.jsx";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
+import { ChoosePasswordCard } from "../src/features/memberHome/ChoosePasswordCard.jsx";
+import AltPageKpis from "../src/alt/AltPageKpis.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones, timeZoneChoices, zonePlaceLabel } from "../src/lib/groupTimeZones.js";
 import { catalogue } from "../src/lib/i18n.js";
 import { setKeyboardShortcutsScope } from "../src/lib/keyboardShortcuts.js";
 import { setDemoAnalyticsEnabled } from "../src/lib/observability.js";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { ENGAGEMENT_EMAIL_PREFERENCE_KEYS, NOTIFICATION_TOPIC_KEYS, REMINDER_PREFERENCE_KEYS } from "../src/lib/memberApi.js";
 
 function renderSettings(lang, props = {}) {
+  const view = render(settingsElement(lang, props));
+  return { ...view, rerenderWith: (next) => view.rerender(settingsElement(lang, next)) };
+}
+
+function settingsElement(lang, props = {}) {
   const data = {
     member: { initials: "MV", ...(props.member || {}) },
     roles: props.roles || [],
     organizationConfiguration: props.organizationConfiguration || null,
     staffMfa: props.staffMfa || null,
+    rewards: props.rewards || null,
   };
-  return render(
-    <LanguageProvider lang={lang}>
+  return (
+    <LanguageProvider lang={lang} regionalFormats={props.regionalFormats ?? null}>
+      <GroupTimeZonesProvider value={props.groupTimeZones ?? null}>
+      <WorkspaceThemeContext.Provider value={props.theme || IDENTITY_WORKSPACE_THEME}>
       <SettingsView
         alt={props.alt}
         data={data}
@@ -46,7 +59,9 @@ function renderSettings(lang, props = {}) {
         canNavigateView={props.canNavigateView}
         memberHatOpensHeldPlanes={props.memberHatOpensHeldPlanes}
       />
-    </LanguageProvider>,
+      </WorkspaceThemeContext.Provider>
+      </GroupTimeZonesProvider>
+    </LanguageProvider>
   );
 }
 
@@ -56,20 +71,186 @@ const ALL_ON = Object.fromEntries(NOTIFICATION_TOPIC_KEYS.map((key) => [key, tru
 // from the topics the screen actually offers.
 const OFFERED_TOPIC_KEYS = NOTIFICATION_TOPIC_KEYS.filter((key) => key !== "dues");
 
+describe("Fern Settings overview", () => {
+  // BUG-UG-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U08-119/121):
+  // the profile hero said "Member" under the Admin and President hats.
+  it.each([
+    ["en", "vp", ["admin"], "Campaign chair · Alder Falls Residential"],
+    ["en", "admin", ["admin"], "Admin · Alder Falls Residential"],
+    ["es", "vp", ["admin"], "Presidencia de campaña · Alder Falls Residential"],
+    ["en", "member", ["steward"], "Worker · Committee · Alder Falls Residential"],
+  ])("names the worn hat on the profile hero (%s, %s hat)", (lang, hat, roles, line) => {
+    window.history.replaceState({}, "", "/m/settings");
+    const { container } = render(
+      <LanguageProvider lang={lang}>
+        <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+          <WorkspacePages view="settings" location="/m/settings" navigate={vi.fn()} hat={hat} menu={false}>
+            <SettingsView data={{ member: { fullName: "Marisol Ibarra", initials: "MI", chapterName: "Alder Falls Residential" }, roles }} lang={lang} onLanguage={vi.fn()} />
+          </WorkspacePages>
+        </WorkspaceThemeContext.Provider>
+      </LanguageProvider>,
+    );
+    const hero = container.querySelector(".morehub-profile");
+    expect(hero).not.toBeNull();
+    expect(within(hero).getByText(line)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Settings", "Signed-in sessions"],
+    ["es", "Ajustes", "Sesiones abiertas"],
+  ])("shows one profile and the loaded session count in %s", async (lang, title, sessionLabel) => {
+    const rows = [1, 2].map((n) => ({
+      handle: String(n).repeat(64), current: n === 1, deviceLabel: "windows_computer", browserLabel: "chrome",
+    }));
+    const { container } = renderSettings(lang, {
+      theme: IDENTITY_WORKSPACE_THEME,
+      member: { id: "member-1", fullName: "Morgan Rivera" },
+      onLoadSessions: vi.fn().mockResolvedValue(rows),
+    });
+    const hero = container.querySelector(".fern-settings__header");
+    expect(within(hero).getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    expect(within(hero).getByText("Morgan Rivera")).toBeVisible();
+    expect(container.querySelectorAll(".morehub-profile")).toHaveLength(1);
+    await waitFor(() => expect(container.querySelector(".fern-settings__stat")).toHaveTextContent(`${sessionLabel}2`));
+  });
+
+  it.each(["en", "es"])("shows only known account figures in the alternate Fern shell (%s)", (lang) => {
+    const rewards = { totalPoints: 1234, weekStreak: 2, actionsYtd: 8, tierNumber: 1 };
+    const visible = renderSettings(lang, { alt: true, theme: IDENTITY_WORKSPACE_THEME, rewards });
+    expect(visible.container.querySelectorAll(".fern-settings__kpis .ug-kpi")).toHaveLength(3);
+    expect(visible.container.querySelector(".ug-alt-help-ring-n")).toHaveTextContent(lang === "es" ? "1234" : "1,234");
+    visible.unmount();
+    const empty = renderSettings(lang, { alt: true, theme: IDENTITY_WORKSPACE_THEME });
+    expect(empty.container.querySelector(".fern-settings__kpis")).toBeNull();
+  });
+});
+
+describe("Settings shortcut counts", () => {
+  let originalLocation;
+  beforeEach(() => {
+    originalLocation = window.location.href;
+    window.history.replaceState({}, "", "/m/settings/shortcuts");
+  });
+  afterEach(() => window.history.replaceState({}, "", originalLocation));
+
+  it.each([
+    [false, "en", /^Forms/, "2 in progress", "Resume draft", /^Returned/],
+    [true, "es", /^Formularios/, "2 en curso", "Continuar borrador", /^Devuelto/],
+  ])("counts the same in-progress forms as the Forms page in %s/%s", (alt, lang, label, count, resume, returned) => {
+    const data = {
+      member: { initials: "MV", chapterId: "c1" },
+      forms: [
+        { id: "draft", status: "draft", templateKey: "service_request", answers: {} },
+        { id: "returned", status: "returned", templateKey: "non_selection", answers: {} },
+        { id: "submitted", status: "submitted", templateKey: "service_request", answers: {} },
+      ],
+    };
+    const onNavigate = vi.fn();
+    window.history.replaceState({}, "", "/m/settings/shortcuts");
+    const view = render(
+      <LanguageProvider lang={lang}>
+        <WorkspacePages view="settings" location="/m/settings/shortcuts" navigate={onNavigate} hat="member" menu={false}>
+          <SettingsView alt={alt} data={data} lang={lang} onLanguage={vi.fn()} onNavigate={onNavigate} />
+        </WorkspacePages>
+      </LanguageProvider>,
+    );
+    const shortcut = screen.getByRole("button", { name: label });
+    expect(within(shortcut).getByText(count)).toBeVisible();
+    fireEvent.click(shortcut);
+    expect(onNavigate).toHaveBeenCalledWith("forms", "/m/forms");
+
+    view.rerender(<LanguageProvider lang={lang}><FormsView data={data} /></LanguageProvider>);
+    expect(screen.getAllByRole("button", { name: resume })).toHaveLength(2);
+    expect(screen.getByText(returned)).toBeVisible();
+  });
+
+  it("uses the singular when one event is upcoming in Spanish", () => {
+    const data = { member: { initials: "MV" }, events: [{ id: "open", eventKind: "meeting", isPast: false }] };
+    render(
+      <LanguageProvider lang="es">
+        <WorkspacePages view="settings" location="/m/settings/shortcuts" navigate={vi.fn()} hat="member" menu={false}>
+          <SettingsView data={data} lang="es" onLanguage={vi.fn()} onNavigate={vi.fn()} />
+        </WorkspacePages>
+      </LanguageProvider>,
+    );
+    expect(within(screen.getByRole("button", { name: /^Reuniones(?! individuales)/ })).getByText("1 próximo")).toBeVisible();
+  });
+
+  it.each([
+    [false, "en", /^Meetings/, "Coming up", "2 upcoming"],
+    [true, "es", /^Reuniones(?! individuales)/, "Próximamente", "2 próximos"],
+  ])("matches the Events upcoming count in %s/%s", (alt, lang, shortcutName, upcomingLabel, shortcutCount) => {
+    const data = {
+      member: { initials: "MV" },
+      events: [
+        { id: "open", eventKind: "meeting", isPast: false, cancelledAt: null },
+        { id: "deadline", eventKind: "deadline", isPast: false },
+        { id: "ended", eventKind: "meeting", isPast: false, timingStatus: "ended" },
+        { id: "cancelled", eventKind: "meeting", isPast: false, cancelledAt: "2026-11-29T13:00:00Z" },
+        { id: "past", eventKind: "meeting", isPast: true },
+      ],
+    };
+    const onNavigate = vi.fn();
+    const view = render(
+      <LanguageProvider lang={lang}>
+        <WorkspacePages view="settings" location="/m/settings/shortcuts" navigate={onNavigate} hat="member" menu={false}>
+          <SettingsView alt={alt} data={data} lang={lang} onLanguage={vi.fn()} onNavigate={onNavigate} />
+        </WorkspacePages>
+      </LanguageProvider>,
+    );
+    const shortcut = screen.getByRole("button", { name: shortcutName });
+    expect(within(shortcut).getByText(shortcutCount)).toBeVisible();
+    fireEvent.click(shortcut);
+    expect(onNavigate).toHaveBeenCalledWith("events", "/m/events");
+
+    view.rerender(<LanguageProvider lang={lang}><AltPageKpis view="events" data={data} /></LanguageProvider>);
+    expect(screen.getByText(upcomingLabel).closest("dt").nextElementSibling).toHaveTextContent(/^2$/);
+  });
+});
+
 describe.each([
   [false, "en", "You are not in a campaign.", /You can enter your own worksite, shift or job classification/, "Use keyboard shortcuts"],
   [true, "es", "No perteneces a ninguna campaña.", /Puedes escribir tu propio lugar de trabajo, turno o clasificación laboral/, "Usar atajos de teclado"],
 ])("focused worker Settings (alt=%s, %s)", (alt, lang, noChapter, suggestions, shortcutLabel) => {
-  const renderPage = (path, { member = {}, profileDetailsApi } = {}) => {
+  const renderPage = (path, { member = {}, profileDetailsApi, roles = [], canNavigateView, memberHatOpensHeldPlanes = false, navigate = vi.fn(), hat = "member", sessionRestricted = false } = {}) => {
     window.history.replaceState({}, "", path);
     return render(
       <LanguageProvider lang={lang}>
-        <WorkspacePages view="settings" location={path} navigate={vi.fn()} hat="member" menu={false}>
-          <SettingsView alt={alt} data={{ member }} lang={lang} onLanguage={vi.fn()} profileDetailsApi={profileDetailsApi} />
+        <WorkspacePages view="settings" location={path} navigate={navigate} hat={hat} menu={false}>
+          <SettingsView alt={alt} data={{ member, roles }} lang={lang} onLanguage={vi.fn()} profileDetailsApi={profileDetailsApi} canNavigateView={canNavigateView} memberHatOpensHeldPlanes={memberHatOpensHeldPlanes} sessionRestricted={sessionRestricted} />
         </WorkspacePages>
       </LanguageProvider>,
     );
   };
+
+  it.each(["member", "admin"])("links a chapterless organization administrator to setup from the %s hat", (hat) => {
+    const navigate = vi.fn();
+    const canNavigateView = vi.fn((view, path) => hat === "admin" && view === "admin" && path === "/m/admin/organization");
+    renderPage("/m/settings/profile", {
+      member: { chapterId: "", organizationRoles: ["admin"] },
+      roles: ["admin"], canNavigateView, memberHatOpensHeldPlanes: hat === "member", navigate, hat,
+    });
+    const card = screen.getByText(noChapter).closest(".setin-card");
+    const link = within(card).getByRole("link", { name: catalogue[lang]["admin.noChapterYet.link"] });
+    expect(link).toHaveAttribute("href", "/m/admin/organization");
+    fireEvent.click(link);
+    expect(navigate).toHaveBeenCalledWith("admin", "/m/admin/organization", null, { replace: false });
+  });
+
+  it.each([
+    ["a campaign-only grant", { member: { organizationRoles: [] } }],
+    ["paused admin access", { roles: [] }],
+    ["a restricted session", { sessionRestricted: true }],
+    ["a different staff hat", { hat: "steward", memberHatOpensHeldPlanes: false }],
+  ])("keeps the organization setup link out of the chapter card with %s", (_reason, props) => {
+    renderPage("/m/settings/profile", {
+      member: { organizationRoles: ["admin"] },
+      roles: ["admin"], canNavigateView: () => false, memberHatOpensHeldPlanes: true,
+      ...props,
+    });
+    const card = screen.getByText(noChapter).closest(".setin-card");
+    expect(within(card).queryByRole("link", { name: catalogue[lang]["admin.noChapterYet.link"] })).not.toBeInTheDocument();
+  });
 
   it("shows campaign status and explains editable workplace suggestions on Profile & campaign", async () => {
     const location = window.location.href;
@@ -132,7 +313,7 @@ describe.each([false, true])('notification delivery copy with alternate shell %s
 // it: each name defined exactly once, each with its intended width. Nothing
 // in a JSDOM render catches a stylesheet collision, so pin the stylesheet.
 describe("settings switch styling", () => {
-  it.each([["en", "time unavailable"], ["es", "hora no disponible"]])("labels session instants Eastern and handles missing times in %s", async (lang, unavailable) => {
+  it.each([["en", "time unavailable"], ["es", "hora no disponible"]])("labels session instants Eastern while group zones are held and handles missing times in %s", async (lang, unavailable) => {
     const rows = ["2026-01-15T17:05:00Z", "2026-07-15T17:05:00Z", null, "invalid"].map((lastActiveAt, id) => ({ handle: `${id}`.repeat(64), deviceLabel: "windows_computer", browserLabel: "chrome", lastActiveAt }));
     const { container } = renderSettings(lang, { onLoadSessions: vi.fn().mockResolvedValue(rows) });
     await waitFor(() => expect(container.querySelectorAll(".setin-session")).toHaveLength(4));
@@ -140,8 +321,34 @@ describe("settings switch styling", () => {
     expect(times.map((time) => time.dateTime).sort()).toEqual(["2026-01-15T17:05:00.000Z", "2026-07-15T17:05:00.000Z"]);
     expect(times.map((time) => time.textContent).join(" ")).toContain("12:05");
     expect(times.map((time) => time.textContent).join(" ")).toContain("1:05");
-    expect(times.every((time) => time.textContent.endsWith(" ET"))).toBe(true);
+    expect(times.map((time) => time.textContent.split(" ").pop()).sort()).toEqual(["EDT", "EST"]);
     expect(screen.getAllByText(new RegExp(unavailable))).toHaveLength(2);
+  });
+
+  // #9530: once group zones are released a session shows on the reader's own
+  // clock (their unit clock only inside the open chapter), never Eastern.
+  const sessionZones = (memberClock) => ({ ready: true, zones: normalizeGroupTimeZones({ released: true, organization: { timeZone: "America/Chicago" },
+    chapters: [{ chapterId: "tamarack", timeZone: "America/Denver" }, { chapterId: "cedar", timeZone: "Asia/Kolkata" }],
+    ...(memberClock ? { memberClock } : {}) }) });
+  const summerSession = [{ handle: "s".repeat(64), deviceLabel: "windows_computer", browserLabel: "chrome", lastActiveAt: "2026-07-15T17:05:00Z" }];
+  it.each([
+    ["unit clock in the open campaign", { chapterId: "tamarack", timeZone: "America/Phoenix" }, /10:05.*MST/u],
+    ["chapter clock with no unit clock", null, /11:05.*MDT/u],
+    ["open chapter clock over another chapter's unit clock", { chapterId: "cedar", timeZone: "America/Phoenix" }, /11:05.*MDT/u],
+  ].flatMap(([label, ...row]) => ["en", "es"].map((lang) => [label, lang, ...row])))("shows session activity on the %s once group zones are released (%s)", async (_label, lang, memberClock, expected) => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const { container } = renderSettings(lang, { member: { chapterId: "tamarack" }, groupTimeZones: sessionZones(memberClock), onLoadSessions: vi.fn().mockResolvedValue(summerSession) });
+    const time = await waitFor(() => { const node = container.querySelector(".setin-session time"); expect(node).not.toBeNull(); return node; });
+    expect(time).toHaveTextContent(expected);
+    expect(time).toHaveTextContent(lang === "es" ? /15 jul 2026/u : /Jul 15, 2026/u);
+    expect(time).toHaveAttribute("datetime", "2026-07-15T17:05:00.000Z");
+    vi.unstubAllEnvs();
+  });
+
+  it("follows the organization's day-first, 24-hour preference over a month-first locale", async () => {
+    const { container } = renderSettings("en", { regionalFormats: { country: "US", dateOrder: "DMY", clock: "h23" }, onLoadSessions: vi.fn().mockResolvedValue(summerSession) });
+    const time = await waitFor(() => { const node = container.querySelector(".setin-session time"); expect(node).not.toBeNull(); return node; });
+    expect(time).toHaveTextContent(/Last active 15 Jul 2026, 13:05 EDT$/u);
   });
   // jsdom does not expose a file-scheme import.meta.url, so resolve from cwd.
   const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
@@ -232,11 +439,15 @@ describe("settings view", () => {
     expect(screen.getByRole("switch", { name: "Campaign work" })).toBeInTheDocument();
   });
 
-  it("offers a staff worker the tasks topic, wired to its own key", async () => {
+  it.each([
+    ["en", "Campaign work", "When someone assigns you a task, takes one off your list, or writes about one."],
+    ["es", "Trabajo de la campaña", "Cuando alguien te asigna una tarea, la quita de tu lista o escribe sobre ella."],
+  ])("names Work task notifications like the destination and saves the tasks topic in %s", async (lang, name, description) => {
     const onNotificationPrefs = vi.fn().mockResolvedValue(null);
-    renderSettings("en", { onNotificationPrefs, roles: ["coordinator"], member: { notificationPrefs: ALL_ON } });
+    renderSettings(lang, { onNotificationPrefs, roles: ["coordinator"], member: { notificationPrefs: ALL_ON } });
     expect(screen.getAllByRole("switch")).toHaveLength(OFFERED_TOPIC_KEYS.length + ENGAGEMENT_EMAIL_PREFERENCE_KEYS.length + REMINDER_PREFERENCE_KEYS.length + 2);
-    const toggle = screen.getByRole("switch", { name: "Campaign work" });
+    const toggle = screen.getByRole("switch", { name });
+    expect(toggle).toHaveAccessibleDescription(description);
     expect(toggle).toHaveAttribute("aria-checked", "true");
     fireEvent.click(toggle);
     // The write carries the WHOLE object with tasks flipped false — an
@@ -261,7 +472,7 @@ describe("settings view", () => {
     expect(screen.getByText("Email from your campaign")).toBeInTheDocument();
     const announcements = screen.getByRole("switch", { name: "Announcements" });
     expect(announcements).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByRole("switch", { name: "Surveys" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Survey invitations and reminders" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(announcements);
     // Re-enabling writes exactly that choice; the other stays as stored.
     await waitFor(() => expect(onNotificationPrefs).toHaveBeenCalledWith({ ...ALL_ON, announcements: true }));
@@ -269,7 +480,24 @@ describe("settings view", () => {
     english.unmount();
     renderSettings("es", { onNotificationPrefs, member: { notificationPrefs: ALL_ON } });
     expect(screen.getByText("Correo de tu campaña")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Encuestas" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Invitaciones y recordatorios de encuestas" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it.each([
+    [false, "en", "Survey invitations and reminders", "Open surveys stay in the app either way."],
+    [true, "en", "Survey invitations and reminders", "Open surveys stay in the app either way."],
+    [false, "es", "Invitaciones y recordatorios de encuestas", "Las encuestas abiertas siguen en la app de todos modos."],
+    [true, "es", "Invitaciones y recordatorios de encuestas", "Las encuestas abiertas siguen en la app de todos modos."],
+  ])("names and saves survey email in %s alternate shell and %s", async (alt, lang, name, description) => {
+    const onNotificationPrefs = vi.fn().mockResolvedValue(null);
+    const topics = { ...ALL_ON, cases: false };
+    renderSettings(lang, { alt, onNotificationPrefs, member: { notificationPrefs: { ...topics, announcements: false, surveys: true } } });
+
+    const surveyEmails = screen.getByRole("switch", { name });
+    expect(surveyEmails).toHaveAccessibleDescription(description);
+    expect(surveyEmails).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(surveyEmails);
+    await waitFor(() => expect(onNotificationPrefs).toHaveBeenCalledExactlyOnceWith({ ...topics, surveys: false }));
   });
 
   // REQ-UG-WELCOME-SEQUENCE-SCHEDULER-20261001: welcome mail has its own
@@ -332,6 +560,22 @@ describe("settings view", () => {
     renderSettings("es", { onLanguage });
     fireEvent.click(screen.getByRole("switch", { name: "Español" }));
     expect(onLanguage).toHaveBeenLastCalledWith("en");
+  });
+
+  it.each([
+    ["en", "Share product analytics", { doNotTrack: "1" }],
+    ["es", "Compartir analítica de producto", { globalPrivacyControl: true }],
+  ])("shows the saved analytics choice, not the browser's own signal, in %s", (lang, name, signal) => {
+    window.localStorage.removeItem("sg-demo-analytics-disabled");
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), signal));
+    try {
+      renderSettings(lang);
+      const toggle = screen.getByRole("switch", { name });
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+      expect(window.localStorage.getItem("sg-demo-analytics-disabled")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("shows a bilingual browser-level product analytics opt-out on every account", () => {
@@ -461,7 +705,19 @@ describe("settings view", () => {
     renderSettings("en", { onNotificationPrefs: vi.fn(), member: { notificationPrefs: { ...ALL_ON, cases: false } } });
     const toggle = screen.getByRole("switch", { name: "Issue updates" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(toggle).toHaveAccessibleDescription("Movement on issues you're part of");
+    expect(toggle).toHaveAccessibleDescription("Movement on your issues and changes to your committee member");
+  });
+
+  // BUG-UG-NOTICES-PUSH-AND-EMAIL-MISLEAD-20261129 (N17): a vote
+  // closing is a Votes notice, so the Deadlines switch must not claim it.
+  it.each([
+    ["en", "Deadlines", "Issue deadlines"],
+    ["es", "Plazos", "Plazos de asuntos"],
+  ])("describes the Deadlines switch without vote closings (%s)", (lang, name, description) => {
+    renderSettings(lang, { onNotificationPrefs: vi.fn() });
+    const toggle = screen.getByRole("switch", { name });
+    expect(toggle).toHaveAccessibleDescription(description);
+    expect(toggle).not.toHaveAccessibleDescription(/vote|votaci/i);
   });
 
   // Every switch must be wired to its own key: a copy-paste slip that pointed
@@ -511,10 +767,26 @@ describe("settings view", () => {
     await waitFor(() => expect(onNotificationPrefs).toHaveBeenLastCalledWith({ ...ALL_ON, cases: false, deadlines: false }));
   });
 
-  it("offers vetted IANA zones and persists the selected focus settings", async () => {
+  // REQ-UG-TIME-ZONES-PER-GROUP-20261122 (#9446) part 5: a person has
+  // no zone of their own. Quiet hours lead with their group's zone, which
+  // saves no zone (null), and then offer every zone in the world, named as a
+  // place in the app's language; the stored value is always the region name.
+  const RELEASED_ZONES = {
+    zones: {
+      released: true,
+      personTimeZone: "Asia/Tokyo",
+      organization: { timeZone: "America/Chicago", confirmed: true, confirmedAt: null, canChange: false },
+      chapters: [{ chapterId: "fleet", name: "Fleet Maintenance", ownTimeZone: "Pacific/Honolulu", timeZone: "Pacific/Honolulu", canChange: false }],
+      units: [],
+    },
+    update: vi.fn(),
+  };
+
+  it("offers the whole world list and persists the selected focus settings", async () => {
     const onFocusSettings = vi.fn().mockResolvedValue(null);
     renderSettings("en", {
       onFocusSettings,
+      groupTimeZones: RELEASED_ZONES,
       member: {
         dndEnabled: false,
         quietHoursStart: "22:00",
@@ -524,33 +796,98 @@ describe("settings view", () => {
       },
     });
     const timezone = screen.getByRole("combobox", { name: "Time zone" });
-    expect(screen.getByRole("option", { name: "Eastern — New York" })).toHaveValue("America/New_York");
-    expect(screen.getByRole("option", { name: "Pacific — Los Angeles" })).toHaveValue("America/Los_Angeles");
-    fireEvent.change(timezone, { target: { value: "America/Los_Angeles" } });
+    expect(timezone).toHaveValue("America/New_York");
+    const values = [...timezone.options].map((option) => option.value);
+    expect(values.slice(1)).toEqual(timeZoneChoices());
+    expect(values).toEqual(expect.arrayContaining(["Asia/Kathmandu", "Australia/Lord_Howe", "Europe/Berlin", "America/Los_Angeles"]));
+    expect(screen.getByRole("option", { name: zonePlaceLabel("America/Los_Angeles", "en") })).toHaveValue("America/Los_Angeles");
+    fireEvent.change(timezone, { target: { value: "Asia/Kathmandu" } });
     fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
     await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith({
       quietHoursStart: "22:00",
       quietHoursEnd: "07:00",
-      quietHoursTimezone: "America/Los_Angeles",
+      quietHoursTimezone: "Asia/Kathmandu",
       urgentNotificationsEnabled: true,
     }));
   });
 
   // UX-UG-SETTINGS-QUIET-HOURS-TIMEZONE-ENGLISH-ES-20260920. The chip's
-  // meridiem and the ten zone labels were inline English literals, so a Spanish
-  // More hub rendered "10:00 PM" and "Pacific — Los Angeles" on a form whose
-  // every other label was translated. Both now come from the catalogue — and
-  // the English rendering, and every option VALUE, must not move with them.
+  // meridiem was an inline English literal; it comes from the catalogue, and
+  // every zone is named in the app's language without moving its stored id.
   const QUIET_MEMBER = {
     dndEnabled: false,
     quietHoursStart: "22:00",
     quietHoursEnd: "06:00",
-    quietHoursTimezone: "America/New_York",
+    quietHoursTimezone: null,
     urgentNotificationsEnabled: true,
   };
 
+  it("shows no zone of the person's own as their group's zone and saves it as null", async () => {
+    const onFocusSettings = vi.fn().mockResolvedValue(null);
+    renderSettings("en", { onFocusSettings, member: QUIET_MEMBER, groupTimeZones: RELEASED_ZONES });
+    const timezone = screen.getByRole("combobox", { name: "Time zone" });
+    expect(timezone).toHaveValue("");
+    expect(timezone.options[0]).toHaveValue("");
+    expect(timezone.options[0].textContent).toBe(`Your group's zone (${zonePlaceLabel("Asia/Tokyo", "en")})`);
+    fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+    await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith({
+      quietHoursStart: "22:00",
+      quietHoursEnd: "06:00",
+      quietHoursTimezone: null,
+      urgentNotificationsEnabled: true,
+    }));
+  });
+
+  it.each([null, "Europe/Lisbon"])("preserves the saved zone while the switch is held (%s)", async (savedZone) => {
+    const onFocusSettings = vi.fn().mockResolvedValue(null);
+    renderSettings("en", { onFocusSettings, member: { ...QUIET_MEMBER, quietHoursTimezone: savedZone } });
+    const timezone = screen.getByRole("combobox", { name: "Time zone" });
+    expect(timezone).toHaveValue(savedZone ?? "");
+    expect([...timezone.options].map((option) => option.value)).toContain("America/New_York");
+    fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+    await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith(expect.objectContaining({ quietHoursTimezone: savedZone })));
+  });
+
+  // Ledger 1156: a zone picked while the group-zone read is still pending
+  // survives the list changing to the released one, and is what a save sends.
+  it("keeps an unsaved quiet-hours pick when the group-zone read answers", async () => {
+    const onFocusSettings = vi.fn().mockResolvedValue(null);
+    const view = renderSettings("en", { onFocusSettings, member: QUIET_MEMBER });
+    const timezone = screen.getByRole("combobox", { name: "Time zone" });
+    fireEvent.change(timezone, { target: { value: "America/Chicago" } });
+    view.rerenderWith({ onFocusSettings, member: QUIET_MEMBER, groupTimeZones: RELEASED_ZONES });
+    expect(screen.getByRole("combobox", { name: "Time zone" })).toHaveValue("America/Chicago");
+    fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+    await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith(expect.objectContaining({ quietHoursTimezone: "America/Chicago" })));
+  });
+
+  it("accepts a typed zone when the engine cannot enumerate zones", async () => {
+    const enumerate = vi.spyOn(Intl, "supportedValuesOf").mockReturnValue([]);
+    try {
+      const onFocusSettings = vi.fn().mockResolvedValue(null);
+      renderSettings("en", { onFocusSettings, member: { ...QUIET_MEMBER, quietHoursTimezone: "Europe/Lisbon" }, groupTimeZones: RELEASED_ZONES });
+      const timezone = screen.getByRole("textbox", { name: "Time zone" });
+      expect(timezone).toHaveValue("Europe/Lisbon");
+      fireEvent.change(timezone, { target: { value: "Asia/Kathmandu" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+      await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith(expect.objectContaining({ quietHoursTimezone: "Asia/Kathmandu" })));
+    } finally {
+      enumerate.mockRestore();
+    }
+  });
+
+  it("puts a chosen zone back on the group's zone", async () => {
+    const onFocusSettings = vi.fn().mockResolvedValue(null);
+    renderSettings("en", { onFocusSettings, member: { ...QUIET_MEMBER, quietHoursTimezone: "Europe/Berlin" }, groupTimeZones: RELEASED_ZONES });
+    const timezone = screen.getByRole("combobox", { name: "Time zone" });
+    expect(timezone).toHaveValue("Europe/Berlin");
+    fireEvent.change(timezone, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+    await waitFor(() => expect(onFocusSettings).toHaveBeenCalledWith(expect.objectContaining({ quietHoursTimezone: null })));
+  });
+
   it("renders the quiet-hours chip and zone labels in Spanish without moving the stored ids", () => {
-    const { container } = renderSettings("es", { onFocusSettings: vi.fn(), member: QUIET_MEMBER });
+    const { container } = renderSettings("es", { onFocusSettings: vi.fn(), member: QUIET_MEMBER, groupTimeZones: RELEASED_ZONES });
 
     const chip = container.querySelector(".setin-chip");
     expect(chip.textContent).toBe("10:00 p.\u00a0m. — 6:00 a.\u00a0m.");
@@ -558,52 +895,35 @@ describe("settings view", () => {
     expect(chip.textContent).not.toContain("PM");
 
     const timezone = screen.getByRole("combobox", { name: "Zona horaria" });
-    const options = [...timezone.options].map((option) => [option.value, option.textContent]);
-    expect(options).toEqual([
-      ["America/New_York", "Este — Nueva York"],
-      ["America/Chicago", "Centro — Chicago"],
-      ["America/Denver", "Montaña — Denver"],
-      ["America/Phoenix", "Montaña — Phoenix (sin horario de verano)"],
-      ["America/Los_Angeles", "Pacífico — Los Ángeles"],
-      ["America/Anchorage", "Alaska — Anchorage"],
-      ["Pacific/Honolulu", "Hawái — Honolulu"],
-      ["America/Puerto_Rico", "Atlántico — Puerto Rico"],
-      ["America/Detroit", "Este — Detroit"],
-      ["America/Indiana/Indianapolis", "Este — Indianápolis"],
-    ]);
-    // No Spanish label may still be the English string it replaced.
-    expect(options.map(([, label]) => label)).not.toContain("Pacific — Los Angeles");
-    expect(timezone).toHaveValue("America/New_York");
+    expect(timezone.options[0].textContent).toBe(`La zona de tu grupo (${zonePlaceLabel("Asia/Tokyo", "es")})`);
+    const chicago = [...timezone.options].find((option) => option.value === "America/Chicago");
+    expect(chicago.textContent).toBe(zonePlaceLabel("America/Chicago", "es"));
+    expect(chicago.textContent).not.toBe(zonePlaceLabel("America/Chicago", "en"));
+    expect(chicago.textContent).toMatch(/^Chicago — /u);
+    expect(timezone).toHaveValue("");
   });
 
-  it("leaves the English quiet-hours chip and zone labels exactly as they were", () => {
-    const { container } = renderSettings("en", { onFocusSettings: vi.fn(), member: QUIET_MEMBER });
+  it("keeps the English quiet-hours chip and names zones as places", () => {
+    const { container } = renderSettings("en", { onFocusSettings: vi.fn(), member: QUIET_MEMBER, groupTimeZones: RELEASED_ZONES });
 
     expect(container.querySelector(".setin-chip").textContent).toBe("10:00 PM — 6:00 AM");
     const timezone = screen.getByRole("combobox", { name: "Time zone" });
-    expect([...timezone.options].map((option) => [option.value, option.textContent])).toEqual([
-      ["America/New_York", "Eastern — New York"],
-      ["America/Chicago", "Central — Chicago"],
-      ["America/Denver", "Mountain — Denver"],
-      ["America/Phoenix", "Mountain — Phoenix (no DST)"],
-      ["America/Los_Angeles", "Pacific — Los Angeles"],
-      ["America/Anchorage", "Alaska — Anchorage"],
-      ["Pacific/Honolulu", "Hawaii — Honolulu"],
-      ["America/Puerto_Rico", "Atlantic — Puerto Rico"],
-      ["America/Detroit", "Eastern — Detroit"],
-      ["America/Indiana/Indianapolis", "Eastern — Indianapolis"],
-    ]);
+    const chicago = [...timezone.options].find((option) => option.value === "America/Chicago");
+    expect(chicago.textContent).toBe(zonePlaceLabel("America/Chicago", "en"));
+    expect(chicago.textContent).toMatch(/^Chicago — /u);
+    expect([...timezone.options].map((option) => option.textContent)).not.toContain("America/Chicago");
   });
 
-  it("keeps a saved zone outside the ten selectable in both languages", () => {
+  it("keeps a saved zone outside the list selectable in both languages", () => {
     for (const lang of ["en", "es"]) {
       const { unmount } = renderSettings(lang, {
         onFocusSettings: vi.fn(),
-        member: { ...QUIET_MEMBER, quietHoursTimezone: "America/Juneau" },
+        groupTimeZones: RELEASED_ZONES,
+        member: { ...QUIET_MEMBER, quietHoursTimezone: "America/Indianapolis" },
       });
       const timezone = screen.getByRole("combobox", { name: lang === "es" ? "Zona horaria" : "Time zone" });
-      expect([...timezone.options][0]).toHaveValue("America/Juneau");
-      expect(timezone).toHaveValue("America/Juneau");
+      expect([...timezone.options][1]).toHaveValue("America/Indianapolis");
+      expect(timezone).toHaveValue("America/Indianapolis");
       unmount();
     }
   });
@@ -768,14 +1088,38 @@ describe("settings view", () => {
     }
   });
 
-  it("loads SMS readiness and persists explicit opt-in and opt-out without exposing the phone", async () => {
+  describe.each([
+    [false, "en", "SMS updates", "Text updates are off in this demo because the accounts are shared."],
+    [true, "es", "Actualizaciones por SMS", "Los avisos por SMS están desactivados en esta demostración porque las cuentas son compartidas."],
+  ])("shared demo SMS uses plain wording (alt=%s, %s)", (alt, lang, title, notice) => {
+    it.each([
+      { activationStatus: "active", consented: false },
+      { activationStatus: "active", consented: true, phoneLast4: "0123" },
+      { activationStatus: "disabled", consented: false },
+    ])("explains why SMS is off with status %j", async (data) => {
+      const rpc = vi.fn().mockResolvedValue({ data, error: null });
+      const { container } = renderSettings(lang, { alt, authClient: { rpc }, sharedAccount: true });
+      await act(async () => {});
+
+      expect(screen.getByText(title).parentElement).toHaveTextContent(notice);
+      expect(screen.getByText(notice)).toBeVisible();
+      expect(container.querySelector('input[type="tel"]')).toBeNull();
+      expect(screen.queryByRole("button", { name: /^(Turn on SMS|Turn off|Activar SMS|Desactivar)$/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/0123/)).not.toBeInTheDocument();
+      expect(rpc).not.toHaveBeenCalledWith("get_my_sms_preference");
+      expect(rpc).not.toHaveBeenCalledWith("set_my_sms_consent", expect.anything());
+    });
+  });
+
+  it.each([["0123", "0123"], [null, "••••"]])("persists explicit SMS opt-in and opt-out when the server returns last four %s", async (last4, display) => {
     const smsRpc = vi.fn()
       .mockResolvedValueOnce({ data: { activationStatus: "active", consented: false, phoneLast4: null }, error: null })
-      .mockResolvedValueOnce({ data: { activationStatus: "active", consented: true, phoneLast4: "0123" }, error: null })
+      .mockResolvedValueOnce({ data: { activationStatus: "active", consented: true, phoneLast4: last4 }, error: null })
       .mockResolvedValueOnce({ data: { activationStatus: "active", consented: false, phoneLast4: null }, error: null });
     const rpc = vi.fn((name, args) => name === "get_my_member_pin_status"
       ? Promise.resolve({ data: { available: false, hasPin: false }, error: null })
-      : smsRpc(name, args));
+      : name === "get_my_kit_slot_settings" ? Promise.resolve({ data: { choices: {}, organizationDefaults: {} }, error: null })
+        : smsRpc(name, args));
     const authClient = {
       rpc,
       auth: { updateUser: vi.fn(), mfa: { listFactors: vi.fn().mockResolvedValue({ data: { all: [], totp: [] }, error: null }) } },
@@ -783,12 +1127,12 @@ describe("settings view", () => {
     renderSettings("en", { authClient });
 
     expect(await screen.findByText(/Optional and off/)).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Mobile number (E.164)" }), { target: { value: "+15085550123" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Mobile number" }), { target: { value: "+15085550123" } });
     fireEvent.click(screen.getByRole("button", { name: "Turn on SMS" }));
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("set_my_sms_consent", {
       p_phone_e164: "+15085550123", p_consented: true,
     }));
-    expect(await screen.findByText(/ending 0123/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`ending ${display}`))).toBeInTheDocument();
     expect(screen.queryByText("+15085550123")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
@@ -797,15 +1141,17 @@ describe("settings view", () => {
     }));
   });
 
-  it.each(["response", "rejected"])("reports SMS read and write failures without rendering stale consent (%s)", async (failure) => {
+  it.each(["response", "rejected", "chapter inactive"])("reports SMS read and non-number write failures without rendering stale consent (%s)", async (failure) => {
     const smsRpc = vi.fn();
     if (failure === "rejected") smsRpc.mockRejectedValueOnce(new Error("read failed"));
     else smsRpc.mockResolvedValueOnce({ data: null, error: new Error("read failed") });
     smsRpc.mockResolvedValueOnce({ data: { activationStatus: "active", consented: false }, error: null })
-      .mockResolvedValueOnce({ data: null, error: new Error("write failed") });
+      .mockResolvedValueOnce({ data: null, error: failure === "chapter inactive"
+        ? { code: "22023", message: "sms is not active for this chapter" } : new Error("write failed") });
     const rpc = vi.fn((name, args) => name === "get_my_member_pin_status"
       ? Promise.resolve({ data: { available: false, hasPin: false }, error: null })
-      : smsRpc(name, args));
+      : name === "get_my_kit_slot_settings" ? Promise.resolve({ data: { choices: {}, organizationDefaults: {} }, error: null })
+        : smsRpc(name, args));
     const authClient = {
       rpc,
       auth: { updateUser: vi.fn(), mfa: { listFactors: vi.fn().mockResolvedValue({ data: { all: [], totp: [] }, error: null }) } },
@@ -815,10 +1161,121 @@ describe("settings view", () => {
     first.unmount();
 
     renderSettings("en", { authClient });
-    await screen.findByRole("textbox", { name: "Mobile number (E.164)" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Mobile number (E.164)" }), { target: { value: "+15085550123" } });
+    const phone = await screen.findByRole("textbox", { name: "Mobile number" });
+    fireEvent.change(phone, { target: { value: "+15085550123" } });
     fireEvent.click(screen.getByRole("button", { name: "Turn on SMS" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("SMS consent was not changed");
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "chapter inactive"
+      ? "SMS is no longer active for your campaign. Refresh this page to check its availability."
+      : "We could not confirm the SMS consent change. Refresh this page to check your SMS status before trying again.");
+    expect(phone).not.toHaveAttribute("aria-invalid");
+    expect(phone).toHaveValue("+15085550123");
+  });
+
+  describe.each([
+    ["en", "Mobile number", "Turn on SMS", "Turn off",
+      "We could not confirm the SMS consent change. Refresh this page to check your SMS status before trying again.",
+      "Current SMS status is unknown.", "SMS is no longer active for your campaign. Refresh this page to check its availability.",
+      "Your sign-in could not be verified. Sign in again to change SMS consent."],
+    ["es", "Número móvil", "Activar SMS", "Desactivar",
+      "No pudimos confirmar el cambio de consentimiento para SMS. Actualiza esta página para comprobar el estado antes de volver a intentarlo.",
+      "Se desconoce el estado actual de SMS.", "El servicio de SMS ya no está activo para tu campaña. Actualiza esta página para comprobar si está disponible.",
+      "No se pudo verificar tu inicio de sesión. Vuelve a iniciar sesión para cambiar el consentimiento para SMS."],
+  ])("SMS consent write feedback in %s", (lang, phoneLabel, enableLabel, disableLabel, unconfirmed, unknown, inactive, signIn) => {
+    it.each([
+      ["lost reply", false, null, unconfirmed],
+      ["gateway error", true, { data: null, error: { code: "", message: "Bad Gateway" } }, unconfirmed],
+      ["unreadable receipt", true, { data: {}, error: null }, unconfirmed],
+      ["opposite receipt", false, { data: { activationStatus: "active", consented: true }, error: null }, unconfirmed],
+      ["inactive campaign", true, { data: null, error: { code: "22023", message: "sms is not active for this chapter" } }, inactive],
+      ["sign-in required", false, { data: null, error: { code: "42501", message: "authentication required" } }, signIn],
+      ["expired sign-in", true, { data: null, error: { code: "PGRST301", message: "JWT expired" } }, signIn],
+    ])("%s gives the right next step", async (_kind, consented, reply, expected) => {
+      const write = reply === null
+        ? vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
+        : vi.fn().mockResolvedValue(reply);
+      const rpc = vi.fn((name, args) => name === "set_my_sms_consent" ? write(args)
+        : Promise.resolve({ data: { activationStatus: "active", consented: !consented, phoneLast4: "0123" }, error: null }));
+      renderSettings(lang, { alt: lang === "es", authClient: { rpc } });
+
+      if (consented) {
+        const phone = await screen.findByRole("textbox", { name: phoneLabel });
+        fireEvent.change(phone, { target: { value: "+1 508 555 0123" } });
+      }
+      fireEvent.click(await screen.findByRole("button", { name: consented ? enableLabel : disableLabel }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+      expect(write).toHaveBeenCalledExactlyOnceWith({ p_phone_e164: consented ? "+15085550123" : null, p_consented: consented });
+      if (expected === unconfirmed) expect(screen.getByText(unknown)).toBeVisible();
+      else expect(screen.queryByText(unknown)).not.toBeInTheDocument();
+      if (consented) expect(screen.getByRole("textbox", { name: phoneLabel })).toHaveValue("+1 508 555 0123");
+    });
+  });
+
+  it.each([
+    ["(508) 555-0123", "+15085550123"],
+    ["+44 [20] 7946 0958", "+442079460958"],
+  ])("puts the format beside the SMS field and submits %s in server format", async (raw, normalized) => {
+    const rpc = vi.fn((name) => Promise.resolve({ error: null, data: name === "set_my_sms_consent"
+      ? { activationStatus: "active", consented: true, phoneLast4: normalized.slice(-4) }
+      : { activationStatus: "active", consented: false } }));
+    renderSettings("en", { authClient: { rpc } });
+
+    const phone = await screen.findByRole("textbox", { name: /^Mobile number/ });
+    expect(phone).toHaveAccessibleName("Mobile number");
+    expect(screen.getByText(/Start with \+ and your country code, like \+1 508 555 0123/)).toBeVisible();
+    expect(phone).toHaveAccessibleDescription(/8 to 15 digits/);
+    expect(phone).not.toHaveAttribute("maxlength");
+    expect(phone).not.toHaveAttribute("pattern");
+    expect(phone.form).toHaveAttribute("novalidate");
+    fireEvent.change(phone, { target: { value: raw } });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on SMS" }));
+    expect(rpc).toHaveBeenCalledWith("set_my_sms_consent", { p_phone_e164: normalized, p_consented: true });
+    expect(await screen.findByText(new RegExp(`ending ${normalized.slice(-4)}`))).toBeVisible();
+  });
+
+  it("explains a malformed SMS phone number before calling the server and keeps the Spanish draft", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { activationStatus: "active", consented: false }, error: null });
+    renderSettings("es", { alt: true, authClient: { rpc } });
+
+    const phone = await screen.findByRole("textbox", { name: /^Número móvil/ });
+    fireEvent.change(phone, { target: { value: "+1 508 555 0123 ext 4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activar SMS" }));
+    const reason = await screen.findByRole("alert");
+    expect(reason).toHaveTextContent("Usa + seguido de 8 a 15 dígitos, empezando por el código de país, o escribe un número de EE. UU. de 10 dígitos.");
+    expect(phone).toHaveAccessibleDescription(/Empieza con \+ y el código de país.*Usa \+ seguido de 8 a 15 dígitos/);
+    expect(phone).toHaveAttribute("aria-invalid", "true");
+    expect(phone).toHaveValue("+1 508 555 0123 ext 4");
+    expect(rpc).not.toHaveBeenCalledWith("set_my_sms_consent", expect.anything());
+    for (const invalid of ["+012345678", "+1234567", "+1234567890123456"]) {
+      fireEvent.change(phone, { target: { value: invalid } });
+      fireEvent.click(screen.getByRole("button", { name: "Activar SMS" }));
+      expect(phone).toHaveValue(invalid);
+      expect(phone).toHaveAttribute("aria-invalid", "true");
+      expect(rpc).not.toHaveBeenCalledWith("set_my_sms_consent", expect.anything());
+    }
+    fireEvent.change(phone, { target: { value: "+1 508 555 0123" } });
+    expect(reason).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(phone).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("places the server's number-format refusal by the field and lets the member retry", async () => {
+    const write = vi.fn().mockResolvedValueOnce({ data: null, error: { code: "22023", message: "valid E.164 phone required" } })
+      .mockResolvedValueOnce({ data: { activationStatus: "active", consented: true, phoneLast4: "0124" }, error: null });
+    const rpc = vi.fn((name, ...args) => name === "set_my_sms_consent" ? write(...args)
+      : Promise.resolve({ data: { activationStatus: "active", consented: false }, error: null }));
+    renderSettings("en", { authClient: { rpc } });
+
+    const phone = await screen.findByRole("textbox", { name: /^Mobile number/ });
+    fireEvent.change(phone, { target: { value: "+15085550123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on SMS" }));
+    expect(await within(phone.form).findByRole("alert")).toHaveTextContent("The number's format wasn't accepted. Check the country code and digits, then try again.");
+    expect(phone).toHaveValue("+15085550123");
+    expect(phone).toHaveAccessibleDescription(/The number's format wasn't accepted/);
+    fireEvent.change(phone, { target: { value: "508-555-0124" } });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on SMS" }));
+    expect(write).toHaveBeenLastCalledWith({ p_phone_e164: "+15085550124", p_consented: true });
+    expect(await screen.findByText(/ending 0124/)).toBeVisible();
   });
 
   it("reads non-active SMS status from the catalogue, never the RPC's English publicMessage", async () => {
@@ -866,6 +1323,40 @@ describe("settings view", () => {
     expect(password).toHaveValue("");
     expect(confirm).toHaveValue("");
     expect(current).toHaveValue("");
+  });
+
+  it.each([
+    ["en", "returned"], ["es", "returned"], ["en", "thrown"], ["es", "thrown"],
+  ])("keeps Home accurate in %s after a %s reminder cleanup error", async (lang, failure) => {
+    const userId = `password-reminder-${lang}-${failure}`;
+    const issuedAt = "2026-11-27T16:00:00.000Z";
+    const user = { id: userId, user_metadata: { union_ground_password_issued_at: issuedAt } };
+    const updateUser = vi.fn().mockResolvedValueOnce({ data: { user }, error: null });
+    const cleanupError = new Error("Reminder marker write refused");
+    if (failure === "returned") updateUser.mockResolvedValueOnce({ error: cleanupError });
+    else updateUser.mockRejectedValueOnce(cleanupError);
+    const authClient = {
+      rpc: vi.fn().mockResolvedValue({ data: { activationStatus: "unset", consented: false }, error: null }),
+      auth: { updateUser, mfa: { listFactors: vi.fn().mockResolvedValue({ data: { all: [], totp: [] }, error: null }) } },
+    };
+    const t = key => catalogue[lang][key];
+    const settings = renderSettings(lang, { authClient });
+    const nextPassword = "a fictional new password for this test";
+    fireEvent.change(screen.getByLabelText(t("auth.passwordCurrent")), { target: { value: "fictional current password" } });
+    fireEvent.change(screen.getByLabelText(t("auth.passwordNew")), { target: { value: nextPassword } });
+    fireEvent.change(screen.getByLabelText(t("auth.passwordConfirm")), { target: { value: nextPassword } });
+    fireEvent.click(screen.getByRole("button", { name: t("auth.passwordChange") }));
+    expect(await screen.findByText(t("auth.passwordChanged"))).toBeVisible();
+    expect(updateUser).toHaveBeenCalledTimes(2);
+    settings.unmount();
+
+    const home = render(<LanguageProvider lang={lang}><ChoosePasswordCard userId={userId} issuedAt={issuedAt} /></LanguageProvider>);
+    const reminder = () => screen.queryByRole("heading", { name: t("homeNudge.passwordTitle") });
+    expect(reminder()).toBeNull();
+    home.rerender(<LanguageProvider lang={lang}><ChoosePasswordCard userId={userId} issuedAt="2026-11-28T16:00:00.000Z" /></LanguageProvider>);
+    expect(reminder()).toBeVisible();
+    home.rerender(<LanguageProvider lang={lang}><ChoosePasswordCard userId={`${userId}-other`} issuedAt={issuedAt} /></LanguageProvider>);
+    expect(reminder()).toBeVisible();
   });
 
   it("keeps provider detail out of a failed password change", async () => {
@@ -937,7 +1428,7 @@ describe("settings view", () => {
       onRevokeSession,
       onSignOutEverywhere: vi.fn(),
     });
-    const open = await screen.findByRole("button", { name: "Sign out Apple mobile device · Safari" });
+    const open = await screen.findByRole("button", { name: "Sign out device: Apple mobile device · Safari" });
     fireEvent.click(open);
     const confirm = screen.getByRole("button", { name: "Confirm device sign-out" });
     await waitFor(() => expect(confirm).toHaveFocus());
@@ -962,10 +1453,10 @@ describe("settings view", () => {
       ]),
       onRevokeSession: vi.fn(),
     });
-    const open = await screen.findByRole("button", { name: "Sign out Apple mobile device · Safari" });
+    const open = await screen.findByRole("button", { name: "Sign out device: Apple mobile device · Safari" });
     fireEvent.click(open);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out Apple mobile device · Safari" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign out device: Apple mobile device · Safari" })).toHaveFocus());
   });
 
   it("keeps a failed selected revoke visible and retryable", async () => {
@@ -976,7 +1467,7 @@ describe("settings view", () => {
       onRevokeSession: vi.fn().mockRejectedValue(new Error("down")),
       onSignOutEverywhere: vi.fn(),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out Apple mobile device · Safari" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out device: Apple mobile device · Safari" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm device sign-out" }));
     expect(await screen.findByText("Couldn't sign out that device. It may still be active — try again.")).toBeInTheDocument();
     expect(screen.getByText("Apple mobile device · Safari")).toBeInTheDocument();
@@ -1009,7 +1500,7 @@ describe("settings view", () => {
     renderSettings("en", { onSignOut, onRevokeSession,
       onLoadSessions: vi.fn().mockResolvedValue([{ handle: "a".repeat(64), current: true, deviceLabel: "windows_computer", browserLabel: "chrome" }]),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out Windows computer · Chrome" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out device: Windows computer · Chrome" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm device sign-out" }));
     await waitFor(() => expect(onSignOut).toHaveBeenCalledTimes(1));
     expect(onRevokeSession).not.toHaveBeenCalled();
@@ -1021,7 +1512,7 @@ describe("settings view", () => {
     renderSettings("en", { onSignOut, onRevokeSession,
       onLoadSessions: vi.fn().mockResolvedValue([{ handle: "a".repeat(64), current: true, deviceLabel: "windows_computer", browserLabel: "chrome" }]),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out Windows computer · Chrome" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out device: Windows computer · Chrome" }));
     const confirm = screen.getByRole("button", { name: "Confirm device sign-out" });
     fireEvent.click(confirm);
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't sign out that device. It may still be active — try again.");
@@ -1035,7 +1526,7 @@ describe("settings view", () => {
     renderSettings("es", { sessionDemo: true });
     expect(await screen.findByText("Datos de vista previa")).toBeInTheDocument();
     expect(screen.getAllByText("VISTA PREVIA").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Cerrar sesión en Dispositivo móvil Apple · Safari" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar sesión del dispositivo: Dispositivo móvil Apple · Safari" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirmar cierre del dispositivo" }));
     expect(await screen.findByText("Se quitó el dispositivo de vista previa. Ninguna sesión real cambió.")).toBeInTheDocument();
     expect(screen.queryByText("Dispositivo móvil Apple · Safari")).not.toBeInTheDocument();
@@ -1078,7 +1569,6 @@ describe("settings hub without points or a PIN session", () => {
     expect(row.textContent).not.toMatch(/pts|640|Tier|Builder/);
     expect(screen.queryByText("640 pts")).toBeNull();
     expect(screen.queryByText(/\bpts\b/)).toBeNull();
-    expect(screen.queryByText("Rewards")).toBeNull();
     fireEvent.click(row);
     expect(onNavigate).toHaveBeenCalled();
   });

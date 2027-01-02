@@ -1,3 +1,4 @@
+import { BusyButton } from "./BusyControls.jsx";
 import { useEffect, useRef } from "react";
 import { deletionCompletionCopy } from "../lib/accountDeletionCompletion.js";
 
@@ -13,7 +14,7 @@ export default function AccountDeletionCompletion({ outcome, lang = "en", cleanu
     <div className="error-actions">
       {cleanup === "failed"
         ? <button className="dialog-primary" type="button" onClick={onRetry}>{copy.retry}</button>
-        : <button className="dialog-primary" type="button" disabled={cleanup !== "done"} onClick={onContinue}>{sample ? copy.sample : copy.continue}</button>}
+        : <BusyButton className="dialog-primary" type="button" pending={cleanup !== "done"} onClick={onContinue}>{sample ? copy.sample : copy.continue}</BusyButton>}
     </div>
   </section>;
 }

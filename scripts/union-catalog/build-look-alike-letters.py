@@ -1,4 +1,3 @@
-# SEC-UG-CATALOG-PRIVACY-FILTER-LOOK-ALIKE-LETTERS-AND-TWICE-ENCODED-URLS-20261115 (#8766).
 # Builds scripts/union-catalog/look-alike-letters.mjs from the Unicode confusables data, version
 # 18.0.0: https://www.unicode.org/Public/18.0.0/security/confusables.txt, downloaded by hand (the
 # filter never fetches it). The file must be that version exactly: its digest is checked below.
@@ -97,20 +96,21 @@ out = [
     "// small capital, as its small letter; Greek small kappa as k and chi as x (reviewed additions);",
     "// and the Cherokee small letters, which take their capital's letter. A row read as \"l\" is also",
     "// read as \"I\" by foldLookAlikes.",
-    "// SEC-UG-CATALOG-PRIVACY-FILTER-LOOK-ALIKE-LETTERS-AND-TWICE-ENCODED-URLS-20261115 (#8766).",
     "// Detection only (foldLookAlikes in privacy-filter.mjs): never an exported value, a key or a hash.",
-    "export const LOOK_ALIKE_LETTERS = new Map(Object.entries({",
+    "// Pairs, never object keys: a minifier writes a letter key bare, and a browser whose Unicode tables",
+    "// are older than the letter then refuses the whole file.",
+    "export const LOOK_ALIKE_LETTERS = new Map([",
 ]
 for g in sorted(groups):
     out.append(f"  // {g.title()}")
     line = "  "
     for s in groups[g]:
-        item = f'"{esc(s)}": "{table[s]}", '
+        item = f'["{esc(s)}", "{table[s]}"], '
         if len(line) + len(item) > 118:
             out.append(line.rstrip())
             line = "  "
         line += item
     out.append(line.rstrip())
-out.append("}));")
+out.append("]);")
 print("\n".join(out))
 print(len(table), file=sys.stderr)

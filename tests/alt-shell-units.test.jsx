@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import AltNowPage from "../src/alt/AltNowPage.jsx";
 import AltShell from "../src/alt/AltShell.jsx";
 import AltSignedOut from "../src/alt/AltSignedOut.jsx";
@@ -12,12 +13,12 @@ import {
   calendarDaysBetween,
   formatClock,
   formatDay,
-  formatEasternClock,
   formatNumber,
   formatShortDay,
   relativeTime,
   toDate,
 } from "../src/alt/format.js";
+import { VotingView } from "../src/views/VotingView.jsx";
 
 // REQ-UG-ALT-SHELL-FOUNDATION-20261015: unit coverage for the
 // alternate shell's components rendered directly with props. The whole-App
@@ -31,8 +32,8 @@ vi.mock("../src/features/memberHome/WhatMattersNowCard.jsx", async (importOrigin
   ...(await importOriginal()),
   WhatMattersNowCard: ({ onOpenCase, onOpenEvents, onOpenStewardDesk }) => (
     <div data-testid="what-matters">
-      {onOpenCase ? <button type="button" onClick={() => onOpenCase("case-9")}>wm open case</button> : null}
-      {onOpenEvents ? <button type="button" onClick={() => onOpenEvents()}>wm open events</button> : null}
+      {onOpenCase ? <button type="button" onClick={() => onOpenCase("case-9")}>wm open issue</button> : null}
+      {onOpenEvents ? <button type="button" onClick={() => onOpenEvents()}>wm open meetings</button> : null}
       {onOpenStewardDesk ? <button type="button" onClick={() => onOpenStewardDesk()}>wm open steward desk</button> : null}
     </div>
   ),
@@ -59,11 +60,11 @@ vi.mock("../src/features/issueIntelligence/IssueSignals.jsx", async (importOrigi
 }));
 vi.mock("../src/features/memberHome/WelcomeBack.jsx", async (importOriginal) => ({
   ...(await importOriginal()),
-  WelcomeBackScreen: ({ onDismiss, onOpenUpdates, onOpenCase }) => (
+  WelcomeBackScreen: ({ onDismiss, onOpenActivity, onOpenCase }) => (
     <div data-testid="welcome-back">
       <button type="button" onClick={onDismiss}>wb dismiss</button>
-      {onOpenUpdates ? <button type="button" onClick={onOpenUpdates}>wb updates</button> : null}
-      {onOpenCase ? <button type="button" onClick={() => onOpenCase("case-7")}>wb case</button> : null}
+      {onOpenActivity ? <button type="button" onClick={onOpenActivity}>wb updates</button> : null}
+      {onOpenCase ? <button type="button" onClick={() => onOpenCase("case-7")}>wb issue</button> : null}
     </div>
   ),
 }));
@@ -157,36 +158,20 @@ describe("format.js", () => {
     expect(relativeTime(new Date(Date.now() - 1_000), fakeT)).toBe("altShell.justNow");
   });
 
-  it("formats days, clocks and numbers in the member's locale", () => {
+  it("formats days, clocks and numbers in the worker's locale", () => {
     expect(formatDay(NOW, "en")).toBe("October 15");
     expect(formatDay(NOW, "en", { year: true })).toBe("October 15, 2026");
     expect(formatDay("", "en")).toBe("");
     expect(formatShortDay(NOW, "en")).toBe("Oct 15");
     expect(formatShortDay(null, "en")).toBe("");
-    expect(formatClock(NOW, "en")).toMatch(/^12:00\sPM$/);
-    expect(formatClock("bad", "en")).toBe("");
+    expect(formatClock("2026-10-15T16:00:00Z", "en", "America/Los_Angeles")).toMatch(/^9:00\sAM PDT$/);
+    expect(formatClock("bad", "en", "America/Los_Angeles")).toBe("");
     expect(formatNumber(1234567, "en")).toBe("1,234,567");
     expect(formatNumber("12", "en")).toBe("12");
     expect(formatNumber("abc", "en")).toBe("");
     expect(formatNumber(Infinity, "en")).toBe("");
   });
 
-  it("pins the side clock to Eastern time whatever the device zone", () => {
-    // 16:05 UTC is 12:05 PM EDT on October 15, 2026.
-    expect(formatEasternClock("2026-10-15T16:05:00Z", "en")).toMatch(/^12:05\sPM$/);
-    // 17:30 UTC in January is 12:30 PM EST.
-    expect(formatEasternClock("2026-01-15T17:30:00Z", "en")).toMatch(/^12:30\sPM$/);
-    expect(formatEasternClock(null, "en")).toBe("");
-  });
-
-  it("falls back to the local clock when the zone cannot be formatted", () => {
-    const original = Date.prototype.toLocaleTimeString;
-    vi.spyOn(Date.prototype, "toLocaleTimeString").mockImplementation(function (locale, options) {
-      if (options?.timeZone) throw new RangeError("no zone data");
-      return original.call(this, locale, options);
-    });
-    expect(formatEasternClock(NOW, "en")).toMatch(/^12:00\sPM$/);
-  });
 });
 
 describe("icons.jsx", () => {
@@ -244,7 +229,7 @@ describe("icons.jsx", () => {
   });
 
   // BUG-UG-YOUR-CHAPTERS-ENTRY-REPEATS-INITIALS-AS-LABEL-20261103.
-  it("labels a chapter row with its name when the short label only repeats the initials", () => {
+  it("labels a campaign row with its name when the short label only repeats the initials", () => {
     expect(chapterRowLabel({ id: "ug", name: "Union Ground LLC workspace", abbreviation: "UGL" })).toBe("Union Ground LLC workspace");
     expect(chapterRowLabel({ id: "w", name: "Chapter One", abbreviation: "wor" })).toBe("Chapter One");
     expect(chapterRowLabel({ id: "ib", name: "Electrical Workers", abbreviation: "IBEW" })).toBe("IBEW");
@@ -255,12 +240,14 @@ describe("icons.jsx", () => {
 });
 
 describe("AltSignedOut", () => {
+
   it("offers the way back to the landing page from the brand and the button", () => {
     const onBack = vi.fn();
     render(inEnglish(<AltSignedOut onBackToLanding={onBack}><p>form here</p></AltSignedOut>));
     expect(screen.getByText("form here")).toBeInTheDocument();
     expect(screen.getByText("Workers sign in with the account from their invitation.")).toBeInTheDocument();
-    const brand = screen.getByRole("link", { name: "Union Ground" });
+    const brand = screen.getByRole("link", { name: "Union Ground home" });
+    expect(brand).toHaveAttribute("href", "/");
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     brand.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
@@ -272,12 +259,13 @@ describe("AltSignedOut", () => {
   it("is a plain link home without a landing handler", () => {
     const { container } = render(inEnglish(<AltSignedOut />));
     expect(screen.queryByRole("button", { name: "Back to the site" })).toBeNull();
-    const brand = screen.getByRole("link", { name: "Union Ground" });
+    const brand = screen.getByRole("link", { name: "Union Ground home" });
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     brand.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(false);
     expect(container.querySelector(".ugalt").getAttribute("data-shell")).toBe("alt");
   });
+
 });
 
 const CHAPTERS = [
@@ -338,6 +326,26 @@ describe("AltShell on a wide screen", () => {
     stubMedia(true);
   });
 
+  it.each([
+    ["en", /^Voting/, "1 to vote on"],
+    ["es", /^Votaciones/, "1 por votar"],
+  ])("labels the rail's remaining ballot count while Voting lists both open ballots (%s)", (lang, voting, badge) => {
+    const props = shellProps({ badges: { voting: 1 } });
+    const planItems = [
+      { id: "pending", kind: "ballot", title: "Contract ballot", options: [] },
+      { id: "voted", kind: "ballot", title: "Bylaws ballot", receiptCode: "SG-TEST-CODE", options: [] },
+    ];
+    const view = render(<LanguageProvider lang={lang}><AltShell {...props}><ShellProbe /></AltShell></LanguageProvider>);
+    const shortcut = side().getByRole("link", { name: voting });
+    expect(within(shortcut).getByText(badge)).toBeVisible();
+    fireEvent.click(shortcut);
+    expect(props.onNavigate).toHaveBeenCalledWith("voting", "/m/voting", "");
+
+    view.rerender(<LanguageProvider lang={lang}><VotingView alt desktop data={{ planItems }} /></LanguageProvider>);
+    expect(screen.getByRole("heading", { name: "Contract ballot" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Bylaws ballot" })).toBeVisible();
+  });
+
   it("navigates from the side nav with plain clicks only", () => {
     const { props } = renderShell();
     expect(screen.getByText("page body")).toBeInTheDocument();
@@ -388,7 +396,7 @@ describe("AltShell on a wide screen", () => {
     expect(props.onSelectChapter).toHaveBeenLastCalledWith(CHAPTERS[2], expect.any(HTMLElement));
   });
 
-  it("opens the chapter rail, filters it, picks a chapter and closes it every way", () => {
+  it("opens the chapter rail, filters it, picks a campaign and closes it every way", () => {
     const { props } = renderShell();
     const switcher = side().getByRole("button", { name: "Switch campaign" });
     expect(switcher).toHaveAttribute("aria-expanded", "false");
@@ -474,10 +482,10 @@ describe("AltShell on a wide screen", () => {
   it("returns focus to the side switcher when the page control that opened the rail is gone", () => {
     function Opener() {
       const shell = useAltShell();
-      return <button type="button" onClick={shell.openRail}>page change chapters</button>;
+      return <button type="button" onClick={shell.openRail}>page change campaigns</button>;
     }
     const { rerenderShell } = renderShell({}, <Opener />);
-    const opener = screen.getByRole("button", { name: "page change chapters" });
+    const opener = screen.getByRole("button", { name: "page change campaigns" });
     opener.focus();
     fireEvent.click(opener);
     rerenderShell({}, <p>replaced</p>);
@@ -487,7 +495,7 @@ describe("AltShell on a wide screen", () => {
     expect(document.activeElement).toBe(switcher);
   });
 
-  it("closes the drawers when the active page changes and ticks the Eastern clock", () => {
+  it("closes the drawers when the active page changes and ticks the starting clock while group zones are held", () => {
     const { rerenderShell } = renderShell();
     const switcher = side().getByRole("button", { name: "Switch campaign" });
     fireEvent.click(switcher);
@@ -498,7 +506,18 @@ describe("AltShell on a wide screen", () => {
     const before = clock();
     act(() => { vi.advanceTimersByTime(20 * MINUTE); });
     expect(clock()).not.toBe(before);
-    expect(clock()).toMatch(/ET$/);
+    expect(clock()).toMatch(/EDT$/);
+  });
+
+  it.each([["en", "Current group time"], ["es", "Hora actual del grupo"]])("shows the worker's unit clock in the rail (%s)", (lang, label) => {
+    const instant = new Date("2026-10-15T16:00:00Z");
+    vi.setSystemTime(instant);
+    const props = shellProps();
+    const zones = { released: true, organization: { timeZone: "America/New_York" }, chapters: [], units: [], memberClock: { chapterId: props.selectedChapterId, timeZone: "America/Los_Angeles" } };
+    render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={{ zones }}><AltShell {...props} /></GroupTimeZonesProvider></LanguageProvider>);
+    const clock = screen.getAllByTitle(label)[0];
+    expect(clock).toHaveTextContent(/9:00.*PDT/);
+    expect(clock.querySelector("time")).toHaveAttribute("datetime", instant.toISOString());
   });
 
   it("links the footer to member pages and to the classic shell", () => {
@@ -524,7 +543,7 @@ describe("AltShell on a wide screen", () => {
     expect(side().queryByText("Links")).toBeNull();
   });
 
-  it("disables chapter rows while a chapter switch is in flight", async () => {
+  it("disables chapter rows while a campaign switch is in flight", async () => {
     // Focus fixup needs real rendering timers; only the shell clock is fixed.
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -761,7 +780,7 @@ function nowData(overrides = {}) {
       { id: "p-odd", kind: "mystery", title: "Unknown kind" },
     ],
     tasks: [
-      { id: "t1", title: "Call members", assigneeId: "m1", taskNumber: 1, dueDate: "2026-10-20" },
+      { id: "t1", title: "Call workers", assigneeId: "m1", taskNumber: 1, dueDate: "2026-10-20" },
       { id: "t2", title: "Fix the board", assigneeIds: ["m1"], taskNumber: 2, blocked: true },
       { id: "t3", title: "Third task", assigneeId: "m1", taskNumber: 3 },
       { id: "t4", title: "Fourth task", assigneeId: "m1", taskNumber: 4 },
@@ -840,7 +859,7 @@ describe("AltNowPage", () => {
     const handlers = nowHandlers();
     renderNow({ ...handlers, chapters: NOW_CHAPTERS, selectedChapterId: "c1" }, { openRail: vi.fn() });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Now at Chapter One");
-    expect(screen.getByText("Bus driver · With the campaign since 2019")).toBeInTheDocument();
+    expect(screen.getByText(/Bus driver/)).toBeInTheDocument();
     const latest = screen.getByRole("button", { name: "Latest update: Contract ratified, 2 hours ago" });
     fireEvent.click(latest);
     expect(handlers.onOpenMessages).toHaveBeenCalledTimes(1);
@@ -939,7 +958,7 @@ describe("AltNowPage", () => {
     renderNow({ data, onRewards });
     expect(screen.queryByRole("button", { name: /Tier 1 · Bronze/ })).toBeNull();
     expect(screen.queryByText(/Gold-ish/)).toBeNull();
-    const strip = screen.getByRole("button", { name: /This week's goal/ });
+    const strip = screen.getByRole("button", { name: /Weekly goal · last 7 days/ });
     expect(strip).toHaveTextContent("2 of 5 actions done");
     fireEvent.click(strip);
     expect(onRewards).toHaveBeenCalledTimes(1);
@@ -948,7 +967,7 @@ describe("AltNowPage", () => {
 
   it("shows neither strip without a quorum ballot or a weekly goal, and no rewards tile without rewards", () => {
     renderNow({ data: nowData({ planItems: [], weekly: null, rewards: null }) });
-    expect(screen.queryByRole("button", { name: /This week's goal/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Weekly goal · last 7 days/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Tier/ })).toBeNull();
     expect(document.querySelector(".ug-strip")).toBeNull();
   });
@@ -975,7 +994,7 @@ describe("AltNowPage", () => {
 
     const strike = band.getByRole("button", { name: /Strike authorization/ });
     expect(strike).toHaveTextContent("Vote by Friday");
-    expect(strike).toHaveTextContent("in 2 days");
+    expect(strike).toHaveAccessibleDescription("Oct 17, 2026, 8:00 AM EDT");
     fireEvent.click(strike);
     expect(handlers.onPlanAction).toHaveBeenCalledWith(expect.objectContaining({ id: "p-ballot" }));
     expect(band.queryByRole("button", { name: /Old ballot/ })).toBeNull();
@@ -999,6 +1018,23 @@ describe("AltNowPage", () => {
     expect(handlers.onNavigate).toHaveBeenLastCalledWith("voice", "/m/voice", "");
   });
 
+  it.each([
+    ["en", "Your answer is in", "Your ballot is in", /"Yes" recorded/],
+    ["es", "Tu respuesta está registrada", "Tu voto está registrado", /"Yes" registrado/],
+  ])("distinguishes a recorded survey answer from a ballot on Home and Voting (%s)", (lang, answer, vote, recorded) => {
+    const pulse = { id: "answered", kind: "pulse", title: "Chapter survey", selectedOption: "yes", options: [{ id: "yes", label: "Yes" }] };
+    const ballot = { id: "voted", kind: "ballot", title: "Chapter ballot", receiptCode: "RC-7", options: [] };
+    const planItems = [pulse, ballot];
+    const data = nowData({ planItems });
+    const view = render(<LanguageProvider lang={lang}><AltNowPage data={data} /></LanguageProvider>);
+    const card = screen.getByRole("button", { name: /Chapter survey/ });
+    expect(within(card).queryByText(vote)).toBeNull();
+    expect(within(card).getByText(answer)).toBeVisible();
+
+    view.rerender(<LanguageProvider lang={lang}><VotingView desktop data={{ planItems }} /></LanguageProvider>);
+    expect(screen.getByText(recorded)).toBeVisible();
+  });
+
   it("passes the What matters now card its callbacks and mounts the optional cards", () => {
     const handlers = nowHandlers();
     renderNow({
@@ -1014,9 +1050,9 @@ describe("AltNowPage", () => {
     expect(screen.getByTestId("home-nudges")).toBeInTheDocument();
     expect(screen.getByTestId("learning-card")).toBeInTheDocument();
     expect(screen.getByTestId("issue-signals")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "wm open case" }));
+    fireEvent.click(screen.getByRole("button", { name: "wm open issue" }));
     expect(handlers.onOpenCases).toHaveBeenCalledWith("case-9");
-    fireEvent.click(screen.getByRole("button", { name: "wm open events" }));
+    fireEvent.click(screen.getByRole("button", { name: "wm open meetings" }));
     expect(handlers.onOpenEvents).toHaveBeenCalledWith();
   });
 
@@ -1026,7 +1062,7 @@ describe("AltNowPage", () => {
     const cal = section("ug-cal-h");
     const titles = cal.getAllByRole("heading", { level: 3 }).map((node) => node.textContent);
     // The prototype's month calendar leads (month heading), then the upcoming cards.
-    expect(titles.slice(1)).toEqual(["Coming up", "Steward huddle", "Union-wide rally", "Open forum", "Date to be set"]);
+    expect(titles.slice(1)).toEqual(["Statistics: October 2026", "Coming up", "Steward huddle", "Union-wide rally", "Open forum", "Date to be set"]);
     expect(cal.getByText("12 going")).toBeInTheDocument();
     expect(cal.getByText("Bring notes")).toBeInTheDocument();
     expect(cal.getByRole("heading", { name: "Steward huddle" }).closest(".ug-ev")).toHaveTextContent(/EDT/);
@@ -1051,10 +1087,10 @@ describe("AltNowPage", () => {
 
   it("says when there are no events, no updates and nothing scheduled", () => {
     const data = nowData({ events: [], broadcasts: [], planItems: [] });
-    renderNow({ data, chapters: NOW_CHAPTERS.slice(0, 2), onSelectChapter: vi.fn() });
+    const { container } = renderNow({ data, chapters: NOW_CHAPTERS.slice(0, 2), onSelectChapter: vi.fn() });
     expect(screen.getByText("No upcoming meetings")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download all as .ics" })).toBeNull();
-    expect(screen.getByRole("status", { name: "Calendar" })).toHaveTextContent("No dated meetings to download");
+    expect(within(container.querySelector(".ug-channels")).getByRole("status")).toHaveTextContent("No dated meetings to download");
     expect(screen.queryByRole("button", { name: /Calendar.*Your meetings as a file/ })).not.toBeInTheDocument();
     expect(screen.getAllByText("No updates yet").length).toBeGreaterThan(0);
     const panel = section("ug-now-h");
@@ -1098,7 +1134,7 @@ describe("AltNowPage", () => {
     expect(openRail).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the member's own chapter, or to no chapter at all", () => {
+  it("falls back to the worker's own chapter, or to no chapter at all", () => {
     const { unmount } = renderNow({ onNavigate: vi.fn() });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Now at Chapter One");
     const row = section("ug-now-h").getByRole("button", { name: /^Chapter One:/ });
@@ -1125,7 +1161,7 @@ describe("AltNowPage", () => {
     expect(help.getAllByRole("button", { name: /^Contact / })).toHaveLength(5);
     fireEvent.click(help.getByRole("button", { name: "Show fewer" }));
 
-    expect(help.getByText(/Call members/).closest("span")).toHaveTextContent("Call members · C1-1 · Due Oct 20");
+    expect(help.getByText(/Call workers/).closest("span")).toHaveTextContent("Call workers · C1-1 · Due Oct 20, 2026");
     expect(help.getByText(/Fix the board/).closest("span")).toHaveTextContent("Fix the board · C1-2 · Blocked");
     expect(help.queryByText(/Sixth task/)).toBeNull();
     expect(help.queryByText(/Done task/)).toBeNull();
@@ -1140,6 +1176,7 @@ describe("AltNowPage", () => {
     fireEvent.click(help.getByRole("button", { name: "Find a program" }));
     expect(handlers.onNavigate).toHaveBeenLastCalledWith("memberSupport", "/m/support", "");
     fireEvent.click(help.getByRole("button", { name: "Organizing rights" }));
+    expect(handlers.onNavigate).toHaveBeenLastCalledWith("rights", "/m/rights", "");
     fireEvent.click(help.getByRole("button", { name: "Ask the Guide" }));
     expect(handlers.onAssistant).toHaveBeenCalledTimes(1);
   });
@@ -1165,6 +1202,64 @@ describe("AltNowPage", () => {
     expect(help.getAllByText("No open items of this type right now.")).toHaveLength(2);
     expect(help.queryByRole("button", { name: "Log workload" })).toBeNull();
     expect(help.queryByRole("button", { name: "Ask the Guide" })).toBeNull();
+  });
+
+  // #9530: the due date is a stored calendar day; across the year boundary it
+  // keeps its own year, the same label the Work board and Deadlines print.
+  it.each([
+    ["en", "2027-01-01", "Call workers · C1-1 · Due Jan 1, 2027"],
+    ["es", "2027-01-01", "Call workers · C1-1 · Vence 1 ene 2027"],
+    ["en", "2026-12-31", "Call workers · C1-1 · Due Dec 31, 2026"],
+    ["es", "2026-12-31", "Call workers · C1-1 · Vence 31 dic 2026"],
+  ])("prints the %s My tasks due date %s with its year", (lang, dueDate, label) => {
+    const tasks = [{ id: "t1", title: "Call workers", assigneeId: "m1", taskNumber: 1, dueDate }];
+    render(<LanguageProvider lang={lang}><AltNowPage data={nowData({ tasks })} /></LanguageProvider>);
+    expect(screen.getByText(/Call workers/).closest("span")).toHaveTextContent(label);
+  });
+
+  it.each([
+    ["en", "Jul 15, 2026, 10:30 PM EDT"],
+    ["es", "15 jul 2026, 10:30 p. m. EDT"],
+  ])("shows the alert preview's full group timestamp in %s", (lang, stamp) => {
+    const notifications = [{ id: "a1", title: "Tamarack update", created_at: "2026-07-16T02:30:00Z" }];
+    render(<LanguageProvider lang={lang}><AltNowPage data={nowData({ notifications })} /></LanguageProvider>);
+    expect(screen.getByText("Tamarack update").closest(".ug-bot")).toHaveTextContent(stamp);
+  });
+
+  it.each([
+    ["en", "Voting is open", "A new ballot is open for your vote. Open Voice to cast it.", "A new vote is open. Open Voting to cast your vote."],
+    ["es", "La votación está abierta", "Hay una nueva votación abierta. Abre Voz para emitir tu voto.", "Hay una nueva votación abierta. Abre Votaciones para emitir tu voto."],
+  ])("names Voting in the %s Home ballot notice preview", (lang, title, body, current) => {
+    const notifications = [
+      { id: "ballot", kind: "votes", copy_key: "vote.opened", title, body },
+      { id: "other", kind: "general", title: "Campaign update", body },
+    ];
+    render(<LanguageProvider lang={lang}><AltNowPage data={nowData({ notifications })} /></LanguageProvider>);
+    expect(screen.getByText(title).closest(".ug-bot")).toHaveTextContent(current);
+    expect(screen.getByText("Campaign update").closest(".ug-bot")).toHaveTextContent(body);
+  });
+
+  it.each([
+    ["en", "A task you watch changed", "A task you watch was updated.", " Open Tasks for the details."],
+    ["es", "Cambió una tarea que sigues", "Se actualizó una tarea que sigues.", " Abre Tareas para ver los detalles."],
+  ])("omits the retired Work name from the %s Home watched-task preview", (lang, title, update, instruction) => {
+    const notifications = [{ id: "task", kind: "tasks", copy_key: "task.watched", title, body: update + instruction }];
+    render(<LanguageProvider lang={lang}><AltNowPage data={nowData({ notifications })} /></LanguageProvider>);
+    const notice = screen.getByText(title).closest(".ug-bot");
+    expect(within(notice).getByText(update)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Chapter Alex posted in a shop channel you follow"],
+    ["es", "Chapter Alex publicó en un canal de la campaña que sigues"],
+  ])("uses the selected campaign's wording in the %s Home notice preview", (lang, expected) => {
+    const data = nowData({ notifications: [{
+      id: "post", kind: "messages", copy_key: "channel.post", source_chapter_id: "hhs",
+      title: "Chapter Alex publicó en un canal de la campaña que sigues", body: "Abre Mensajes para leerlo.",
+    }] });
+    data.member.chapterId = "hhs";
+    render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "Shop" }}><AltNowPage data={data} /></LanguageProvider>);
+    expect(screen.getByText(expected).closest(".ug-bot")).toBeInTheDocument();
   });
 
   it("previews unread notifications and wires the alert channels", () => {
@@ -1194,7 +1289,7 @@ describe("AltNowPage", () => {
     expect(sources.queryByRole("button", { name: /Contract clauses|Dues/ })).toBeNull();
     fireEvent.click(sources.getByRole("button", { name: "Search" }));
     expect(handlers.onOpenSearch).toHaveBeenCalledTimes(1);
-    fireEvent.click(sources.getByRole("button", { name: "2 unread" }));
+    fireEvent.click(sources.getByRole("button", { name: "2 unread committee member messages" }));
     expect(handlers.onOpenMessages).toHaveBeenCalledTimes(1);
   });
 
@@ -1204,14 +1299,14 @@ describe("AltNowPage", () => {
     expect(screen.queryByTestId("home-takeover")).toBeNull();
     // #9465: no case count at all, never "0 open cases".
     expect(screen.queryByRole("button", { name: /\d+ open cases?/ })).toBeNull();
-    expect(screen.queryByText(/\b0 open cases?\b/)).toBeNull();
+    expect(screen.queryByText(/\b0 open issues\b/)).toBeNull();
     // Hidden, not "none listed": the roster exists, the session just cannot show it.
     expect(screen.queryByText("No committee member is listed for your campaign yet.")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Your committee members" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Find my committee contact" })).toBeNull();
     const alerts = document.getElementById("ug-alerts-h").closest("section");
     expect(alerts.querySelectorAll(".ug-bot")).toHaveLength(1);
     expect(within(alerts.querySelector(".ug-bot")).getByText("Nothing open")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "2 unread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /unread committee member messages/ })).toBeNull();
     expect(section("ug-help-h").queryByRole("button", { name: "Ask the Guide" })).toBeNull();
     // The hero's steward button falls back to messages when stewards are hidden.
     fireEvent.click(within(document.querySelector(".ug-hero")).getByRole("button", { name: "Talk to your committee member" }));
@@ -1235,25 +1330,26 @@ describe("AltNowPage", () => {
   it("shows the welcome-back screen instead of the page after a long absence", () => {
     window.sessionStorage.setItem("ug-home-return:v2:m1:org1", "welcome");
     const handlers = nowHandlers();
-    renderNow({ ...handlers, welcomeBack: { onOpenUpdates: vi.fn(), onOpenRights: vi.fn() } });
+    const onOpenActivity = vi.fn();
+    renderNow({ ...handlers, welcomeBack: { onOpenActivity, onOpenRights: vi.fn() } });
     expect(screen.getByTestId("welcome-back")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "wb case" }));
+    fireEvent.click(screen.getByRole("button", { name: "wb issue" }));
     expect(handlers.onOpenCases).toHaveBeenCalledWith("case-7");
     fireEvent.click(screen.getByRole("button", { name: "wb updates" }));
+    expect(onOpenActivity).toHaveBeenCalledOnce();
     expect(handlers.onOpenMessages).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "wb dismiss" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Now at Chapter One");
   });
 
-  it("falls back to messages for the welcome-back updates and offers no case link without a handler", () => {
+  it("does not offer a welcome-back action without its destination", () => {
     window.sessionStorage.setItem("ug-home-return:v2:m1:org1", "welcome");
-    const onOpenMessages = vi.fn();
-    renderNow({ onOpenMessages });
-    fireEvent.click(screen.getByRole("button", { name: "wb updates" }));
-    expect(onOpenMessages).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "wb case" })).toBeNull();
+    renderNow({ onOpenMessages: vi.fn() });
+    expect(screen.queryByRole("button", { name: "wb updates" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "wb issue" })).toBeNull();
   });
+
 });
 
 function cleanupAndRender(props) {

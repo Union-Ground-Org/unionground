@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Switch, View } from 'react-native';
-import { Body, Button, Card, Heading } from '../components/ui';
+import { View } from 'react-native';
+import { Body, Card, Heading } from '../components/ui';
+import { HomeAccountButton as Button } from './HomeAccountButton';
+import { SwitchControl } from '../components/SwitchControl';
 import { DisabledStateBoundary } from '../components/DisabledStateBoundary';
 import { loadPulseScorePreference, savePulseScorePreference } from '../services/stewardPulse';
 import { useApp } from '../state/AppProvider';
-import { useTheme } from '../theme/ThemeProvider';
+import { useNativeUi } from '../lib/useNativeUi';
 import { minimumTouchTarget, spacing } from '../theme/tokens';
 
 export function PulseScorePrivacyCard() {
@@ -14,7 +16,7 @@ export function PulseScorePrivacyCard() {
 
 function ScorePreference() {
   const { mode, session, sessionRestricted } = useApp();
-  const theme = useTheme();
+  const { t } = useNativeUi();
   const userID = session?.user.id;
   const [value, setValue] = useState<boolean | null>(mode === 'preview' ? true : null);
   const [failed, setFailed] = useState(false);
@@ -40,15 +42,16 @@ function ScorePreference() {
     finally { if (mounted.current) setBusy(false); }
   }
   return <Card>
-    <Heading level={2}>Pulse privacy</Heading>
+    <Heading level={2}>{t('Pulse privacy')}</Heading>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: minimumTouchTarget }}>
-      <View style={{ flex: 1 }}><Body>Show my score to my committee member</Body></View>
-      <DisabledStateBoundary disabled={value === null || busy} accessibilityRole="switch" accessibilityLabel={`Show my score to my committee member, ${busy ? 'saving' : 'preference unavailable'}`} checked={value === true}>
-        <Switch accessibilityLabel="Show my score to my committee member" accessibilityState={{ disabled: value === null || busy, busy }} disabled={value === null || busy} value={value === true} onValueChange={(visible) => { void save(visible); }} trackColor={{ false: theme.muted, true: theme.primary }} thumbColor={value ? theme.primaryForeground : theme.mutedForeground} hitSlop={12} />
+      <View style={{ flex: 1 }}><Body>{t('Share my score with the committee')}</Body></View>
+      <DisabledStateBoundary disabled={value === null || busy} accessibilityRole="switch" accessibilityLabel={t(busy ? 'Share my score with the committee, saving' : 'Share my score with the committee, preference unavailable')} checked={value === true}>
+        <SwitchControl accessibilityLabel={t('Share my score with the committee')} disabled={value === null} busy={busy} value={value === true} onValueChange={(visible) => { void save(visible); }} />
       </DisabledStateBoundary>
     </View>
-    <Body muted>On by default. Turning it off hides your score and last activity from the committee on every device. Your name remains on their authorized worker list.</Body>
-    {value === null && !failed ? <Body muted>Loading your saved preference…</Body> : null}
-    {failed ? <><Body>Your preference could not be {value === null ? 'loaded' : 'saved'}. Your saved choice has not changed.</Body><Button label="Retry score preference" variant="secondary" onPress={() => setAttempt((previous) => previous + 1)} /></> : null}
+    <Body muted>{t('On by default. Turning it off hides your score, its parts and last activity from staff who can see your name. Your name stays visible to covering committee members; campaign leads, Advisors, Admins and the campaign chair see named workers only in campaigns of 25 or fewer active workers.')}</Body>
+    <Body muted>{t('An issue past its deadline can still show as Urgent, because it comes from the issue, not your score.')}</Body>
+    {value === null && !failed ? <Body muted>{t('Loading your saved preference…')}</Body> : null}
+    {failed ? <><Body>{t(value === null ? 'Your preference could not be loaded. Your saved choice has not changed.' : 'Your preference could not be saved. Your saved choice has not changed.')}</Body><Button label={t('Retry score preference')} variant="secondary" onPress={() => setAttempt((previous) => previous + 1)} /></> : null}
   </Card>;
 }

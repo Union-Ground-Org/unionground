@@ -33,7 +33,7 @@ function findTransition(node: ts.Node) {
 findTransition(gateTree);
 function applyWidgetScope(controller: ReturnType<typeof setup>['controller'], mode: string, scope: HomeWidgetScope | null, error: string | null = null, refreshing = false, sessionRestrictionPending = false) {
   const effect = runInNewContext(ts.transpile(`(${transitionSource})`, { target: ts.ScriptTarget.ES2022 }), {
-    homeWidgets: controller, mode, scope, error, refreshing, sessionRestrictionPending,
+    homeWidgets: controller, mode, scope, error, refreshing, sessionRestrictionPending, storeDemo: false,
   }) as () => void;
   effect();
   return tick();
@@ -46,14 +46,23 @@ describe('home-screen minimized snapshots', () => {
     expect(widgetSnapshot(0, 0, now)).toEqual({ today: 0, unread: 0, updatedAt: now, expiresAt: now + HOME_WIDGET_TTL_MS });
     for (const invalid of [-1, 0.5, NaN, Infinity, 2_147_483_648]) expect(() => widgetSnapshot(invalid, 0, now)).toThrow();
   });
-  it('expires at five minutes or local midnight and fails closed after a clock rollback', () => {
-    const now = new Date(2026, 9, 29, 23, 59).getTime();
-    const snapshot = widgetSnapshot(7, 2, now);
-    expect(snapshot.expiresAt).toBe(new Date(2026, 9, 30).getTime());
+  it.each([
+    '2026-03-09T07:00:00Z', // after the 23-hour day in Los Angeles
+    '2026-11-02T08:00:00Z', // after the 25-hour day
+  ])('expires at campaign midnight (%s) and fails closed after a clock rollback', (boundary) => {
+    const midnight = Date.parse(boundary);
+    const now = midnight - 60_000;
+    const snapshot = widgetSnapshot(7, 2, now, 'America/Los_Angeles');
+    expect(snapshot.expiresAt).toBe(midnight);
+    expect(widgetSnapshotIsFresh(snapshot, midnight - 1)).toBe(true);
     expect(widgetSnapshotIsFresh(snapshot, now)).toBe(true);
     expect(widgetSnapshotIsFresh(snapshot, now - 1)).toBe(false);
     expect(widgetSnapshotIsFresh(snapshot, snapshot.expiresAt)).toBe(false);
     expect(widgetSnapshotIsFresh({ ...snapshot, expiresAt: now + HOME_WIDGET_TTL_MS + 1 }, now)).toBe(false);
+  });
+  it('keeps the five-minute limit when the UTC phone reaches midnight first', () => {
+    const now = Date.parse('2026-12-31T23:59:00Z');
+    expect(widgetSnapshot(7, 2, now, 'Asia/Kathmandu').expiresAt).toBe(now + HOME_WIDGET_TTL_MS);
   });
   it('requires a deliberate opt-in; cold start and sign-out expose no counts', async () => {
     const { controller, stored } = setup();
@@ -82,7 +91,7 @@ describe('home-screen minimized snapshots', () => {
     await tick();
     await controller.setScope(next);
     resolve(widgetSnapshot(99, 99));
-    await pending;
+    await expect(pending).resolves.toBe(false);
     expect(stored.value).toBeNull();
     expect(controller.enabled()).toBe(false);
     await expect(controller.enable(A)).rejects.toThrow();
@@ -92,7 +101,7 @@ describe('home-screen minimized snapshots', () => {
     await controller.setScope(A);
     const enable = controller.enable(A);
     await controller.setScope({ ...A, organizationID: 'other' });
-    await enable;
+    await expect(enable).resolves.toBe(false);
     expect(controller.enabled()).toBe(false);
   });
   it('purges and blocks during foreground revalidation, then refreshes the identical scope without a second opt-in', async () => {

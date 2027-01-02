@@ -81,7 +81,7 @@ describe("member profile details (static)", () => {
     for (const { sql: text } of migrationFiles()) {
       const code = stripComments(text);
       if (!code.includes("member_profile_details")) continue;
-      for (const match of code.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([\w.]+)\s*\(/g)) {
+      for (const match of code.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([\w.]+)\s*\(/gi)) {
         const body = fnBody(text, match[1]);
         if (body && /from public\.member_profile_details|join public\.member_profile_details|into public\.member_profile_details|update public\.member_profile_details|public\.member_profile_details%rowtype/.test(stripComments(body))) readers.add(match[1]);
       }
@@ -104,6 +104,18 @@ describe("member profile details (static)", () => {
       // under the admin hat. It returns anonymous groups after a whole-cube
       // distinct-person floor, never profiles or private worksite values.
       "private.pulse_chart_values",
+      // BUG-UG-IMPORTED-SHARED-PHONE-REACHES-A-LATER-LOCAL-20261219
+      // (#14875): when a member becomes active in another organization, it
+      // makes a phone the import shared, and nobody changed since, private
+      // again. It writes only that member's sharing and reads nothing back.
+      "private.withdraw_import_shared_phone_on_other_organization",
+      // REQ-UG-MEMBER-IMPORT-CARRIES-PHONE-20261218 (#14662): an
+      // Admin's member import fills an active member's empty phone, private
+      // unless the row says shared and the importing organization is the
+      // member's one active organization. Since #16188 the same organization
+      // can correct a phone its import still owns, never a member's edit.
+      // The import does not return the saved number to the Admin.
+      "public.commit_member_operations_import",
       "public.export_member_directory_csv",
       "public.get_admin_member_directory",
       // REQ-UG-ADMIN-OVERVIEW-GOALS-AND-ACTIVITY-LOG-20261030: an

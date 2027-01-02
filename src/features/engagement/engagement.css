@@ -3,9 +3,10 @@
 .eng-section-head, .eng-card__head, .eng-toolbar, .eng-actions, .eng-row, .eng-ai-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .eng-section-head h2, .eng-card h3, .eng-card h4, .eng-editor h3, .eng-editor h4 { margin: 0; color: var(--ink); }
 .eng-section-head > svg, .eng-card__head > svg { color: var(--green); }
-.eng-kicker { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 3px; color: var(--muted-foreground); font-size: 11px; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
+.eng-kicker { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 3px; color: var(--muted-foreground); font-size: 11px; font-weight: 850; letter-spacing: .08em; }
+.eng-kicker:where(:lang(en)) { text-transform: uppercase; }
 .eng-card { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
-.eng-card p, .eng-toolbar p, .eng-state { margin: 0; color: var(--muted-foreground); line-height: 1.5; }
+.eng-card :is(p, div:where([data-spoken])), .eng-toolbar p, .eng-state { margin: 0; color: var(--muted-foreground); line-height: 1.5; }
 .eng-gate { display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--green); border-radius: 16px; background: var(--green-soft); color: var(--foreground); }
 .eng-gate svg { flex: 0 0 auto; color: var(--green); }
 .eng-gate p { margin: 3px 0 0; }
@@ -17,7 +18,7 @@
 .eng-pulse-slot--inset { margin: 16px 16px 0; }
 .eng-state { display: grid; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
 .eng-btn, .eng-chip, .eng-link, .eng-tabs button { min-height: 48px; border-radius: 12px; font: inherit; font-weight: 800; cursor: pointer; }
-.eng-btn { padding: 0 16px; border: 1px solid var(--green); background: var(--green); color: var(--primary-foreground); }
+.eng-btn { padding: 0 16px; border: 1px solid var(--green); background: var(--green-fill); color: var(--primary-foreground); }
 .eng-btn--quiet { background: var(--card); color: var(--green); }
 .eng-btn:disabled, .eng-chip:disabled, .eng-link:disabled { cursor: wait; opacity: .6; }
 .eng-link { padding: 0 6px; border: 0; background: transparent; color: var(--green); }
@@ -31,7 +32,33 @@
 .eng-field { display: grid; gap: 6px; color: var(--muted-foreground); font-size: 12px; font-weight: 800; }
 .eng-field input, .eng-field textarea, .eng-field select, .eng-row select, .eng-options input:not([type="radio"]):not([type="checkbox"]) { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--input); color: var(--ink); font: inherit; }
 .eng-field textarea { resize: vertical; }
+/* Studio: outrank the alternate shell's field halo without changing error borders. */
+/* Shift+Tab can focus the native calendar without :focus-visible on its host. */
+.campaigns-screen .eng-staff .eng-weekly-policy .eng-field input[type="datetime-local"]:focus-within,
+.campaigns-screen .eng-staff .eng-card.eng-editor .eng-field select:focus-visible,
+.campaigns-screen .eng-staff .eng-weekly-policy .eng-field :is(input[type="number"], input[type="datetime-local"], select):focus-visible,
+.campaigns-screen .eng-weekly-policy button[type="submit"]:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+/* The shared reduced-motion rules remove both brightness and scale. */
+@media (prefers-reduced-motion: reduce) {
+  .campaigns-screen .eng-weekly-policy button[type="submit"]:not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+  .campaigns-screen .eng-weekly-policy button[type="submit"]:not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+}
+/* Save shares the policy lock with Run. Keep its label and keyboard focus. */
+.campaigns-screen .eng-staff .eng-weekly-policy .eng-actions button.eng-btn[type="submit"][aria-busy="true"] {
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+  filter: none;
+  transform: none;
+}
 .eng-field__hint { font-weight: 600; line-height: 1.4; }
+.eng-survey-translation > summary { min-height: 44px; padding-block: 10px; color: var(--ink); cursor: pointer; }
+.eng-survey-translation > summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 .eng-field--wide { grid-column: 1 / -1; }
 .eng-fieldset, .eng-question-editor { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 14px; }
 .eng-fieldset legend, .eng-question-editor legend { padding: 0 6px; color: var(--ink); font-weight: 800; }
@@ -81,16 +108,22 @@
 .eng-tabs > .workspace-routed-tab { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
 .eng-toolbar { align-items: flex-start; }
 .eng-toolbar p { max-width: 64ch; }
+/* The weekly pool's active/archive switch is a filter bar
+   above the questions: one bordered strip with its sentence and the switch,
+   centred on one line, instead of grey text and a button between cards. */
+.eng-toolbar.eng-toolbar--pool { align-items: center; padding: 10px 10px 10px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--muted); }
 .eng-editor { border-color: var(--green); }
 .eng-editor__questions { display: grid; gap: 10px; }
 .eng-question-editor { background: var(--muted); }
 .eng-question-editor__order { display: flex; justify-content: flex-end; gap: 8px; }
 .eng-branch { padding: 12px; border-radius: 12px; background: var(--card); }
-.eng-weekly-editorial .eng-choice-row { align-items: center; }
-.eng-weekly-editorial .eng-chip { display: inline-flex; align-items: center; cursor: default; }
+/* read-only answer options, as neutral tags. */
+.eng-option-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.eng-option-list li { padding: 3px 10px; border-radius: 6px; background: var(--muted); color: var(--foreground); font-size: 14px; font-weight: 500; }
 .eng-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; }
 .eng-metrics > div { display: grid; gap: 2px; padding: 10px; border-radius: 12px; background: var(--muted); }
-.eng-metrics span { color: var(--muted-foreground); font-size: 11px; text-transform: capitalize; }
+.eng-metrics span { color: var(--muted-foreground); font-size: 11px; }
+/* Metric labels keep the sentence case they are written in. */
 .eng-metrics strong { font-size: 19px; }
 .eng-details { border-top: 1px solid var(--border); padding-top: 10px; }
 .eng-details summary { min-height: 48px; align-content: center; color: var(--green); font-weight: 800; cursor: pointer; }
@@ -101,6 +134,17 @@
 .eng-ai-draft { align-items: end; padding: 12px; border-radius: 14px; background: var(--green-soft); }
 .eng-ai-draft > svg { flex: 0 0 auto; align-self: center; color: var(--green); }
 .eng-ai-draft .eng-field { flex: 1; }
+/* A reason that comes or goes must not move its button: Create draft's
+   takes its own line under the row instead of squeezing the topic field, and a
+   row with a reasoned button lines up at the top so its neighbours stay put. */
+.eng-ai-draft { flex-wrap: wrap; }
+.eng-ai-draft > .eng-reasoned { display: contents; }
+.eng-ai-draft > .eng-reasoned > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; text-align: end; }
+.eng-actions:has(> .eng-reasoned) { align-items: flex-start; }
+@media (max-width: 620px) {
+  .eng-ai-draft { flex-wrap: nowrap; }
+  .eng-ai-draft > .eng-reasoned > .busy-reason { flex-basis: auto; text-align: start; }
+}
 .eng-member-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .eng-projector-layer { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--ink) 68%, transparent); }
 .eng-projector { position: relative; width: min(960px, 100%); min-height: min(620px, 90vh); display: grid; align-content: center; gap: 28px; padding: clamp(28px, 7vw, 90px); border-radius: 28px; background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
@@ -118,8 +162,10 @@
   .eng-field--wide { grid-column: auto; }
   .eng-card__head, .eng-toolbar, .eng-ai-draft, .eng-action { align-items: stretch; flex-direction: column; }
   .eng-action { display: flex; }
+  .eng-row--survey-review:has(> select) { align-items: stretch; flex-direction: column; }
   .eng-actions { flex-wrap: wrap; }
-  .eng-actions .eng-btn { flex: 1; }
+  .eng-actions .eng-btn, .eng-actions > .eng-reasoned { flex: 1; }
+  .eng-actions > .eng-reasoned { justify-items: stretch; }
   .eng-question-editor__order .eng-link { flex: 1; }
   .eng-projector-layer { padding: 0; }
   .eng-projector { min-height: 100dvh; border-radius: 0; }
@@ -134,9 +180,36 @@
 
 /* BUG-UG-WEB-ENGAGEMENT-SURVEYS-UNPAGED-20261002: the survey status
    filter reuses .eng-chip; the pressed chip takes the .eng-btn colours. */
-.eng-chip[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: var(--primary-foreground); }
+.eng-chip[aria-pressed="true"] { border-color: var(--green); background: var(--green-fill); color: var(--primary-foreground); }
 .eng-chip__count { margin-left: 6px; }
 .eng-survey-total { margin: 0; color: var(--muted-foreground); }
 /* BUG-UG-WEB-ENGAGEMENT-CHANNEL-CARDS-OMIT-CHAPTER-20261002: one
    collapsible group of channel cards per chapter. */
-.eng-channel-group > .eng-stack { margin-top: 10px; }
+.eng-channel-group { padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.eng-details.eng-channel-group > summary { display: flex; min-height: 48px; align-items: center; gap: 12px; padding: 12px 16px; border-radius: inherit; color: var(--foreground); list-style: none; }
+.eng-channel-group > summary::-webkit-details-marker { display: none; }
+.eng-channel-group > summary::after { content: none; display: none; }
+.eng-channel-group > summary:hover { background: var(--muted); }
+.eng-channel-group > summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+.eng-channel-group__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.eng-channel-group > summary > svg { flex-shrink: 0; }
+.eng-channel-group[open] > summary > svg { transform: rotate(90deg); }
+.eng-channel-group > .eng-stack { margin-top: 0; padding: 12px; }
+
+/* With the studio's own heading read only by screen readers, the
+   online count is the head's one visible item; it sits at the head's end. */
+.eng-staff > .eng-section-head { justify-content: flex-end; }
+
+/* A Failed delivery count above zero reads as
+   an error, red on its soft fill; the other counts stay plain. */
+.eng-metrics > [data-tone="danger"] { background: var(--sg-light-danger-soft); }
+.eng-metrics > [data-tone="danger"] :is(span, strong) { color: var(--sg-light-danger); }
+
+/* A card's actions sit together from the start edge, in the
+   order written, instead of spread at even points across the card. */
+.eng-actions { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+/* A button with a stated reason keeps the reason under itself inside flex rows. */
+/* justify-items: start keeps the button its own width; only the reason line is wider. */
+.eng-reasoned { display: inline-grid; justify-items: start; }
+.eng-reasoned--listed > .busy-reason:not([role="alert"]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.eng-reasoned > .busy-reason { margin-top: 4px; }

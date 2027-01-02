@@ -31,7 +31,13 @@ describe("committee member-contact window migration (static)", () => {
     expect(sql).toContain(`raise exception 'stale trigger receipt: ${HELPER}' using errcode = '55000';`);
     expect(sql.match(/create\s+(?:or\s+replace\s+)?function\s+/giu)).toHaveLength(1);
     expect(sql).not.toMatch(/^\s*(?:grant|revoke|alter|drop)\s/imu);
-    expect(latestFnBody(HELPER)).toBe(fnBody(sql, HELPER));
+    // #9446 part 4c restates the helper once more, only to read the same two
+    // comparisons on the committee's own chapter's day.
+    const zoned = latestFnBody(HELPER);
+    expect(zoned).not.toBe(fnBody(sql, HELPER));
+    expect(zoned).toContain("committee.starts_on<=(select private.chapter_local_day(p_chapter))");
+    expect(zoned).toContain("committee.ends_on>=(select private.chapter_local_day(p_chapter))");
+    expect(zoned).not.toMatch(/eastern_day|America\/New_York/u);
   });
 
   it("changes only the two committee window comparisons and drops their utc-day comments", () => {

@@ -12,12 +12,24 @@
 //
 // The server decides whether this visit is a welcome back
 // (public.record_member_home_return, one last-active date per account, no page
-// views). Everything here is pure; native imports it through a typed seam.
+// views). Web and native share the visit clock and decision model.
+
+import { personZoneFromGroups, readGroupTimeZones } from "../../lib/groupTimeZoneModel.js";
+import { isTimeZone, zoneDay } from "../../lib/zoneTime.js";
 
 export const WELCOME_BACK_SWITCH = "features.home.reactivation_welcome_back";
 export const WELCOME_BACK_RPC = "record_member_home_return";
 
 const DAY_MS = 86_400_000;
+
+// Read at a real visit, including after a suspended tab/app returns. A cached
+// display clock can belong to a different chapter or predate a unit change.
+// Only a confirmed hold uses the held calendar. A failed read claims no day.
+export async function readHomeReturnDay(client) {
+  const { zones, readFailed } = await readGroupTimeZones(client);
+  if (readFailed || (zones.released && !isTimeZone(zones.personTimeZone))) return null;
+  return zoneDay(new Date(), personZoneFromGroups(zones));
+}
 
 /**
  * @param {unknown} payload

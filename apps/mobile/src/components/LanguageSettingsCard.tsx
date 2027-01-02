@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useApp } from '../state/AppProvider';
 import { useNativeUi } from '../lib/useNativeUi';
 import { type NativeLanguage } from '../lib/nativeUiCopy';
+import { LANGUAGE_SELF_NAMES, SHIPPED_LANGUAGES } from '../../../../src/lib/languages.js';
 import { spacing } from '../theme/tokens';
 import { Body, Button, Card, Heading, Notice } from './ui';
 
@@ -38,17 +39,23 @@ export function LanguageSettingsCard({ disabled = false, onBusyChange }: { disab
     {/* #9776: a demo person is a shared account, so the choice stays in this app. */}
     <Body muted>{t(sampleHat ? 'Choose your app language here. In the demo, your choice follows you between roles and resets when you leave the demo or close the app.' : 'Choose your app language here. It is saved to your worker profile.')}</Body>
     <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={t('App language')}>
-      {(['en', 'es'] as const).map((value) => <Button key={value}
-        testID={value === 'es' ? 'account-language-es' : 'account-language-en'}
-        label={value === 'es' ? 'Español' : 'English'}
+      {(SHIPPED_LANGUAGES as readonly NativeLanguage[]).map((value) => (
+        // blocked-control: The line below the group names the pending save or unavailable profile.
+        <Button key={value}
+        // Flow selectors stay explicit literals (bots/mobile/flow-tools.mjs); a future language gets its own ID.
+        testID={value === 'es' ? 'account-language-es' : value === 'en' ? 'account-language-en' : `account-language-${value}`}
+        label={LANGUAGE_SELF_NAMES[value]}
         selected={language === value}
         variant={language === value ? 'primary' : 'secondary'}
-        disabled={disabled || busy || !dashboard} onPress={() => { void choose(value); }} />)}
+        disabled={disabled || busy || !dashboard} onPress={() => { void choose(value); }} />))}
     </View>
-    {busy ? <Body>{t('Saving…')}</Body> : result === 'failed'
+    {disabled || !dashboard ? <View accessibilityLiveRegion="polite">
+      <Body>{disabled ? t('Saving your profile…') : t('Account details unavailable')}</Body>
+    </View> : null}
+    {busy ? <Body>{t('Saving your language choice…')}</Body> : result === 'failed'
       ? <Notice>{t('Your language could not be saved. Try again.')}</Notice>
       : result === 'stale' ? <View accessibilityLiveRegion="polite"><Body>{t(BUSINESS_SAVED_STALE)}</Body></View>
-        : result === 'saved' ? <View accessibilityLiveRegion="polite"><Body testID={language === 'es' ? 'account-language-saved-es' : 'account-language-saved-en'}>{t('Language saved.')}</Body></View> : null}
+        : result === 'saved' ? <View accessibilityLiveRegion="polite"><Body testID={language === 'es' ? 'account-language-saved-es' : language === 'en' ? 'account-language-saved-en' : `account-language-saved-${language}`}>{t('Language saved.')}</Body></View> : null}
   </Card>;
 }
 

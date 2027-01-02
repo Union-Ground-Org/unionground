@@ -1,0 +1,7 @@
+{
+  "key": "cookieWrites/src/lib/analyticsPreference.js",
+  "value": [
+    "document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=Lax`",
+    "document.cookie = `${name}=; Max-Age=0; Path=/; Domain=${DEFAULT_DEMO_HOST}; Secure; SameSite=Lax`"
+  ]
+}

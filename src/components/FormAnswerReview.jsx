@@ -1,6 +1,9 @@
 import { CARD_CLASS } from "./Surfaces.jsx";
+import { useLang } from "../lib/LanguageContext.jsx";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
 
 export function FormAnswerReview({ template, answers, t, lead = true }) {
+  const { lang } = useLang();
   const fields = template.steps.flatMap((step) => step.fields);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -9,7 +12,7 @@ export function FormAnswerReview({ template, answers, t, lead = true }) {
       </p>}
       <div className={CARD_CLASS + " m-card--flush"}>
         {fields.map((field, index) => {
-          const display = formatAnswer(field, answers[field.key], t);
+          const display = formatAnswer(field, answers[field.key], t, lang);
           return (
             <div
               key={field.key}
@@ -44,7 +47,7 @@ export function FormAnswerReview({ template, answers, t, lead = true }) {
   );
 }
 
-function formatAnswer(field, value, t) {
+function formatAnswer(field, value, t, lang) {
   if (field.type === "multiselect") {
     const selected = Array.isArray(value) ? value : [];
     if (selected.length === 0) return null;
@@ -65,5 +68,8 @@ function formatAnswer(field, value, t) {
   }
   if (value == null) return null;
   const text = String(value).trim();
-  return text === "" ? null : text;
+  if (text === "") return null;
+  // A date answer reads as a date in the language on screen; a stored value
+  // that is not a date shows as is.
+  return field.type === "date" ? formatCalendarDay(text, lang) || text : text;
 }

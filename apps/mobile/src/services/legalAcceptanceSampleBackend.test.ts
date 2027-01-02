@@ -1,8 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// BUG-UG-SAMPLE-ACCOUNTS-ASKED-TO-ACCEPT-TERMS-20261029. Owner ruling,
-// October 29, 2026: "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL USERS". A build
+// BUG-UG-SAMPLE-ACCOUNTS-ASKED-TO-ACCEPT-TERMS-20261029. "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL USERS". A build
 // pinned to the SAMPLE project never reads or records a legal acceptance, so
 // the Home card stays unrendered; a live build still reads and records.
 
@@ -26,7 +25,9 @@ vi.mock('./supabase', () => {
     },
   });
   return {
-    getSupabaseClient: () => clientFor('shared-token'),
+    getSupabaseClient: () => ({ ...clientFor('shared-token'), auth: {
+      getSession: async () => ({ data: { session }, error: null }),
+    } }),
     createCapturedSessionRpcClient: (session: Session) => clientFor(session.access_token),
   };
 });
@@ -71,14 +72,14 @@ describe('legal acceptance by backend', () => {
 
   it('never reads or records an acceptance on the SAMPLE backend', async () => {
     expect(await loadLegalAcceptance()).toBeNull();
-    expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, session)).toBe(false);
+    expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, session, () => true)).toBe('failed');
     expect(backend.calls).toEqual([]);
   });
 
   it('still reads and records on a live backend', async () => {
     backend.config.supabaseUrl = 'https://live-project.example.test';
     expect(await loadLegalAcceptance()).toEqual({ versions: {}, acceptedAt: null });
-    expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, session)).toBe(true);
+    expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, session, () => true)).toBe('recorded');
     expect(backend.calls).toEqual([
       { name: 'get_my_legal_acceptance_state', token: 'shared-token' },
       { name: 'record_legal_acceptance', token: 'fictional-token' },

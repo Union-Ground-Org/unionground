@@ -1,0 +1,66 @@
+{
+  "note": "#13238 slice A: organizing list/current/history own and neighbor probes. Private fixture rows add no public member or audit population. Every RPC has an explicit successful own-scope control.",
+  "functions": {
+    "add_coordinator_people_member(p_list uuid, p_member uuid)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_member": "@b13238__member"
+      }
+    },
+    "archive_coordinator_people_list(p_list uuid)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list"
+      }
+    },
+    "get_coordinator_people_history(p_list uuid, p_member uuid, p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_member": "@b13238__member"
+      }
+    },
+    "get_coordinator_people_page(p_list uuid, p_filters jsonb)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_filters": "{}"
+      }
+    },
+    "get_coordinator_people_person(p_list uuid, p_member uuid)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_member": "@b13238__member"
+      }
+    },
+    "get_coordinator_people_setup()": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {}
+    },
+    "list_coordinator_people_lists()": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {}
+    },
+    "save_coordinator_people_setup(p_setup jsonb)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_setup": "@b13238__setup"
+      }
+    },
+    "search_coordinator_people_candidates(p_list uuid, p_query text)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_query": "Member"
+      }
+    },
+    "update_coordinator_people_current(p_update jsonb)": {
+      "reason": "#13238: real own and populated foreign list/member targets; current Coordinator/admin authority, strict whole-response comparison, and rolled-back calls. No response mask or privacy waiver.",
+      "arguments": {
+        "p_update": "@b13238__update"
+      }
+    }
+  }
+}

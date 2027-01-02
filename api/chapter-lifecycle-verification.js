@@ -8,10 +8,11 @@ import {
   supabaseRpc,
   validateMutationOrigin,
 } from "./_lib/http.js";
+import { answerPracticeOnly, isSharedDemoVisitor } from "./_lib/sharedDemo.js";
 
 const CHAPTER = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const UNION_ORG = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const CAPABILITIES = new Set(["sms", "calendar_google", "calendar_microsoft", "cba", "notion", "enterprise"]);
+const CAPABILITIES = new Set(["sms", "calendar_google", "calendar_microsoft", "cba", "enterprise"]);
 const CONNECTION_STATUSES = new Set(["active", "error", "disabled"]);
 const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -74,6 +75,8 @@ export default async function handler(request, response) {
     () => json(response, 503, { error: "not-configured" }))) return;
   const token = bearerToken(request);
   if (!token) return json(response, 401, { error: "unauthenticated" });
+  // The decision is saved with the server's key, so the database cannot see who asked (#16388).
+  if (isSharedDemoVisitor(token)) return answerPracticeOnly(response);
 
   const body = bodyOf(request.body);
   const chapterId = String(body?.chapterId || "").trim();
@@ -92,6 +95,7 @@ export default async function handler(request, response) {
   // resolved a caller with no usable user id, is 401 here.
   const caller = await authenticateCaller(backend.url, backend.publishableKey, token);
   if (caller.outcome === "unavailable") return json(response, 503, { error: "verification-unavailable" });
+  if (isSharedDemoVisitor(token, caller.user)) return answerPracticeOnly(response);
   const verifiedBy = typeof caller.user?.id === "string" ? caller.user.id.trim() : "";
   if (!USER_ID.test(verifiedBy)) return json(response, 401, { error: "unauthenticated" });
 

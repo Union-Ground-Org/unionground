@@ -130,12 +130,14 @@ describe("Home vote and survey hero cards in the light identity", () => {
           const [later] = sweep.later;
           expect(later.height).toBeGreaterThanOrEqual(48);
           // #7967 moves Later into the shared native-shaped secondary
-          // family. The card's gradient stays; member-actions-browser
-          // measures this opaque secondary pair's contrast separately.
+          // family, and record #13528 area 4 makes that button system B's
+          // secondary: white, a Union green label and a green edge. The
+          // card's gradient stays; member-actions-browser measures this
+          // opaque secondary pair's contrast separately.
           expect(sweep.pairs[0]).toMatch(/image gradient$/);
-          expect(later.fill).toBe("rgb(220, 233, 226)");
+          expect(later.fill).toBe("rgb(255, 255, 255)");
           expect(later.label).toBe("rgb(14, 64, 52)");
-          expect(later.edge).toBe("rgb(79, 90, 84)");
+          expect(later.edge).toBe("rgb(14, 64, 52)");
         } finally { await page.context().close(); }
       }, 60000);
     }

@@ -12,8 +12,25 @@ import {
   createPreviewAnalyticsSnapshot,
   createPreviewAnalyticsViewer,
 } from "../src/features/analytics/index.js";
+import { EXPORT_NOTES } from "../src/features/analytics/export.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { analyticsViewOptions, showAnalyticsView } from "./helpers/analyticsView.js";
+
+// The Cases tab has two status notes once its issue-to-status chart is drawn:
+// the status table's note (.mi1-ana__note) and the chart's own withheld note
+// (.ug-sankey__note). The chart's code loads lazily, so whether its note is
+// there yet depended on timing, and an unscoped getByRole("status") failed in
+// the merge group for #13854 (run 48746878430). Each check waits for the chart
+// and reads the note it means.
+async function sankeyNoteDrawn() {
+  await screen.findByText(/^This chart is hidden/, { selector: ".ug-sankey__note" });
+}
+
+function casesStatusNote() {
+  const notes = screen.getAllByRole("status").filter((node) => node.classList.contains("mi1-ana__note"));
+  expect(notes).toHaveLength(1);
+  return notes[0];
+}
 
 describe("analytics core desk", () => {
   afterEach(() => {
@@ -67,6 +84,12 @@ describe("analytics core desk", () => {
     showAnalyticsView("Usage");
     expect(screen.getByText("Portal usage · 30 days")).toBeInTheDocument();
     expect(screen.queryByText("/m/admin")).not.toBeInTheDocument();
+    // #12777 (U06-91): the tiles name what they count, and the card says why
+    // there can be more active people than page views.
+    for (const label of ["Page views", "Active people · 1 day", "Active people · 7 days", "Active people · 30 days"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText(/Active people counts anyone who did anything in the portal\. Page views count only pages that enough people opened/)).toBeInTheDocument();
 
     showAnalyticsView("Heatmaps");
     expect(screen.getAllByText("Hidden").length).toBeGreaterThan(0);
@@ -75,7 +98,7 @@ describe("analytics core desk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(await screen.findByText(/Download expires in 24 hours/)).toBeInTheDocument();
     expect(onExport).toHaveBeenCalledTimes(1);
-    expect(onExport).toHaveBeenCalledWith({ format: "csv" });
+    expect(onExport).toHaveBeenCalledWith({ format: "csv", lang: "en", meetingWords: { on: "Meeting on {date}", onIn: "Meeting on {date}, {chapter}" }, notes: { ...EXPORT_NOTES, noStewards: "No committee members are counted in this organization's campaigns, so there is no average per committee member." } });
   });
 
   it("refuses steward exports from the control", () => {
@@ -84,7 +107,7 @@ describe("analytics core desk", () => {
     const model = composeAnalyticsCore({ snapshot, viewer });
     render(<AnalyticsCoreDesk model={model} viewer={viewer} />);
     expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
-    expect(screen.getByText(/limited to the Campaign lead, Admin, and Campaign chair roles/)).toBeInTheDocument();
+    expect(screen.getByText(/Export is limited to the Campaign lead, Admin, and Campaign chair roles\./)).toBeInTheDocument();
   });
 
   it("renders every stats and organization surface from the preview model", () => {
@@ -124,6 +147,49 @@ describe("analytics core desk", () => {
     rerender(<AnalyticsCoreDesk model={{ state: "error", reason: "snapshot_failed" }} onRetry={onRetry} />);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  // BUG-UG-AUDIT-WEB-LOAD-FAILURES-INTERMITTENT-20261207 (U06-84,
+  // U06-99, U06-100): a slow or failed read is scoped to the panel. The
+  // section tabs and the view picker stay usable around the loading line and
+  // around the error card with its retry.
+  it.each([
+    ["loading", { status: "loading" }],
+    ["failed", { model: { state: "error", reason: "snapshot_failed" } }],
+    ["timed out", { model: { state: "error", reason: "timed_out" } }],
+  ])("keeps the section tabs and view picker while the desk is %s", (_label, props) => {
+    const onRetry = vi.fn();
+    render(<AnalyticsCoreDesk {...props} onRetry={onRetry} />);
+    const nav = screen.getByRole("navigation", { name: "Analytics sections" });
+    expect(nav.querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByRole("combobox", { name: "Show" })).toBeInTheDocument();
+    if (props.status === "loading") {
+      expect(screen.getByRole("status")).toHaveTextContent("Loading organization analytics");
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(onRetry).toHaveBeenCalledOnce();
+    }
+    showAnalyticsView("Campaign charts");
+    expect(screen.getByRole("combobox", { name: "Show" })).toHaveValue("chapter_charts");
+  });
+
+  it("drops the section tabs for a refusal, which no tab can fix", () => {
+    render(<AnalyticsCoreDesk model={{ state: "unauthorized", reason: "authorization_required" }} />);
+    expect(screen.queryByRole("navigation", { name: "Analytics sections" })).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("keeps focus outside the desk when retry no longer owns it (moved: %s)", (moved) => {
+    const retry = vi.fn();
+    const screenWithDesk = (props) => <><button type="button">Workspace menu</button><AnalyticsCoreDesk {...props} /></>;
+    const { rerender } = render(screenWithDesk({ model: { state: "error", reason: "snapshot_failed" }, onRetry: retry }));
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
+    const menu = screen.getByRole("button", { name: "Workspace menu" });
+    if (moved) menu.focus();
+    rerender(screenWithDesk({ status: "loading" }));
+    expect(moved ? menu : screen.getByRole("heading", { level: 1, name: "Organization analytics" })).toHaveFocus();
   });
 
   it("exposes the loading card as a status region and drops it when ready", () => {
@@ -196,7 +262,7 @@ describe("analytics core desk", () => {
   // demo/preview snapshot carries un-floored case rows, so every per-status
   // bucket falls under the floor while Overview still totals open and resolved
   // cases. The Issues tab must explain the withholding, not read as empty.
-  it("explains floored Issues buckets instead of no rows while Overview still shows open cases", () => {
+  it("explains floored Issues buckets instead of no rows while Overview still shows open cases", async () => {
     const snapshot = createPreviewAnalyticsSnapshot();
     const viewer = createPreviewAnalyticsViewer({ selectedHat: "admin", roles: ["admin"] });
     const stats = buildOrganizationStatsSuite(snapshot, viewer);
@@ -211,10 +277,65 @@ describe("analytics core desk", () => {
 
     showAnalyticsView("Issues");
     expect(screen.getByText("By status")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Hidden until at least 25 people are in this comparison.");
+    await sankeyNoteDrawn();
+    expect(casesStatusNote()).toHaveTextContent("Hidden until at least 25 people are in this comparison.");
     expect(screen.queryByText("No rows yet.")).not.toBeInTheDocument();
     // The note explains the floor; it publishes no withheld per-status count.
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  // #13710: Overview's Resolved total counts
+  // resolved and closed cases, so a status table that left one small status
+  // out would give it away by subtraction; the table is withheld whole.
+  it("withholds the Cases status table, with one line, when one status is under the floor", async () => {
+    const viewer = createPreviewAnalyticsViewer({ organizationId: "org-live", selectedHat: "admin", roles: ["admin"] });
+    const snapshot = {
+      organizationId: "org-live",
+      privacyThreshold: 25,
+      chapters: [{ id: "chapter-a", organizationId: "org-live", memberCount: 120, stewardCount: 6 }],
+      cases: [
+        { organizationId: "org-live", chapterId: "chapter-a", status: "active", step: 1, count: 60 },
+        { organizationId: "org-live", chapterId: "chapter-a", status: "resolved", step: 2, count: 50 },
+        { organizationId: "org-live", chapterId: "chapter-a", status: "closed", step: 2, count: 4 },
+      ],
+      series: [],
+      heatmapPoints: [],
+      attendanceEvents: [],
+    };
+    render(<AnalyticsCoreDesk snapshot={snapshot} viewer={viewer} />);
+    showAnalyticsView("Issues");
+    expect(screen.getByText("By status")).toBeInTheDocument();
+    await sankeyNoteDrawn();
+    expect(casesStatusNote()).toHaveTextContent("This table is hidden: a group has fewer than 25, and showing the others would let its number be worked out from the totals.");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  // Tooling ledger 1573: the issue-to-status Sankey sits beside the Open and
+  // Resolved totals, so one flow under the floor (Pay to Active, 5) would be
+  // the Open total less the shown flows into Active; the chart is withheld.
+  it("withholds the issue-to-status Sankey whole, with one line, when one flow is under the floor", async () => {
+    const viewer = createPreviewAnalyticsViewer({ organizationId: "org-live", selectedHat: "admin", roles: ["admin"] });
+    const snapshot = {
+      organizationId: "org-live",
+      privacyThreshold: 25,
+      chapters: [{ id: "chapter-a", organizationId: "org-live", memberCount: 400, stewardCount: 6 }],
+      cases: [
+        { organizationId: "org-live", chapterId: "chapter-a", status: "active", step: 1, workplaceKey: "Discipline", count: 60 },
+        { organizationId: "org-live", chapterId: "chapter-a", status: "resolved", step: 2, workplaceKey: "Discipline", count: 40 },
+        { organizationId: "org-live", chapterId: "chapter-a", status: "resolved", step: 2, workplaceKey: "Pay", count: 30 },
+        { organizationId: "org-live", chapterId: "chapter-a", status: "active", step: 1, workplaceKey: "Pay", count: 5 },
+      ],
+      series: [],
+      heatmapPoints: [],
+      attendanceEvents: [],
+    };
+    render(<AnalyticsCoreDesk snapshot={snapshot} viewer={viewer} />);
+    showAnalyticsView("Issues");
+    const heading = await screen.findByRole("heading", { name: "Where the issues in each topic stand" });
+    const card = heading.closest("section");
+    expect(card).toHaveTextContent("This chart is hidden: a group has fewer than 25, and showing the others would let its number be worked out from the totals.");
+    expect(card.querySelector("table, svg")).toBeNull();
+    expect(card).not.toHaveTextContent(/Pay|Discipline|Hidden:/);
   });
 
   it("keeps no-rows copy when the Issues snapshot is genuinely empty", () => {
@@ -223,6 +344,8 @@ describe("analytics core desk", () => {
       organizationId: "org-live",
       privacyThreshold: 25,
       chapters: [{ id: "chapter-a", memberCount: 120, stewardCount: 6 }],
+      // Only a read that vouches for every case group can call no rows "no cases".
+      caseGroupsComplete: true,
       cases: [],
       series: [],
       heatmapPoints: [],
@@ -343,7 +466,7 @@ describe("analytics export while it runs (record 8435)", () => {
     expect(onExport).toHaveBeenCalledTimes(1);
   });
 
-  // #8984 review P2: the export's busy state ends with its write, after a
+  // #8984: the export's busy state ends with its write, after a
   // successful and after a refused export, so Export CSV reads ready again.
   it("returns Export CSV to ready after a successful and after a refused export, and exports again", async () => {
     const { onExport, button } = deskWithExport();

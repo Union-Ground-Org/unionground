@@ -15,7 +15,9 @@ const auth = vi.hoisted(() => {
 });
 vi.mock('../lib/config', () => ({ mobileConfig: { backendConfigured: true, supabaseUrl: 'https://live-project.example.test' } }));
 vi.mock('./supabase', () => ({
-  getSupabaseClient: () => auth.clientFor('replacement-token'),
+  getSupabaseClient: () => ({ ...auth.clientFor('shared-token'), auth: {
+    getSession: async () => ({ data: { session: initiatingSession }, error: null }),
+  } }),
   createCapturedSessionRpcClient: (session: Session) => auth.clientFor(session.access_token),
 }));
 
@@ -47,11 +49,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => { auth.writes.length = 0; });
 
-it('dispatches consent with the initiating credential even if shared Auth changes after the card guard', async () => {
-  const initiatingSession: Session = {
-    access_token: 'initiating-token', refresh_token: 'refresh', expires_in: 3600, token_type: 'bearer',
-    user: { id: 'member-a', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '2026-10-20' },
-  };
-  expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, initiatingSession)).toBe(true);
+const initiatingSession: Session = {
+  access_token: 'initiating-token', refresh_token: 'refresh', expires_in: 3600, token_type: 'bearer',
+  user: { id: 'member-a', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '2026-10-20' },
+};
+
+it('dispatches consent with the checked initiating session', async () => {
+  expect(await recordLegalAcceptance(legalAcceptanceVersions(), 'TX', true, initiatingSession, () => true)).toBe('recorded');
   expect(auth.writes).toEqual([{ token: 'initiating-token', state: 'TX', attested: true }]);
 });

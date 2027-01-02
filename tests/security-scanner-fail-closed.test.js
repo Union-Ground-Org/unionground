@@ -2,8 +2,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { gitleaksArguments, parseJson, reportScannerFailure, runDocker, scannerFailureDiagnostic, semgrepArguments, trivyArguments } from "../scripts/run-security-scan.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { gitleaksArguments, parseJson, reportScannerFailure, runDocker, runTrivy, scannerFailureDiagnostic, semgrepArguments, trivyArguments } from "../scripts/run-security-scan.mjs";
 import { applyPolicy, loadPolicy, normalizeSemgrepReport, normalizeGitleaksReport, normalizeTrivyReport } from "../scripts/lib/security-scanner-policy.mjs";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
 
@@ -33,7 +33,7 @@ const SYNTHETIC_MARKERS = /synthetic|canary|phrase|review-only|CANARY|REVIEW_MAR
 // plain-ASCII rule none of them may print anything from stderr: not the
 // value, not the key line, not the unrelated diagnostics around it.
 const CREDENTIAL_EXCERPTS = [
-  // #6078 rounds 1-3 (Sol 6.1): quoted, plain and YAML block values.
+  // #6078 rounds 1-3: quoted, plain and YAML block values.
   'password: "synthetic canary phrase"',
   'password: "  synthetic canary phrase"',
   '"password": "  synthetic canary phrase"',
@@ -60,7 +60,7 @@ const CREDENTIAL_EXCERPTS = [
   "password: >+ # keep\n  synthetic canary phrase\n\n",
   "password: |2- # both\n    synthetic canary phrase",
   "password: |-\t# tab before the comment\n  synthetic canary phrase",
-  // #6078 round 5: empty-key values and numbered excerpts.
+  // #6078: empty-key values and numbered excerpts.
   'password:\n  "synthetic canary phrase"',
   '{"password":\n"synthetic canary phrase"}',
   '1 | {"password":\n2 | "synthetic canary phrase"}',
@@ -99,7 +99,7 @@ const CREDENTIAL_EXCERPTS = [
   'password: # comment token="other"\n  "synthetic\ncanary phrase"\nnext: fine',
   "context:\n  password: |\n  synthetic canary phrase\nnext: fine",
   "context:\n  password: |0 # malformed indentation\n\tsynthetic canary phrase\nnext: fine",
-  // #6078 round 6: split keys, equal indentation and Semgrep caret rows.
+  // #6078: split keys, equal indentation and Semgrep caret rows.
   '1 | "password"\n2 | : "review-only passphrase"',
   '1 | "password"\n2 | \n3 | : "review-only passphrase"',
   ...["|", "│", "┆"].map((gutter) => `10 ${gutter}    "api_key"\n11 ${gutter} :\n12 ${gutter} "review-only passphrase"`),
@@ -109,7 +109,7 @@ const CREDENTIAL_EXCERPTS = [
   "1 |   outer:\n2 |     password: review-only\n  |     ^^^^^^^^\n3 |       passphrase",
   "1 |   password: review-only\n  |\n2 |     passphrase",
   '1 | "password"\n  | ^^^^^^^^^^\n2 | : "review-only passphrase"',
-  // #6078 round 7: expressions that continue past their first value.
+  // #6078: expressions that continue past their first value.
   '1 | const password = (\n2 | "review-only passphrase"\n3 | );',
   '1 | const password = "prefix" +\n2 |   "review-only passphrase";',
   'const password = "prefix" + "review-only passphrase";',
@@ -126,11 +126,11 @@ const CREDENTIAL_EXCERPTS = [
   "const password = prefix + `review-only\npassphrase`;",
   'const password = prefix ? "x" :\n"review-only passphrase";',
   'password = "prefix" & "review-only passphrase"',
-  // #6078 round 8 (#6226): a call or index on the next line.
+  // #6078, #6226: a call or index on the next line.
   '1 | const password = String\n2 | ("review-only passphrase");',
   '1 | const password = "prefix"\n2 | ["concat"]("review-only passphrase");',
   'password = "prefix"\n# note\n+ "review-only passphrase"',
-  // #6078 round 9 (#6286): a trailing prefix keyword awaits its operand.
+  // #6078, #6286: a trailing prefix keyword awaits its operand.
   '1 | const password = await\n2 | Promise.resolve("review-only passphrase");',
   '1 | const password = new\n2 | String("review-only passphrase");',
   '1 | const password = typeof\n2 | lookup("review-only passphrase");',
@@ -150,19 +150,19 @@ const CREDENTIAL_EXCERPTS = [
   'refreshToken: "review-only passphrase"',
   'const refreshToken = "passphrase";',
   'const accessToken = "reviewonlypassphrasereviewonlypassphrase";',
-  // #6347 round 1 (6468766602): nested template, secret-key segments, block comment.
+  // #6347: nested template, secret-key segments, block comment.
   "1 | const password = `prefix${\n2 | `;\n3 | review-only passphrase\n4 | `}`;",
   'const secretKey = "review-only passphrase";',
   'secret_key = "review-only passphrase"',
   'const password /* saved credential */ = "review-only passphrase";',
   'const password /* saved credential\n= "review-only passphrase";',
-  // #6347 round 2 (6472759066): a line comment before the delimiter, a quoted bracket key.
+  // #6347: a line comment before the delimiter, a quoted bracket key.
   'const password // saved credential\n= "review-only passphrase";',
   'config["password"] = "review-only passphrase";',
   'const password # saved\n= "review-only passphrase"',
   "config['secret_key']\n  = 'review-only passphrase'",
   'settings.password = "review-only passphrase";',
-  // #6347 round 3 (6473662572): a comment between key and delimiter, an
+  // #6347: a comment between key and delimiter, an
   // unfinished function initializer, and word-operator continuations.
   'const password /* CANARY */ = "safe";',
   '1 | const password /*\n2 | CANARY\n3 | */ = "safe";',
@@ -183,7 +183,7 @@ const CREDENTIAL_EXCERPTS = [
   '\u001b[password: "synthetic canary phrase"',
   "ｐａｓｓｗｏｒｄ: synthetic canary phrase",
   "the value follows synthetic canary phrase\n1 | pass\n2 | word",
-  // #6380 round 1 (6474289627) r1s2: a colon-form color escape inside the word,
+  // #6380: a colon-form color escape inside the word,
   // and the other ECMA-48 and 8-bit forms.
   "pass\u001b[38:2::255:0:0mword: REVIEW_MARKER",
   "pass\u001b[38:5:1mword: REVIEW_MARKER",
@@ -191,7 +191,7 @@ const CREDENTIAL_EXCERPTS = [
   "pass\u001b[?25h\u001b[1 qword: REVIEW_MARKER",
   "pass\u001b]8;;https://example.test\u0007word: REVIEW_MARKER",
   "pass\u001b]0;title\u001b\\word: REVIEW_MARKER",
-  // r1s3: a credential word spelled with literal character escapes.
+  // A credential word spelled with literal character escapes.
   '{"pass\\u0077ord": "REVIEW_MARKER"}',
   '{"pass\\u{77}ord": "REVIEW_MARKER"}',
   "pass\\x77ord = 'REVIEW_MARKER'",
@@ -206,9 +206,9 @@ const CREDENTIAL_EXCERPTS = [
   "pass%5Cu0077ord=REVIEW_MARKER",
   "pass\\u001b[0mword: REVIEW_MARKER",
   "\\u0061ccess_key: REVIEW_MARKER",
-  // r1s1: combining marks inside the word.
+  // Combining marks inside the word.
   "pass\u0301\u0315word: REVIEW_MARKER",
-  // #6380 final (6475914716): a leading-zero brace escape, and escapes that
+  // #6380: a leading-zero brace escape, and escapes that
   // only form after stripping a terminal sequence or after NFKC.
   "pass\\u{00000077}ord = 'REVIEW_MARKER'",
   "pass\\u00\u001b[0m77ord: REVIEW_MARKER",
@@ -219,16 +219,15 @@ const CREDENTIAL_EXCERPTS = [
 const WITHHELD = /^stderr withheld \(\d+ line\(s\)\): it (?:names a credential|holds a character outside plain printable ASCII|holds an escape spelling|holds URL user information)$/;
 
 
-// The six P1 inputs of #6380 (round 1 6474289627, final 6475914716), each with
-// the reason the plain-ASCII rule now gives. None is decoded.
+// The six inputs of #6380, each with the reason the plain-ASCII rule now gives. None is decoded.
 const VERDICT_PROBES = [
-  ["r1s1 combining marks inside the word", "pass\u0315\u0300word: REVIEW_MARKER", "character"],
-  ["r1s2 colon-form color escape", "pass\u001b[38:2::255:0:0mword: REVIEW_MARKER", "character"],
-  ["r1s3 literal backslash-u key", '{"pass\\u0077ord": "REVIEW_MARKER"}', "escape"],
-  ["final r2s1 repeated 8-bit OSC introducers", "\u009d0;".repeat(32), "character"],
-  ["final r2s2 leading-zero brace escape", "const pass\\u{00000077}ord = 'REVIEW_MARKER';", "escape"],
-  ["final r2s3 strip-then-decode", "pass\\u00\u001b[0m77ord: REVIEW_MARKER", "escape"],
-  ["final r2s3 NFKC-then-decode", "pass\\\uff550077ord: REVIEW_MARKER", "character"],
+  ["combining marks inside the word", "pass\u0315\u0300word: REVIEW_MARKER", "character"],
+  ["colon-form color escape", "pass\u001b[38:2::255:0:0mword: REVIEW_MARKER", "character"],
+  ["literal backslash-u key", '{"pass\\u0077ord": "REVIEW_MARKER"}', "escape"],
+  ["repeated 8-bit OSC introducers", "\u009d0;".repeat(32), "character"],
+  ["leading-zero brace escape", "const pass\\u{00000077}ord = 'REVIEW_MARKER';", "escape"],
+  ["strip-then-decode", "pass\\u00\u001b[0m77ord: REVIEW_MARKER", "escape"],
+  ["NFKC-then-decode", "pass\\\uff550077ord: REVIEW_MARKER", "character"],
 ];
 const REASONS = {
   character: "it holds a character outside plain printable ASCII",
@@ -237,20 +236,19 @@ const REASONS = {
   word: "it names a credential",
 };
 
-// The three P1 inputs of #6392 round 1 (6476365362).
-// The two P1 inputs of #6392's final (6477988080).
+// The five inputs of #6392.
 const FINAL_PROBES = [
-  ["r2s1 a short Bearer token", "FATAL request failed: Bearer CANARY", "word"],
-  ["r2s2 a tab inside URL user information", "FATAL GET https://u:\tCANARY@example.test/x", "url"],
-  ["r2s2 a line feed inside URL user information", "FATAL GET https://u:\nCANARY@example.test/x", "url"],
-  ["r2s2 spaces and line feeds before the user", "FATAL GET https://\n  CANARY @example.test/x", "url"],
+  ["a short Bearer token", "FATAL request failed: Bearer CANARY", "word"],
+  ["a tab inside URL user information", "FATAL GET https://u:\tCANARY@example.test/x", "url"],
+  ["a line feed inside URL user information", "FATAL GET https://u:\nCANARY@example.test/x", "url"],
+  ["spaces and line feeds before the user", "FATAL GET https://\n  CANARY @example.test/x", "url"],
   ["a URL with no path before an address later in stderr", "FATAL GET https://example.test\nCANARY@example.test", "url"],
 ];
 
 const ROUND_ONE_PROBES = [
-  ["r1s1 a percent-encoded hyphen inside a key", "FATAL GET https://example.test/?api%2Dkey=CANARY", "escape"],
-  ["r1s2 a password-only Redis URL", "REDIS_URL: redis://:CANARY@cache.example:6379", "url"],
-  ["r1s3 a legacy named reference without its semicolon", "api&shykey: CANARY", "escape"],
+  ["a percent-encoded hyphen inside a key", "FATAL GET https://example.test/?api%2Dkey=CANARY", "escape"],
+  ["a password-only Redis URL", "REDIS_URL: redis://:CANARY@cache.example:6379", "url"],
+  ["a legacy named reference without its semicolon", "api&shykey: CANARY", "escape"],
 ];
 
 function expectWithheldFromBothSinks(stderr, reason) {
@@ -419,15 +417,15 @@ describe("scanner failure and exception boundaries", () => {
   });
   // Each reviewer timing input at its stated size and at twice that size:
   // #6347 rounds 2 and 3 and record #6376 (3.0 s at 153 KB, 12.3 s at 307 KB),
-  // #6380 round 1 r1s1 (22.9 s at 524,289 bytes) and final r2s1 (3.8 s at
+  // #6380 (22.9 s at 524,289 bytes) and a repeated introducer (3.8 s at
   // 131,072 bytes). The 1 MiB inputs of #6380 run at half and full size,
   // because twice the bound is withheld unread.
   it.each([
-    ["#6347 r3s3 unterminated block comments", (n) => `${"password /* ".repeat(n)}!`, 25600],
-    ["#6347 r2s3 overlapping secret-key segments", (n) => `FATAL unexpected identifier secret${"_AAAA".repeat(n)}!`, 40000],
-    ["#6380 r1s1 combining-mark run", (n) => `a${"\u0315\u0300".repeat(n)}`, 131072],
-    ["#6380 final r2s1 unterminated 8-bit OSC introducers", (n) => "\u009d0;".repeat(n), 32768],
-    ["#6380 final r2s1 at the reviewer's 32,000 bytes", (n) => "\u009d0;".repeat(n), 8000],
+    ["#6347 unterminated block comments", (n) => `${"password /* ".repeat(n)}!`, 25600],
+    ["#6347 overlapping secret-key segments", (n) => `FATAL unexpected identifier secret${"_AAAA".repeat(n)}!`, 40000],
+    ["#6380 combining-mark run", (n) => `a${"\u0315\u0300".repeat(n)}`, 131072],
+    ["#6380 unterminated 8-bit OSC introducers", (n) => "\u009d0;".repeat(n), 32768],
+    ["#6380 at 32,000 bytes", (n) => "\u009d0;".repeat(n), 8000],
     ["marks in descending combining class", (n) => `a${"\u0315\u031b\u0301\u0316\u0300".repeat(n)}`, 52428],
     ["characters that decompose to marks", (n) => "\uff9e\uff9f\u0e33\u0eb3".repeat(n), 43690],
     ["JWT starts inside one run", (n) => "eyJ-".repeat(n), 131072],
@@ -549,7 +547,7 @@ describe("scanner failure and exception boundaries", () => {
   });
   it.each([
     "DB_PWD=CANARY", "pwd=CANARY", "PWD: CANARY", '{"pwd": "CANARY"}', "db_pwd = 'CANARY'", "Pwd\n= CANARY", "PWD\t:CANARY", "pwd\"\t=CANARY",
-    // #6428 Codex review (PRRT_kwDOSAKzns6xU99g): any length of gap before the delimiter.
+    // #6428: any length of gap before the delimiter.
     'db_pwd     = "orchard meadow CANARY"', '{"pwd"     : "orchard meadow CANARY"}', `pwd${" \t\n\"'".repeat(40)}= CANARY`,
   ])("withholds pwd used as a key from both sinks: %j", (line) => {
     expectWithheldFromBothSinks(`FATAL source excerpt\n${line}\nFATAL scan aborted`, "word");
@@ -559,5 +557,62 @@ describe("scanner failure and exception boundaries", () => {
   });
   it("includes the production service worker in actual scanner arguments", () => {
     expect(semgrepArguments(loadPolicy())).toContain("public/sw.js");
+  });
+});
+
+
+describe("Trivy vulnerability database availability", () => {
+  const policy = loadPolicy();
+  const downloadFailure = () => Object.assign(new Error("docker failed"), {
+    status: 1,
+    stderr: "DB error: failed to download vulnerability DB: OCI layer unavailable",
+  });
+  const repositories = (args) => args.flatMap((value, index) => value === "--db-repository" ? [args[index + 1]] : []);
+
+  it("retries a failed database download with the next mirror first and reuses that job's cache", () => {
+    const directory = mkdtempSync(join(tmpdir(), "trivy-job-"));
+    try {
+      const env = { GITHUB_ACTIONS: "true", RUNNER_TEMP: directory };
+      const execute = vi.fn().mockImplementationOnce(() => { throw downloadFailure(); })
+        .mockReturnValue('{"SchemaVersion":2,"Results":[]}');
+      const report = vi.fn();
+      runTrivy(policy, { target: "/repo/tests/fixtures/security-scanners/trivy", env, execute, report, log: vi.fn() });
+      expect(runTrivy(policy, { env, execute, report })).toEqual({ SchemaVersion: 2, Results: [] });
+      const commands = execute.mock.calls.map(([, args]) => args);
+      expect(commands.map(repositories)).toEqual([
+        ["ghcr.io/aquasecurity/trivy-db:2", "mirror.gcr.io/aquasec/trivy-db:2", "public.ecr.aws/aquasecurity/trivy-db:2"],
+        ["mirror.gcr.io/aquasec/trivy-db:2", "public.ecr.aws/aquasecurity/trivy-db:2", "ghcr.io/aquasecurity/trivy-db:2"],
+        ["ghcr.io/aquasecurity/trivy-db:2", "mirror.gcr.io/aquasec/trivy-db:2", "public.ecr.aws/aquasecurity/trivy-db:2"],
+      ]);
+      for (const args of commands) {
+        expect(args).toContain(`${join(directory, "trivy-db-v2")}:/trivy-cache/db`);
+        expect(args).not.toContain("--skip-db-update");
+      }
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed and reports once if every database download attempt fails", () => {
+    const execute = vi.fn(() => { throw downloadFailure(); });
+    const report = vi.fn();
+    expect(() => runTrivy(policy, { env: {}, execute, report, log: vi.fn() })).toThrow("no complete report is trusted");
+    expect(execute.mock.calls.map(([, args]) => repositories(args)[0])).toEqual([
+      "ghcr.io/aquasecurity/trivy-db:2", "mirror.gcr.io/aquasec/trivy-db:2", "public.ecr.aws/aquasecurity/trivy-db:2",
+    ]);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry an unrelated scanner error", () => {
+    const execute = vi.fn(() => { throw Object.assign(new Error("docker failed"), { status: 1, stderr: "scan interrupted" }); });
+    expect(() => runTrivy(policy, { env: {}, execute, report: vi.fn() })).toThrow("no complete report is trusted");
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a retry that exits successfully without a report", () => {
+    const execute = vi.fn().mockImplementationOnce(() => { throw downloadFailure(); }).mockReturnValue("");
+    expect(() => runTrivy(policy, { env: {}, execute, report: vi.fn(), log: vi.fn() })).toThrow("trivy produced no JSON report");
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });

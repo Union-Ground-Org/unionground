@@ -116,7 +116,7 @@ describe("R35 org-start guide rules", () => {
     const { view } = orgStartGuide(steward, { reachable: everywhere });
     const onboarding = view.milestones.find((milestone) => milestone.id === "onboarding");
     expect(onboarding.state).toBe("needsAdmin");
-    expect(en(onboarding.lock)).toBe("Only an administrator can do this. Ask Stacy Paquette.");
+    expect(en(onboarding.lock)).toBe("Only an Admin can do this. Ask Stacy Paquette.");
     expect(onboarding.checks.find((entry) => entry.id === "switchesReviewed")).toMatchObject({ locked: true });
     // The locked milestone never becomes "next"; the first one this person can do does.
     expect(view.milestones.find((milestone) => milestone.state === "next").id).toBe("content");
@@ -172,6 +172,14 @@ describe("R35 org-start guide rules", () => {
     // The limits are the migration's own.
     expect(MIGRATION).toMatch(new RegExp(`limit ${ORG_START_PEOPLE_LIMIT}\\n`));
     expect(MIGRATION).toMatch(new RegExp(`limit ${ORG_START_MEMBERS_LIMIT}\\n`));
+  });
+
+  it("celebrates once when the server latched the organization live", () => {
+    const { view, why } = orgStartGuide({ state: "live", organizationName: "Tamarack Valley" });
+    expect(view.kind).toBe("celebrate");
+    expect(en(view.title)).toBe("Tamarack Valley is live");
+    expect(en(view.body)).toBe("Workers can now join, find their committee member and get help. This guide is done; feature guides stay available from Home.");
+    expect(why.key).toBe("guideEngine.why.r35.celebrate");
   });
 
 
@@ -290,13 +298,23 @@ describe("org-start card", () => {
     expect(screen.getByText("Backup and spokespeople saved.")).toBeTruthy();
   });
 
+  it("shows no review button and a lock to a steward at organization scope", () => {
+    const steward = payload({ viewer: { isAdmin: false, canNameContacts: false }, milestones: payload().milestones.map((milestone) => (milestone.id === "onboarding" ? { ...milestone, checks: [check("activeSteps", true, 6), check("switchesReviewed", false, 0, true)] } : milestone)) });
+    renderCard(orgStartGuide(steward, { reachable: everywhere }).view);
+    fireEvent.click(screen.getByRole("button", { name: "Continue setup" }));
+    fireEvent.click(screen.getByRole("button", { name: /Turn on worker onboarding/ }));
+    expect(screen.queryByRole("button", { name: "These switches look right" })).toBeNull();
+    expect(screen.getByText("Only an Admin can do this. Ask Stacy Paquette.")).toBeTruthy();
+    expect(screen.getAllByText("Locked").length).toBeGreaterThan(0);
+  });
+
 
   it("shows a committee worker of an established organization its progress with no Continue setup", () => {
     const established = payload({ viewer: { isAdmin: false, canNameContacts: false }, milestones: payload().milestones.map((milestone) => ({ ...milestone, checks: milestone.checks.map((entry) => ({ ...entry, done: entry.id !== "worksites" })) })) });
     renderCard(orgStartGuide(established, { reachable: everywhere }).view);
     expect(screen.getByRole("heading", { name: "Finish setting up Tamarack Valley" })).toBeTruthy();
     expect(screen.getByText("6 of 7 milestones")).toBeTruthy();
-    expect(screen.getByText("Nothing here needs you; an administrator finishes the rest.")).toBeTruthy();
+    expect(screen.getByText("Nothing here needs you; an Admin finishes the rest.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Continue setup" })).toBeNull();
     expect(screen.queryByText(/^Next:/)).toBeNull();
     expect(screen.queryByText("Everyone with an organization-wide role sees this list and its progress.")).toBeNull();
@@ -320,7 +338,7 @@ describe("org-start card", () => {
     // class keeps it out of the shared .org-start__status:empty display none,
     // and its :empty rule only takes it out of the layout.
     const status = container.querySelector(".org-start__done-status");
-    expect(screen.getAllByRole("status")).toContain(status);
+    expect(status.matches('[aria-live="polite"][aria-atomic="true"]')).toBe(true);
     expect(status).not.toHaveClass("org-start__status");
     expect(status).toHaveTextContent("");
     const css = readFileSync(resolve(process.cwd(), "src/features/onboardingGuideEngine/OrgStartGuide.css"), "utf8");

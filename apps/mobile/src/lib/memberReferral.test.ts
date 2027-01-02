@@ -3,7 +3,10 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { groupReferralCode, normalizeReferralSummary, recruitedYtdFrom, REFERRAL_COPY, referralTermsText } from './memberReferral';
+import { groupReferralCode, normalizeReferralSummary, recruitedYtdFrom, REFERRAL_COPY } from './memberReferral';
+import { referralCopyFor } from './memberReferral';
+import { duesStrings as duesStringsEs } from '../../../../src/lib/i18n/locales/es/dues.js';
+import { duesStrings } from '../../../../src/lib/i18n/locales/en/dues.js';
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
@@ -31,32 +34,31 @@ describe('native worker referral code', () => {
     }
   });
 
-  it('states the live referral rule in the web English copy, never fixed figures', () => {
-    // This edition has no dues locale; the phone copy is pinned here in the
-    // edition's vocabulary (meetings, workers).
-    const intro = 'When someone you bring in accepts their invitation from an administrator, they can enter this code.';
-    const off = 'When someone you bring in accepts their invitation from an administrator, they can enter this code, and they count toward the workers you recruited. Referral points are off right now.';
-    expect(referralTermsText({ points: 50, weeklyCap: 2 })).toBe(`${intro} You earn 50 points when they first check in at a meeting, up to 2 a week.`);
-    expect(referralTermsText({ points: 75, weeklyCap: null })).toBe(`${intro} You earn 75 points when they first check in at a meeting.`);
-    expect(referralTermsText(null)).toBe(off);
-    expect(referralTermsText({ points: 0, weeklyCap: 2 })).toBe(off);
-    // An unreadable rule states only how the code is used.
-    expect(referralTermsText(undefined)).toBe(intro);
+  it('matches the web English and Spanish labels', () => {
+    expect(REFERRAL_COPY.title).toBe(duesStrings['rewards.referralTitle']);
+    expect(REFERRAL_COPY.codeLabel('0A1B-2C3D-4E5F')).toBe(duesStrings['rewards.referralCodeAria'].replace('{code}', '0A1B-2C3D-4E5F'));
+    expect(REFERRAL_COPY.count(4)).toBe(duesStrings['rewards.referralCount'].replace('{count}', '4'));
+
+    const es = referralCopyFor('es');
+    expect(es.title).toBe(duesStringsEs['rewards.referralTitle']);
+    expect(es.codeLabel('0A1B-2C3D-4E5F')).toBe(duesStringsEs['rewards.referralCodeAria'].replace('{code}', '0A1B-2C3D-4E5F'));
+    expect(es.count(4)).toBe(duesStringsEs['rewards.referralCount'].replace('{count}', '4'));
+    expect(es.share).toBe('Compartir código');
+    expect(es.shareMessage('0A1B-2C3D-4E5F')).toContain('0A1B-2C3D-4E5F');
+    expect(es.shareMessage('0A1B-2C3D-4E5F')).not.toMatch(/\busted(es)?\b/iu);
   });
 
   it('keeps the referral labels in this edition\'s words', () => {
     expect(REFERRAL_COPY.title).toBe('Your referral code');
     expect(REFERRAL_COPY.codeLabel('0A1B-2C3D-4E5F')).toBe('Referral code 0A1B-2C3D-4E5F');
     expect(REFERRAL_COPY.count(4)).toBe('Workers recruited this year: 4');
-    expect(REFERRAL_COPY.fieldLabel).toBe('Referral code (optional)');
-    expect(REFERRAL_COPY.fieldHint).toBe('If a worker of this organization brought you in, enter their code so they get credit.');
   });
 
   it('shows the recruited count on live Home only when the summary returned it', () => {
     const home = read('../../app/(tabs)/home.tsx');
     expect(home).toContain('const recruitedYtd = useMemberRecruitedCount(deskRole === null);');
     expect(home).toMatch(/\{recruitedYtd !== null \? \(\s*<Metric value=\{recruitedYtd\} label=\{t\(REFERRAL_COPY\.homeLabel\)\}/);
-    expect(home).toContain("hint={t('Opens Contributions.')} width={summaryWidth}");
+    expect(home).toContain("hint={t('Opens Contributions.')} width={lastMemberRowWidth} onPress={() => router.push('/feature/rewards' as never)}");
     const hook = read('../features/home/useMemberRecruitedCount.ts');
     expect(hook).toContain("rpc('get_member_rewards_summary')");
     expect(hook).toContain('reply.error ? null : recruitedYtdFrom(reply.data)');

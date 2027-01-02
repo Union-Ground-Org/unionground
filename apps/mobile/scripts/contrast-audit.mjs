@@ -6,6 +6,10 @@ const palette = JSON.parse(await readFile(paletteUrl, 'utf8'));
 const pairs = [
   ['background', 'foreground', 4.5, 'Page text'],
   ['card', 'cardForeground', 4.5, 'Card text'],
+  // The inner tile for grouped facts inside a card (2.12; promo package tile
+  // #fbfaf6). It carries card text and the quieter inks.
+  ['tile', 'cardForeground', 4.5, 'Grouped facts on the inner tile'],
+  ['tile', 'mutedForeground', 4.5, 'Supporting text on the inner tile'],
   ['popover', 'popoverForeground', 4.5, 'Floating surface text'],
   ['primary', 'primaryForeground', 4.5, 'Primary actions'],
   ['secondary', 'secondaryForeground', 4.5, 'Secondary actions'],
@@ -25,11 +29,14 @@ const pairs = [
   ['muted', 'statusAttention', 3, 'Status ramp — needs attention'],
   ['muted', 'statusQueued', 3, 'Status ramp — queued/new'],
   ['muted', 'statusDone', 3, 'Status ramp — done/closed'],
-  // Attention's second channel: the 1px ring around its 8px dot. It is audited
-  // against the pill body it sits on, and against the dot it encircles — a
-  // ring that matches either surface is not a channel.
-  ['muted', 'statusAttentionRing', 3, 'Status ramp — attention dot ring on the pill body'],
-  ['statusAttention', 'statusAttentionRing', 1.5, 'Status ramp — attention ring against its own dot'],
+  // Status pill tones (standards 2.8, record #12808): the status word is
+  // drawn in its tone's ink on that tone's soft surface, so each pair is text.
+  ['statusOkSoft', 'statusOk', 4.5, 'Status pill — ok word on its soft surface'],
+  ['statusDueSoft', 'statusDue', 4.5, 'Status pill — due word on its soft surface'],
+  ['statusDangerSoft', 'statusDanger', 4.5, 'Status pill — danger word on its soft surface'],
+  ['statusInfoSoft', 'statusInfo', 4.5, 'Status pill — info word on its soft surface'],
+  ['background', 'mutedForeground', 4.5, 'Status pill — grey word on its surface (the page colour)'],
+  ['muted', 'foreground', 4.5, 'Status pill — neutral word on the muted body'],
   // Regression tripwire, not an accessibility floor: WCAG says nothing about
   // two states of the same component, and neither state is text. The dark
   // scheme once ran active and attention through the gold family at 1.43:1

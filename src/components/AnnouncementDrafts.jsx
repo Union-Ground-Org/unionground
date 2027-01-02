@@ -2,13 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { BusyButton } from "./BusyControls.jsx";
 import { runBusyWrite, useBusyScope } from "../lib/busyWrite.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
+import { preparedAnnouncementUsed } from "../lib/preparedAnnouncement.js";
 
 // REQ-UG-EVENT-AND-POLL-FOLLOW-UPS-20261001: a new event prepares a DRAFT
 // announcement (old de7df4b57c^:lib/handoffs/event-handoffs.ts). Nothing is
 // sent until a steward uses a draft in the composer and publishes it through
 // the existing broadcast authority, or dismisses it. The server decides who
 // may see and resolve drafts (the event chapter's stewards).
-export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false }) {
+// `inUse` is the draft in the composer; `onGone` hears what became of it when
+// it is no longer open, each time the list is read. The list holds the newest
+// 20, so a draft that is not in it is looked up by itself.
+export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false, inUse = null, onGone = () => {} }) {
   const { t } = useLang();
   const { generation, isCurrent } = useBusyScope(api);
   const [state, setState] = useState(null);
@@ -21,6 +26,8 @@ export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false })
   const busyWriteRef = useRef(new Set());
   const readVersion = useRef(0);
   const readPending = useRef(false);
+  const inUseRef = useRef({ inUse, onGone });
+  inUseRef.current = { inUse, onGone };
   useEffect(() => {
     if (!api?.listDrafts) return undefined;
     const version = ++readVersion.current;
@@ -28,7 +35,13 @@ export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false })
     async function read() {
       try {
         const drafts = await api.listDrafts();
-        if (current()) setState({ generation, status: "ready", drafts: Array.isArray(drafts) ? drafts : [] });
+        if (!current()) return;
+        setState({ generation, status: "ready", drafts: Array.isArray(drafts) ? drafts : [] });
+        const { inUse: id, onGone: gone } = inUseRef.current;
+        if (id && Array.isArray(drafts) && !drafts.some((draft) => draft.id === id)) {
+          const used = await preparedAnnouncementUsed(api, id, drafts).catch(() => null); // swallow-ok: looked up again before it is published
+          if (used && current() && inUseRef.current.inUse === id) gone(used);
+        }
       } catch (error) {
         if (current()) setState({ generation, status: error?.code === "42501" ? "ready" : "failed", drafts: [] });
       } finally {
@@ -48,11 +61,12 @@ export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false })
 
   async function dismissNow(draft, key) {
     setDismissing((ids) => new Set(ids).add(key));
-    setDismissalErrors((errors) => ({ ...errors, [key]: false }));
+    setDismissalErrors((errors) => ({ ...errors, [key]: null }));
     try {
       await api.resolveDraft(draft.id, "dismissed");
-    } catch {
-      if (isCurrent(generation)) setDismissalErrors((errors) => ({ ...errors, [key]: true }));
+    } catch (error) {
+      const said = sharedDemoPracticeRefusalKey(error) ?? "steward.draftDismissUnconfirmed";
+      if (isCurrent(generation)) setDismissalErrors((errors) => ({ ...errors, [key]: said }));
     } finally {
       setDismissing((ids) => { const next = new Set(ids); next.delete(key); return next; });
       if (isCurrent(generation)) requestRead("checking");
@@ -70,8 +84,8 @@ export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false })
   return <div className="cwk-card__note" role="region" aria-labelledby="steward-announcement-drafts-title">
     <h3 id="steward-announcement-drafts-title">{t("steward.draftsTitle")}</h3>
     {(state.status === "failed" || state.status === "retrying") && <div>
-      {Object.entries(dismissalErrors).some(([key, failed]) => failed && key.startsWith(`${generation}:`)) &&
-        <p role="alert">{t("steward.draftDismissUnconfirmed")}</p>}
+      {[...new Set(Object.entries(dismissalErrors).filter(([key, said]) => said && key.startsWith(`${generation}:`)).map(([, said]) => said))]
+        .map((said) => <p key={said} role="alert">{t(said)}</p>)}
       <p role="alert">{t("steward.draftsLoadFailed")}</p>
       <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={state.status === "retrying"} onClick={() => requestRead("retrying")}>{t("app.tryAgain")}</BusyButton>
     </div>}
@@ -87,7 +101,7 @@ export function AnnouncementDrafts({ api, onUse, refreshKey = 0, busy = false })
               <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={pending} onClick={() => { if (!readPending.current) onUse(draft); }}>{t("steward.draftUse")}: {draft.title}</BusyButton>
               <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={pending} onClick={() => void dismiss(draft)}>{t("steward.draftDismiss")}: {draft.title}</BusyButton>
             </div>
-            {dismissalErrors[key] && <p role="alert">{t("steward.draftDismissUnconfirmed")}</p>}
+            {dismissalErrors[key] && <p role="alert">{t(dismissalErrors[key])}</p>}
           </li>;
         })}
       </ul>

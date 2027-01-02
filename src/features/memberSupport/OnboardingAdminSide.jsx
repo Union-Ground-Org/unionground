@@ -1,13 +1,13 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { dateTimeFormat } from "../../lib/i18n.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../../lib/groupTimeZones.js";
 import { OnboardingHud } from "../../components/OnboardingHud.jsx";
 import { ChartArrival, arriveAt } from "../../components/ChartArrival.jsx";
 import { GUIDE_SWITCHES } from "../onboardingGuideEngine/memberServer.js";
 import { ONBOARDING_SKIP_REASON_MAX } from "./onboardingOversight.js";
 import {
   PROGRESS_FILTERS,
-  applyStepMove,
   chapterProgressRows,
   filterProgressMembers,
   memberPreview,
@@ -21,9 +21,14 @@ import {
   skipReasonProblem,
   stepMove,
 } from "../onboardingGuideEngine/adminSide.js";
+import { SharedEditClashes, ignoreHeldKey, ignoreSecondClick, sharedEditDescription, useStopHold } from "../../components/SharedEditClashes.jsx";
+import { SharedEditStop, sharedEditKeptText, sharedEditStopText, useSharedFormEdit } from "../../lib/useSharedFormEdit.js";
+import { sharedEditText } from "../../lib/i18n/sharedFormEdit.js";
+import { moveOnboardingStep, readOnboardingStep, stepValues, switchOnboardingStep } from "./onboardingSteps.js";
 import "./onboarding-admin-side.css";
 import "../../lib/i18n/features/onboardingAdminStrings.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-LOVABLE-ADMIN-ONBOARDING-BATCH-D-GAP-20261103: the
 // organization side of member onboarding from the Batch D prototype, on the
@@ -42,52 +47,99 @@ function plural(t, base, n, params) {
   return t(`${base}.${n === 1 ? "one" : "other"}`, params);
 }
 
-function SetupStepRow({ step, index, program, actor, adapter, busy, commit, viewCopy }) {
-  const { t } = useLang();
+// A failed step change is said on the desk while its row is there, and by the
+// app when the person has left the page.
+function useStepReport(title, onNotice) {
+  const rowRef = useRef(null);
+  return [rowRef, (result) => {
+    if (rowRef.current || !result?.failed) return false;
+    onNotice(`${title}: ${result.text}`, null, { failure: true });
+    return undefined;
+  }];
+}
+
+
+// A step's save replaces the whole step. The edit sends the stored
+// place and on/off state, which this form does not show, and stops when
+// somebody else changed the same words.
+function StepEditForm({ memory, step, busy, commit, readNow, save, onResult, onClose, viewCopy }) {
+  const { t, lang } = useLang();
+  const clashId = useId();
+  const hold = useStopHold();
+  const read = useMemo(() => stepValues(step), [step]);
+  const edit = useSharedFormEdit(read, { memory, id: step.id });
+  const label = (name) => (name === "active" ? sharedEditText(lang, "stepActive") : name === "title" ? viewCopy.stepTitle : viewCopy.description);
+  const field = (name) => ({ name, value: edit.values[name], onChange: (event) => edit.enter(name, event.target.value), "aria-describedby": sharedEditDescription(edit, clashId, name) });
+  return <form className="member-support-form" onKeyDown={ignoreHeldKey} onSubmit={(event) => {
+    event.preventDefault();
+    if (hold.held()) return;
+    commit(async () => {
+      try {
+        const seen = await readNow();
+        const checked = edit.check(seen);
+        try { await save({ stepId: step.id, ...checked.values, seen }); } catch (error) { throw edit.named(error); }
+        checked.answered();
+        // Its place shows in the list, and may be the person's own move.
+        return sharedEditKeptText(lang, checked.kept.filter((name) => name !== "position"), label);
+      } catch (error) {
+        if (error instanceof SharedEditStop) hold.start();
+        throw error;
+      }
+    }, (kept) => [viewCopy.stepSaved, kept].filter(Boolean).join(" "), onClose, { failureText: (error) => sharedEditStopText(lang, error), onResult });
+  }}>
+    <label className="member-support-field"><span>{viewCopy.stepTitle}</span><input {...field("title")} required maxLength={160} autoFocus /></label>
+    <label className="member-support-field"><span>{viewCopy.description}</span><textarea {...field("description")} maxLength={2000} /></label>
+    <SharedEditClashes edit={edit} id={clashId} label={label} className="composer-not-sent" />
+    <div className="member-support-inline">
+      <BusyButton pending={busy} className="member-support-button" type="submit" onClick={ignoreSecondClick}>{t("onboardingAdmin.setup.save")}</BusyButton>
+      <button className="member-support-button member-support-button--secondary" type="button" onClick={onClose}>{t("onboardingAdmin.setup.cancel")}</button>
+    </div>
+  </form>;
+}
+
+function SetupStepRow({ memory, step, index, program, actor, client, organizationId, chapterWrite, onNotice, adapter, busy, commit, viewCopy }) {
+  const { t, lang } = useLang();
   const [editing, setEditing] = useState(false);
+  const [rowRef, onResult] = useStepReport(step.title, onNotice);
   const up = stepMove(program, step.id, "up");
   const down = stepMove(program, step.id, "down");
   const reason = (move) => (move.ok ? null : t(`onboardingAdmin.setup.${move.reason === "missing" ? "full" : move.reason}`));
-  // BUG-UG-ONBOARDING-STEP-REORDER-PARTIAL-SAVE-20261104: a move is
+  // Each change reads the stored steps first and holds a switch of organization
+  // until it is done: the save goes to whichever one is selected as it runs.
+  const save = (write) => adapter.saveOnboardingStep(actor, write);
+  const change = (operation, success, options = {}) => commit(() => chapterWrite(operation), success, null, {
+    // Not after a read that failed: the desk would fail to load as well, and
+    // take what is typed in an open form with it.
+    reloadOnFailure: (error) => error?.reason !== "unchecked", onResult, failureText: (error) => sharedEditStopText(lang, error), ...options,
+  });
+  // A move is
   // three saves; a failure after the first puts the old order back, and the
   // desk reloads either way so it never shows an order members don't have.
-  const move = (plan) => commit(
-    () => applyStepMove(plan, (write) => adapter.saveOnboardingStep(actor, write)),
-    t("onboardingAdmin.setup.moved"),
-    null,
-    {
-      reloadOnFailure: true,
-      failureText: (error) => (error?.code === "ONBOARDING_STEP_MOVE_FAILED"
-        ? t(error.restored ? "onboardingAdmin.setup.moveFailed" : "onboardingAdmin.setup.moveFailedUnrestored")
-        : null),
-    },
-  );
+  const move = (direction, shown) => change(() => moveOnboardingStep(client, organizationId, step.id, direction, shown.writes[1].stepId, save), t("onboardingAdmin.setup.moved"), {
+    failureText: (error) => (error?.code === "ONBOARDING_STEP_MOVE_FAILED"
+      ? t(error.restored ? "onboardingAdmin.setup.moveFailed" : "onboardingAdmin.setup.moveFailedUnrestored")
+      : sharedEditStopText(lang, error)),
+  });
   const reasonId = `onboarding-admin-step-${step.id}-reason`;
   const reasons = [reason(up), reason(down)].filter(Boolean);
-  return <li className="member-support-card onboarding-admin-step">
+  return <li ref={rowRef} className="member-support-card onboarding-admin-step">
     <div className="member-support-card__heading">
       <span className="onboarding-admin-step__number" aria-label={t("onboardingAdmin.setup.stepNumber", { n: index + 1 })}>{index + 1}</span>
       <strong>{step.title}</strong>
       <span className="member-support-status">{step.active ? viewCopy.stepActive : viewCopy.stepInactive}</span>
     </div>
     {step.description && <small className="member-support-muted">{step.description}</small>}
-    {editing && <form className="member-support-form" onSubmit={(event) => {
-      event.preventDefault(); const data = new FormData(event.currentTarget);
-      commit(() => adapter.saveOnboardingStep(actor, { stepId: step.id, title: data.get("title"), description: data.get("description"), position: step.position, active: step.active }), viewCopy.stepSaved, () => setEditing(false));
-    }}>
-      <label className="member-support-field"><span>{viewCopy.stepTitle}</span><input name="title" required maxLength={160} defaultValue={step.title} /></label>
-      <label className="member-support-field"><span>{viewCopy.description}</span><textarea name="description" maxLength={2000} defaultValue={step.description} /></label>
-      <div className="member-support-inline">
-        <BusyButton pending={busy} className="member-support-button" type="submit">{t("onboardingAdmin.setup.save")}</BusyButton>
-        <button className="member-support-button member-support-button--secondary" type="button" onClick={() => setEditing(false)}>{t("onboardingAdmin.setup.cancel")}</button>
-      </div>
-    </form>}
+    {editing && <StepEditForm {...{ memory, step, busy, viewCopy, save, onResult }} commit={(operation, ...rest) => commit(() => chapterWrite(operation), ...rest)}
+      readNow={() => readOnboardingStep(client, organizationId, step.id)} onClose={() => setEditing(false)} />}
     <div className="member-support-inline">
       {!editing && <BusyButton pending={busy} className="member-support-button member-support-button--secondary" type="button" aria-label={t("onboardingAdmin.setup.editName", { title: step.title })} onClick={() => setEditing(true)}>{t("onboardingAdmin.setup.edit")}</BusyButton>}
-      <BusyButton pending={busy} disabled={!up.ok} className="member-support-button member-support-button--secondary" type="button" aria-label={t("onboardingAdmin.setup.moveUpName", { title: step.title })} aria-describedby={up.ok ? undefined : reasonId} onClick={() => up.ok && move(up)}>{t("onboardingAdmin.setup.moveUp")}</BusyButton>
-      <BusyButton pending={busy} disabled={!down.ok} className="member-support-button member-support-button--secondary" type="button" aria-label={t("onboardingAdmin.setup.moveDownName", { title: step.title })} aria-describedby={down.ok ? undefined : reasonId} onClick={() => down.ok && move(down)}>{t("onboardingAdmin.setup.moveDown")}</BusyButton>
-      {/* Inventory A4: staff turn an existing step off and on. */}
-      <BusyButton pending={busy} className="member-support-button" type="button" aria-label={(step.active ? viewCopy.deactivateStepName : viewCopy.activateStepName).replace("{title}", step.title)} onClick={() => commit(() => adapter.saveOnboardingStep(actor, { stepId: step.id, title: step.title, description: step.description, position: step.position, active: !step.active }), step.active ? viewCopy.stepDeactivated : viewCopy.stepActivated)}>{step.active ? viewCopy.deactivateStep : viewCopy.activateStep}</BusyButton>
+      {/* blocked-control: the reason line under these buttons, linked by aria-describedby. */}
+      <BusyButton pending={busy} disabled={!up.ok} className="member-support-button member-support-button--secondary" type="button" aria-label={t("onboardingAdmin.setup.moveUpName", { title: step.title })} aria-describedby={up.ok ? undefined : reasonId} onClick={() => up.ok && move("up", up)}>{t("onboardingAdmin.setup.moveUp")}</BusyButton>
+      {/* blocked-control: the reason line under these buttons, linked by aria-describedby. */}
+      <BusyButton pending={busy} disabled={!down.ok} className="member-support-button member-support-button--secondary" type="button" aria-label={t("onboardingAdmin.setup.moveDownName", { title: step.title })} aria-describedby={down.ok ? undefined : reasonId} onClick={() => down.ok && move("down", down)}>{t("onboardingAdmin.setup.moveDown")}</BusyButton>
+      {/* Inventory A4: staff turn an existing step off and on. Not while it is
+          edited: the form would take the person's own change for a colleague's. */}
+      {!editing && <BusyButton pending={busy} className="member-support-button" type="button" aria-label={(step.active ? viewCopy.deactivateStepName : viewCopy.activateStepName).replace("{title}", step.title)} onClick={() => change(() => switchOnboardingStep(client, organizationId, step.id, !step.active, save), step.active ? viewCopy.stepDeactivated : viewCopy.stepActivated)}>{step.active ? viewCopy.deactivateStep : viewCopy.activateStep}</BusyButton>}
     </div>
     {reasons.length > 0 && <small id={reasonId} className="member-support-muted">{reasons.join(" ")}</small>}
   </li>;
@@ -105,8 +157,10 @@ function GuideSwitchList({ guideSwitches }) {
 }
 
 /** Onboarding setup: the organization's whole step list, in order, plus the add-step form (children). */
-export function OnboardingSetupSection({ program, actor, adapter, busy, commit, viewCopy, guideSwitches = null, children = null }) {
+export function OnboardingSetupSection({ program, actor, client, organizationId, chapterWrite = (start) => start(), onNotice = () => {}, adapter, busy, commit, viewCopy, guideSwitches = null, children = null }) {
   const { t } = useLang();
+  // What this page has sent for each item, for the forms opened again on it.
+  const [sentHere] = useState(() => new Map());
   const ordered = programInOrder(program);
   const summary = programSummary(program);
   const summaryText = summary.active === 0 ? t("onboardingAdmin.setup.summary.none")
@@ -115,7 +169,7 @@ export function OnboardingSetupSection({ program, actor, adapter, busy, commit, 
   return <section className="onboarding-admin-section" aria-labelledby="onboarding-admin-setup-title">
     <h3 id="onboarding-admin-setup-title">{t("onboardingAdmin.setup.title")}</h3>
     <p className="member-support-muted">{t("onboardingAdmin.setup.intro")}</p>
-    {ordered.length > 0 && <><h4>{viewCopy.programSteps}</h4><ol className="member-support-list onboarding-admin-steps">{ordered.map((step, index) => <SetupStepRow key={step.id} {...{ step, index, program: ordered, actor, adapter, busy, commit, viewCopy }} />)}</ol></>}
+    {ordered.length > 0 && <><h4>{viewCopy.programSteps}</h4><ol className="member-support-list onboarding-admin-steps">{ordered.map((step, index) => <SetupStepRow key={step.id} memory={sentHere} {...{ step, index, program: ordered, actor, client, organizationId, chapterWrite, onNotice, adapter, busy, commit, viewCopy }} />)}</ol></>}
     <p className="onboarding-admin-summary">{summaryText}</p>
     {children}
     <h4>{t("onboardingAdmin.setup.switchesTitle")}</h4>
@@ -141,15 +195,16 @@ export function MemberGuidePreview({ program, guideSwitches = null, now = null }
     <p className="onboarding-admin-notice">{t("onboardingAdmin.preview.notice")}</p>
     <p className="member-support-muted">{t("onboardingAdmin.preview.source")}</p>
     <div className="onboarding-admin-stages" role="group" aria-label={t("onboardingAdmin.preview.stage")}>
-      {["welcome", "activate", "complete"].map((item) => <button key={item} type="button" className="member-support-goal onboarding-admin-stage" aria-pressed={stage === item} disabled={!stages.includes(item)} aria-describedby={item === "activate" && activateMissing ? "onboarding-admin-activate-needs" : undefined} onClick={() => { setPicked(item); setOpened(null); }}>{t(`onboardingAdmin.preview.stage.${item}`)}</button>)}
+      {["welcome", "activate", "complete"].map((item) => // blocked-control: the activate-needs line under the stages, linked by aria-describedby.
+        <button key={item} type="button" className="member-support-goal onboarding-admin-stage" aria-pressed={stage === item} disabled={!stages.includes(item)} aria-describedby={item === "activate" && activateMissing ? "onboarding-admin-activate-needs" : undefined} onClick={() => { setPicked(item); setOpened(null); }}>{t(`onboardingAdmin.preview.stage.${item}`)}</button>)}
     </div>
-    {activateMissing && view.total > 0 && <small id="onboarding-admin-activate-needs" className="member-support-muted">{t("onboardingAdmin.preview.activateNeeds")}</small>}
+    {activateMissing && <small id="onboarding-admin-activate-needs" className="member-support-muted">{t("onboardingAdmin.preview.activateNeeds")}</small>}
     <div className="onboarding-admin-preview" role="group" aria-label={t("onboardingAdmin.preview.frame")}>
       <p className="member-support-eyebrow">{t("onboardingAdmin.preview.frame")}</p>
       {view.card
         ? <OnboardingHud key={stage} card={view.card} memberId={null} onNavigate={(target) => setOpened(target)} />
         : <p className="member-support-muted">{t(`onboardingAdmin.preview.${view.reason ?? "noCard"}`)}</p>}
-      {opened && <p role="status" className="member-support-muted">{t("onboardingAdmin.preview.opens", { place: t(PREVIEW_PLACE[opened] ?? PREVIEW_PLACE.memberSupport) })}</p>}
+      {opened && <SpokenMessage className="member-support-muted">{t("onboardingAdmin.preview.opens", { place: t(PREVIEW_PLACE[opened] ?? PREVIEW_PLACE.memberSupport) })}</SpokenMessage>}
       {view.steps.length > 0 && <><h4>{t("onboardingAdmin.preview.stepsTitle")}</h4><ol className="onboarding-admin-preview__steps">
         {view.steps.map((step) => <li key={step.id} data-state={step.state}><span>{step.title}</span><span className={`onboarding-admin-chip${step.state === "done" ? " onboarding-admin-chip--on" : step.state === "next" ? " onboarding-admin-chip--next" : ""}`}>{t(`onboardingAdmin.preview.state.${step.state}`)}</span></li>)}
       </ol></>}
@@ -205,7 +260,7 @@ export function OnboardingProgressPeople({ members, memberCount = members.length
       {PROGRESS_FILTERS.filter((item) => stalledFlag || item !== "stalled").map((item) => <button key={item} type="button" className="member-support-goal onboarding-admin-stage" aria-pressed={filter === item} onClick={() => setFilter(item)}>{showCounts ? t(`onboardingAdmin.progress.filter.${item}`, { n: counts[item] }) : t(`onboardingAdmin.progress.filterName.${item}`)}</button>)}
     </div>
     <label className="member-support-field"><span>{t("onboardingAdmin.progress.find")}</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-    {rows.length === 0 ? <p className="member-support-muted" role="status">{t("onboardingAdmin.progress.noMatch")}</p> : rows.map(renderRow)}
+    {rows.length === 0 ? <SpokenMessage className="member-support-muted">{t("onboardingAdmin.progress.noMatch")}</SpokenMessage> : rows.map(renderRow)}
   </div>;
 }
 
@@ -259,18 +314,15 @@ export function SkipStepForm({ stepTitle, busy, onSubmit, onCancel }) {
   </form>;
 }
 
-function reminderTime(value, lang) {
-  return dateTimeFormat(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
-}
-
 /** One roster row's skip reasons (read-only) and its reminder control. */
 export function OnboardingRowFollowUp({ row, oversight, actor, adapter, busy, commit, now = null }) {
   const { t, lang } = useLang();
+  const viewerZone = useViewerTimeZone();
   const titles = new Map((oversight?.steps ?? []).map((step) => [step.id, step.title]));
   const skipped = (row.skippedSteps ?? []).filter((skip) => titles.has(skip.stepId));
   const reminder = onboardingReminderState(row, now ?? Date.now());
   const note = reminder.state === "optedOut" ? t("onboardingAdmin.remind.optedOut")
-    : reminder.state === "sentToday" ? t("onboardingAdmin.remind.sentToday", { time: reminderTime(reminder.nextAt, lang) })
+    : reminder.state === "sentToday" ? t("onboardingAdmin.remind.sentToday", { time: formatGroupMoment(reminder.nextAt, lang, viewerZone) })
       : null;
   const send = () => commit(
     () => adapter.sendOnboardingReminder(actor, row.planId),
@@ -293,6 +345,7 @@ export function OnboardingRowFollowUp({ row, oversight, actor, adapter, busy, co
       </ul>
     </>}
     {reminder.state !== "notStalled" && <div className="member-support-inline">
+      {/* blocked-control: the opted-out or sent-today note beside it, linked by aria-describedby. */}
       <BusyButton type="button" className="member-support-button member-support-button--secondary" pending={busy} disabled={reminder.state !== "ready"} aria-label={t("onboardingAdmin.remind.sendName", { name: row.memberLabel })} aria-describedby={note ? `onboarding-admin-remind-${row.planId}` : undefined} onClick={send}>{t("onboardingAdmin.remind.send")}</BusyButton>
       {note ? <small id={`onboarding-admin-remind-${row.planId}`} className="member-support-muted">{note}</small> : <small className="member-support-muted">{t("onboardingAdmin.remind.note")}</small>}
     </div>}

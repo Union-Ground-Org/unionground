@@ -1,0 +1,227 @@
+@media screen {
+  .sg-app[data-fern-layout] :is(.orgstructure, .fern-org-empty, .oi-shell[data-mi1-surface="organization-intelligence"]) {
+    box-sizing: border-box;
+    width: min(100%, var(--ug-wrap));
+    min-width: 0;
+    margin-inline: auto;
+    padding: 8px var(--fern-shell-gap) 24px;
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+
+  .sg-app[data-fern-layout] .fern-org-hero {
+    min-width: 0;
+    padding: clamp(16px, 3vw, 28px);
+    border-radius: var(--sg-radius-card);
+    background: var(--sg-light-brand-deep);
+    color: var(--sg-light-on-primary);
+    box-shadow: var(--sg-shadow-card);
+  }
+  .sg-app[data-fern-layout] .fern-org-hero h1,
+  .sg-app[data-fern-layout] .oi-hero.fern-org-hero h1 {
+    margin: 0;
+    color: var(--sg-light-on-primary);
+    font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+    letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .fern-org-empty, .oi-shell[data-mi1-surface="organization-intelligence"]) .fern-org-hero :is(p, .oi-hero__description) {
+    max-width: 42rem;
+    margin: 6px 0 0;
+    color: var(--sg-light-brand-tint-2);
+    font-size: 14px;
+    line-height: 1.5;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  .sg-app[data-fern-layout] .orgstructure__head.fern-org-hero {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .sg-app[data-fern-layout] .orgstructure__head .orgstructure__icon {
+    width: 40px;
+  }
+  .sg-app[data-fern-layout] .fern-org-figures {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: 8px;
+    margin: 16px 0 0;
+  }
+  .sg-app[data-fern-layout] .orgstructure__head .fern-org-figures { margin-top: 4px; }
+  /* On the Organization map the figures open the tab's
+     content, under the tab strip, with the strip's gap before the content. */
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] > .fern-org-figures { margin: 0 0 16px; }
+  /* There each figure tile is as wide as its label and
+     number, side by side, instead of stretching across the page. */
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] > .fern-org-figures { display: flex; flex-wrap: wrap; }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] > .fern-org-figures > div { flex: 0 1 auto; min-width: 9rem; }
+  .sg-app[data-fern-layout] .fern-org-figures > div {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    min-width: 0;
+    padding: 10px 14px;
+    border-radius: var(--sg-radius-sm);
+    background: var(--sg-light-brand-tint);
+    color: var(--sg-light-brand-deep);
+  }
+  .sg-app[data-fern-layout] .fern-org-figures dt { font-size: 12px; font-weight: 700; }
+  .sg-app[data-fern-layout] .fern-org-figures dd {
+    margin: 0;
+    font: 800 clamp(20px, 2.5vw, 30px)/1.15 var(--sg-font-family-display);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__toolbar {
+    padding: clamp(14px, 2vw, 22px);
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__legend {
+    padding: 12px 14px;
+    border: 1px solid var(--sg-light-line);
+    border-radius: var(--sg-radius-md);
+    background: var(--sg-light-card);
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__panel {
+    gap: 16px;
+    padding: clamp(12px, 2vw, 22px);
+  }
+  .sg-app[data-fern-layout] .orgstructure .fern-org-count-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__detail {
+    background: var(--sg-light-brand-tint);
+    border-color: var(--sg-light-line-strong);
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure-tree__node {
+    background: var(--sg-light-card);
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure-tree__node:is(:hover, [aria-pressed="true"]) {
+    background: var(--sg-light-brand-tint);
+  }
+
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-hero {
+    margin-bottom: 16px;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-hero.fern-org-hero > p {
+    margin: 0 0 6px;
+    font-size: 12px;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding: 10px;
+    overflow: visible;
+    border-radius: var(--sg-radius-card);
+    background: var(--sg-light-card);
+    box-shadow: var(--sg-shadow-card);
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-tabs > :is(button, a) {
+    min-width: 48px;
+    max-width: 100%;
+    min-height: 48px;
+    padding: 8px 14px;
+    border: 1px solid var(--sg-light-line-strong);
+    border-radius: var(--sg-corner-control);
+    white-space: normal;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-tabs > :is(button, a):hover {
+    background: var(--sg-light-brand-tint);
+    color: var(--sg-light-brand-text);
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-tabs > :is([aria-pressed="true"], [aria-current="page"]) {
+    background: var(--sg-light-brand-deep);
+    color: var(--sg-light-on-primary);
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-card {
+    min-width: 0;
+    padding: clamp(14px, 2.5vw, 22px);
+    border-color: var(--sg-light-line);
+    background: var(--sg-light-card);
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-form__grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-field--check input {
+    flex-basis: 48px;
+    width: 48px;
+    height: 48px;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] :is(.oi-field, .oi-button, .oi-status, .oi-badge, .oi-map__person small, .oi-pager > span) {
+    font-size: max(11px, var(--sg-font-size-small));
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-field :is(input, select, textarea) {
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) .oi-map__node > span {
+    text-transform: none;
+  }
+  .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] :is(.oi-badge, .oi-status, .oi-edge-list strong) {
+    text-transform: none;
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) .oi-chart-fit {
+    padding: 16px;
+    border-color: var(--sg-light-line);
+    background: var(--sg-light-canvas);
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) .oi-chart-fit .oi-map__node {
+    border-color: var(--sg-light-line-strong);
+    border-radius: var(--sg-radius-md);
+    background: var(--sg-light-card);
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) .oi-chart-fit__root .oi-map__node {
+    border-color: var(--sg-light-brand);
+    background: var(--sg-light-brand-tint);
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) .oi-chart-fit button.oi-map__node:is(:hover, [aria-pressed="true"]) {
+    background: var(--sg-light-brand-tint-2);
+  }
+  .sg-app[data-fern-layout] :is(.orgstructure, .oi-shell[data-mi1-surface="organization-intelligence"]) :is(button, a, input, textarea, select, summary, .oi-chart-fit, .oi-map-frame):focus-visible {
+    outline: 3px solid var(--sg-light-focus);
+    outline-offset: 3px;
+  }
+
+  @container (min-width: 850px) {
+    .sg-app[data-fern-layout] .orgstructure .orgstructure__panel:has(> .orgstructure__detail) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(240px, .42fr);
+      align-items: start;
+    }
+    .sg-app[data-fern-layout] .orgstructure .orgstructure__panel > .oi-chart-layout,
+    .sg-app[data-fern-layout] .orgstructure .orgstructure__panel > .orgstructure-tree { grid-column: 1; }
+    .sg-app[data-fern-layout] .orgstructure .orgstructure__detail { grid-column: 2; grid-row: 1 / span 2; }
+    .sg-app[data-fern-layout] .oi-shell[data-mi1-surface="organization-intelligence"] .oi-split {
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+  }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .fern-org-hero,
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__toolbar {
+    animation: fern-org-rise 220ms ease-out backwards;
+  }
+  .sg-app[data-fern-layout] .orgstructure .orgstructure__toolbar { animation-delay: 35ms; }
+}
+@keyframes fern-org-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media print {
+  .sg-app[data-fern-layout] .orgstructure .fern-org-figures { display: none; }
+}

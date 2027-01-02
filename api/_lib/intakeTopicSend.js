@@ -11,9 +11,9 @@ export const TOPIC_SEND_ACTIONS = Object.freeze(["overview", "preview", "test", 
 // site origin the unsubscribe link points at, and the rate-limit secret both
 // unsubscribe routes need (api/public-interest-unsubscribe.js answers 503
 // without one of at least 32 characters), so nothing is sent whose
-// unsubscribe link could not work. The mailing address is the deployment's
-// own published one (TOPIC_UPDATE_MAILING_ADDRESS), never ORG_POSTAL_ADDRESS,
-// which belongs to chapter footers; with none published nothing is sent.
+// unsubscribe link could not work. The mailing address is
+// Union Ground's own (TOPIC_UPDATE_MAILING_ADDRESS, confirmed by the owner for
+// these emails), separate from the address supplied by a chapter's own organization.
 export function topicMailConfig(env = process.env) {
   const values = {
     RESEND_API_KEY: String(env.RESEND_API_KEY || "").trim(),

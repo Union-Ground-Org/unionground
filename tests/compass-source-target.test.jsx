@@ -6,7 +6,7 @@ import { render, screen } from "@testing-library/react";
 
 const articles = [
   { slug: "discipline-just-cause", title: "Discipline requires just cause", title_es: "La disciplina requiere causa justa", body: "Just cause.", body_es: "Causa justa.", ref: "PREVIEW · Contract · Article 12" },
-  { slug: "weingarten-rights", title: "Your Weingarten rights", title_es: "Tus derechos Weingarten", body: "Ask for a steward.", body_es: "Pide un delegado.", ref: "PREVIEW · Know your rights" },
+  { slug: "weingarten-rights", title: "Your Weingarten rights", title_es: "Tus derechos Weingarten", body: "Ask for a steward.", body_es: "Pide un delegado.", ref: "PREVIEW · Organizing rights" },
   { id: "faq-row", slug: "grievance-deadlines", title: "How long do I have to file a grievance?", body: "21 days." },
 ];
 
@@ -15,7 +15,7 @@ describe("compassSourceTarget", () => {
     expect(compassSourceTarget({ id: "kb:discipline-just-cause", kind: "Contract Clause" }, articles)).toBeNull();
   });
 
-  it("maps rights, faq and knowledge kinds onto Know your rights", () => {
+  it("maps rights, faq and knowledge kinds onto Organizing rights", () => {
     expect(compassSourceTarget({ id: "weingarten-rights", kind: "rights" }, articles).path).toBe("/m/rights");
     expect(compassSourceTarget({ id: "faq-row", kind: "faq" }, articles).focus.slug).toBe("grievance-deadlines");
     expect(compassSourceTarget({ id: "weingarten-rights", kind: "knowledge_article" }, articles).view).toBe("rights");
@@ -40,6 +40,15 @@ describe("compassSourceTarget", () => {
     expect(compassArticleForFocus(articles, { compassSource: true })).toBeNull();
     expect(compassArticleForFocus(null, focus)).toBeNull();
   });
+
+  it("maps rights, faq and knowledge kinds onto Organizing rights", () => {
+    expect(compassSourceTarget({ id: "weingarten-rights", kind: "rights" }, articles).path).toBe("/m/rights");
+    expect(compassSourceTarget({ id: "faq-row", kind: "faq" }, articles).focus.slug).toBe("grievance-deadlines");
+    expect(compassSourceTarget({ id: "weingarten-rights", kind: "knowledge_article" }, articles).view).toBe("rights");
+    expect(compassSourceTarget({ id: "weingarten-rights", kind: "resource" }, articles).view).toBe("rights");
+    expect(compassSourceTarget({ id: "weingarten-rights", kind: "article" }, articles).view).toBe("rights");
+    expect(compassSourceTarget({ id: "weingarten-rights", kind: "knowledge" }, articles).view).toBe("rights");
+  });
 });
 
 describe("CitedCompassArticle", () => {
@@ -50,7 +59,7 @@ describe("CitedCompassArticle", () => {
     render(<LanguageProvider lang={lang}><CitedCompassArticle article={articles[1]} /></LanguageProvider>);
     expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
     expect(screen.getByText(body)).toBeInTheDocument();
-    expect(screen.getByText("PREVIEW · Know your rights")).toBeInTheDocument();
+    expect(screen.getByText("PREVIEW · Organizing rights")).toBeInTheDocument();
   });
 
   it("renders nothing without an article or without text", () => {

@@ -16,10 +16,14 @@ import {
   savedPulseChart,
   savedPulseCharts,
 } from "../src/features/pulse/pulseCharts.js";
+import { presentation } from "../src/features/pulse/pulsePresentation.js";
 import { createPulseApi, PulseReadError } from "../src/features/pulse/pulseApi.js";
 import { createPreviewPulseApi, PULSE_PREVIEW_ORGANIZATION } from "../src/features/pulse/pulsePreview.js";
 import { pulseCopy, pulseCountedFrom } from "../src/features/pulse/pulseCopy.js";
+import { PulseFigureState } from "../src/features/pulse/ui/PulseChart.jsx";
 import { catalogue, t as translate } from "../src/lib/i18n.js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const SPEC = { version: 1, measure: "published_actions", breakdown: "month", period: "3m", form: "bars" };
 const MINE = { version: 1, measure: "my_actions", breakdown: "month", period: "3m", form: "bars" };
@@ -33,8 +37,10 @@ describe("website Pulse chart specs", () => {
   it("accepts the server's fields and refuses anything else", () => {
     expect(pulseChartSpec({ ...SPEC, level: "local", unitID: ID, caseType: "Pay" })).toEqual({ ...SPEC, level: "local", unitID: ID, caseType: "Pay" });
     expect(pulseChartSpec({ ...SPEC, caseType: "Arson", extra: "drop" })).toEqual(SPEC);
+    // #14987 (R7.5A): the Regional rep's region level is a server field now.
+    expect(pulseChartSpec({ ...SPEC, level: "region" })).toEqual({ ...SPEC, level: "region" });
     for (const bad of [null, { ...SPEC, version: 2 }, { ...SPEC, measure: "everyone" }, { ...SPEC, form: "pie" },
-      { ...SPEC, breakdown: "person" }, { ...SPEC, period: "24m" }, { ...SPEC, level: "region" }]) {
+      { ...SPEC, breakdown: "person" }, { ...SPEC, period: "24m" }, { ...SPEC, level: "nation" }]) {
       expect(() => pulseChartSpec(bad)).toThrow("Chart specification unavailable.");
     }
   });
@@ -151,35 +157,52 @@ describe("website Pulse reads", () => {
     expect(pulseRowLabel("2026-10", "en")).toBe("Oct 2026");
     expect(pulseRowLabel("2026-10", "es")).toMatch(/oct/i);
     expect(pulseRowLabel("Residential", "en")).toBe("Residential");
-    expect(pulseUpdated(new Date("2026-11-02T17:40:00Z"))).toBe("12:40 PM");
-    expect(pulseUpdated(new Date("2026-11-02T17:40:00Z"), "es")).toMatch(/12:40/);
+    expect(pulseUpdated(new Date("2026-11-02T17:40:00Z"))).toBe("Nov 2, 2026, 12:40 PM EST");
+    expect(pulseUpdated(new Date("2026-11-02T17:40:00Z"), "es")).toBe("2 nov 2026, 12:40 p. m. EST");
     expect(pulseUpdated(null)).toBeNull();
     expect(pulseUpdated(new Date(Number.NaN))).toBeNull();
   });
 
   it("calls the same RPCs as the app and turns every failure into an error", async () => {
+    const archived = { id: ID, title: "T", archivedAt: "2026-11-02T17:40:00.123456Z" };
     const rpc = vi.fn(async (name) => ({
       pulse_chart_options: { data: { measures: ["my_actions"], levels: ["chapter"], units: [] }, error: null },
       preview_pulse_chart: { data: server([{ label: "2026-10", value: 3 }]), error: null },
       list_pulse_charts: { data: [], error: null },
       save_pulse_chart: { data: ID, error: null },
-      remove_pulse_chart: { data: null, error: null },
+      archive_pulse_chart: { data: null, error: null },
+      list_archived_pulse_charts: { data: [{ ...archived, figures: { rows: [1] } }], error: null },
+      restore_pulse_chart: { data: null, error: null },
     })[name]);
     const api = createPulseApi({ rpc });
     await expect(api.options("member")).resolves.toEqual({ measures: ["my_actions"], levels: ["chapter"], units: [] });
     await expect(api.preview("member", MINE)).resolves.toMatchObject({ rows: [{ label: "2026-10", value: 3 }] });
     await expect(api.list("member")).resolves.toEqual([]);
-    await expect(api.save("steward", { title: "T", spec: SPEC, scope: "chapter", pinned: false, home: true })).resolves.toBe(ID);
-    await api.remove(ID);
-    await api.remove(ID, true);
+    const createKey = "019ae101-4d00-7111-8111-111111111111";
+    await expect(api.save("steward", { title: "T", spec: SPEC, scope: "chapter", pinned: false, home: true, createKey })).resolves.toBe(ID);
+    await expect(api.save("steward", { id: ID, title: "T", spec: SPEC, scope: "chapter" })).resolves.toBe(ID);
+    await api.archive(ID);
+    await expect(api.listArchived("steward", archived)).resolves.toEqual([archived]);
+    await api.restore(ID, "steward");
     expect(rpc).toHaveBeenCalledWith("pulse_chart_options", { p_hat: "member" });
     expect(rpc).toHaveBeenCalledWith("preview_pulse_chart", { p_spec: MINE, p_hat: "member" });
-    expect(rpc).toHaveBeenCalledWith("save_pulse_chart", { p_id: null, p_title: "T", p_spec: SPEC, p_scope: "chapter", p_pinned: false, p_home: false, p_hat: "steward" });
-    expect(rpc).toHaveBeenCalledWith("remove_pulse_chart", { p_id: ID, p_undo: true });
+    expect(rpc).toHaveBeenCalledWith("save_pulse_chart", { p_id: null, p_title: "T", p_spec: SPEC, p_scope: "chapter", p_pinned: false, p_home: false, p_hat: "steward", p_create_key: createKey });
+    expect(rpc).toHaveBeenCalledWith("save_pulse_chart", { p_id: ID, p_title: "T", p_spec: SPEC, p_scope: "chapter", p_pinned: false, p_home: false, p_hat: "steward" });
+    expect(rpc).toHaveBeenCalledWith("archive_pulse_chart", { p_id: ID });
+    expect(rpc).toHaveBeenCalledWith("list_archived_pulse_charts", {
+      p_hat: "steward", p_before: archived.archivedAt, p_before_id: ID,
+    });
+    expect(rpc).toHaveBeenCalledWith("restore_pulse_chart", { p_id: ID, p_hat: "steward" });
 
     await expect(createPulseApi({ rpc: async () => ({ data: null, error: { code: "42501" } }) }).options("vp")).rejects.toBeInstanceOf(PulseReadError);
     await expect(createPulseApi({ rpc: async () => { throw new Error("offline"); } }).list("vp")).rejects.toThrow("Pulse could not be verified.");
     await expect(createPulseApi(null).options("member")).rejects.toThrow("Pulse is not connected.");
+  });
+
+  it("does not fall back to legacy removal while the database lacks archive support", async () => {
+    const rpc = vi.fn(async () => ({ error: { code: "PGRST202" } }));
+    await expect(createPulseApi({ rpc }).archive(ID)).rejects.toBeInstanceOf(PulseReadError);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("archive_pulse_chart", { p_id: ID });
   });
 });
 
@@ -203,22 +226,27 @@ describe("website Pulse preview fixture", () => {
     expect(await api.preview("admin", explorerSpec("visible_cases", { unitID: admin.units[2].id }))).toMatchObject({ withheld: true, rows: [] });
     expect(await api.preview("admin", { ...SPEC, breakdown: "unit" })).toMatchObject({ withheld: true });
     expect((await api.preview("advisor", explorerSpec("published_actions", { level: "local", period: "3m" }))).rows.at(-1).value).toBe(444);
-    expect((await api.preview("member", { ...SPEC, measure: "meeting_turnout", breakdown: "meeting" })).rows).toHaveLength(4);
+    for (const period of ["3m", "6m", "12m"]) {
+      const monthly = explorerSpec("meeting_turnout", { period });
+      const meetings = await api.preview("member", { ...monthly, breakdown: "meeting" });
+      const series = await api.preview("member", monthly);
+      expect(meetings.rows.map((row) => row.value)).toEqual(series.rows.map((row) => row.value).filter(Boolean));
+    }
     expect((await api.preview("member", { ...MINE, period: "6m" })).rows).toHaveLength(6);
 
     const charts = await api.list("member");
-    expect(charts.map((chart) => chart.title)).toEqual(["Chapter sign-ups", "My sign-ups"]);
+    expect(charts.map((chart) => chart.title)).toEqual(["Campaign sign-ups", "My sign-ups"]);
     const id = await api.save("member", { title: " New ", spec: MINE, scope: "personal", pinned: true, home: true });
     expect((await api.list("member")).find((chart) => chart.id === id)).toMatchObject({ title: "New", home: true });
     await api.save("member", { id, title: "Renamed", spec: MINE, scope: "personal" });
     expect((await api.list("member")).find((chart) => chart.id === id).title).toBe("Renamed");
     await expect(api.save("member", { title: "Leak", spec: MINE, scope: "chapter" })).rejects.toThrow("scope");
-    await api.remove(id);
+    await api.archive(id);
     expect((await api.list("member")).some((chart) => chart.id === id)).toBe(false);
-    await api.remove(id, true);
+    await api.restore(id, "member");
     expect((await api.list("member")).some((chart) => chart.id === id)).toBe(true);
-    await expect(api.remove(id, true)).rejects.toThrow("undo expired");
-    await expect(api.remove("missing")).rejects.toThrow("chart unavailable");
+    await expect(api.restore(id, "member")).rejects.toThrow("chart unavailable");
+    await expect(api.archive("missing")).rejects.toThrow("chart unavailable");
   });
 
   it("gives Spanish readers the measure's own explanation", () => {
@@ -227,7 +255,7 @@ describe("website Pulse preview fixture", () => {
     expect(es.countedFrom.my_actions).toMatch(/^Tus inscripciones/);
     expect(es.withheld(10)).toBe("Oculto por completo: un grupo tiene menos de 10 personas.");
     expect(en.chartLabel("Bar chart", "Sign-ups", 3, "")).toBe("Bar chart of Sign-ups: 3 values");
-    expect(en.removed("Pay")).toBe("Removed “Pay”.");
+    expect(en.removed("Pay")).toBe("Archived “Pay”. You can restore it from Archived charts.");
     // Every pulse.* key exists in both catalogues, so no reader falls back to a key name.
     const keys = (lang) => Object.keys(catalogue[lang]).filter((key) => key.startsWith("pulse.")).sort();
     expect(keys("en").length).toBeGreaterThan(100);
@@ -235,7 +263,74 @@ describe("website Pulse preview fixture", () => {
     expect(pulseCountedFrom(es, "es", "my_actions", "Server text")).toBe(es.countedFrom.my_actions);
     expect(pulseCountedFrom(en, "en", "my_actions", "Server text")).toBe("Server text");
     expect(pulseCountedFrom(en, "en", "my_actions", "")).toBe(en.countedFrom.my_actions);
+    // #9446: the server's own sentence for a group whose figures left New York's clock.
+    const group = "Your recorded collective-action sign-ups, grouped by calendar month on your group's clock. Other people and product analytics are excluded.";
+    expect(pulseCountedFrom(es, "es", "my_actions", group)).toBe(translate("es", "pulse.countedFrom.my_actions.group"));
+    expect(pulseCountedFrom(es, "es", "my_actions", group)).toContain("según el reloj de tu grupo");
+    expect(pulseCountedFrom(en, "en", "my_actions", group)).toBe(group);
+    expect(translate("en", "pulse.countedFrom.my_actions.group")).toBe(group);
+    expect(pulseCountedFrom(es, "es", "my_actions", translate("en", "pulse.countedFrom.my_actions"))).toContain("mes calendario del Este");
     expect(pulseCountedFrom(es, "es", "unknown", "Server")).toBe("Server");
     expect(pulseCountedFrom(es, "en", "unknown", "")).toBe("");
+  });
+
+  // #15725: the server counts a meeting after its week, and may hide a chart
+  // for a difference between two counts, not only for a small group.
+  it("says that meetings count after their week, and why a meeting chart is withheld, only when the server counts that way (#15725)", () => {
+    const copies = Object.fromEntries(["en", "es"].map((lang) => [lang, pulseCopy((key, values) => translate(lang, key, values))]));
+    const sentence = "Recorded check-ins at non-cancelled chapter meetings that have started. RSVPs and unrecorded attendance are excluded.";
+    const spec = { ...SPEC, measure: "meeting_turnout" };
+    const now = pulseChartFigures(server([], { withheld: true, countedFrom: sentence, finishedWeeks: true }), spec);
+    const before = pulseChartFigures(server([], { withheld: true, countedFrom: sentence }), spec);
+    expect(before.countedFrom).toBe(sentence);
+    expect(before).not.toHaveProperty("finishedWeeks");
+    expect(now).toMatchObject({ finishedWeeks: true, withheld: true, countedFrom: sentence.replace("that have started", "in weeks that have ended") });
+    expect(pulseCountedFrom(copies.es, "es", "meeting_turnout", before.countedFrom)).toContain("que ya empezaron");
+    expect(pulseCountedFrom(copies.es, "es", "meeting_turnout", now.countedFrom)).toContain("de semanas que ya terminaron");
+    // A unit's own name is never rewritten, and never read as the new way of counting.
+    const named = "Unit: Rooms that have started. ", noted = " Units use current workplace details shared with administrators; private or unmatched details remain unassigned.";
+    const unit = pulseChartFigures(server([], { countedFrom: `${named}${sentence}${noted}`, finishedWeeks: true }), spec);
+    expect(unit.countedFrom).toBe(`${named}${now.countedFrom}${noted}`);
+    expect(pulseCountedFrom(copies.es, "es", "meeting_turnout", `Unit: Shifts in weeks that have ended. ${sentence}`)).toContain("que ya empezaron");
+    // A union's own word for a chapter still replaces ours in the new sentence.
+    const words = [{ pattern: /chapter/g, replace: "lodge" }];
+    expect(pulseCountedFrom(copies.en, "en", "meeting_turnout", now.countedFrom, words)).toContain("lodge meetings in weeks that have ended");
+    const line = (figures, lang) => renderToStaticMarkup(createElement(PulseFigureState, { figures, copy: copies[lang] }));
+    expect(line(now, "en")).toContain("a group, or the difference from another count, is below the floor of 25 people");
+    expect(line(now, "es")).toContain("un grupo, o la diferencia con otro conteo, tiene menos de 25 personas");
+    expect(line(before, "en")).toContain("Withheld as a whole: a group is below the floor of 25 people.");
+  });
+
+  // #15725, second part: the same for sign-ups to a chapter's actions, which count once their month has ended.
+  it("says that sign-ups count after their month, and why such a chart is withheld, only when the server counts that way (#15725)", () => {
+    const copies = Object.fromEntries(["en", "es"].map((lang) => [lang, pulseCopy((key, values) => translate(lang, key, values))]));
+    const sentence = "Recorded sign-ups to published collective actions for this chapter. Private drafts, cancelled actions and product analytics are excluded.";
+    const spec = { ...SPEC, measure: "published_actions" };
+    const now = pulseChartFigures(server([], { withheld: true, countedFrom: sentence, finishedMonths: true }), spec);
+    const before = pulseChartFigures(server([], { withheld: true, countedFrom: sentence }), spec);
+    expect(before.countedFrom).toBe(sentence);
+    expect(before).not.toHaveProperty("finishedMonths");
+    expect(now.countedFrom).toBe("Recorded sign-ups to published collective actions for this chapter in months that have ended. Private drafts, cancelled actions and product analytics are excluded.");
+    expect(pulseCountedFrom(copies.es, "es", "published_actions", before.countedFrom)).not.toContain("de meses que ya terminaron");
+    expect(pulseCountedFrom(copies.es, "es", "published_actions", now.countedFrom, [], now.finishedMonths)).toContain("de meses que ya terminaron");
+    // A unit's own name is never rewritten, and never read as the new way of counting.
+    const named = "Unit: Shifts in months that have ended. ", noted = " Units use current workplace details shared with administrators; private or unmatched details remain unassigned.";
+    const unit = pulseChartFigures(server([], { countedFrom: `${named}${sentence}${noted}`, finishedMonths: true }), spec);
+    expect(unit.countedFrom).toBe(`${named}${now.countedFrom}${noted}`);
+    const whole = "Unit: Shifts in months that have ended. Private drafts, cancelled actions and product analytics are excluded. ";
+    const old = pulseChartFigures(server([], { countedFrom: `${whole}${sentence}` }), spec);
+    expect(old.countedFrom).toBe(`${whole}${sentence}`);
+    expect(pulseCountedFrom(copies.es, "es", "published_actions", old.countedFrom, [], old.finishedMonths)).not.toContain("de meses que ya terminaron");
+    // Pictures and slides carry the flag along too.
+    const slide = (figures) => presentation({ title: "T", scope: "chapter", spec, figures: { ...figures, withheld: false, rows: [{ label: "2026-11", value: 40 }] } },
+      { copy: copies.es, lang: "es", t: (key) => translate("es", key), vocabulary: [], options: { units: [] }, now: new Date("2026-12-30T12:00:00Z") }).source;
+    expect(slide(now)).toContain("de meses que ya terminaron");
+    expect(slide(old)).not.toContain("de meses que ya terminaron");
+    const words = [{ pattern: /chapter/g, replace: "lodge" }];
+    expect(pulseCountedFrom(copies.en, "en", "published_actions", now.countedFrom, words, now.finishedMonths)).toContain("for this lodge in months that have ended");
+    const line = (figures, lang) => renderToStaticMarkup(createElement(PulseFigureState, { figures, copy: copies[lang] }));
+    expect(line(now, "en")).toContain("a group, or the difference from another count, is below the floor of 25 people");
+    expect(line(now, "es")).toContain("un grupo, o la diferencia con otro conteo, tiene menos de 25 personas");
+    expect(line(before, "en")).toContain("Withheld as a whole: a group is below the floor of 25 people.");
   });
 });

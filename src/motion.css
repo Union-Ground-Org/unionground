@@ -29,7 +29,7 @@
    that class, so they would be dead on arrival. */
 
 /* ── D1 · elevation ramp ─────────────────────────────── */
-.stat-card, .case-card, .rights-card,
+.case-card, .rights-card,
 .case-counts, .search-box {
   border: 1px solid rgba(20, 32, 28, var(--sg-alpha-divider));
 }
@@ -155,6 +155,7 @@
 .screen > .dialog-backdrop, .screen > .task-editor-backdrop, .screen > .toast,
 .screen > .tour-dialog, .screen > .guide-dialog,
 .screen > .kan-modal-backdrop, .screen > .kan-modal, .screen > .kan-popover,
+.screen > .assistant-scrim,
 .screen > .kan-shortcuts { animation-delay: 0s; }
 @keyframes sg-rise { from { opacity: 0; transform: translateY(8px); } }
 
@@ -219,12 +220,13 @@ svg .arrive-x, svg .arrive-y { transform-box: fill-box; }
    with them — nothing in src/ names that keyframe. */
 
 /* ── D5 · spring overlays ────────────────────────────── */
-/* Both backdrops, not just .dialog-backdrop: the exemption above zeroes the
-   stagger DELAY, but the ramp's `.screen > *` still hands an unclaimed overlay
+/* The exemption above zeroes the stagger DELAY, but the ramp's
+   `.screen > *` still hands an unclaimed overlay
    the `sg-rise` NAME, and an 8px translateY on a `position: fixed; inset: 0`
    backdrop drags the whole overlay — scrim and centred panel together — up the
    viewport on open. This rule is (0,1,0) like `.screen > *` and later in
    source, so it takes the animation-name tie and the overlay fades instead. */
+.assistant-scrim,
 .dialog-backdrop, .task-editor-backdrop, .kan-modal-backdrop { animation: sg-fade var(--sg-motion-duration-base) var(--sg-motion-ease-standard) backwards; }
 .demo-welcome-layer { animation: sg-fade var(--sg-motion-duration-base) var(--sg-motion-ease-standard) backwards; }
 .demo-welcome { animation: sg-spring-up var(--sg-motion-duration-moderate) var(--sg-motion-ease-spring) backwards; }
@@ -249,6 +251,11 @@ svg .arrive-x, svg .arrive-y { transform-box: fill-box; }
 .toast { animation: sg-toast-in var(--sg-motion-duration-moderate) var(--sg-motion-ease-spring) backwards; }
 .tour-dialog { animation: sg-toast-in var(--sg-motion-duration-moderate) var(--sg-motion-ease-spring) backwards; }
 @keyframes sg-fade { from { opacity: 0; } }
+/* Disclosures fade their content in as they open; :where keeps a
+   component's own animation ahead of this one. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(details[open] > :not(summary)) { animation: sg-fade var(--sg-motion-duration-base) var(--sg-motion-ease-standard); }
+}
 @keyframes sg-spring-up { from { opacity: 0; transform: translateY(14px); } }
 /* .toast/.tour-dialog carry translateX(-50%) at rest — keyframes must preserve it */
 @keyframes sg-toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }

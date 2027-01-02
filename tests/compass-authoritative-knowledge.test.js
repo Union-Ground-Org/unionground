@@ -1,25 +1,38 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
-const runLive = process.env.RUN_LOCAL_DB_TESTS === "1";
-const migrationUrl = new URL(
-  "../supabase/migrations/20260812110000_chapter_compass_knowledge.sql",
-  import.meta.url,
-);
+// A required database proof (scripts/run-required-db-proofs.mjs plans it):
+// it runs whenever the proof runner hands it a disposable database, and the
+// URL is refused unless it is one.
+const runLive = Boolean(process.env.SUPABASE_DB_URL);
 
+// Ledger 1651 (shared red test #8477): the file used to replay its August
+// migration over today's schema (it failed: member_kb_articles.chapter_id
+// already exists) and to borrow the agency chapters 'wor' and 'bos', which
+// migration 20261018060300 retired. It now runs against the schema as it is,
+// with its own organizations, chapters, memberships, role grants and sessions.
 const IDS = {
   staff: "50900000-0000-4000-8000-000000000101",
   member: "50900000-0000-4000-8000-000000000102",
   outsider: "50900000-0000-4000-8000-000000000103",
 };
+const ORG_A = "50900000-0000-4000-8000-000000000201";
+const ORG_B = "50900000-0000-4000-8000-000000000202";
+const CHAPTER_A = "compass-proof-chapter-a";
+const CHAPTER_B = "compass-proof-chapter-b";
+const SESSIONS = {
+  [IDS.staff]: "50900000-0000-4000-8000-000000000301",
+  [IDS.member]: "50900000-0000-4000-8000-000000000302",
+  [IDS.outsider]: "50900000-0000-4000-8000-000000000303",
+};
 
-describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () => {
+describe.skipIf(!runLive)("chapter-scoped authoritative Guide knowledge", () => {
   let client;
   let rolledBack = false;
 
-  const claims = (sub, aal = "aal2", role = "authenticated") => ({ sub, role, aal });
+  const claims = (sub, aal = "aal2", role = "authenticated") => ({ sub, role, aal, session_id: SESSIONS[sub] });
 
   async function callAs(sessionClaims, sql, values = [], role = "authenticated", keep = false) {
     await client.query("savepoint compass_probe");
@@ -41,12 +54,10 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
   }
 
   beforeAll(async () => {
-    const connectionString = process.env.SUPABASE_DB_URL;
-    if (!connectionString) throw new Error("SUPABASE_DB_URL is required when RUN_LOCAL_DB_TESTS=1");
+    const connectionString = assertDisposableProofUrl(process.env.SUPABASE_DB_URL);
     client = new pg.Client({ connectionString, ssl: false, application_name: "compass-authoritative-knowledge-test" });
     await client.connect();
     await client.query("begin");
-    await client.query(readFileSync(migrationUrl, "utf8"));
     await client.query(
       `insert into auth.users (id, email)
        values ($1, 'compass-staff@example.test'),
@@ -58,23 +69,59 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
     // chapter and stable display fields after that trigger rather than racing
     // its primary-key insert.
     await client.query(
+      `insert into public.organizations (id, slug, name, created_by) values
+       ($1, 'compass-proof-org-a', 'Compass Proof Org A', $3),
+       ($2, 'compass-proof-org-b', 'Compass Proof Org B', $4)`,
+      [ORG_A, ORG_B, IDS.staff, IDS.outsider],
+    );
+    await client.query(
+      `insert into public.chapters (id, name, slug, is_default, order_index, organization_id) values
+       ($1, 'Compass Proof A', $1, false, 9971, $3), ($2, 'Compass Proof B', $2, false, 9972, $4)`,
+      [CHAPTER_A, CHAPTER_B, ORG_A, ORG_B],
+    );
+    await client.query(
       `update public.member_profiles p
           set first_name = fixture.first_name,
               full_name = fixture.full_name,
               initials = fixture.initials,
               chapter_id = fixture.chapter_id
          from (values
-           ($1::uuid, 'Staff', 'Compass Staff', 'CS', 'wor'),
-           ($2::uuid, 'Member', 'Compass Member', 'CM', 'wor'),
-           ($3::uuid, 'Outside', 'Outside Member', 'OM', 'bos')
+           ($1::uuid, 'Staff', 'Compass Staff', 'CS', $4::text),
+           ($2::uuid, 'Member', 'Compass Member', 'CM', $4::text),
+           ($3::uuid, 'Outside', 'Outside Member', 'OM', $5::text)
          ) as fixture(id, first_name, full_name, initials, chapter_id)
         where p.id = fixture.id`,
-      [IDS.staff, IDS.member, IDS.outsider],
+      [IDS.staff, IDS.member, IDS.outsider, CHAPTER_A, CHAPTER_B],
     );
     await client.query(
-      `insert into public.member_roles (user_id, role, chapter_id)
-       values ($1, 'steward', 'wor')`,
+      `insert into public.organization_memberships (organization_id, user_id, status)
+       values ($1, $3, 'active'), ($1, $4, 'active'), ($2, $5, 'active')`,
+      [ORG_A, ORG_B, IDS.staff, IDS.member, IDS.outsider],
+    );
+    await client.query(
+      `insert into public.member_chapter_memberships (user_id, chapter_id, status, pinned, last_selected_at)
+       values ($1, $4, 'active', true, now()), ($2, $4, 'active', true, now()), ($3, $5, 'active', true, now())
+       on conflict (user_id, chapter_id) do update set status = 'active', revoked_at = null, last_selected_at = now()`,
+      [IDS.staff, IDS.member, IDS.outsider, CHAPTER_A, CHAPTER_B],
+    );
+    // The staff user is a chapter steward, as it was before: today that is a
+    // member_roles row plus its chapter in member_role_chapters.
+    await client.query("insert into public.member_roles (user_id, role, chapter_id) values ($1, 'steward', $2)", [IDS.staff, CHAPTER_A]);
+    await client.query("insert into public.member_role_chapters (user_id, role, chapter_id) values ($1, 'steward', $2)", [IDS.staff, CHAPTER_A]);
+    // Today staff act only with a second factor (member_has_role checks it
+    // when staff MFA is required), so the steward's verified TOTP is part of
+    // the fixture; it used to be added just before the AAL1 refusal below.
+    await client.query(
+      `insert into auth.mfa_factors
+        (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+       values (gen_random_uuid(), $1, 'compass-probe-totp', 'totp', 'verified', now(), now())`,
       [IDS.staff],
+    );
+    await client.query(
+      `insert into auth.sessions (id, user_id, created_at, updated_at, aal)
+       select (entry ->> 'sessionId')::uuid, (entry ->> 'userId')::uuid, now(), now(), 'aal2'
+       from pg_catalog.jsonb_array_elements($1::jsonb) entry`,
+      [JSON.stringify(Object.entries(SESSIONS).map(([userId, sessionId]) => ({ userId, sessionId })))],
     );
   }, 30_000);
 
@@ -105,9 +152,9 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
       "authenticated",
       true,
     );
-    expect(created.code).toBe("");
+    expect(created.code, created.message).toBe("");
     expect(created.rows[0].result).toMatchObject({
-      chapter_id: "wor",
+      chapter_id: CHAPTER_A,
       status: "draft",
       is_sample: false,
       version: 1,
@@ -134,12 +181,6 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
     expect(unconfirmed.code).toBe("22023");
     expect(unconfirmed.message).toContain("verification confirmation");
 
-    await client.query(
-      `insert into auth.mfa_factors
-        (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
-       values (gen_random_uuid(), $1, 'compass-probe-totp', 'totp', 'verified', now(), now())`,
-      [IDS.staff],
-    );
     const aal1Denied = await callAs(
       claims(IDS.staff, "aal1"),
       `select public.save_chapter_kb_article(
@@ -162,7 +203,7 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
       "authenticated",
       true,
     );
-    expect(published.code).toBe("");
+    expect(published.code, published.message).toBe("");
     expect(published.rows[0].result).toMatchObject({
       status: "published",
       version: 2,
@@ -208,8 +249,8 @@ describe.skipIf(!runLive)("chapter-scoped authoritative Compass knowledge", () =
       claims(IDS.staff),
       `insert into public.member_kb_articles
         (slug, kind, title, article_ref, body, chapter_id, created_by, updated_by)
-       values ('direct-write-probe', 'faq', 'Direct write', 'Probe', 'Denied', 'wor', $1, $1)`,
-      [IDS.staff],
+       values ('direct-write-probe', 'faq', 'Direct write', 'Probe', 'Denied', $2, $1, $1)`,
+      [IDS.staff, CHAPTER_A],
     );
     expect(directWrite.code).toBe("42501");
     const anonymousRead = await callAs(

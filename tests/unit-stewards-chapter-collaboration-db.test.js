@@ -109,7 +109,7 @@ live('unit stewards join chapter collaboration on an owned disposable database',
       const claims=async(name)=>{await owner();await db.query("select set_config('request.jwt.claims',$1,true)",[JSON.stringify({sub:people[name].id,role:'authenticated',session_id:people[name].session,aal:'aal2'})]);};
       const staffDoc=randomUUID(),unitADraft=randomUUID(),unitBDoc=randomUUID(),unitBDraft=randomUUID(),foreignDoc=randomUUID();
       await claims('admin');
-      await db.query("insert into public.chapter_documents(id,chapter_id,title,document_type,visibility,status,created_by,access_unit_id) values($1,$2,'Steward playbook','training','staff','published',$3,null),($4,$2,'Care North draft','training','staff','draft',$3,$5),($6,$2,'DDS-Det only','training','staff','published',$3,$7),($8,$2,'DDS-Det draft','training','staff','draft',$3,$7)",[staffDoc,chapter,people.admin.id,unitADraft,unitA,unitBDoc,unitB,unitBDraft]);
+      await db.query("insert into public.chapter_documents(id,chapter_id,title,document_type,visibility,status,created_by,access_unit_id) values($1,$2,'Steward playbook','training','staff','published',$3,null),($4,$2,'Care North draft','training','staff','draft',$3,$5),($6,$2,'Claims Unit only','training','staff','published',$3,$7),($8,$2,'Claims Unit draft','training','staff','draft',$3,$7)",[staffDoc,chapter,people.admin.id,unitADraft,unitA,unitBDoc,unitB,unitBDraft]);
       await claims('foreignSteward');
       await db.query("insert into public.chapter_documents(id,chapter_id,title,document_type,visibility,status,created_by) values($1,$2,'Ridge steward notes','training','staff','published',$3)",[foreignDoc,foreign,people.foreignSteward.id]);
       await owner();

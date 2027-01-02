@@ -55,25 +55,39 @@ function registered(entry) {
   return { ...entry, version: "0.1.0", effectiveDate: null, status: "pending-review", changelog: [entry.changelog[0]] };
 }
 
-function publication(entry, version, material) {
+function publication(entry, version, material, date = "2026-11-20") {
   return {
     ...entry,
     version,
-    effectiveDate: "2026-11-20",
+    effectiveDate: date,
     changelog: [
       ...entry.changelog,
-      { version, date: "2026-11-20", material, noteKey: "legal.changelog.note.registered" },
+      { version, date, material, noteKey: "legal.changelog.note.registered" },
     ],
   };
 }
 
 describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
+  const dateFormat = new Intl.DateTimeFormat(lang === "es" ? "es" : "en-US", {
+    year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+  });
+  const displayDay = (value) => dateFormat.format(new Date(value));
+  const reviewedDay = displayDay(LEGAL_CONTENT_LAST_REVIEWED);
+
+  // #12789: a long legal body is shown as several paragraphs (LegalParagraphs);
+  // find the section whose paragraphs read exactly as the published body.
+  const bodySection = (text) => {
+    const match = [...document.querySelectorAll("section")].find((section) =>
+      [...section.querySelectorAll(":scope > p.legal-paragraph")].map((paragraph) => paragraph.textContent).join("") === text);
+    if (!match) throw new Error(`no section reads ${text.slice(0, 60)}`);
+    return match;
+  };
   it("carries the free invitation-only organization pilot through the summary, and the terms route publishes no text yet", () => {
     const promise = lang === "en"
       ? "Union Ground is free for pilot organizations, by invitation."
       : "Union Ground es gratuito para las organizaciones piloto, por invitación.";
     const summary = render(localized(<LegalView page="terms" />, lang));
-    expect(screen.getByText(t(lang, "legal.terms.fees.body"))).toHaveTextContent(promise);
+    expect(bodySection(t(lang, "legal.terms.fees.body"))).toHaveTextContent(promise);
     summary.unmount();
     // This edition publishes no operative terms text: the instrument route
     // says the text is not published yet.
@@ -105,7 +119,16 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
     const index = screen.getByRole("navigation", { name: t(lang, "legal.contents") });
     expect(within(index).getByRole("link", { name: t(lang, "legal.summary.instrument.title") })).toHaveAttribute("href", "#legal-instrument");
     expect(screen.getByText((_, element) => element?.className === "legal-page__notice"))
-      .toHaveTextContent(t(lang, "legal.lastReviewed", { date: LEGAL_CONTENT_LAST_REVIEWED }));
+      .toHaveTextContent(t(lang, "legal.lastReviewed", { date: reviewedDay }));
+  });
+
+  it.each(["privacy", "deletionRequest"])("shows the review date and no effective date in the %s summary notice", (page) => {
+    render(localized(<LegalView page={page} />, lang));
+    const notice = screen.getByText((_, element) => element?.className === "legal-page__notice");
+    expect(notice).toHaveTextContent(t(lang, "legal.lastReviewed", { date: reviewedDay }));
+    // No policy is in force yet, so the notice must not date one.
+    expect(PRIVACY_EFFECTIVE_DATE).toBeNull();
+    expect(notice.textContent).not.toContain(t(lang, "legal.privacy.effective", { date: "" }).replace(/\s*\.$/u, ""));
   });
 
   it.each(LEGAL_INSTRUMENTS)("renders $path with its version, pending status, the unpublished-text section and return links", (instrument) => {
@@ -120,23 +143,35 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
     // The route carries the sections the shared source lists (here the
     // statement that the text is not published yet), in the reader's locale.
     const main = screen.getByRole("main");
-    const headings = [...main.querySelectorAll("section[id^='legal-section-'] > h2")].map((node) => node.textContent);
+    // A schedule's indexed sections are table row groups. Headers label
+    // columns; only the section's own heading and body are instrument text.
+    const sections = [...main.querySelectorAll("section[id^='legal-section-'], tbody[id^='legal-section-']")];
+    const headings = sections.map(section => section.querySelector("h2").textContent);
     expect(headings).toEqual([...instrument.sections.map(([headingKey]) => t(lang, headingKey)), t(lang, "legal.instrument.acceptance.title")]);
-    for (const [, bodyKey] of instrument.sections) expect(main).toHaveTextContent(t(lang, bodyKey));
+    instrument.sections.forEach(([, bodyKey], index) => {
+      const content = sections[index].cloneNode(true);
+      content.querySelector("h2").remove();
+      content.querySelector("thead")?.remove();
+      expect(content.textContent).toBe(t(lang, bodyKey));
+    });
     expect(screen.getByText(t(lang, "legal.instrument.acceptance.body"))).toBeInTheDocument();
     expect(screen.getByRole("link", { name: t(lang, "legal.instrument.links.summary") })).toHaveAttribute("href", instrument.summaryPath);
     expect(screen.getByRole("link", { name: t(lang, "legal.instrument.links.changelog") })).toHaveAttribute("href", LEGAL_CHANGELOG_PATH);
     const contact = ["terms", "accessibility"].includes(instrument.summaryPage) ? CONTACTS.support : CONTACTS.owner;
-    expect(screen.getByRole("link", { name: contact.email })).toHaveAttribute("href", contact.href);
+    // The contact section links its address. Since #12774 an address the
+    // instrument's own text names is a link too, so the check reads the section.
+    expect(within(document.querySelector(".legal-page__contact")).getByRole("link", { name: contact.email })).toHaveAttribute("href", contact.href);
   });
 
   it("renders every published change with date, materiality and an instrument link", () => {
     render(localized(<LegalChangelogView />, lang));
     expect(screen.getByRole("heading", { level: 1, name: t(lang, "legal.changelog.title") })).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.className === "legal-page__notice"))
+      .toHaveTextContent(t(lang, "legal.lastReviewed", { date: reviewedDay }));
     for (const change of legalChangelog()) {
       const heading = screen.getByRole("heading", {
         level: 2,
-        name: `${t(lang, change.instrument.summaryTitleKey)} · ${t(lang, "legal.changelog.entry", { version: change.version, date: change.date })}`,
+        name: `${t(lang, change.instrument.summaryTitleKey)} · ${t(lang, "legal.changelog.entry", { version: change.version, date: displayDay(change.date) })}`,
       });
       const section = within(heading.closest("section"));
       const materiality = t(lang, change.material ? "legal.changelog.material" : "legal.changelog.notMaterial");
@@ -149,7 +184,7 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
     registry.instruments = LEGAL_INSTRUMENTS.map((entry) => publication(entry, "2.0.0", true));
     const view = render(localized(<LegalInstrumentView instrumentKey={LEGAL_INSTRUMENTS[0].key} />, lang));
     expect(screen.getByText((_, element) => element?.className === "legal-page__notice"))
-      .toHaveTextContent(t(lang, "legal.privacy.effective", { date: "2026-11-20" }));
+      .toHaveTextContent(t(lang, "legal.privacy.effective", { date: displayDay("2026-11-20") }));
     view.rerender(localized(<LegalInstrumentView instrumentKey={LEGAL_INSTRUMENTS[1].key} />, lang));
     expect(screen.getByRole("heading", {
       level: 1, name: t(lang, "legal.instrument.title", { name: t(lang, LEGAL_INSTRUMENTS[1].summaryTitleKey) }),
@@ -157,6 +192,23 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
     expect(screen.getByText((_, element) => element?.className === "legal-page__notice"))
       .toHaveTextContent(t(lang, "legal.instrument.version", { version: "2.0.0" }));
     expect(screen.getByRole("link", { name: t(lang, "legal.instrument.links.summary") })).toHaveAttribute("href", "/terms");
+  });
+
+  it("preserves registry date text that is not a calendar day", () => {
+    const date = "2026-11-20T14:30:00Z";
+    const entry = publication(LEGAL_INSTRUMENTS[0], "2.0.0", true, date);
+    registry.instruments = [entry];
+
+    const instrument = render(localized(<LegalInstrumentView instrumentKey={entry.key} />, lang));
+    expect(screen.getByText((_, element) => element?.className === "legal-page__notice"))
+      .toHaveTextContent(t(lang, "legal.privacy.effective", { date }));
+    instrument.unmount();
+
+    render(localized(<LegalChangelogView />, lang));
+    expect(screen.getByRole("heading", {
+      level: 2,
+      name: `${t(lang, entry.summaryTitleKey)} · ${t(lang, "legal.changelog.entry", { version: entry.version, date })}`,
+    })).toBeInTheDocument();
   });
 
   it("says plainly that a version which is not operative has no effective date", () => {
@@ -173,14 +225,13 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
     const main = screen.getByRole("main");
     const entries = main.querySelectorAll("section[id^='legal-section-']");
     expect(entries).toHaveLength(2);
-    expect(entries[0]).toHaveTextContent(t(lang, "legal.changelog.entry", { version: "2.0.0", date: "2026-11-20" }));
+    expect(entries[0]).toHaveTextContent(t(lang, "legal.changelog.entry", { version: "2.0.0", date: displayDay("2026-11-20") }));
     expect(entries[0]).toHaveTextContent(t(lang, "legal.changelog.material"));
     expect(entries[1]).toHaveTextContent(t(lang, "legal.changelog.notMaterial"));
-    // The route serves the current version only, so the older entry's link
-    // names the version it actually opens, not the 0.1.0 it sits under.
-    const olderLink = within(entries[1]).getByRole("link");
+    expect(entries[1]).toHaveTextContent(t(lang, "legal.changelog.entry", { version: "0.1.0", date: displayDay("2026-10-10") }));
+    const label = lang === "en" ? "Privacy — current version (2.0.0)" : "Privacidad — versión actual (2.0.0)";
+    const olderLink = within(entries[1]).getByRole("link", { name: label });
     expect(olderLink).toHaveAttribute("href", LEGAL_INSTRUMENTS[0].path);
-    expect(olderLink).toHaveTextContent(t(lang, "legal.summary.instrument.link", { name: t(lang, LEGAL_INSTRUMENTS[0].summaryTitleKey), version: "2.0.0" }));
   });
 
   it("names only unaccepted material changes and removes the notice after acceptance", () => {
@@ -204,7 +255,7 @@ describe.each(["en", "es"])("layered legal pages in %s", (lang) => {
 });
 
 describe("legal route edge states", () => {
-  it("keeps the deletion page's related links and effective date without an instrument", () => {
+  it("keeps the deletion page's related links without an instrument", () => {
     render(localized(<LegalView page="deletionRequest" />, "en"));
     expect(screen.getByRole("heading", { level: 1, name: t("en", "legal.deletionRequest.title") })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: t("en", "legal.deletionRequest.links.privacy") })).toHaveAttribute("href", "/privacy");
@@ -214,14 +265,14 @@ describe("legal route edge states", () => {
     // date), so the page states the review date and claims no effective date.
     expect(PRIVACY_EFFECTIVE_DATE).toBeNull();
     const notice = screen.getByText((_, element) => element?.className === "legal-page__notice");
-    expect(notice).toHaveTextContent(t("en", "legal.lastReviewed", { date: LEGAL_CONTENT_LAST_REVIEWED }));
+    expect(notice).toHaveTextContent(t("en", "legal.lastReviewed", { date: "Nov 15, 2026" }));
     expect(notice).not.toHaveTextContent(t("en", "legal.privacy.effective", { date: "" }).replace(/\s*\.$/, ""));
   });
 
   it("falls back to privacy summary content for an unknown page", () => {
     render(localized(<LegalView page="unknown" />, "en"));
     expect(screen.getByRole("heading", { level: 1, name: t("en", "legal.privacy.title") })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: CONTACTS.owner.email })).toHaveAttribute("href", CONTACTS.owner.href);
+    expect(within(document.querySelector(".legal-page__contact")).getByRole("link", { name: CONTACTS.owner.email })).toHaveAttribute("href", CONTACTS.owner.href);
   });
 
   it("says no address is published when Union Ground has no mailbox", async () => {
@@ -257,7 +308,7 @@ describe("legal route edge states", () => {
   it("uses the privacy contact for an instrument without a mapped contact", () => {
     registry.instruments = [{ ...LEGAL_INSTRUMENTS[0], summaryPage: "unknown" }];
     render(localized(<LegalInstrumentView instrumentKey={LEGAL_INSTRUMENTS[0].key} />, "en"));
-    expect(screen.getByRole("link", { name: CONTACTS.owner.email })).toHaveAttribute("href", CONTACTS.owner.href);
+    expect(within(document.querySelector(".legal-page__contact")).getByRole("link", { name: CONTACTS.owner.email })).toHaveAttribute("href", CONTACTS.owner.href);
   });
 
   it("stays silent before acceptance is known or once the material versions are held", () => {

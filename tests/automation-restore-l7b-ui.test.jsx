@@ -14,7 +14,7 @@ import { RetentionEnginePanel } from "../src/features/retention/RetentionEngineP
 import { downloadCoordinationExport, OrganizationCoordinationView } from "../src/views/OrganizationCoordinationView.jsx";
 import { buildCoordinationActor } from "../src/lib/mi1CoordinationWiring.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { catalogue } from "../src/lib/i18n.js";
+import { catalogue, t } from "../src/lib/i18n.js";
 import { automationRestoreCatalogue } from "../src/lib/i18n/automationRestore.js";
 import { XLSX_MIME } from "../src/lib/xlsxWorkbook.js";
 import { expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
@@ -46,18 +46,18 @@ function preEventConfig(overrides = {}) {
   };
 }
 
-function renderRecords({ config = preEventConfig(), records = [minutesRecord], lang = "en" } = {}) {
+function renderRecords({ config = preEventConfig(), records = [minutesRecord], lang = "en", saveError = null } = {}) {
   const client = {
     rpc: vi.fn(async (name) => {
       if (name === "get_institutional_records_workspace") return { data: { ...workspace, records }, error: null };
       if (name === "get_minutes_pre_event_notices") return { data: config, error: null };
-      if (name === "save_minutes_pre_event_notice") return { data: { recordId: "minutes-1", status: "scheduled" }, error: null };
+      if (name === "save_minutes_pre_event_notice") return { data: { recordId: "minutes-1", status: "scheduled" }, error: saveError };
       if (name === "clear_minutes_pre_event_notice") return { data: { recordId: "minutes-1", removed: true }, error: null };
       throw new Error(`Unexpected RPC: ${name}`);
     }),
   };
   const onNotice = vi.fn();
-  render(<LanguageProvider lang={lang}><InstitutionalRecordsPanel client={client} canStaff onNotice={onNotice} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}><InstitutionalRecordsPanel timeZone="America/New_York" client={client} canStaff onNotice={onNotice} /></LanguageProvider>);
   return { client, onNotice };
 }
 
@@ -89,6 +89,7 @@ describe("pre-meeting minutes notice", () => {
     }));
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Pre-meeting notice saved"));
   });
+
 
   it("sends a blank lead time as the organization default and removes an existing notice", async () => {
     const notice = { recordId: "minutes-1", eventId: "meeting-1", eventTitle: "General meeting", eventStartsAt: "2026-10-20T22:00:00.000Z", audience: "all_members", hoursBefore: null, status: "scheduled" };
@@ -244,7 +245,7 @@ describe("scheduled export parity in the coordination desk", () => {
   it("offers coordination records only while the switch is off, and the directory never to a coordinator", async () => {
     const { creator, onCreate } = renderDesk(coordinator, false);
     expect([...creator.getByLabelText("Dataset").options].map((option) => option.value)).toEqual(["coordination_records"]);
-    expect(creator.getByText(/appear here when an organization admin turns on scheduled dataset exports/)).toBeInTheDocument();
+    expect(creator.getByText(/appear here when an organization Admin turns on scheduled dataset exports/)).toBeInTheDocument();
     fireEvent.change(creator.getByLabelText("First run"), { target: { value: "2026-10-05T09:00" } });
     fireEvent.change(creator.getByLabelText("Title"), { target: { value: "Coordination export" } });
     fireEvent.click(creator.getByRole("button", { name: "Create" }));
@@ -257,7 +258,7 @@ describe("scheduled export parity in the coordination desk", () => {
     expect([...creator.getByLabelText("Dataset").options].map((option) => option.value)).not.toContain("members_directory");
   });
 
-  it("reads the organization switch for the desk from the member configuration", async () => {
+  it("reads the organization switch for the desk from the worker configuration", async () => {
     const client = {
       rpc: vi.fn(async (name) => {
         if (name === "get_member_organization_configuration") return { data: { switches: { "features.automation.scheduled_dataset_exports": true } }, error: null };
@@ -316,7 +317,7 @@ describe("retention default policies in the admin card", () => {
     expect(screen.queryByText("On by default")).not.toBeInTheDocument();
     expect(screen.getByText(/Suggested window: 365 days. Automatic deletion is off/)).toBeInTheDocument();
     expect(screen.getByText("AI assistant usage counters")).toBeInTheDocument();
-    expect(screen.getByText("Execution enabled")).toBeInTheDocument();
+    expect(screen.getByText("Deletion allowed")).toBeInTheDocument();
     expect(screen.getAllByText(/Suggested window: .* days. Automatic deletion is off/)).toHaveLength(2);
     expect(screen.queryByText(/Deleted after .* days by default/)).not.toBeInTheDocument();
   });

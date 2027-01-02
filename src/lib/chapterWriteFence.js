@@ -4,8 +4,10 @@
 // refused while a chapter switch is current, and a switch waits for every
 // write already submitted (switchChapterScope reads `pendingRef`), so a
 // switch can never overtake a write meant for the previous chapter.
+// What a write refused during a switch says, for a page to put into words.
+export const CHAPTER_SWITCH_IN_PROGRESS = "Chapter switch in progress";
 export async function fencedChapterWrite(transitionRef, pendingRef, start) {
-  if (transitionRef.current?.operation.isCurrent()) throw new Error("Chapter switch in progress");
+  if (transitionRef.current?.operation.isCurrent()) throw new Error(CHAPTER_SWITCH_IN_PROGRESS);
   const request = start();
   pendingRef.current.add(request);
   try {

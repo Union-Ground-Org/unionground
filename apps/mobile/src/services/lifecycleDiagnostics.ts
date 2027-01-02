@@ -98,6 +98,9 @@ export const LIFECYCLE_STEPS = [
   'handoff-invalidated',
   'handoff-taken',
   'handoff-phase',
+  // #13716: a staged file kept through a session check, then given back.
+  'handoff-held',
+  'handoff-restored',
   'panel-mounted',
   'panel-unmounted',
   'capture',

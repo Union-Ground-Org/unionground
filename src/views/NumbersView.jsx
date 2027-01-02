@@ -1,34 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Lightbulb, Trash2 } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { countKey, dateTimeFormat } from "../lib/i18n.js";
+import { rightsLessonTopicLabel } from "../data/rightsLabels.js";
+import { countKey, localeFor } from "../lib/i18n.js";
 import { caseTypeLabel } from "../lib/caseRowLine.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import "../lib/i18n/features/csvExportsStrings.js";
-import { csvEscape } from "../lib/caseExport.js";
+import { csvEscape } from "../lib/csvEscape.js";
 import { WORKLOAD_CATEGORY_KEYS } from "../lib/workloadCategories.js";
 import { hasOriginalWorkloadCounts } from "../lib/workloadConfiguration.js";
+import { homeViewerTimeZone } from "../lib/homeFeed.js";
+import { useGroupTimeZones } from "../lib/groupTimeZones.js";
+import { workloadLogDate } from "../lib/workloadLogDate.js";
 import { MemberReportCard } from "../features/analytics/ui/MemberReportCard.jsx";
-import { healthBandThresholds } from "../lib/configurableThresholds.js";
+import { MemberReportExplanation } from "../features/analytics/ui/MemberReportExplanation.jsx";
 import AltPageKpis from "../alt/AltPageKpis.jsx";
 import { Icon as AltIcon } from "../alt/icons.jsx";
 import { TakePartHero } from "../alt/takepart/TakePartHero.jsx";
 import { BarChart, DataTable, HBars } from "../alt/takepart/charts.jsx";
 import { UnionStatistics } from "../alt/takepart/UnionStatistics.jsx";
 import { quorumTurnoutText } from "../lib/quorumTurnout.js";
+import { sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
 import { ArrivalCount, ChartArrival, arriveAt } from "../components/ChartArrival.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
 import "../lib/i18n/features/altTakePartStrings.js";
+import "./fern-numbers-pulse.css";
 
 // "My reports" (prototype page id `mreports`): a personal analytics dashboard
 // of the member's own stats, rendered as a customizable card grid with a
 // build-a-chart composer and a per-card drill-in detail panel. Every figure on
 // this screen is derived from data the app already loads for this member —
-// weekly goal + day activity, voting participation (plan items), action
-// counts, cases, workload logs, and learning progress. There is no points or
-// tier card: Union Ground has no points economy. Nothing here is invented:
-// where the prototype shows a series the client payload does not carry
-// (per-kind action breakdown), the card degrades to the real figures it does
-// have.
+// points/tier (rewards summary), weekly goal + day activity, voting
+// participation (plan items), action counts, cases, workload logs, and
+// learning progress. Nothing here is invented: where the prototype shows a
+// series the client payload does not carry (per-week points history, per-kind
+// action breakdown), the card degrades to the real figures it does have.
+const LEARNING_GUIDE_PREVIEW_LIMIT = 5;
 
 // Match the member namespacing used by the device-parity rail preferences.
 // A missing identity gets no persistent fallback rather than a shared key.
@@ -56,7 +63,7 @@ function writeStored(key, value) {
   }
 }
 
-const ROW_COLORS = ["var(--green)", "var(--gold)", "var(--terra)", "var(--sg-color-case)"];
+const ROW_COLORS = ["var(--chart-series-1)", "var(--chart-series-2)", "var(--chart-series-3)", "var(--sg-theme-chart-4)", "var(--sg-theme-chart-5)", "var(--sg-theme-chart-6)"];
 
 // Bars scale 6..36px against the series max, exactly like the prototype's
 // `_sparkOf`; `valText` overrides the numeric value in tooltips/history (the
@@ -73,14 +80,22 @@ function sparkOf(points, bg) {
   }));
 }
 
-function buildCards(data, t, lang) {
+function sparkMarkStyle(bar, index, height = bar.h) {
+  const mark = bar.v === 0
+    ? { background: "none", boxShadow: "inset 0 0 0 1px var(--border)" }
+    : { background: bar.bg };
+  return arriveAt(index, { height: `${height}px`, ...mark });
+}
+
+function buildCards(data, t, lang, viewerZone) {
   const metrics = data.metrics ?? {};
   const rewards = data.rewards ?? null;
   const weekly = data.weekly ?? null;
   const weekDays = Array.isArray(data.weekDays) ? data.weekDays : [];
   const planItems = Array.isArray(data.planItems) ? data.planItems : [];
   const lessons = data.rights?.lessonRecords ?? [];
-  const entries = (data.workload?.entries ?? []).filter(hasOriginalWorkloadCounts);
+  const workloadHistory = (data.workload?.entries ?? []).map((entry) => entry.timeZone ? entry : { ...entry, timeZone: viewerZone });
+  const entries = workloadHistory.filter(hasOriginalWorkloadCounts);
   const cards = [];
   const byMetric = {};
 
@@ -92,7 +107,8 @@ function buildCards(data, t, lang) {
       tag: t("reports.tagThisWeek"),
       big: `${weekly.done ?? 0}/${weekly.goal ?? 0}`,
       delta: remaining === 0 ? t("reports.weeklyMet") : t("reports.weeklyToGo", { count: remaining }),
-      sub: t("reports.weeklySub"),
+      sub: t("reports.weeklySub", { workload: t("nav.workload"), history: t("workload.tab.history") }),
+      hasData: weekly.done > 0 || weekDays.some((day) => day.active),
       spark: sparkOf(weekDays.map((day) => ({ v: day.active ? 1 : 0, label: day.label, valText: day.active ? "✓" : "—" })), "var(--gold)"),
       sparkFrom: weekDays[0]?.label ?? "",
       sparkTo: weekDays[weekDays.length - 1]?.label ?? "",
@@ -121,6 +137,7 @@ function buildCards(data, t, lang) {
       big: t("reports.votingBig", { cast, total: votable.length }),
       delta: `${Math.round((100 * cast) / votable.length)}%`,
       sub: t("reports.votingSub"),
+      hasData: true,
       rows: rows.length ? rows : null,
     };
     cards.push(card);
@@ -128,16 +145,18 @@ function buildCards(data, t, lang) {
   }
 
   if (metrics.tasksDone != null || rewards?.actionsYtd != null) {
-    const week = metrics.tasksDone ?? 0;
+    const week = metrics.tasksDone ?? null;
     const ytd = rewards?.actionsYtd ?? null;
     const card = {
       key: "actions",
       title: t("reports.actionsTitle"),
       tag: ytd != null ? t("reports.tagYtd") : t("reports.tag7d"),
       big: String(ytd ?? week),
-      delta: week > 0 ? `▲ ${week}` : "",
-      sub: t("reports.actionsSub"),
-      big7d: String(week),
+      delta: "",
+      sub: t(ytd != null ? "reports.actionsPointsSub" : "reports.actionsSub"),
+      foot: ytd != null && week != null ? t("reports.actionsRecentCount", { count: week }) : null,
+      hasData: week > 0 || ytd > 0,
+      big7d: week != null ? String(week) : null,
       bigYtd: ytd != null ? String(ytd) : null,
     };
     cards.push(card);
@@ -154,6 +173,8 @@ function buildCards(data, t, lang) {
       big: t(countKey("reports.casesBigOpen", metrics.openCases ?? 0), { count: metrics.openCases ?? 0 }),
       delta: t("reports.casesDelta", { count: metrics.resolvedCases ?? 0 }),
       sub: t("reports.casesSub"),
+      hasData: metrics.casesHandled > 0 || metrics.openCases > 0 || metrics.resolvedCases > 0
+        || caseTypes.some((item) => item.value > 0),
       rows: caseTypes.length
         ? caseTypes.map((item, index) => ({ label: caseTypeLabel(item.label, t), w: Math.round((100 * item.value) / max), val: String(item.value), color: ROW_COLORS[index % ROW_COLORS.length] }))
         : null,
@@ -165,23 +186,33 @@ function buildCards(data, t, lang) {
     // Logged workload — the member's own private ledger entries. Each bar is
     // one submitted log's total item count; entries arrive newest-first.
     const totals = entries.map((entry) => WORKLOAD_CATEGORY_KEYS.reduce((sum, key) => sum + entry.counts[key], 0));
-    const recent = entries.slice(0, 8).map((entry, index) => {
-      const date = new Date(entry.createdAt || "");
-      const label = Number.isNaN(date.getTime()) ? "" : dateTimeFormat(lang, { month: "short", day: "numeric", timeZone: "America/New_York" }).format(date);
-      return { entry, label, total: totals[index] };
-    }).reverse();
+    const recent = entries.slice(0, 8).map((entry, index) => ({
+      entry, label: workloadLogDate(entry, lang, undefined, { year: "numeric" }), total: totals[index],
+    })).reverse();
     const average = totals.reduce((sum, value) => sum + value, 0) / totals.length;
+    const scope = entries.length < workloadHistory.length
+      ? t("reports.workloadScope", { count: entries.length, total: workloadHistory.length }) : "";
+    const newerHistoryDay = entries[0] !== workloadHistory[0] ? workloadLogDate(workloadHistory[0], lang, "short", { year: "numeric" }) : "";
+    const scopeFoot = newerHistoryDay ? `${scope} ${t("reports.workloadLatest", { date: newerHistoryDay })}` : scope;
+    const sparkFoot = recent.length < entries.length
+      ? `${scopeFoot} ${t("reports.workloadChartWindow", { count: recent.length })}`.trim()
+      : scopeFoot;
     const card = {
       key: "hours",
       title: t("reports.workloadTitle"),
       tag: t("reports.tagPerLog"),
-      big: Number.isInteger(average) ? String(average) : average.toFixed(1),
-      delta: t("reports.workloadDelta", { count: entries.length }),
+      big: new Intl.NumberFormat(localeFor(lang), { maximumFractionDigits: 1 }).format(average),
+      delta: t(countKey("reports.workloadDelta", entries.length), { count: entries.length }),
       sub: t("reports.workloadSub"),
-      spark: sparkOf(recent.map((row) => ({ v: row.total, label: row.label })), "var(--terra)"),
-      sparkFrom: recent[0]?.label ?? "",
-      sparkTo: t("reports.latest"),
-      foot: t("reports.workloadFoot"),
+      hasData: true,
+      spark: sparkOf(recent.map((row) => ({ v: row.total, label: row.label })), ROW_COLORS[0]),
+      // The axis ends at the newest charted log. History can have a more
+      // recent submission that lacks the complete counts a bar needs.
+      sparkFrom: recent.length > 1 ? recent[0].label : "",
+      sparkTo: recent[recent.length - 1]?.label ?? "",
+      foot: sparkFoot || t("reports.workloadFoot"),
+      scopeFoot,
+      sparkFoot,
     };
     cards.push(card);
     byMetric.hours = card;
@@ -197,10 +228,12 @@ function buildCards(data, t, lang) {
       big: `${totalSteps ? Math.round((100 * doneSteps) / totalSteps) : 0}%`,
       delta: "",
       sub: t("reports.learnSub"),
-      rows: lessons.slice(0, 5).map((lesson) => {
+      hasData: doneSteps > 0,
+      guideListNote: t("reports.learnListLimit", { limit: LEARNING_GUIDE_PREVIEW_LIMIT }),
+      rows: lessons.slice(0, LEARNING_GUIDE_PREVIEW_LIMIT).map((lesson) => {
         const steps = lesson.steps?.length ?? 0;
         const pct = steps ? Math.round((100 * Math.min(lesson.completedSteps?.length ?? 0, steps)) / steps) : 0;
-        return { label: lesson.label, w: pct, val: pct >= 100 ? "✓" : pct > 0 ? `${pct}%` : "—", color: pct >= 100 ? "var(--green)" : "var(--gold)" };
+        return { label: rightsLessonTopicLabel(lesson, t), w: pct, val: pct >= 100 ? "✓" : pct > 0 ? `${pct}%` : "—", color: pct >= 100 ? "var(--green)" : "var(--gold)" };
       }),
     });
   }
@@ -228,10 +261,13 @@ function materializeCustom(custom, byMetric, t) {
   if (kind === "rows" && !base.rows) kind = base.spark ? "spark" : "stat";
   let big = base.big;
   let windowTag = base.tag;
+  let scopeFoot = base.scopeFoot;
   if (custom.metric === "actions") {
+    scopeFoot = base.sub;
     if (custom.range === "recent" && base.big7d != null) {
       big = base.big7d;
       windowTag = t("reports.tag7d");
+      scopeFoot = t("reports.actionsSub");
     } else if (custom.range !== "recent" && base.bigYtd != null) {
       big = base.bigYtd;
       windowTag = t("reports.tagYtd");
@@ -245,11 +281,12 @@ function materializeCustom(custom, byMetric, t) {
     big,
     delta: base.delta,
     sub: t("reports.customSub"),
+    hasData: custom.metric === "actions" ? Number(big) > 0 : base.hasData,
     spark: kind === "spark" ? base.spark : null,
     sparkFrom: base.sparkFrom,
     sparkTo: base.sparkTo,
     rows: kind === "rows" ? base.rows : null,
-    foot: null,
+    foot: (kind === "spark" ? base.sparkFoot : scopeFoot) || null,
   };
 }
 
@@ -258,21 +295,24 @@ function materializeCustom(custom, byMetric, t) {
 // ScreenHeader of its own — it opens with the prototype's in-page `.ph` block
 // (title + one-line subtitle on the left, the Customize button on the right),
 // which reads correctly under the mobile bar and inside the desktop rail shell.
-export function NumbersView({ alt = false, onOpenHome = null, data, onSavePreferences = null, onExport = null, statsClient = null }) {
+export function NumbersView({ alt = false, onOpenHome = null, data, onSavePreferences = null, onExport = null, statsClient = null, onRetryReport = null, reportClient = null, reportSessionKey = null }) {
   const memberId = data?.member?.id ?? null;
-  return <MemberNumbersView key={memberId || "no-member"} alt={alt} onOpenHome={onOpenHome} data={data} memberId={memberId} onSavePreferences={onSavePreferences} onExport={onExport} statsClient={statsClient} />;
+  return <MemberNumbersView key={memberId || "no-member"} alt={alt} onOpenHome={onOpenHome} data={data} memberId={memberId} onSavePreferences={onSavePreferences} onExport={onExport} statsClient={statsClient} onRetryReport={onRetryReport} reportClient={reportClient} reportSessionKey={reportSessionKey} />;
 }
 
 // The alternate shell paints with its own palette (design.css): the classic
 // row and spark colours map onto the prototype's chart colours.
 const ALT_COLORS = { "var(--green)": "var(--ug-hero)", "var(--gold)": "var(--ug-act)", "var(--terra)": "var(--ug-terra)", "var(--sg-color-case)": "var(--ug-case)" };
-const altColor = (color) => ALT_COLORS[color] ?? "var(--ug-hero)";
+const altColor = (color) => ALT_COLORS[color] ?? color ?? "var(--ug-hero)";
 
-function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onSavePreferences = null, onExport = null, statsClient = null }) {
+function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onSavePreferences = null, onExport = null, statsClient = null, onRetryReport = null, reportClient = null, reportSessionKey = null }) {
   // `lang` is the language the shell has loaded and is rendering, not the
   // member's saved one: when the Spanish chunk failed the shell stays English,
   // and the report card (which keeps its own label table) must stay English too.
   const { t, lang } = useLang();
+  const explanation = <MemberReportExplanation client={reportClient} organizationId={data.member?.organizationId}
+    memberId={memberId} sessionKey={reportSessionKey} lang={lang} />;
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const serverPrefs = data.reportPreferences || {};
   const reportPreferencesUnavailable = data.reportPreferencesUnavailable === true;
   const hiddenKey = memberReportStorageKey(memberId, "hidden");
@@ -324,7 +364,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
   }, [serverPrefsKey, savedLayoutGone]);
   const [detailKey, setDetailKey] = useDeviceParityState("numbers.detailKey", null);
   const [pick, setPick] = useDeviceParityState("numbers.pick", { metric: "", kind: "spark", range: "recent" });
-  const [saveError, setSaveError] = useState("");
+  const [saveFailed, setSaveFailed] = useState(null); // the words for a save that was not kept
   // Alternate shell: which cards show their table view (the prototype's
   // "Show table" switch on every chart).
   const [altTables, setAltTables] = useState({});
@@ -337,15 +377,36 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
     writeStored(customKey, custom);
   }, [custom, customKey]);
 
-  const { cards, byMetric, builderMetrics } = useMemo(() => buildCards(data, t, lang), [data, t, lang]);
+  const viewerZone = homeViewerTimeZone(useGroupTimeZones()?.zones, data.member?.chapterId);
+  const { cards, byMetric, builderMetrics } = useMemo(() => buildCards(data, t, lang, viewerZone), [data, t, lang, viewerZone]);
 
   const customCards = custom.map((item) => materializeCustom(item, byMetric, t)).filter(Boolean);
   const unorderedCards = [...cards, ...customCards];
   const orderIndex = new Map(order.map((key, index) => [key, index]));
   const allCards = [...unorderedCards].sort((a, b) => (orderIndex.get(a.key) ?? 999) - (orderIndex.get(b.key) ?? 999));
   const visibleCards = allCards.filter((card) => !hidden[card.key]);
+  const canExportReports = visibleCards.some((card) => card.hasData);
   const hiddenCards = allCards.filter((card) => hidden[card.key]);
   const detail = detailKey ? allCards.find((card) => card.key === detailKey) : null;
+  const workloadChartNote = data.workload?.entries?.length > 0 && !byMetric.hours && !hidden.hours
+    ? t("reports.workloadChartMissingCounts") : null;
+  const metrics = data.metrics ?? {};
+  const figures = fern ? [
+    ["cases", metrics.casesHandled],
+    ["openCases", metrics.openCases],
+    ["resolved", metrics.resolvedCases],
+    ["actions", metrics.tasksDone],
+  ].filter(([key, value]) => Number.isFinite(value) && (alt || !hidden[key === "actions" ? "actions" : "cases"])) : [];
+  const overview = figures.length > 0 && (
+    <ChartArrival as="dl" name="fern-numbers-overview" className="fern-numbers-figures">
+      {figures.map(([key, value], index) => (
+        <div key={key}>
+          <dt>{t(`altShell.kpi_${key}`)}</dt>
+          <dd><ArrivalCount value={value} index={index} /></dd>
+        </div>
+      ))}
+    </ChartArrival>
+  );
 
   const activeMetric = builderMetrics.some((metric) => metric.id === pick.metric) ? pick.metric : builderMetrics[0]?.id;
   const kinds = [
@@ -366,7 +427,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
     writeStored(customKey, nextCustom);
     try {
       if (reportPreferencesUnavailable) {
-        setSaveError(t("reports.saveFailed"));
+        setSaveFailed("reports.saveFailed");
         return;
       }
       if (onSavePreferences) {
@@ -375,9 +436,10 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
           .finally(() => { pendingSaves.current -= 1; });
         await saveQueue.current;
       }
-      setSaveError("");
+      setSaveFailed(null);
+    } catch (error) {
+      setSaveFailed(sharedDemoPracticeRefusalKey(error) ?? "reports.saveFailed");
     }
-    catch (error) { setSaveError(error?.message || t("reports.saveFailed")); }
   }
 
   function hideCard(card) {
@@ -423,6 +485,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
   }
 
   function exportReports() {
+    if (!canExportReports) return;
     const rows = visibleCards.map((card) => ({ key: card.key, title: card.title, period: card.tag, value: card.big, detail: card.sub }));
     if (onExport) { onExport(rows); return; }
     // Spreadsheet programs execute cells beginning =,+,-,@ as formulas, and
@@ -500,11 +563,12 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
           {card.delta ? <span>{card.delta}</span> : null}
         </div>
         <p className="reports-card__sub">{card.sub}</p>
+        {card.guideListNote && <p className="reports-card__sub" role="status">{card.guideListNote}</p>}
         {card.spark ? (
           <>
             <div className="reports-spark">
               {card.spark.map((bar, index) => (
-                <span key={index} className="arrive-y" title={bar.tip} style={arriveAt(index, { height: `${bar.h}px`, background: bar.bg })} />
+                <span key={index} className="arrive-y" title={bar.tip} style={sparkMarkStyle(bar, index)} />
               ))}
             </div>
             <div className="reports-spark__axis"><span>{card.sparkFrom}</span><span>{card.sparkTo}</span></div>
@@ -581,6 +645,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
           </div>
           <ChartArrival name={`reports:alt:${card.key}:big`} className="ug-ta-big"><b className="ug-tnum"><ArrivalCount value={card.big} /></b>{card.delta ? <span>{card.delta}</span> : null}</ChartArrival>
           <p className="ug-ta-muted">{card.sub}</p>
+          {card.guideListNote && <p className="ug-ta-muted" role="status">{card.guideListNote}</p>}
           {card.spark ? <BarChart name={`reports:alt:${card.key}:spark`} bars={card.spark} color={altColor(card.spark[0]?.bg)} label={card.title} showAxis={card.spark.every((bar) => bar.val === String(bar.v))} /> : null}
           {card.rows ? <HBars name={`reports:alt:${card.key}:rows`} rows={card.rows.map((row) => ({ ...row, color: altColor(row.color) }))} /> : null}
           {history.length ? <div id={`ug-report-table-${card.key}`} hidden={!altTables[card.key]}><DataTable head={tableHead} rows={history} /></div> : null}
@@ -600,7 +665,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
     );
 
     return (
-      <div className="ug-ta-page ug-ta-stats">
+      <div className="ug-ta-page ug-ta-stats fern-numbers">
         <TakePartHero
           crumb={t("reports.title")}
           lead={t("altTakePart.statsH1Lead")}
@@ -612,10 +677,13 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
             <button type="button" className={`ug-btn ug-btn-sm ${edit ? "ug-btn-dark" : "ug-btn-soft"}`} onClick={() => setEdit((value) => !value)}>
               {edit ? t("reports.doneEditing") : t("reports.customize")}
             </button>
-            <button type="button" className="ug-btn ug-btn-soft ug-btn-sm" onClick={exportReports}><AltIcon name="download" />{t("reports.export")}</button>
+            {canExportReports
+              ? <button type="button" className="ug-btn ug-btn-soft ug-btn-sm" onClick={exportReports}><AltIcon name="download" />{t("reports.export")}</button>
+              : <p className="ug-ta-muted" role="status">{t("reports.emptyExport")}</p>}
           </div>
+          {overview}
         </TakePartHero>
-        <AltPageKpis view="numbers" data={data} />
+        {!fern && <AltPageKpis view="numbers" data={data} />}
         <section className="ug-wrap ug-ta-stack" aria-label={t("reports.title")}>
           {edit ? (
             <div className="ug-note ug-warn ug-ta-editbar">
@@ -629,11 +697,12 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
                     ))}
                   </span>
                 ) : null}
-                {saveError ? <span className="ug-ta-err" role="alert">{saveError}</span> : null}
+                {saveFailed ? <span className="ug-ta-err" role="alert">{t(saveFailed)}</span> : null}
               </span>
             </div>
           ) : null}
-          <div className="ug-legacy ug-ta-legacy"><MemberReportCard value={data.reportCard} lang={lang} healthBands={healthBandThresholds(data.organizationConfiguration)} /></div>
+          <div className="ug-legacy ug-ta-legacy"><MemberReportCard value={data.reportCard} unavailable={data.reportCardUnavailable} onRetry={onRetryReport} lang={lang}>{explanation}</MemberReportCard></div>
+          {workloadChartNote && <div className="ug-note" role="status"><AltIcon name="info" /><span>{workloadChartNote}</span></div>}
           {visibleCards.length > 0
             ? <div className="ug-grid-2 ug-ta-reports">{visibleCards.map(reportPanel)}</div>
             : <div className="ug-empty"><b>{t("altTakePart.statsAllHiddenTitle")}</b>{t("reports.allHidden")}</div>}
@@ -661,6 +730,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
               {pickRow("chart", t("reports.chart"), kinds, pick.kind, (value) => setPick((previous) => ({ ...previous, kind: value })))}
               {pickRow("range", t("reports.range"), ranges, pick.range, (value) => setPick((previous) => ({ ...previous, range: value })))}
               <button type="button" className="ug-btn ug-btn-dark ug-btn-sm ug-ta-gap" onClick={addChart}><AltIcon name="plus" />{t("reports.addChart")}</button>
+              {!edit && saveFailed ? <p className="ug-ta-err" role="alert">{t(saveFailed)}</p> : null}
             </div>
           ) : null}
           <div className="ug-note"><AltIcon name="info" /><span>{t("altTakePart.statsHowWeCount")}</span></div>
@@ -670,17 +740,19 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
   }
 
   return (
-    <div className="screen screen--reports">
+    <div className="screen screen--reports fern-numbers">
       <div className="reports-body">
         <header className="reports-lead">
           <div className="reports-lead__copy">
             <h1 className="reports-lead__title">{t("reports.title")}</h1>
-            <p>{t("reports.subtitle")}</p>
           </div>
           <button type="button" className={`reports-customize${edit ? " is-on" : ""}`} onClick={() => setEdit((value) => !value)}>
             {edit ? t("reports.doneEditing") : `⚙ ${t("reports.customize")}`}
           </button>
-          <button type="button" className="reports-customize" onClick={exportReports}>{t("reports.export")}</button>
+          {canExportReports
+            ? <button type="button" className="reports-customize" onClick={exportReports}>{t("reports.export")}</button>
+            : <p className="reports-empty" role="status">{t("reports.emptyExport")}</p>}
+          {overview}
         </header>
         {edit && (
           <div className="reports-editbar">
@@ -688,10 +760,11 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
             {hiddenCards.map((card) => (
               <button key={card.key} type="button" className="reports-editbar__chip" aria-label={t("reports.restore", { title: card.title })} onClick={() => showCard(card.key)}>＋ {card.title}</button>
             ))}
-            {saveError && <span role="alert">{saveError}</span>}
+            {saveFailed && <span role="alert">{t(saveFailed)}</span>}
           </div>
         )}
-        {!detail && <MemberReportCard value={data.reportCard} lang={lang} healthBands={healthBandThresholds(data.organizationConfiguration)} />}
+        {!detail && <MemberReportCard value={data.reportCard} unavailable={data.reportCardUnavailable} onRetry={onRetryReport} lang={lang}>{explanation}</MemberReportCard>}
+        {!detail && workloadChartNote && <p className="reports-empty" role="status">{workloadChartNote}</p>}
         {detail ? (
           <ChartArrival as="section" name={`reports:detail:${detail.key}`} className="reports-detail">
             <button type="button" className="reports-detail__back" onClick={() => setDetailKey(null)}><span aria-hidden="true">‹ </span>{t("reports.allReports")}</button>
@@ -704,7 +777,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
             {detail.spark ? (
               <div className="reports-detail__spark">
                 {detail.spark.map((bar, index) => (
-                  <span key={index} className="arrive-y" title={bar.tip} style={arriveAt(index, { height: `${Math.round(bar.h * 2.6)}px`, background: bar.bg })} />
+                  <span key={index} className="arrive-y" title={bar.tip} style={sparkMarkStyle(bar, index, Math.round(bar.h * 2.6))} />
                 ))}
               </div>
             ) : null}
@@ -754,6 +827,7 @@ function MemberNumbersView({ alt = false, onOpenHome = null, data, memberId, onS
                       <button key={id} type="button" aria-pressed={pick.range === id} className={`reports-pill${pick.range === id ? " is-on is-on--gold" : ""}`} onClick={() => setPick((previous) => ({ ...previous, range: id }))}>{label}</button>
                     ))}
                     <button type="button" className="reports-add" onClick={addChart}>＋ {t("reports.addChart")}</button>
+                    {!edit && saveFailed && <p role="alert">{t(saveFailed)}</p>}
                   </div>
                 </div>
               </section>

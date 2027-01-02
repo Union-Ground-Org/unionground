@@ -199,7 +199,45 @@ describe("member case full-text search migration", () => {
     // #7663 (stewards_require_unit_with_carry_over) re-declares it with the
     // steward unit rule and re-emits private.search_member_cases with it; the
     // live half of this file proves the two forms still agree.
-    expect(declaring[declaring.length - 1]).toMatch(/_stewards_require_unit_with_carry_over\.sql$/);
+    expect(declaring.at(-5)).toMatch(/_stewards_require_unit_with_carry_over\.sql$/);
+    // #9491 S3 (steward_group_anchors_reach_chapters) re-declares it once more, adding only the
+    // Steward group anchor arm beside the scoped-membership arm.
+    expect(declaring.at(-4)).toMatch(/_steward_group_anchors_reach_chapters\.sql$/);
+    expect(declaring.at(-3)).toMatch(/_acting_officers\.sql$/);
+    // #9491 (10A) re-declares it, asking the same anchor arm for the caller's role instead of the
+    // Steward's alone.
+    expect(declaring.at(-2)).toMatch(/_officer_reach_and_settings_follow_group_chain\.sql$/);
+    // #15854 re-declares it last, adding only the arm for a coordinator of the whole chapter.
+    expect(declaring.at(-1)).toMatch(/_cases_follow_their_own_chapter\.sql$/);
+    const predicate = (migration) => fnBody(loadMigrationSql(migration), "public.staff_can_see_user").split("$function$")[1];
+    expect(predicate("acting_officers")).toBe(predicate("steward_group_anchors_reach_chapters")
+      .replaceAll("public.member_role_chapters", "private.effective_chapter_roles")
+      .replaceAll("private.chapter_role_scopes", "private.effective_chapter_scopes"));
+    expect(predicate("officer_reach_and_settings_follow_group_chain")).toBe(predicate("acting_officers")
+      .replace(`(p_role='steward' and exists(select 1 from private.group_anchor_chapters((select auth.uid())) anchor`,
+        "exists(select 1 from private.group_anchor_chapters((select auth.uid()),p_role) anchor")
+      .replace("private.chapter_scoped_role_allows(anchor.chapter_id,'steward',p_target,false)))", "private.chapter_scoped_role_allows(anchor.chapter_id,p_role,p_target,false))"));
+    const chapterCoordinatorArm = `              -- #15854: a coordinator of a whole chapter sees its active
+              -- members, as a coordinator of one unit does. The other roles
+              -- keep their rule.
+              or (p_role='coordinator' and exists (
+                select 1 from public.member_chapter_memberships member
+                join public.chapters home on home.id = member.chapter_id and home.organization_id = target_chapter.organization_id
+                join public.organization_memberships om on om.user_id = member.user_id
+                  and om.organization_id = home.organization_id and om.status = 'active'
+                where member.user_id = p_target and member.status = 'active'
+                  and private.member_has_chapter_role(home.id, array[p_role])))
+`;
+    expect(predicate("cases_follow_their_own_chapter")).toContain(chapterCoordinatorArm);
+    expect(predicate("cases_follow_their_own_chapter").replace(chapterCoordinatorArm, ""))
+      .toBe(predicate("officer_reach_and_settings_follow_group_chain"));
+    const anchorArm = `              -- #9491 S3: the detail twin of private.chapter_scoped_member_ids' anchor arm.
+              or (p_role='steward' and exists(select 1 from private.group_anchor_chapters((select auth.uid())) anchor
+                where anchor.organization_id=target_chapter.organization_id
+                  and private.chapter_scoped_role_allows(anchor.chapter_id,'steward',p_target,false)))
+`;
+    expect(fnBody(loadMigrationSql("steward_group_anchors_reach_chapters"), "public.staff_can_see_user").replace(anchorArm, ""))
+      .toBe(fnBody(loadMigrationSql("stewards_require_unit_with_carry_over"), "public.staff_can_see_user"));
     // #7206 (20261106221000) re-declares it only to run the same query from
     // PL/pgSQL (cached plan): its query is word for word the 20261102005607
     // predicate, so the lift above still describes the live helper.

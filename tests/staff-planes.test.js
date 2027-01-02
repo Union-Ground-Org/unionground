@@ -3,7 +3,7 @@
 // the security shape of the migration text plus the one client invariant that
 // makes the widening safe (loadMemberApp self-scoping).
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fnBody, loadMigrationSql, migrationFiles } from "./helpers/migration.js";
 
 // Text pins are a tripwire, not a proof: they assert what THIS MIGRATION SAYS,
@@ -232,6 +232,56 @@ describe("staff plane loaders", () => {
     }
   });
 
+  // #16112: the member moved to another chapter, so the profile is closed to the case's own coordinator.
+  it("names a moved member by the name on the case, and asks for it only where the profile gives none", async () => {
+    const { loadCoordinatorDesk, loadCoordinatorCase } = await import("../src/lib/memberApi.js");
+    const row = (id, user) => ({ id, user_id: user, reference: id, title: "T", case_type: "", articles: "", step: "Step 1", status: "active", deadline: null, created_at: "", updated_at: "" });
+    const asked = [];
+    const clientWith = (details) => ({
+      from: (table) => ({ ...builder({ data: table === "member_profiles" ? [{ id: "u1", full_name: "Ada Union", initials: "AU" }] : [], error: null }),
+        ...(table === "member_cases" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row("c2", "u2"), error: null }) }) }) } : {}) }),
+      rpc: async (name, args) => {
+        if (name === "list_coordinator_cases") return { data: [row("c1", "u1"), row("c2", "u2"), row("c3", "u3")], error: null };
+        if (name !== "casework_desk_case_details") return { data: [], error: null };
+        asked.push(args);
+        return details();
+      },
+    });
+    const names = async (client) => (await loadCoordinatorDesk(client)).cases.map((item) => [item.memberName, item.memberInitials]);
+    const answer = () => ({ data: [{ caseId: "c2", memberName: "élan van Dyk" }, { caseId: "c3", memberName: null }], error: null });
+    expect(await names(clientWith(answer))).toEqual([["Ada Union", "AU"], ["élan van Dyk", "ÉV"], ["Worker", "M"]]);
+    expect(asked).toEqual([{ p_case_ids: ["c2", "c3"] }]);
+    expect((await loadCoordinatorCase(clientWith(answer), "c2")).memberName).toBe("élan van Dyk");
+    // The desk opens when that read is refused or never arrives, and does not call it "not given" (#16739).
+    for (const broken of [() => ({ data: null, error: { code: "42501" } }), () => { throw new TypeError("Failed to fetch"); }]) {
+      expect(await names(clientWith(broken))).toEqual([["Ada Union", "AU"], ["Name unavailable", "?"], ["Name unavailable", "?"]]);
+    }
+  });
+
+  it("opens the desk without that name when the read of it hangs, long before the desk's own limit", async () => {
+    const { loadCoordinatorDesk } = await import("../src/lib/memberApi.js");
+    const { CASE_NAMES_DEADLINE_MS } = await import("../src/lib/caseDeskApi.js");
+    const { SHELL_LOAD_DEADLINE_MS } = await import("../src/lib/loadDeadline.js");
+    expect(CASE_NAMES_DEADLINE_MS).toBeLessThanOrEqual(SHELL_LOAD_DEADLINE_MS / 3);
+    vi.useFakeTimers();
+    try {
+      const hanging = vi.fn(() => new Promise(() => {}));
+      const opened = vi.fn();
+      loadCoordinatorDesk({
+        from: () => builder({ data: [], error: null }),
+        rpc: (name) => (name === "casework_desk_case_details" ? hanging()
+          : Promise.resolve({ data: name === "list_coordinator_cases" ? [{ id: "c2", user_id: "u2", reference: "G-2", title: "T", status: "active" }] : [], error: null })),
+      }).then(opened);
+      await vi.advanceTimersByTimeAsync(CASE_NAMES_DEADLINE_MS - 1);
+      expect(hanging).toHaveBeenCalledTimes(1);
+      expect(opened).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({ cases: [expect.objectContaining({ id: "c2", memberName: "Name unavailable" })] }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("loadCoordinatorCases forwards focus plus keyset cursor and reports the next one", async () => {
     const { loadCoordinatorCases } = await import("../src/lib/memberApi.js");
     const calls = [];
@@ -240,14 +290,15 @@ describe("staff plane loaders", () => {
       from: () => builder({ data: [], error: null }),
       rpc: async (name, args) => {
         calls.push([name, args]);
+        if (name === "list_coordinator_due_cases") return { data: null, error: { code: "PGRST202" } };
         if (name === "list_coordinator_cases") return { data: [caseRow("c1", "2026-07-01"), caseRow("c2", "2026-07-02")], error: null };
         return { data: [], error: null };
       },
     };
     const page = await loadCoordinatorCases(client, { focus: "due", cursor: { deadline: "2026-06-30", id: "c0" }, limit: 2 });
-    expect(calls[0]).toEqual(["list_coordinator_cases", { p_focus: "due", p_after_deadline: "2026-06-30", p_after_id: "c0", p_limit: 2 }]);
+    expect(calls).toContainEqual(["list_coordinator_cases", { p_focus: "due", p_after_deadline: "2026-06-30", p_after_id: "c0", p_limit: 2 }]);
     // A full page hands back the last row's keyset position.
-    expect(page.nextCursor).toEqual({ deadline: "2026-07-02", id: "c2" });
+    expect(page.nextCursor).toEqual({ deadline: "2026-07-02", id: "c2", dueOrder: "next" });
     expect(page.cases).toHaveLength(2);
   });
 
@@ -281,6 +332,7 @@ describe("staff plane loaders", () => {
         from: () => builder({ data: [], error: null }),
         rpc: async (name) => {
           calls.push(name);
+          if (name === "list_coordinator_due_cases") return { data: null, error: { code: "PGRST202" } };
           if (name === "list_coordinator_cases") return { data: [reviewedCaseRow, { ...reviewedCaseRow, id: "c2", reference: "G-2" }], error: null };
           if (name === "list_vp_case_reviews") return reviewsResult;
           return { data: [], error: null };
@@ -289,8 +341,8 @@ describe("staff plane loaders", () => {
       return { client, calls };
     }
 
-    it("maps a review onto its own case, localizes the date, and leaves unreviewed cases null", async () => {
-      const { loadCoordinatorDesk, conversationDateLabel } = await import("../src/lib/memberApi.js");
+    it("maps a review onto its own case, with its moment for the page to print, and leaves unreviewed cases null", async () => {
+      const { loadCoordinatorDesk } = await import("../src/lib/memberApi.js");
       const { client, calls } = reviewClient({
         data: [{ caseId: "c1", reviewedAt: "2026-07-23T15:00:00Z", reviewedBy: "vp-1", reviewerName: "Taylor Morgan", caseReference: "G-1", caseTitle: "Mandated overtime" }],
         error: null,
@@ -300,10 +352,7 @@ describe("staff plane loaders", () => {
       expect(desk.cases[0].review).toEqual({
         reviewerName: "Taylor Morgan",
         reviewedAt: "2026-07-23T15:00:00Z",
-        reviewedLabel: conversationDateLabel("2026-07-23T15:00:00Z", "es"),
       });
-      // The label really is localized, not the English string in disguise.
-      expect(desk.cases[0].review.reviewedLabel).not.toBe(conversationDateLabel("2026-07-23T15:00:00Z", "en"));
       // A chapter-wide review list must not smear one case's review across
       // the whole queue.
       expect(desk.cases[1].review).toBeNull();
@@ -332,6 +381,19 @@ describe("staff plane loaders", () => {
       expect(desk.cases[1].review).toBeNull();
     });
 
+    it("does not fall through to an older review when the newest review has a null reviewerName (#16420)", async () => {
+      const { loadCoordinatorDesk } = await import("../src/lib/memberApi.js");
+      const { client } = reviewClient({
+        data: [
+          { caseId: "c1", reviewedAt: "2026-08-06T15:00:00Z", reviewedBy: null, reviewerName: null },
+          { caseId: "c1", reviewedAt: "2026-07-01T15:00:00Z", reviewedBy: "vp-1", reviewerName: "Earlier Reviewer" },
+        ],
+        error: null,
+      });
+      const desk = await loadCoordinatorDesk(client);
+      expect(desk.cases[0].review).toBeNull();
+    });
+
     it("carries the same attribution through the keyset drilldown pages, not just the first desk load", async () => {
       const { loadCoordinatorCases } = await import("../src/lib/memberApi.js");
       const { client } = reviewClient({
@@ -356,12 +418,13 @@ describe("staff plane loaders", () => {
     });
   });
 
-  it("loadVpOverview requires the overview and degrades the roster to []", async () => {
+  it("loadVpOverview requires the overview and flags an unavailable roster", async () => {
     const { loadVpOverview } = await import("../src/lib/memberApi.js");
     const okClient = { rpc: async (name) => (name === "get_vp_overview" ? { data: { memberCount: 3 }, error: null } : { data: null, error: { message: "roster down" } }) };
     const result = await loadVpOverview(okClient);
     expect(result.overview.memberCount).toBe(3);
     expect(result.roster).toEqual([]);
+    expect(result.rosterUnavailable).toBe(true);
     const badClient = { rpc: async () => ({ data: null, error: { message: "denied" } }) };
     await expect(loadVpOverview(badClient)).rejects.toThrow("Leadership overview: denied");
   });

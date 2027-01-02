@@ -5,7 +5,7 @@ import {
   normalizeAutomationOpportunities,
   normalizeAutomationWorkspace,
 } from "../features/automation/index.js";
-import { isUuid, normalizeAutomationDefinition, normalizeAutomationRoutingRules, normalizeAutomationRun, validDefinitionDraft, validRoutingRuleDraft } from "../features/automation/controlPlane.js";
+import { isUuid, normalizeArchivedAutomationRoutingRules, normalizeAutomationDefinition, normalizeAutomationRoutingRules, normalizeAutomationRun, validDefinitionDraft, validRoutingRuleDraft } from "../features/automation/controlPlane.js";
 import { automationThreshold, isAutomationChapterId, validateAutomationDefinitionSpec } from "../features/automation/capabilities.js";
 import { validAutomationSource } from "../features/automation/links.js";
 import { isConflictRefusalCode } from "./memberApiError.js";
@@ -40,18 +40,31 @@ function isMissingRpc(error) {
   return code === "PGRST202" || code === "42883" || /could not find the function|does not exist/i.test(message);
 }
 
-function failureReason(error) {
+function failureReason(error, rpc, args) {
   if (isMissingRpc(error)) return "persistence_unset";
   const code = String(error?.code || error?.status || "");
   const message = String(error?.message || error || "");
   if (/multi-factor authentication required|mfa required/i.test(message)) return "mfa_required";
   if (code === "42501" && /staff drafts require visible chapter or source scope/i.test(message)) return "scope_required";
   if (code === "42501" && /appointment supervision required/i.test(message)) return "appointment_supervision";
+  if (code === "42501" && message === "automation approver role required" && rpc === AUTOMATION_RPCS.reviewDefinition) return "review_access_required";
+  if (code === "42501" && message === "chapter unavailable" && rpc === AUTOMATION_RPCS.restoreRoutingRule) return "routing_rule_chapter_unavailable";
   if (code === "42501") return "role_denied";
   if (/changes requested/i.test(message)) return "changes_requested";
+  if (code === "PT409" && message === "automation definition changed or approval is stale; preview again") return "preview_version_mismatch";
   if (isConflictRefusalCode(code) && /approval|unapproved/i.test(message)) return "stale_approval";
   if (isConflictRefusalCode(code)) return "stale_definition";
-  if (code === "23505") return "duplicate_name";
+  if (code === "22023" && message === "automation preview unavailable") return "preview_unavailable";
+  if (code === "23505") {
+    if (((rpc === AUTOMATION_RPCS.saveRoutingRule && !args.p_rule.id) || rpc === AUTOMATION_RPCS.restoreRoutingRule)
+      && message.includes('"organization_automation_routing_rules_name_idx"')) return "routing_rule_duplicate_name";
+    return "duplicate_name";
+  }
+  if (code === "54000" && message === "routing rule limit reached") return "routing_rule_limit";
+  if (code === "22023" && message === "organization automation is paused") return "automation_run_paused";
+  if (code === "22023" && message === "routing rule unavailable") return "routing_rule_unavailable";
+  if (code === "22023" && message === "automation preview expired") return "preview_expired";
+  if (code === "22023" && message === "invalid automation review" && rpc === AUTOMATION_RPCS.reviewDefinition && args.p_note != null) return "review_note_invalid";
   if (code === "22023" || code === "23514") return "invalid_action";
   return "unavailable";
 }
@@ -101,18 +114,18 @@ export function createAutomationApi(client) {
     }
     try {
       const { data, error } = await client.rpc(rpc, args);
-      if (error) return { ok: false, reason: failureReason(error) };
+      if (error) return { ok: false, reason: failureReason(error, rpc, args) };
       return { ok: true, data, organizationId: gate.organizationId };
     } catch {
       return { ok: false, reason: "unavailable" };
     }
   }
 
-  async function read(session, rpc, args, normalize) {
-    const gate = authorizeAutomationAuthor(session);
+  async function read(session, rpc, args, normalize, authority = "author") {
+    const gate = authority === "approver" ? authorizeAutomationControl(session) : authorizeAutomationAuthor(session);
     if (!gate.ok) return gate;
     if (!args) return invalid();
-    const result = await call(session, rpc, args);
+    const result = await call(session, rpc, args, authority);
     if (!result.ok) return result;
     if (result.data?.organizationId !== result.organizationId) return { ok: false, reason: "unavailable" };
     const data = normalize(result.data);
@@ -214,8 +227,8 @@ export function createAutomationApi(client) {
       const boundedNote = note === null || typeof note === "string" && note.length >= 1 && note.length <= 500
         && !Array.from(note).some((character) => character.codePointAt(0) < 32 || character.codePointAt(0) === 127);
       if (!isUuid(id) || !Number.isSafeInteger(version) || version < 1
-        || !["approve", "request_changes"].includes(action) || !boundedNote
-        || action === "request_changes" && note === null) return invalid();
+        || !["approve", "request_changes"].includes(action)) return invalid();
+      if (!boundedNote || action === "request_changes" && note === null) return { ok: false, reason: "review_note_invalid" };
       return call(session, AUTOMATION_RPCS.reviewDefinition, {
         p_definition_id: id, p_expected_version: version, p_action: action, p_note: note,
       }, "approver");
@@ -251,6 +264,17 @@ export function createAutomationApi(client) {
     // Restored alert routing (old lib/notifications/alert-routing.ts, 0529):
     // staff authors read the organization's rules, approvers change them.
     getRoutingRules: (session) => read(session, AUTOMATION_RPCS.getRoutingRules, {}, normalizeAutomationRoutingRules),
+    listArchivedRoutingRules: (session, { before = null, beforeId = null } = {}) => {
+      const validCursor = (before === null && beforeId === null)
+        || (typeof before === "string" && Number.isFinite(Date.parse(before)) && isUuid(beforeId));
+      return read(
+        session,
+        AUTOMATION_RPCS.listArchivedRoutingRules,
+        validCursor ? { p_before: before, p_before_id: beforeId } : null,
+        normalizeArchivedAutomationRoutingRules,
+        "approver",
+      );
+    },
     saveRoutingRule: (session, draft = {}) => {
       if (!validRoutingRuleDraft(draft)) return Promise.resolve(invalid());
       const rule = {
@@ -263,5 +287,7 @@ export function createAutomationApi(client) {
     },
     deleteRoutingRule: (session, id) => isUuid(id)
       ? call(session, AUTOMATION_RPCS.deleteRoutingRule, { p_rule_id: id }, "approver") : Promise.resolve(invalid()),
+    restoreRoutingRule: (session, id) => isUuid(id)
+      ? call(session, AUTOMATION_RPCS.restoreRoutingRule, { p_rule_id: id }, "approver") : Promise.resolve(invalid()),
   });
 }

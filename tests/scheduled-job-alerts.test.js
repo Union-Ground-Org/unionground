@@ -23,8 +23,27 @@ const WEBHOOK = "https://hooks.slack.com/services/T000/B000/abc123";
 const SECRET = "cron-secret-value-32-characters-min";
 const NOW = new Date("2026-11-17T14:10:00Z");
 const HELD_JOB = "learning-period-end-tick";
+const OPERATOR_CRON_JOBS = ["calendar-sync-tick", "google-activations-tick", "engagement-delivery-tick", "organization-exports-tick"];
 
 const quotedNames = (text) => [...text.matchAll(/'([a-z0-9-]+)'/g)].map((match) => match[1]);
+// #13238's archive job joins the claim only with 20261211153000.
+const ORGANIZING_ARCHIVE_JOB = "coordinator-people-timeline-archive";
+// #15632's weekly photo cleanup joins the claim later still.
+const PHOTO_CLEANUP_JOB = "civic-photo-cleanup-weekly";
+// #13762's weekly check-in job joins it last, with weekly_checkin_client.
+const WEEKLY_JOB = "weekly-checkin-tick";
+const LATER_JOBS = [ORGANIZING_ARCHIVE_JOB, PHOTO_CLEANUP_JOB, WEEKLY_JOB];
+const withoutLaterJobs = (thresholds) => Object.fromEntries(
+  Object.entries(thresholds).filter(([jobName]) => !LATER_JOBS.includes(jobName)),
+);
+// The keys a claim body accepts, read from its migration: its base list and
+// its opt-in list. Any other key is refused with 22023 before any claim.
+function claimAcceptedKeys(migrationName) {
+  const body = fnBody(stripComments(loadMigrationSql(migrationName)), "public.claim_scheduled_job_alerts");
+  const base = quotedNames(body.match(/v_jobs := array\[([^\]]*)\]/)[1]);
+  const optIn = quotedNames(body.match(/v_opt_in_jobs constant text\[\] := array\[([^\]]*)\]/)[1]);
+  return new Set([...base, ...optIn]);
+}
 
 function failedAlert(patch = {}) {
   return {
@@ -98,10 +117,10 @@ describe("expected intervals", () => {
 describe("the monitored set", () => {
   it("monitors the public Job health catalogue and excludes retained SQL compatibility names", () => {
     const catalogue = quotedNames(/unnest\(array\[([^\]]+)\]\)/.exec(latestFnBody("public.list_organization_job_health"))[1]).sort();
-    const claimed = quotedNames(/v_jobs := array\[([^\]]+)\];/.exec(fnBody(loadMigrationSql(MIGRATION), "public.claim_scheduled_job_alerts"))[1]).sort();
+    const claimed = quotedNames(/v_jobs := array\[([^\]]+)\];/.exec(latestFnBody("public.claim_scheduled_job_alerts"))[1]).sort();
     expect(claimed).toEqual(catalogue);
     const absentFromPublicEdition = [
-      "casework-ulp-deadline-tick", "dues-reminders-dispatch-tick", "dues-stripe-reconcile-tick",
+      "casework-ulp-deadline-tick", "civic-photo-cleanup-weekly", "dues-reminders-dispatch-tick", "dues-stripe-reconcile-tick",
       "mi1-public-rsvp-retention", "organization-claim-retention", "sso-identity-link-sweep",
     ];
     const publicJobs = catalogue.filter((job) => !absentFromPublicEdition.includes(job));
@@ -149,6 +168,23 @@ describe("alert text", () => {
     expect(text).toContain("expected a run within: 7 days (schedule 10 3 * * 1 UTC)");
   });
 
+  it("says since when a job that is not opt-in has had only deferred runs (#12631)", () => {
+    const text = buildScheduledJobAlertText({ jobName: "workload-reminders-tick", kind: "overdue", lastStartedAt: null, watchedSince: "2026-12-08T12:09:00Z" }, "production");
+    expect(text).toContain("OVERDUE (production)");
+    expect(text).toContain("every run deferred (database busy with an update) since: 12/8/2026, 7:09:00 AM ET (2026-12-08T12:09:00.000Z)");
+    expect(text).not.toContain("newest run started");
+  });
+
+  it("says since when runs have kept starting without finishing (#14225)", () => {
+    const text = buildScheduledJobAlertText({ jobName: "workload-reminders-tick", kind: "overdue", lastStartedAt: "2026-12-12T13:00:00Z", unfinishedSince: "2026-12-10T13:00:00Z" }, "production");
+    expect(text).toContain("OVERDUE (production)");
+    expect(text).toContain("runs keep starting but none has finished since: 12/10/2026, 8:00:00 AM ET (2026-12-10T13:00:00.000Z)");
+    expect(text).not.toContain("newest run started");
+    expect(text).not.toContain("2026-12-12T13:00:00");
+    expect(() => buildScheduledJobAlertText({ jobName: "workload-reminders-tick", kind: "overdue", lastStartedAt: "2026-12-12T13:00:00Z", unfinishedSince: "not a time" }, "production"))
+      .toThrow("valid time");
+  });
+
   it("sends one recovery notice text", () => {
     const text = buildScheduledJobAlertText({ jobName: HELD_JOB, kind: "recovered", lastStartedAt: "2026-11-17T14:11:00Z" }, "production");
     expect(text).toContain("RECOVERED (production)");
@@ -186,6 +222,95 @@ describe("one tick", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  // #14317: the website deploys before 20261211153000. The
+  // installed claim then refuses the organizing archive key, so the tick must
+  // fall back to a profile without it instead of failing every job's alerts.
+  it.each([
+    ["production", "20261211130000_three_scheduled_route_run_recorders", 4, false, ["weekly_checkin_threshold_unavailable", "photo_cleanup_threshold_unavailable", "organizing_archive_threshold_unavailable"]],
+    ["production", "20261211153000_coordinator_people_timeline", 2, true, ["weekly_checkin_threshold_unavailable"]],
+    ["production", "civic_photo_cleanup_weekly", 2, true, ["weekly_checkin_threshold_unavailable"]],
+    ["production", "weekly_checkin_client", 1, true, []],
+    ["preview", "20261211130000_three_scheduled_route_run_recorders", 4, false, ["weekly_checkin_threshold_unavailable", "photo_cleanup_threshold_unavailable", "organizing_archive_threshold_unavailable"]],
+    ["preview", "20261211153000_coordinator_people_timeline", 2, true, ["weekly_checkin_threshold_unavailable"]],
+    ["preview", "civic_photo_cleanup_weekly", 2, true, ["weekly_checkin_threshold_unavailable"]],
+    ["preview", "weekly_checkin_client", 1, true, []],
+  ])("keeps every %s alert working against the claim installed by %s", async (vercelEnv, migrationName, claims, withArchive, fallbacks) => {
+    const accepted = claimAcceptedKeys(migrationName);
+    expect(accepted.has(ORGANIZING_ARCHIVE_JOB)).toBe(withArchive);
+    const sent = [];
+    const callRpc = vi.fn(async (name, body) => {
+      if (name !== "claim_scheduled_job_alerts") return true;
+      sent.push(body.p_stale_after_seconds);
+      if (Object.keys(body.p_stale_after_seconds).some((jobName) => !accepted.has(jobName))) {
+        throw Object.assign(new Error("invalid scheduled job alert thresholds"), { code: "22023", knownRefusal: true });
+      }
+      return [];
+    });
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const result = await runScheduledJobAlerts({ callRpc, env: { UG_ALERTS_SLACK_WEBHOOK_URL: WEBHOOK, VERCEL_ENV: vercelEnv }, fetchImpl: slackFetch(), now: NOW });
+    expect(result).toEqual({ outcome: "done", alerts: [] });
+    expect(sent).toHaveLength(claims);
+    const used = sent.at(-1);
+    expect(Object.hasOwn(used, ORGANIZING_ARCHIVE_JOB)).toBe(withArchive);
+    expect(Object.hasOwn(used, WEEKLY_JOB)).toBe(accepted.has(WEEKLY_JOB));
+    // Every other monitored job keeps its threshold.
+    // Civic photos are left out of this edition, so no profile names their cleanup job.
+    expect(Object.hasOwn(used, PHOTO_CLEANUP_JOB)).toBe(false);
+    for (const job of PRODUCT_JOBS.filter(({ jobName }) => !LATER_JOBS.includes(jobName))) {
+      expect(used[job.jobName]).toBe(SCHEDULED_JOB_STALE_AFTER_SECONDS[job.jobName]);
+    }
+    if (vercelEnv === "production") {
+      for (const jobName of ["platform-announcements-dispatch-tick", "private-upload-signature-observer-tick", ...OPERATOR_CRON_JOBS]) {
+        expect(Object.hasOwn(used, jobName)).toBe(true);
+      }
+    }
+    const notes = logged.mock.calls.map((args) => JSON.stringify(args)).filter((text) => text.includes("_unavailable"));
+    expect(notes.length).toBe(fallbacks.length);
+    for (const outcome of fallbacks) expect(notes.join("\n")).toContain(outcome);
+    logged.mockRestore();
+  });
+
+  it("claims and delivers the first missed intake tick using enrollment time", async () => {
+    const jobName = "intake-topic-send-dispatch-tick";
+    const alert = failedAlert({ jobName, kind: "overdue", failures: 0, lastStartedAt: null, watchedSince: "2026-11-17T13:47:00Z" });
+    const callRpc = vi.fn(async (name) => (name === "claim_scheduled_job_alerts" ? [alert] : true));
+    const fetchImpl = slackFetch();
+    const result = await runScheduledJobAlerts({ callRpc, env, fetchImpl, now: NOW });
+    const { crons } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+    const { schedule } = crons.find(({ path }) => path === "/api/intake-topic-send-dispatch");
+    expect(callRpc.mock.calls[0][1].p_stale_after_seconds[jobName]).toBe(17 * 60);
+    expect(staleAfterSeconds(schedule)).toBe(17 * 60);
+    expect(result.alerts).toEqual([{ jobName, kind: "overdue", delivery: "posted", confirmed: true, released: false }]);
+    const { text } = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(text).toContain("monitoring began: 11/17/2026, 8:47:00 AM ET (2026-11-17T13:47:00.000Z)");
+    expect(text).toContain("expected a run within: 17 minutes (schedule */2 * * * * UTC)");
+    expect(text).not.toContain("newest run started:");
+  });
+
+  it.each([
+    ["calendar-sync", 26 * 60 * 60, "26 hours"],
+    ["google-activations", 30 * 60, "30 minutes"],
+    ["constant-contact-sync", 26 * 60 * 60, "26 hours"],
+    ["engagement-delivery", 30 * 60, "30 minutes"],
+    ["organization-exports", 90 * 60, "90 minutes"],
+    ["platform-announcements-dispatch", 20 * 60, "20 minutes"],
+    ["private-upload-signature-observer", 20 * 60, "20 minutes"],
+  ])("claims the first missed %s tick from enrollment time", async (route, threshold, duration) => {
+    const jobName = `${route}-tick`;
+    const alert = failedAlert({ jobName, kind: "overdue", failures: 0, lastStartedAt: null, watchedSince: "2026-11-17T13:47:00Z" });
+    const callRpc = vi.fn(async (name) => (name === "claim_scheduled_job_alerts" ? [alert] : true));
+    const fetchImpl = slackFetch();
+    const result = await runScheduledJobAlerts({ callRpc, env, fetchImpl, now: NOW });
+    const { crons } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+    const { schedule } = crons.find(({ path }) => path === `/api/${route}`);
+    expect(staleAfterSeconds(schedule)).toBe(threshold);
+    expect(callRpc.mock.calls[0][1].p_stale_after_seconds[jobName]).toBe(threshold);
+    expect(result.alerts).toEqual([{ jobName, kind: "overdue", delivery: "posted", confirmed: true, released: false }]);
+    const { text } = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(text).toContain("monitoring began: 11/17/2026, 8:47:00 AM ET");
+    expect(text).toContain(`expected a run within: ${duration} (schedule ${schedule} UTC)`);
+  });
+
   it("posts a failing run's alert, a missed interval, a held feature's job and a recovery to ug-alerts", async () => {
     const claimed = [
       failedAlert(),
@@ -196,8 +321,20 @@ describe("one tick", () => {
     const callRpc = vi.fn(async (name) => (name === "claim_scheduled_job_alerts" ? claimed : true));
     const fetchImpl = slackFetch();
     const result = await runScheduledJobAlerts({ callRpc, env, fetchImpl, now: NOW });
-    expect(callRpc.mock.calls[0]).toEqual(["claim_scheduled_job_alerts", { p_stale_after_seconds: SCHEDULED_JOB_STALE_AFTER_SECONDS }]);
-    // Gate round 1 of #9024 (r1s2/r2s2): a delivered post confirms its claim;
+    expect(callRpc.mock.calls[0]).toEqual(["claim_scheduled_job_alerts", {
+      p_stale_after_seconds: {
+        ...SCHEDULED_JOB_STALE_AFTER_SECONDS,
+        "intake-topic-send-dispatch-tick": 17 * 60,
+        "constant-contact-sync-tick": 26 * 60 * 60,
+        "calendar-sync-tick": 26 * 60 * 60,
+        "google-activations-tick": 30 * 60,
+        "engagement-delivery-tick": 30 * 60,
+        "organization-exports-tick": 90 * 60,
+        "platform-announcements-dispatch-tick": 20 * 60,
+        "private-upload-signature-observer-tick": 20 * 60,
+      },
+    }]);
+    // #9024: a delivered post confirms its claim;
     // only an unconfirmed claim is offered again after 30 minutes.
     expect(callRpc.mock.calls.slice(1)).toEqual(claimed.map((alert) => ["confirm_scheduled_job_alert", { p_claim_id: alert.claimId }]));
     expect(result.alerts.map(({ jobName, kind, delivery, confirmed }) => `${jobName}:${kind}:${delivery}:${confirmed}`)).toEqual([
@@ -239,7 +376,7 @@ describe("one tick", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  // Grok pre-push read of #8881, P2: a release that throws holds the batch back
+  // #8881: a release that throws holds the batch back
   // until the database undoes the claim, so the operator is told now.
   it("posts CHECK FAILED and reports release_failed when a failed post's release throws, after trying every alert", async () => {
     const callRpc = vi.fn(async (name) => {
@@ -263,8 +400,7 @@ describe("one tick", () => {
 
   // A timeout is an unknown outcome. Slack may have the post, so its claim is
   // neither confirmed nor released: it stays pending, the 30-minute limit holds,
-  // and the database offers the same alert again after it (gate round 1 of
-  // #9024, r1s2/r2s2; the database side is in tests/scheduled-job-alerts-db.test.js).
+  // and the database offers the same alert again after it (#9024, the database side is in tests/scheduled-job-alerts-db.test.js).
   it("leaves the claim of a post that timed out pending, neither confirmed nor released", async () => {
     const callRpc = vi.fn(async (name) => (name === "claim_scheduled_job_alerts" ? [failedAlert()] : true));
     const fetchImpl = vi.fn(async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); });
@@ -317,18 +453,25 @@ describe("the cron route", () => {
     return res;
   }
   const PRODUCTION_URL = SUPABASE_ORIGIN;
+  const RECORDER = `${PRODUCTION_URL}/rest/v1/rpc/record_scheduled_job_alerts_run`;
+  const recorderUnavailable = () => ({ ok: false, status: 404, text: async () => '{"code":"PGRST202"}' });
   const SAMPLE_URL = "https://scheduledsamplefixture.supabase.co";
+  const HEARTBEAT = "https://uptime.betterstack.com/api/v1/heartbeat/scheduledJobTest01";
   let rpcAnswer;
   beforeEach(() => {
     for (const [key, value] of Object.entries({
       VITE_SUPABASE_URL: PRODUCTION_URL, UNIONGROUND_SUPABASE_PROJECT_REF: SUPABASE_REF, VITE_SUPABASE_PUBLISHABLE_KEY: "public-key",
       SUPABASE_SERVICE_ROLE_KEY: "service-key", CRON_SECRET: SECRET, UG_ALERTS_SLACK_WEBHOOK_URL: WEBHOOK, VERCEL_ENV: "production",
       SAMPLE_SUPABASE_URL: SAMPLE_URL, VITE_SAMPLE_SUPABASE_URL: "", SAMPLE_SUPABASE_SERVICE_ROLE_KEY: "sample-service-key",
+      SCHEDULED_JOB_ALERTS_HEARTBEAT_URL: "", PRIVATE_UPLOAD_CURRENCY_HEARTBEAT_URL: "",
     })) vi.stubEnv(key, value);
     rpcAnswer = [failedAlert()];
-    vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).startsWith(`${PRODUCTION_URL}/`)
-      ? { ok: true, status: 200, text: async () => JSON.stringify(rpcAnswer) }
-      : { ok: true, status: 200 })));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (url === RECORDER) return recorderUnavailable();
+      return String(url).startsWith(`${PRODUCTION_URL}/`)
+        ? { ok: true, status: 200, text: async () => JSON.stringify(rpcAnswer) }
+        : { ok: true, status: 200 };
+    }));
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -349,7 +492,7 @@ describe("the cron route", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  // Gate round 1 of #9024 (r1s1/r2s1): Vercel authenticates a cron call with
+  // #9024: Vercel authenticates a cron call with
   // the CRON_SECRET bearer only. Requiring x-vercel-cron refused every real tick.
   it("runs a real Vercel cron call that carries no x-vercel-cron header", async () => {
     const res = await call();
@@ -357,24 +500,161 @@ describe("the cron route", () => {
     expect(res.body).toEqual({ ok: true, outcome: "done", posted: 1, undelivered: 0 });
   });
 
+  it.each([
+    ["healthy", 200, "completed"],
+    ["disabled", 200, "completed"],
+    ["claim failed", 503, "failed"],
+    ["post failed", 200, "failed"],
+    ["confirmation failed", 200, "failed"],
+  ])("records a %s monitor tick without changing its HTTP status", async (outcome, code, status) => {
+    const rpcReply = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+    if (outcome === "disabled") vi.stubEnv("UG_ALERTS_SLACK_WEBHOOK_URL", "");
+    fetch.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === RECORDER) return rpcReply(true);
+      if (url.endsWith("/claim_scheduled_job_alerts")) {
+        return outcome === "claim failed" ? { ok: false, status: 503, text: async () => "" } : rpcReply(rpcAnswer);
+      }
+      if (url === WEBHOOK) return { ok: outcome !== "post failed", status: outcome === "post failed" ? 503 : 200 };
+      return rpcReply(outcome !== "confirmation failed");
+    });
+    const res = await call();
+    const records = fetch.mock.calls.filter(([url]) => url === RECORDER);
+    expect(records).toHaveLength(2);
+    const start = JSON.parse(records[0][1].body);
+    expect(start).toEqual({ p_run_id: expect.stringMatching(/^[a-f0-9-]{36}$/), p_status: "in_progress" });
+    expect(JSON.parse(records[1][1].body)).toEqual({ p_run_id: start.p_run_id, p_status: status });
+    expect(records[0][1].headers.Authorization).toBe("Bearer service-key");
+    expect(fetch.mock.calls[0][0]).toBe(RECORDER);
+    expect(res.code).toBe(code);
+    expect(res.body).not.toHaveProperty("runId");
+    if (outcome === "disabled") expect(fetch.mock.calls).toHaveLength(2);
+  });
+
   it("claims through the production service role, posts, and answers counts only", async () => {
     const res = await call();
     expect(res.code).toBe(200);
     expect(res.body).toEqual({ ok: true, outcome: "done", posted: 1, undelivered: 0 });
-    const [claimUrl, claimInit] = fetch.mock.calls[0];
+    const [[recorderUrl], [claimUrl, claimInit], [alertUrl]] = fetch.mock.calls;
+    expect(recorderUrl).toBe(RECORDER);
+    expect(fetch.mock.calls.filter(([url]) => url === RECORDER)).toHaveLength(1);
     expect(claimUrl).toBe(`${PRODUCTION_URL}/rest/v1/rpc/claim_scheduled_job_alerts`);
     expect(claimInit.headers.Authorization).toBe("Bearer service-key");
-    expect(String(fetch.mock.calls[1][0])).toBe(WEBHOOK);
+    expect(String(alertUrl)).toBe(WEBHOOK);
+  });
+
+  it.each([
+    ["operator crons, Constant Contact and intake", true, true, true, 5],
+    ["Constant Contact and intake", true, true, false, 6],
+    ["intake only", true, false, false, 7],
+    ["neither", false, false, false, 8],
+  ])("preserves other jobs when the DB does not accept the newer cron registrations (accepted: %s)", async (_label, intakeSupported, constantContactSupported, operatorSupported, claims) => {
+    const claimUrl = `${PRODUCTION_URL}/rest/v1/rpc/claim_scheduled_job_alerts`;
+    fetch.mockImplementation(async (url, init) => {
+      if (url === RECORDER) return recorderUnavailable();
+      if (url === claimUrl) {
+        const { p_stale_after_seconds: thresholds } = JSON.parse(init.body);
+        // A database older than #12637 is older than 20261211153000 too, so it
+        // also refuses the organizing archive job (#13238) and the photo cleanup (#15632).
+        if (["platform-announcements-dispatch-tick", "private-upload-signature-observer-tick", ...LATER_JOBS]
+          .some((job) => Object.hasOwn(thresholds, job))
+          || (!operatorSupported && OPERATOR_CRON_JOBS.some((job) => Object.hasOwn(thresholds, job)))
+          || (!constantContactSupported && Object.hasOwn(thresholds, "constant-contact-sync-tick"))
+          || (!intakeSupported && Object.hasOwn(thresholds, "intake-topic-send-dispatch-tick"))) {
+          return { ok: false, status: 400, text: async () => JSON.stringify({
+            code: "22023", message: "invalid scheduled job alert thresholds",
+          }) };
+        }
+        expect(thresholds).toEqual({
+          ...withoutLaterJobs(SCHEDULED_JOB_STALE_AFTER_SECONDS),
+          ...(intakeSupported ? { "intake-topic-send-dispatch-tick": 17 * 60 } : {}),
+          ...(constantContactSupported ? { "constant-contact-sync-tick": 26 * 60 * 60 } : {}),
+          ...(operatorSupported ? {
+            "calendar-sync-tick": 26 * 60 * 60,
+            "google-activations-tick": 30 * 60,
+            "engagement-delivery-tick": 30 * 60,
+            "organization-exports-tick": 90 * 60,
+          } : {}),
+        });
+        return { ok: true, status: 200, text: async () => JSON.stringify([failedAlert()]) };
+      }
+      if (url === WEBHOOK) return { ok: true, status: 200 };
+      return { ok: true, status: 200, text: async () => "true" };
+    });
+    expect((await call()).body).toEqual({ ok: true, outcome: "done", posted: 1, undelivered: 0 });
+    expect(fetch.mock.calls.filter(([url]) => url === claimUrl)).toHaveLength(claims);
   });
 
   it("answers 503 when job health cannot be read", async () => {
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", HEARTBEAT);
     rpcAnswer = null;
     const res = await call();
     expect(res.code).toBe(503);
     expect(res.body).toEqual({ ok: false, error: "job_health_unavailable" });
+    expect(fetch.mock.calls.some(([url]) => url === HEARTBEAT)).toBe(false);
   });
 
-  // Grok pre-push read of #8881, P2: the same isolation predicate as
+  it("pings the independent heartbeat after a healthy Production tick with no alerts", async () => {
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", HEARTBEAT);
+    rpcAnswer = [];
+    const res = await call();
+    expect(res.body).toEqual({ ok: true, outcome: "done", posted: 0, undelivered: 0 });
+    expect(fetch.mock.calls.find(([url]) => url === HEARTBEAT)).toEqual([HEARTBEAT, {
+      method: "GET", redirect: "error", signal: expect.any(AbortSignal),
+    }]);
+  });
+
+  it("does not ping when an alert delivery fails even if the route returns 200", async () => {
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", HEARTBEAT);
+    fetch.mockImplementation(async (url) => {
+      if (url === RECORDER) return recorderUnavailable();
+      if (url === WEBHOOK) return { ok: false, status: 500 };
+      const body = url.endsWith("/claim_scheduled_job_alerts") ? rpcAnswer : true;
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    });
+    const res = await call();
+    expect(res.code).toBe(200);
+    expect(res.body.undelivered).toBe(1);
+    expect(fetch.mock.calls.some(([url]) => url === HEARTBEAT)).toBe(false);
+  });
+
+  it("refuses a shared or non-Better-Stack heartbeat and skips disabled or Preview ticks", async () => {
+    rpcAnswer = [];
+    const noPing = async (calls) => {
+      fetch.mockClear();
+      expect((await call()).code).toBe(200);
+      expect(fetch).toHaveBeenCalledTimes(calls);
+    };
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", "https://example.test/api/v1/heartbeat/scheduledJobTest01");
+    await noPing(2);
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", HEARTBEAT);
+    vi.stubEnv("PRIVATE_UPLOAD_CURRENCY_HEARTBEAT_URL", HEARTBEAT.replace("uptime", "incidents"));
+    await noPing(2);
+    vi.stubEnv("PRIVATE_UPLOAD_CURRENCY_HEARTBEAT_URL", "");
+    vi.stubEnv("VERCEL_ENV", "preview");
+    await noPing(1);
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("UG_ALERTS_SLACK_WEBHOOK_URL", "");
+    await noPing(1);
+  });
+
+  it("keeps the tick response and never logs the heartbeat URL when the ping throws", async () => {
+    vi.stubEnv("SCHEDULED_JOB_ALERTS_HEARTBEAT_URL", HEARTBEAT);
+    rpcAnswer = [];
+    fetch.mockImplementationOnce(async () => recorderUnavailable());
+    fetch.mockImplementationOnce(async () => ({ ok: true, status: 200, text: async () => "[]" }));
+    fetch.mockRejectedValueOnce(new Error(HEARTBEAT));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await call()).body).toEqual({ ok: true, outcome: "done", posted: 0, undelivered: 0 });
+      expect(warn).toHaveBeenCalledWith("[scheduled-job-alerts] heartbeat_failed");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(HEARTBEAT);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // #8881: the same isolation predicate as
   // api/account-deletion-reconcile.js, before any call.
   it("refuses a SAMPLE or misconfigured production backend before any call", async () => {
     const refused = async () => {
@@ -405,6 +685,7 @@ describe("the cron route", () => {
 
   it("answers 503 when a failed post's claim cannot be released", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (url === RECORDER) return recorderUnavailable();
       if (String(url).endsWith("/rpc/claim_scheduled_job_alerts")) return { ok: true, status: 200, text: async () => JSON.stringify(rpcAnswer) };
       if (String(url).endsWith("/rpc/release_scheduled_job_alert")) return { ok: false, status: 503, text: async () => "" };
       return { ok: false, status: 500 };

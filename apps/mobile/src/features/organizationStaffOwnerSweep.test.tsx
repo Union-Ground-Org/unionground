@@ -29,7 +29,19 @@ const controls: Control[] = [
 {
     "path": "apps/mobile/src/features/MemberSupportScreen.tsx",
     "component": "MemberSupportScreen",
-    "state": "busy",
+    "state": "writing",
+    "initial": "false"
+  },
+{
+    "path": "apps/mobile/src/features/MemberSupportScreen.tsx",
+    "component": "MemberSupportScreen",
+    "state": "alerting",
+    "initial": "false"
+  },
+{
+    "path": "apps/mobile/src/features/MemberSupportScreen.tsx",
+    "component": "MemberSupportScreen",
+    "state": "checking",
     "initial": "false"
   },
 {

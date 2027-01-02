@@ -23,13 +23,13 @@ describe("intake triage and conversion", () => {
     expect(migration).toContain("member_has_role(array['steward', 'coordinator'])");
   });
 
-  it("keeps owners and reports inside the caller's chapter", () => {
+  it("keeps owners and reports inside the caller's campaign", () => {
     expect(migration).toContain("owner_profile.chapter_id = report_row.chapter_id");
     expect(migration).toContain("caller_profile.chapter_id = r.chapter_id");
     expect(migration).toContain("intake owner must be same-chapter staff");
   });
 
-  it("limits intake access and ownership to the roles that can carry the converted case", () => {
+  it("limits intake access and ownership to the roles that can carry the converted issue", () => {
     expect(migration).toContain("member_has_role(array['steward', 'coordinator'])");
     expect(migration).toContain("owner_role.role = any(array['steward', 'coordinator'])");
     expect(migration).not.toContain("'steward', 'coordinator', 'admin'");
@@ -75,7 +75,7 @@ describe("intake triage and conversion", () => {
     expect(migration).toContain("'attachment_added'");
   });
 
-  it("validates a selected space and creates reporter-owned cases", () => {
+  it("validates a selected space and creates reporter-owned issues", () => {
     expect(migration).toContain("private.can_read_chapter_space(s)");
     expect(migration).toContain("report_row.reporter_id");
     expect(migration).toContain("private.member_case_suffix()");

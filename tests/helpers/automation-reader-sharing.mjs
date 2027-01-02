@@ -33,7 +33,7 @@ export async function seedAutomationSharing(db, { org, chapter, staff, label }) 
       ["chapter", { chapterId: chapter }, "notify_in_app", { recipientId: staff }, true],
       ["draft", { chapterId: chapter, priority: "low" }, "notify_in_app", { recipientId: staff }, false],
     ]) {
-      const spec = { schemaVersion: 2, name: `C334 shared ${label} ${key}`, triggerKind: "overdue_task", thresholdDays: 1,
+      const spec = { schemaVersion: 2, name: `Probe shared ${label} ${key}`, triggerKind: "overdue_task", thresholdDays: 1,
         taskPriority: "medium", cadence: "daily", conditions, actionKind, actionConfig };
       // The real validator proves the UUID names active staff of the declared
       // scope. The draft is owned by that staff person, never the reading peer.
@@ -50,7 +50,7 @@ export async function seedAutomationSharing(db, { org, chapter, staff, label }) 
     result.rule = randomUUID();
     await db.query(`insert into public.organization_automation_routing_rules
       (id,organization_id,chapter_id,name,event_kind,route_to,match_priorities,sort_order)
-      values($1,$2,$3,$4,'overdue_task','chapter_stewards',array['high'],17)`, [result.rule, org, chapter, `C334 routing ${label}`]);
+      values($1,$2,$3,$4,'overdue_task','chapter_stewards',array['high'],17)`, [result.rule, org, chapter, `Probe routing ${label}`]);
     return result;
   } finally {
     await db.query("select set_config('request.jwt.claims',$1,true)", [previous ?? ""]);

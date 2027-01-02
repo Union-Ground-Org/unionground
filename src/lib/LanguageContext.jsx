@@ -14,22 +14,25 @@ export const ORGANIZATION_LABEL_KEYS = Object.freeze([
 // it replaces the English label only; any other language keeps the product's
 // own translation instead of showing one English item among translated ones.
 const menuLabelKeys = new Set(ORGANIZATION_LABEL_KEYS);
-// REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103: the
-// organization's names for the eight workload categories replace the
-// catalogue name wherever a category is shown, in either language.
+// The
+// organization's names for the eight workload categories are saved in the
+// admin's language, like menu-label overrides. Other languages keep the
+// product's translated catalogue name.
 const categoryLabelKeys = new Set(WORKLOAD_CATEGORY_LABEL_KEYS);
 
 function overrideApplies(lang, key) {
-  return categoryLabelKeys.has(key) || (lang === "en" && menuLabelKeys.has(key));
+  return lang === "en" && (categoryLabelKeys.has(key) || menuLabelKeys.has(key));
 }
 
 // REQ-UG-CHAPTER-UNITS-WORKSITES-AND-LOCAL-PROFILE-20261030: the
 // organization's own words for "chapter" and "worksite", saved through the
 // same label overrides. They replace the default word inside every catalogue
-// string (titles, buttons, menus, messages) in either language. A missing
-// plural is the singular plus "s".
+// string (titles, buttons, menus, messages) in the admin's language. Other
+// languages keep their catalogue wording, and a missing plural stays the
+// catalogue plural instead of guessing one from the singular.
 export const TERM_LABEL_KEYS = Object.freeze(["term.chapter", "term.chapters", "term.worksite", "term.worksites"]);
 const TERM_PAIRS = [["term.chapters", "term.chapter"], ["term.worksites", "term.worksite"]];
+const TERM_EXEMPT_PREFIXES = ["unions.designation.", "unions.subunitKind."];
 const TERM_VALUE = /^\p{L}[\p{L} '&-]{0,29}$/u;
 
 function termValue(overrides, key) {
@@ -56,10 +59,11 @@ function matchCase(found, replacement) {
 // one rule's output is never read by another ("chapter" -> "Worksite" stays
 // Worksite even when "worksite" is renamed too).
 export function termRules(lang, overrides) {
+  if (lang !== "en") return [];
   const words = [];
   for (const [pluralKey, singularKey] of TERM_PAIRS) {
     const singular = termValue(overrides, singularKey);
-    const plural = termValue(overrides, pluralKey) ?? (singular ? `${singular}s` : null);
+    const plural = termValue(overrides, pluralKey);
     if (plural) words.push({ word: translate(lang, pluralKey), replacement: plural });
     if (singular) words.push({ word: translate(lang, singularKey), replacement: singular });
   }
@@ -74,12 +78,13 @@ export function termRules(lang, overrides) {
 }
 
 // Vars are swapped for sentinels while the terms are replaced, so a member's
-// own text ("Worcester Chapter") passed into a string is never rewritten.
+// own text ("Harborview Chapter") passed into a string is never rewritten.
 export function translateWithTerms(lang, key, vars, rules) {
   // Only the app's own catalogue copy is renamed. A key missing from both
   // tables comes back verbatim (organization-authored form titles and field
   // labels travel this path), and that text stays exactly as written.
   if (!rules.length || TERM_LABEL_KEYS.includes(key)
+      || TERM_EXEMPT_PREFIXES.some((prefix) => key.startsWith(prefix))
       || !(Object.hasOwn(catalogue.en, key) || Object.hasOwn(catalogue[lang] ?? {}, key))) return translate(lang, key, vars);
   const names = vars && typeof vars === "object" ? Object.keys(vars) : [];
   const sentinelVars = Object.fromEntries(names.map((name, index) => [name, vars[name] == null ? null : `\uE000${index}\uE001`]));
@@ -90,18 +95,26 @@ export function translateWithTerms(lang, key, vars, rules) {
 }
 
 // Shared by the provider and App's shell, which builds labels above it.
-export function organizationTranslator(lang, labelOverrides) {
+// The translator also carries the reader's language and the
+// organization's case-type catalog, so caseTypeLabel (caseTypes.js) names a
+// case's type the way the organization does wherever a screen already has t.
+export function organizationTranslator(lang, labelOverrides, caseTypes = null) {
   const rules = termRules(lang, labelOverrides);
-  return (key, vars) => {
+  const translate = (key, vars) => {
     const override = overrideApplies(lang, key) ? labelOverrides?.[key] : null;
     return typeof override === "string" && override.trim().length > 0 && override.length <= 40
       ? override
       : translateWithTerms(lang, key, vars, rules);
   };
+  return Object.assign(translate, { lang, caseTypes });
 }
 
-export function LanguageProvider({ lang, labelOverrides = null, children }) {
-  const value = useMemo(() => ({ lang, labelOverrides, t: organizationTranslator(lang, labelOverrides) }), [lang, labelOverrides]);
+// `caseTypesUnavailable`: the organization's case-type read
+// failed, so the starter six stand in for a list that did not load.
+// `shutOffAndLegalThreatEnabled`: mirrors features.cases.shut_off_and_legal_threat
+// so "Account shut off" and "Legal threat" stay hidden while held or off.
+export function LanguageProvider({ lang, labelOverrides = null, regionalFormats = null, caseTypes = null, caseTypesUnavailable = false, shutOffAndLegalThreatEnabled = false, children }) {
+  const value = useMemo(() => ({ lang, labelOverrides, regionalFormats, caseTypes, caseTypesUnavailable, shutOffAndLegalThreatEnabled, t: organizationTranslator(lang, labelOverrides, caseTypes) }), [lang, labelOverrides, regionalFormats, caseTypes, caseTypesUnavailable, shutOffAndLegalThreatEnabled]);
 
   // index.html hardcodes <html lang="en"> and nothing ever changed it, so every
   // Spanish screen in the app was announced to a screen reader under English
@@ -124,5 +137,5 @@ export function useLang() {
 export function useOrganizationTranslator(lang) {
   const context = useLang();
   const language = lang ?? context.lang;
-  return useMemo(() => organizationTranslator(language, context.labelOverrides), [language, context.labelOverrides]);
+  return useMemo(() => organizationTranslator(language, context.labelOverrides, context.caseTypes), [language, context.labelOverrides, context.caseTypes]);
 }

@@ -42,7 +42,7 @@ permissions:
 
 # Every job runs on GitHub's standard ubuntu-24.04 runner, written out per
 # job: not Blacksmith (its app is not installed for this repository, so a
-# Blacksmith label leaves the required check queued forever; owner ruling,
+# Blacksmith label leaves the required check queued forever;
 # Nov 9, 2026), not a self-hosted or larger runner, and not a repository
 # variable. tests/actions-runner-policy.test.js fails on any other label.
 jobs:
@@ -241,7 +241,9 @@ jobs:
 
   mobile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The January 2027 catch-up took the phone suite from 11,000 to 31,000 tests;
+    # the job took 6 minutes before it, so about 16 now.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

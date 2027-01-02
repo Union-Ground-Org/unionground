@@ -24,7 +24,7 @@ let pending = new AbortController();
 const listeners = new Set<() => void>();
 
 // Advances on every change of the switch, so analytics captured before a
-// change is never sent after it (#6432 round 3).
+// change is never sent after it (#6432).
 let consentGeneration = 0;
 export function productAnalyticsGeneration(): number {
   return consentGeneration;

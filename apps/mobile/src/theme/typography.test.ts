@@ -162,7 +162,7 @@ describe('the theme typefaces embedded in the phone apps', () => {
 
   it('names a single-face family for Medium and SemiBold on Android before API 28 only', () => {
     // React Native's ReactFontManager keeps only NORMAL and BOLD below API 28,
-    // so a family-plus-weight 500 or 600 would draw Regular there (#8953 r2s1).
+    // so a family-plus-weight 500 or 600 would draw Regular there (#8953).
     expect(resolveTypography('ios', '27.0')).toBe(typography);
     expect(resolveTypography('android', 28)).toBe(typography);
     expect(resolveTypography('android', 36)).toBe(typography);
@@ -279,7 +279,7 @@ describe('the theme typefaces embedded in the phone apps', () => {
       ['src/components/ui.tsx', 'heading3', 'heading'],
       ['src/components/ui.tsx', 'body', 'body'],
       ['src/components/ui.tsx', 'buttonText', 'control'],
-      ['src/components/PinnedHeader.tsx', 'title', 'heading'],
+      ['src/components/PinnedHeaderTitle.tsx', 'title', 'heading'],
     ];
     for (const [path, name, role] of primitives) {
       const line = styleLine(path, name);

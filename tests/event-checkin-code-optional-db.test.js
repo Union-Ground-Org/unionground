@@ -57,7 +57,7 @@ const admin = (client) => as(client, ids.admin, ids.adminSession, "aal2");
 const memberA = (client) => as(client, ids.memberA, ids.memberASession, "aal1");
 const steward = (client) => as(client, ids.steward, ids.stewardSession, "aal2");
 
-async function provision(client) {
+async function provision(client, scannerRole) {
   const users = [ids.admin, ids.memberA, ids.steward, ids.otherAdmin, ids.outsider];
   await client.query(`
     insert into auth.users (id, email, raw_user_meta_data)
@@ -83,7 +83,8 @@ async function provision(client) {
     await client.query("insert into public.member_chapter_memberships (user_id, chapter_id, status) values ($1, $2, 'active')", [user, chapter]);
     await client.query("update public.member_profiles set chapter_id = $2, full_name = coalesce(nullif(full_name, ''), 'Optional proof member') where id = $1", [user, chapter]);
   }
-  for (const [user, role, chapter] of [[ids.admin, "admin", CHAPTER], [ids.otherAdmin, "admin", OTHER_CHAPTER], [ids.steward, "steward", CHAPTER]]) {
+  for (const [user, role, chapter] of [[ids.admin, scannerRole, CHAPTER], [ids.otherAdmin, "admin", OTHER_CHAPTER], [ids.steward, "steward", CHAPTER]]) {
+    if (!role) continue;
     await client.query("insert into public.member_roles (user_id, role, chapter_id) values ($1, $2, $3)", [user, role, chapter]);
     await client.query("insert into public.member_role_chapters (user_id, role, chapter_id) values ($1, $2, $3)", [user, role, chapter]);
   }
@@ -148,17 +149,95 @@ const createSql = "select public.create_member_event($1, $2, now() + interval '3
 const updateSql = "select public.update_member_event(p_id => $1, p_title => $2, p_check_in_code => $3) as value";
 const checkInSql = "select public.check_in_to_event($1, $2) as value";
 
-async function withTransaction(name, work) {
+async function withTransaction(name, work, scannerRole = "admin") {
   const client = await connect(name);
   await client.query("begin");
   try {
-    await provision(client);
+    await provision(client, scannerRole);
     await work(client);
   } finally {
     await client.query("rollback");
     await client.end();
   }
 }
+
+live("event check-in station", () => {
+  const scan = "select public.scan_event_checkin($1, $2) as value";
+  const expected = "select public.get_event_checkin_expected($1) as value";
+  async function mint(client) {
+    await memberA(client);
+    return (await value(client, "select public.request_event_checkin_token($1) as value", [CODED])).token;
+  }
+
+  it.each(["steward", "advisor", "admin", "organization admin"])("admits a scoped %s and returns only expected members", async (role) => {
+    await withTransaction("station-scope", async (client) => {
+      if (role === "organization admin") {
+        await client.query("insert into public.organization_role_grants(organization_id, user_id, role, granted_by) values ($1,$2,'admin',$2)", [ids.org, ids.admin]);
+      }
+      await client.query("update public.member_profiles set full_name = 'Pat Guest' where id = $1", [ids.memberA]);
+      await client.query(`insert into public.member_event_rsvps(event_id,user_id,status) values
+        ($1,$2,'going'), ($1,$3,'not_going'), ($1,$4,'going'), ($5,$3,'going')`,
+      [CODED, ids.memberA, ids.otherAdmin, ids.outsider, DEADLINE]);
+      const token = await mint(client);
+      if (role === "steward") await steward(client);
+      else await admin(client);
+      const row = { memberName: "Pat Guest", rsvpStatus: "going", checkedInAt: null };
+      expect(await value(client, expected, [CODED])).toEqual([row]);
+      const receipt = await value(client, scan, [CODED, token]);
+      expect(receipt).toMatchObject({ checkedIn: true, alreadyCheckedIn: false, checkedInAt: expect.any(String) });
+      expect(await value(client, expected, [CODED])).toEqual([{ ...row, checkedInAt: receipt.checkedInAt }]);
+      expect(await refusal(client, scan, [CODED, token])).toEqual({
+        code: "22023", detail: "scan_code_used", message: "this code has already been used",
+      });
+    }, role === "organization admin" || role === "steward" ? null : role);
+  }, 60_000);
+
+  it("uses the original instant and its chapter's daylight-saving label on a fresh token", async () => {
+    await withTransaction("station-receipt", async (client) => {
+      await client.query("update public.platform_setting_definitions set release_at = null where key = 'features.governance.group_time_zones'");
+      await client.query("set local time zone 'UTC'");
+      await admin(client);
+      await client.query("select public.set_group_time_zone($1, null, 'America/Los_Angeles')", [CHAPTER]);
+      await client.query("reset role");
+      // Two readings of 1:30 AM on the day the clocks go back.
+      for (const [hour, label] of [["08", "PDT"], ["09", "PST"]]) {
+        const original = `2026-11-01T${hour}:30:00Z`;
+        await client.query(`insert into public.member_event_checkins(event_id,user_id,checked_in_at)
+          values ($1,$2,$3) on conflict (event_id,user_id) do update set checked_in_at = excluded.checked_in_at`, [CODED, ids.memberA, original]);
+        const token = await mint(client);
+        await admin(client);
+        const receipt = await value(client, scan, [CODED, token]);
+        expect(receipt).toMatchObject({ alreadyCheckedIn: true, timeZone: "America/Los_Angeles", timeZoneLabel: label });
+        expect(Date.parse(receipt.checkedInAt)).toBe(Date.parse(original));
+        expect(await value(client, "select current_setting('TimeZone') as value")).toBe("UTC");
+        expect(await admissions(client, CODED)).toMatchObject({ checkins: 1 });
+      }
+    });
+  }, 60_000);
+
+  it.each(["member", "coordinator", "vp", "other chapter", "other organization", "low assurance"])("refuses both operations: %s", async (actor) => {
+    await withTransaction("station-refusal", async (client) => {
+      if (actor === "other organization") {
+        await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values ($1,$2,'admin',$2)", [ids.otherOrg, ids.outsider]);
+        await client.query("update auth.sessions set aal = 'aal2' where id = $1", [ids.outsiderSession]);
+        await client.query(`insert into auth.mfa_factors(id,user_id,friendly_name,factor_type,status,created_at,updated_at)
+          values (gen_random_uuid(),$1,'outside-totp','totp','verified',now(),now())`, [ids.outsider]);
+      }
+      const token = await mint(client);
+      if (actor === "other chapter") await as(client, ids.otherAdmin, ids.otherAdminSession, "aal2");
+      else if (actor === "other organization") await as(client, ids.outsider, ids.outsiderSession, "aal2");
+      else if (actor === "low assurance") await as(client, ids.admin, ids.adminSession, "aal1");
+      else await admin(client);
+      expect(await refusal(client, expected, [CODED])).toMatchObject({ code: "42501" });
+      const wrongEvent = actor.startsWith("other");
+      expect(await refusal(client, scan, [CODED, token])).toMatchObject(wrongEvent
+        ? { code: "22023", detail: "scan_code_invalid" }
+        : { code: "42501", detail: "scan_not_steward" });
+      await steward(client);
+      expect(await value(client, scan, [CODED, token])).toMatchObject({ alreadyCheckedIn: false });
+    }, actor === "member" ? null : ["coordinator", "vp"].includes(actor) ? actor : "admin");
+  }, 60_000);
+});
 
 live("optional event check-in code", () => {
   it("reapplies the installed migration without error", async () => {

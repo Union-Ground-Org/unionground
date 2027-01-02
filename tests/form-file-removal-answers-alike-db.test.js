@@ -24,8 +24,8 @@ live('answers another member\'s attachment as a missing one for every role, and 
     const other = await verifiedOrg(c);
     const owner = await member(c, { org: a.org, chapter: a.chapter });
 
-    // Fixture only: a draft form with one attachment the owner asked to
-    // remove and one still attached, installed past the form triggers.
+    // Fixture only: a draft form with one attachment waiting to be
+    // removed and one still attached, installed past the form triggers.
     await c.query('set local session_replication_role = replica');
     const form = randomUUID();
     await c.query("insert into public.member_forms(id,user_id,template_key,status,answers) values ($1,$2,'grievance','draft','{}'::jsonb)", [form, owner.user]);

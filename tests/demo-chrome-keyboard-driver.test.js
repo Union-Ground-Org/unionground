@@ -18,7 +18,7 @@ async function fixture(mutation = "") {
       <button class="demo-hat-selector__trigger">Steward</button>
       <script>
         const mutation = ${JSON.stringify(mutation)};
-        const labels = ['Member', 'Steward', 'Coordinator', 'Advisor', 'Admin', 'President'];
+        const labels = ['Member', 'Steward', 'Grievance coordinator', 'Advisor', 'Admin', 'President'];
         const trigger = document.querySelector('button');
         function open() {
           const menu = document.createElement('div');
@@ -30,7 +30,7 @@ async function fixture(mutation = "") {
           options.forEach((option, index) => {
             option.onclick = () => {
               trigger.textContent = option.textContent;
-              history.pushState({}, '', '/m/' + option.textContent.toLowerCase());
+              history.pushState({}, '', '/m/' + option.textContent.toLowerCase().split(' ').pop());
               menu.remove(); trigger.focus();
             };
             option.onkeydown = (event) => {
@@ -64,7 +64,7 @@ describe("covenant keyboard activation driver", () => {
         const result = await observe(page, activationKey);
         expect(result.afterRetoggle).toMatchObject({ menuVisible: true, introVisible: false });
         expect(result.keyboard.activationKey).toBe(activationKey);
-        expect(result.keyboard.focusedLabels).toEqual(["Steward", "Coordinator", "Steward", "Coordinator"]);
+        expect(result.keyboard.focusedLabels).toEqual(["Steward", "Grievance coordinator", "Steward", "Grievance coordinator"]);
         expect(result.afterCoordinator).toMatchObject({ selected: true, path: "/m/coordinator", hatMenuCount: 0 });
       } finally { await page.close(); }
     });
@@ -73,7 +73,7 @@ describe("covenant keyboard activation driver", () => {
       const page = await fixture(activationKey === "Space" ? " " : activationKey);
       try {
         await expect(observe(page, activationKey)).rejects.toThrow();
-        await page.getByRole("menuitemradio", { name: "Coordinator", exact: true }).click();
+        await page.getByRole("menuitemradio", { name: "Grievance coordinator", exact: true }).click();
         expect(new URL(page.url()).pathname).toBe("/m/coordinator");
       } finally { await page.close(); }
     });

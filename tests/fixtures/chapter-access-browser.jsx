@@ -25,7 +25,7 @@ const client = { rpc: async (name, fields) => {
   if (name === "get_grievance_identity_visibility") return { data: { canChange: true, private: identityPrivate } };
   if (name === "get_chapter_office_access") return { data: { chapterId: "chapter", documents: true, notices: true, unscopedDocuments: true, unscopedNotices: false, scopes: [{ role: "secretary", unitId: "unit", name: "Garage", notices: true }] } };
   if (name === "list_chapter_office_documents") return { data: [] };
-  if (name === "list_my_member_notices") return { data: { notices: [], hasMore: false } };
+  if (name === "list_manageable_member_broadcasts") return { data: { notices: [], hasMore: false } };
   if (name === "list_announcement_drafts") return { data: { drafts: [] } };
   return { data: { updated: true } };
 } };

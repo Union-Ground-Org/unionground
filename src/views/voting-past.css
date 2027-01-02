@@ -1,0 +1,37 @@
+/* A past vote's outcome is its own line in
+   the row's ink, and its date and quorum wrap as whole items. This sheet loads
+   with VotingView's chunk, so it adds nothing to the full stylesheet. */
+.voting-past-row__result { display: block; margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--sg-color-ink); }
+.voting-past-row__item { display: inline-block; }
+/* The row's status chips stack at its end. */
+.voting-past-row__chips { display: inline-flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 45%; }
+
+/* The reason
+   Review & submit waits sits under the button row, not between the two buttons. */
+.voting-openvote__cta > span.busy-reason { order: 1; flex-basis: 100%; }
+.voting-openvote__cta > button.voting-openvote__cast { flex: 0 1 auto; }
+
+/* Survey answers share one width per row, whatever their labels. */
+.voting-pulse__opts > button.voting-pulse__opt { flex: 1 1 10rem; }
+/* The poll suggestion's blocked Send states its reason on its own
+   line under the field and button, so the row keeps inside the card on a phone. */
+.voting-suggest__entry { flex-wrap: wrap; }
+.voting-suggest__entry > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; }
+/* On the narrowest phones the entry is a column (styles.css); it has one. */
+@media (max-width: 360px) { .voting-suggest__entry { flex-wrap: nowrap; } .voting-suggest__entry > .busy-reason { flex-basis: auto; } }
+
+/* Item 3 A: earlier rounds of a poll folded under the newest
+   (src/features/voting/EarlierPollRounds.jsx). Read in both layouts; no fill,
+   no box inside the card, the summary is a 44 px target. */
+.voting-pulse__rounds,
+.ug-ta-rounds { margin: 12px 0 0; }
+.voting-pulse__rounds > summary,
+.ug-ta-rounds > summary { min-height: 44px; box-sizing: border-box; padding: 12px 0; cursor: pointer; color: var(--sg-color-sec); font-size: 14px; font-weight: 600; }
+.voting-pulse__rounds > ul,
+.ug-ta-rounds > ul { margin: 0; padding: 0; list-style: none; }
+.voting-pulse__rounds li,
+.ug-ta-rounds li { padding: 8px 0; border-top: 1px solid var(--sg-color-border); font-size: 14px; line-height: 1.5; }
+.voting-pulse__round-meta { color: var(--sg-color-sec); }
+.voting-pulse__round-note { margin: 4px 0 0; color: var(--sg-color-sec); }
+.voting-pulse__round-results { margin: 4px 0 0; padding: 0; list-style: none; }
+.voting-pulse__round-results > li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; border: 0; }

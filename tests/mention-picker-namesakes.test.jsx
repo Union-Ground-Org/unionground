@@ -5,10 +5,13 @@ import { MentionPicker } from "../src/features/messaging/ChannelControls.jsx";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t as translate } from "../src/lib/i18n.js";
+import { forgetOtherMembersDrafts } from "../src/lib/messageDrafts.js";
 
 // Fictional Tamarack people. Names alone never select a notification recipient.
 const people = ["tamarack-east", "tamarack-west"].map((id) => ({ id, userId: id, fullName: "Alex Rivera", name: "Alex Rivera" }));
-afterEach(() => { cleanup(); window.localStorage.clear(); });
+// Unsent replies outlive a mounted Messages for the page's life (#11150), so
+// each case starts from an empty composer.
+afterEach(() => { cleanup(); window.localStorage.clear(); forgetOtherMembersDrafts(""); });
 
 describe.each(["en", "es"])("namesake mention choices in %s", (lang) => {
   const t = (key, vars) => translate(lang, key, vars);
@@ -20,7 +23,7 @@ describe.each(["en", "es"])("namesake mention choices in %s", (lang) => {
     for (const entry of people) expect(screen.getByRole("option", { name: `@Alex Rivera (${entry.id})` })).toHaveTextContent(`@Alex Rivera (${entry.id})`);
     fireEvent.click(screen.getByRole("option", { name: `@Alex Rivera (${person.id})` }));
     fireEvent.click(screen.getByRole("button", { name: t("coordinator.addNote") }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("tamarack-case", "@Alex Rivera", [person.id]));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("tamarack-case", "@Alex Rivera", [person.id], expect.any(String)));
   });
   it.each(people)("hands exactly $id back from the channel picker", async (person) => {
     const onPick = vi.fn();
@@ -50,7 +53,7 @@ describe.each(["en", "es"])("namesake mention choices in %s", (lang) => {
       fireEvent.submit(box.closest("form"));
       // Private Messages sends the conversation/body, not mention recipients.
       await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(index + 1));
-      expect(onSendMessage).toHaveBeenLastCalledWith("tamarack-thread", "Hi @Alex Rivera");
+      expect(onSendMessage).toHaveBeenLastCalledWith("tamarack-thread", "Hi @Alex Rivera", false, null, expect.any(String));
     }
     fireEvent.change(box, { target: { value: "@Alex", selectionStart: 5 } });
     fireEvent.keyDown(box, { key: "Escape" });

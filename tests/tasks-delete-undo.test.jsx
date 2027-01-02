@@ -9,13 +9,14 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionToast, App, focusWhenAvailable } from "../src/App.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
-import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
+import { TaskArchivePanel } from "../src/views/TaskArchivePanel.jsx";
 import { TasksView } from "../src/views/TasksView.jsx";
 import { primeDemoHat } from "./helpers/demoHat.js";
 
 // Soft delete, and the two things that keep it honest: the designed confirm
 // (it names the chapter, the message count and the person; the safe path comes
-// first and holds focus; "Remove it" is the destructive act) and the Undo the
+// first and holds focus; "Archive" is the destructive act) and the Undo the
 // soft delete exists to make possible. window.confirm is gone and stays gone.
 //
 // The t0ggles rebuild moved the ENTRANCE without moving the flow: delete used
@@ -60,21 +61,85 @@ function openCard(title) {
 }
 
 function pressDeletePill() {
-  fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
+  fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
   return screen.getByRole("alertdialog");
 }
 
+function renderArchive(props) {
+  function Panel() {
+    const { t } = useLang();
+    return <TaskArchivePanel t={t} {...props} />;
+  }
+  return render(<LanguageProvider lang="en"><Panel /></LanguageProvider>);
+}
+
+describe("task archive", () => {
+  it("retries the first load, keeps one row per item and passes the next-page cursor", async () => {
+    const a = { id: "a", kind: "file", title: "Schedule" };
+    const b = { id: "b", kind: "link", title: "Meeting notes" };
+    const onLoad = vi.fn()
+      .mockRejectedValueOnce(new Error("Network unavailable"))
+      .mockResolvedValueOnce({ tasks: [a], nextCursor: a })
+      .mockResolvedValueOnce({ tasks: [a, b], nextCursor: null });
+    renderArchive({ parts: true, onLoad, onRestore: vi.fn() });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load archived task items.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more archived task items" }));
+    expect(await screen.findByText("Record link · Meeting notes")).toBeInTheDocument();
+    expect(screen.getAllByText("File · Schedule")).toHaveLength(1);
+    expect(onLoad.mock.calls).toEqual([[null], [null], [a]]);
+  });
+
+  it.each([
+    ["dependency", "22023", /Check that both tasks are active/],
+    ["subtask", "23505", /An active link already uses this relationship/],
+    ["file", undefined, /Could not restore the task item/],
+  ])("keeps an archived %s available after a restore refusal", async (kind, code, message) => {
+    const item = { id: "archived", kind, title: "Archived item" };
+    const onRestore = vi.fn(async () => {
+      if (code) throw Object.assign(new Error("Restore refused"), { code });
+      return null;
+    });
+    renderArchive({ parts: true, onLoad: async () => ({ tasks: [item], nextCursor: null }), onRestore });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Archived item" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: "Restore Archived item" })).toBeEnabled();
+    expect(onRestore).toHaveBeenCalledWith(item.id, item);
+  });
+
+  it("lets the member return from an empty card archive", async () => {
+    const onClose = vi.fn();
+    renderArchive({ onClose, onLoad: async () => ({ tasks: [], nextCursor: null }), onRestore: vi.fn() });
+    expect(await screen.findByText("No archived tasks.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to active tasks" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
 describe("the designed delete confirm", () => {
+  it("opens the archived tasks and restores a card after the Undo window", async () => {
+    const task = { id: "task-archived", title: "Archived bargaining notes" };
+    const onLoadArchivedTasks = vi.fn(async () => ({ tasks: [task], nextCursor: null }));
+    const onRestoreArchivedTask = vi.fn(async () => ({ restored: true }));
+    renderTasks({ staffAccess: true, onLoadArchivedTasks, onRestoreArchivedTask });
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    expect(await screen.findByText(task.title)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Archived bargaining notes" }));
+    await waitFor(() => expect(screen.queryByText(task.title)).not.toBeInTheDocument());
+    expect(onRestoreArchivedTask).toHaveBeenCalledWith(task.id);
+  });
+
   it("names the chapter, the kept message count and the notified person", async () => {
     const props = renderTasks();
     // task-demo-2: created by the member, assigned to Maria, 2 messages.
     openCard("Translate bargaining pulse");
     const dialog = pressDeletePill();
-    expect(dialog).toHaveAccessibleName('Delete "Translate bargaining pulse"?');
-    expect(within(dialog).getByText("This removes the task for everyone in Harborview Care United.")).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleName('Archive "Translate bargaining pulse"?');
+    expect(within(dialog).getByText("This takes the task off the board for everyone in Harborview Care United.")).toBeInTheDocument();
     expect(within(dialog).getByText("The 2 private messages about it are kept.")).toBeInTheDocument();
     expect(within(dialog).getByText("Maria Santos is notified that it left their list.")).toBeInTheDocument();
-    expect(within(dialog).getByText("Removed from the board. The conversation is kept. Undo is offered briefly right after removal.")).toBeInTheDocument();
+    expect(within(dialog).getByText("You can restore this task from Archived. The conversation is kept.")).toBeInTheDocument();
     // The confirm never claims the conversation is destroyed — that was the
     // hard-delete promise the soft delete exists to stop making.
     expect(within(dialog).queryByText(/permanently deletes/)).not.toBeInTheDocument();
@@ -84,7 +149,7 @@ describe("the designed delete confirm", () => {
     // away.
     const buttons = within(dialog).getAllByRole("button");
     expect(buttons[0]).toHaveTextContent("Keep the task");
-    expect(buttons[1]).toHaveTextContent("Remove it");
+    expect(buttons[1]).toHaveTextContent("Archive");
     expect(buttons[0]).toHaveFocus();
 
     fireEvent.click(buttons[0]);
@@ -97,7 +162,7 @@ describe("the designed delete confirm", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("removes the card optimistically after Remove it, and closes the modal with it", async () => {
+  it("removes the card optimistically after Archive, and closes the modal with it", async () => {
     vi.useFakeTimers();
     try {
       const props = renderTasks();
@@ -107,7 +172,7 @@ describe("the designed delete confirm", () => {
       const workspace = openCard("Translate bargaining pulse");
       const confirm = pressDeletePill();
 
-      await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "Remove it" })); });
+      await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "Archive" })); });
       expect(props.onDeleteTask).toHaveBeenCalledWith("task-demo-2");
       expect(taskCard).not.toBeInTheDocument();
 
@@ -136,7 +201,7 @@ describe("the designed delete confirm", () => {
       const workspace = openCard("Translate bargaining pulse");
       const confirm = pressDeletePill();
 
-      await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "Remove it" })); });
+      await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "Archive" })); });
       expect(props.onDeleteTask).toHaveBeenCalledWith("task-demo-2");
       expect(confirm.closest(".task-editor-backdrop")).toHaveAttribute("data-state", "closing");
       expect(workspace.closest(".kan-modal-backdrop")).toHaveAttribute("data-state", "closing");
@@ -156,9 +221,9 @@ describe("the designed delete confirm", () => {
     renderTasks({ onDeleteTask: vi.fn().mockRejectedValue(new Error("network")) });
     openCard("Translate bargaining pulse");
     pressDeletePill();
-    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The task could not be deleted. It was restored."));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the task was archived. Refresh the task list and try again."));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     // The workspace stays open after the failed RPC so the member does not lose
     // their editing context. Close it before asserting the restored board card:
@@ -177,9 +242,9 @@ describe("the designed delete confirm", () => {
     nextTask.title = "Translate the updated bargaining pulse";
     props.rerenderData(nextData);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(props.onDeleteTask).toHaveBeenCalledWith("task-demo-2"));
-    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("The task could not be deleted. It was restored."));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("Could not confirm the task was archived. Refresh the task list and try again."));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close task editor" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Translate the updated bargaining pulse" })).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Translate bargaining pulse" })).not.toBeInTheDocument();
@@ -194,7 +259,7 @@ describe("the designed delete confirm", () => {
     nextData.tasks = nextData.tasks.filter((task) => task.id !== "task-demo-2");
     props.rerenderData(nextData);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(props.onDeleteTask).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Translate bargaining pulse" })).not.toBeInTheDocument();
@@ -206,7 +271,7 @@ describe("the designed delete confirm", () => {
     renderTasks({ onDeleteTask });
     const workspace = openCard("Translate bargaining pulse");
     pressDeletePill();
-    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 
     await waitFor(() => expect(onDeleteTask).toHaveBeenCalledWith("task-demo-2"));
     await waitFor(() => expect(workspace.closest(".kan-modal-backdrop")).toHaveAttribute("data-state", "open"));
@@ -214,12 +279,12 @@ describe("the designed delete confirm", () => {
     expect(workspace.querySelector(".kan-modal__contents")).toHaveAttribute("inert");
     expect(within(workspace).getByDisplayValue("Translate bargaining pulse")).toBeInTheDocument();
     // Unavailable while the delete settles, but still focusable (#8435).
-    expect(within(workspace).getByRole("button", { name: "Delete task", hidden: true })).toHaveAttribute("aria-disabled", "true");
+    expect(within(workspace).getByRole("button", { name: "Archive task", hidden: true })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(within(workspace).getByRole("button", { name: "Close task editor", hidden: true }));
     expect(workspace.closest(".kan-modal-backdrop")).toHaveAttribute("data-state", "open");
 
     await act(async () => { rejectDelete(new Error("slow network")); });
-    await waitFor(() => expect(within(workspace).getByRole("alert")).toHaveTextContent("The task could not be deleted. It was restored."));
+    await waitFor(() => expect(within(workspace).getByRole("alert")).toHaveTextContent("Could not confirm the task was archived. Refresh the task list and try again."));
     expect(workspace.closest(".kan-modal-backdrop")).toHaveAttribute("data-state", "open");
     expect(workspace).not.toHaveAttribute("aria-busy");
     expect(workspace.querySelector(".kan-modal__contents")).not.toHaveAttribute("inert");
@@ -233,16 +298,16 @@ describe("who is offered the pill at all", () => {
     // old RLS refusal surfaced as "could not be deleted… restored", which is a
     // false explanation of an unstated rule.
     renderTasks();
-    const dialog = openCard("Review chapter newsletter");
-    expect(within(dialog).queryByRole("button", { name: "Delete task" })).not.toBeInTheDocument();
+    const dialog = openCard("Review campaign newsletter");
+    expect(within(dialog).queryByRole("button", { name: "Archive task" })).not.toBeInTheDocument();
   });
 
   it("shows it to a staff role on someone else's task", () => {
     const data = structuredClone(fallbackData);
     data.roles = ["coordinator"];
     renderTasks({ data });
-    const dialog = openCard("Review chapter newsletter");
-    expect(within(dialog).getByRole("button", { name: "Delete task" })).toBeInTheDocument();
+    const dialog = openCard("Review campaign newsletter");
+    expect(within(dialog).getByRole("button", { name: "Archive task" })).toBeInTheDocument();
   });
 });
 
@@ -261,14 +326,14 @@ describe("the app-level Undo toast (demo path — same wiring as live)", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Issue queue" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Campaign duty" }));
     fireEvent.click(await screen.findByRole("button", { name: "Translate bargaining pulse" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Translate bargaining pulse" })).not.toBeInTheDocument());
     await waitFor(() => expect(document.querySelector(".task-editor-backdrop")).toBeNull());
     await waitFor(() => expect(document.querySelector(".kan-modal-backdrop")).toBeNull());
     const toast = document.querySelector(".toast");
-    expect(toast).toHaveTextContent("Removed from the board. The conversation is kept. Undo is offered briefly right after removal.");
+    expect(toast).toHaveTextContent("You can restore this task from Archived. The conversation is kept.");
 
     // App budgets the restore's focus hand-off in wall-clock milliseconds: the
     // card may take focus back off the board's "New task" fallback only if the
@@ -297,9 +362,9 @@ describe("the app-level Undo toast (demo path — same wiring as live)", () => {
       expect(await screen.findByRole("heading", { level: 1, name: "Issue queue" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Campaign duty" }));
       fireEvent.click(await screen.findByRole("button", { name: "Translate bargaining pulse" }));
-      fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
+      fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
       vi.useFakeTimers();
-      fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 
       await act(async () => {
         await Promise.resolve();

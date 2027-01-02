@@ -1,5 +1,9 @@
+import { formatGroupMoment } from "./i18n/zonedDates.js";
+import { saveMayHaveLanded } from "./lostReply.js";
+
 const ENDPOINT = "/api/admin-invitations";
 const KNOWN_ERRORS = new Set([
+  "admin-approval-required",
   "invalid-request", "not-configured", "not-permitted", "request-unavailable",
   "service-unavailable", "delivery-unavailable", "delivery-status-unavailable", "rate-limited",
   "email-domain-blocked",
@@ -17,25 +21,36 @@ export class AdminInvitationError extends Error {
   }
 }
 
-// BUG-UG-ADMIN-INVITATIONS-503-THEN-202-20261003. A busy service, a
-// failed send or a dropped connection is worth one more press, and the server
+// A busy service or a
+// failed send is worth one more press, and the server
 // keeps that press safe: a create for an address that already has a pending
 // invitation answers accepted and sends nothing. delivery-status-unavailable
 // is different: the email may already be out and a resend would replace its
-// link, so it says the send could not be confirmed instead. Everything else
-// keeps the generic sentence.
+// link, so it says the send could not be confirmed instead. A dropped
+// connection says the same, because the invitation may have gone out before
+// the reply was lost. Everything else keeps the generic sentence.
 const RETRYABLE_ERRORS = new Set(["service-unavailable", "delivery-unavailable"]);
 
 export function invitationErrorKey(error) {
+  if (error instanceof AdminInvitationError && error.code === "rate-limited") return "admin.invitationLimit";
   if (error instanceof AdminInvitationError && error.code === "delivery-status-unavailable") return "admin.invitationUnconfirmed";
   // A government or employer address can never be an account address.
   if (error instanceof AdminInvitationError && error.code === "email-domain-blocked") return "admin.emailDomainBlocked";
-  const retryable = error instanceof TypeError
-    || (error instanceof AdminInvitationError && RETRYABLE_ERRORS.has(error.code));
+  if (!(error instanceof AdminInvitationError) && saveMayHaveLanded(error)) return "admin.invitationUnconfirmed";
+  const retryable = error instanceof AdminInvitationError && RETRYABLE_ERRORS.has(error.code);
   return retryable ? "admin.invitationRetry" : "admin.invitationError";
 }
 
-// BUG-UG-ACCEPTED-INVITATIONS-SHOW-EXPIRY-20261102. The status an
+export function invitationRevokeErrorKey(error) {
+  if (error?.status === 429) return "admin.invitationRevokeLimited";
+  if (error?.status === 401) return "admin.invitationRevokeSignIn";
+  if (error?.code === "not-permitted") return "admin.invitationRevokeNotPermitted";
+  if (error?.code === "not-configured") return "admin.invitationRevokeUnavailable";
+  if (error?.status === 400) return "admin.invitationRevokeRefused";
+  return "admin.invitationRevokeUnconfirmed";
+}
+
+// The status an
 // invitation row shows: a pending link whose expiry has passed since the list
 // was read is expired, never pending.
 export function invitationDisplayStatus(invitation, nowMs = Date.now()) {
@@ -43,15 +58,35 @@ export function invitationDisplayStatus(invitation, nowMs = Date.now()) {
   return invitation?.status === "pending" && Number.isFinite(expiresMs) && expiresMs <= nowMs ? "expired" : invitation?.status;
 }
 
-// The row's status with the one time that belongs to it: the expiry only while
-// pending, when it was accepted or revoked otherwise. A time the list did not
-// return is left out rather than replaced by another.
-export function invitationStatusLine(invitation, t, nowMs = Date.now()) {
-  const status = invitationDisplayStatus(invitation, nowMs);
-  if (status === "pending" && invitation.expiresLabel) return `${t("admin.invitationStatus.pending")} · ${t("admin.invitationExpires", { date: invitation.expiresLabel })}`;
-  if (status === "accepted" && invitation.acceptedLabel) return t("admin.invitationAcceptedOn", { date: invitation.acceptedLabel });
-  if (status === "revoked" && invitation.revokedLabel) return t("admin.invitationRevokedOn", { date: invitation.revokedLabel });
-  return t(`admin.invitationStatus.${status}`);
+// Use only the timestamp for the displayed status. Render the original
+// timestamp in the invited chapter's zone; older snapshots may only have a label.
+// With `chip: true` the row shows
+// the status as a chip, so the line gives only the dates (a pending row's
+// expiry, an accepted or revoked row's time) and is empty when there is none.
+export function invitationStatusLine(invitation, t, { lang, chapter, chapters, chip = false }) {
+  const status = invitationDisplayStatus(invitation);
+  const target = chapters?.find((item) => item.id === invitation.chapterId)
+    ?? (chapter?.id === invitation.chapterId ? chapter : null);
+  const timeZone = invitation.timeZone ?? target?.timeZone;
+  const label = (value, fallback) => formatGroupMoment(value, lang, timeZone) || fallback;
+  if (status === "pending") {
+    const date = label(invitation.expiresAt, invitation.expiresLabel);
+    if (date) return chip ? t("admin.invitationExpires", { date }) : `${t("admin.invitationStatus.pending")} · ${t("admin.invitationExpires", { date })}`;
+  }
+  if (status === "accepted") {
+    const date = label(invitation.acceptedAt, invitation.acceptedLabel);
+    if (date) return chip ? date : t("admin.invitationAcceptedOn", { date });
+  }
+  if (status === "revoked") {
+    const date = label(invitation.revokedAt, invitation.revokedLabel);
+    if (date) return chip ? date : t("admin.invitationRevokedOn", { date });
+  }
+  // An expired row says since when the link stopped working.
+  if (status === "expired") {
+    const date = label(invitation.expiresAt, invitation.expiresLabel);
+    if (date) return chip ? t("admin.invitationExpiredOn", { date }) : `${t("admin.invitationStatus.expired")} · ${t("admin.invitationExpiredOn", { date })}`;
+  }
+  return chip ? "" : t(`admin.invitationStatus.${status}`);
 }
 
 async function mutate(session, body) {
@@ -68,7 +103,9 @@ async function mutate(session, body) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const code = KNOWN_ERRORS.has(payload?.error) ? payload.error : "service-unavailable";
+    // A gateway's reply is not ours: the invitation may have gone out.
+    const code = KNOWN_ERRORS.has(payload?.error) ? payload.error
+      : typeof payload?.error !== "string" && [502, 504].includes(response.status) ? "delivery-status-unavailable" : "service-unavailable";
     const limited = code === "rate-limited" && typeof payload?.limit === "string"
       && Number.isFinite(Date.parse(payload?.retryAt ?? ""))
       ? { limit: payload.limit, retryAt: payload.retryAt } : {};
@@ -100,6 +137,8 @@ export function inviteMember(session, fields) {
     ...(fields?.formerMember === true ? { formerMember: true } : {}),
     // CSV roster rows use the roster-import limits and 7-day links.
     ...(fields?.source === "roster" && fields?.formerMember !== true ? { source: "roster" } : {}),
+    // A roster officer's row; the server sends it for the officer it verifies.
+    ...(fields?.source === "roster" && fields?.office === true && fields?.formerMember !== true ? { office: true } : {}),
     // A member's suggestion being approved: the server approves it and
     // creates the invitation together (#6634).
     ...(typeof fields?.requestId === "string" && fields.requestId ? { requestId: fields.requestId } : {}),

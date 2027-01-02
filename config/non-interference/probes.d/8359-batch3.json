@@ -1,0 +1,63 @@
+{
+  "note": "#8359 batches 3 and 4: functions a chapter's staff or a member reach once the chapter holds the object they act on, including the restores of archived objects. Each probe gives the arguments a permitted persona needs to reach the body.",
+  "functions": {
+    "record_officer_removal_outcome(p_campaign_id text, p_outcome text)": {
+      "reason": "Staff who manage their chapter's vote campaigns record that the officer kept their office after batch 29's closed removal ballot.",
+      "arguments": {
+        "p_campaign_id": "@b29__ballot_removal",
+        "p_outcome": "retained"
+      }
+    },
+    "register_member_form_file(p_form_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint)": {
+      "reason": "A member registers a file for their own sealed FMLA draft, with no operation key.",
+      "arguments": {
+        "p_form_id": "@b8359f__sealedForm",
+        "p_filename": "fictional-batch4.pdf",
+        "p_mime_type": "application/pdf",
+        "p_size_bytes": 9
+      }
+    },
+    "restore_chapter_unit(p_unit_id uuid)": {
+      "reason": "An organization administrator restores an archived unit of their own chapter.",
+      "arguments": {
+        "p_unit_id": "@b8359b4__unit"
+      }
+    },
+    "restore_member_form_draft(p_form_id uuid)": {
+      "reason": "A member restores their own archived service request draft.",
+      "arguments": {
+        "p_form_id": "@b8359b4__draft"
+      }
+    },
+    "restore_organization_analytics_layout(p_layout_id uuid, p_idempotency_key uuid)": {
+      "reason": "An organization administrator restores their own archived organization layout of the chapter-health dataset.",
+      "arguments": {
+        "p_layout_id": "@b8359b4__layout",
+        "p_idempotency_key": "b8359066-0000-4000-8000-000000000905"
+      }
+    },
+    "restore_organization_form_document(p_id uuid)": {
+      "reason": "An organization administrator offers again a form their organization stopped offering.",
+      "arguments": {
+        "p_id": "@b8359b4__document"
+      }
+    },
+    "send_steward_resource(p_conversation_id uuid, p_document_id uuid, p_body text)": {
+      "reason": "A steward drops a published chapter document into a member's conversation they may write to.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_document_id": "@b8359k__document",
+        "p_body": null
+      }
+    },
+    "set_chapter_budget_office(p_expected_org uuid, p_expected_chapter text, p_user_id uuid, p_office text)": {
+      "reason": "Whoever may assign their own chapter's budget offices makes a member of that chapter its treasurer.",
+      "arguments": {
+        "p_expected_org": "$organizationId",
+        "p_expected_chapter": "$chapterId",
+        "p_user_id": "@b8359f__subject",
+        "p_office": "treasurer"
+      }
+    }
+  }
+}

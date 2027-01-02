@@ -1,17 +1,19 @@
 import { X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { useDetailSurfaceClose } from "../lib/useDetailSurface.js";
 import { useModalIsolation } from "../lib/useModalIsolation.js";
 import { registerEscapeLayer } from "../lib/escapeLayers.js";
+import { SignInOfferContext } from "../lib/signInOfferContext.js";
 import "./Dialog.css";
 
 // `size`: "default" (480px), "wide" (620px) for short forms and confirmations,
 // or "detail" for a record a person works in (a case, a form review, a
 // private conversation): a full-height sheet on a phone and a page-sized
 // surface over the content column on desktop. `wide` stays as the old spelling.
-export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlocked, closeOperationKey, children, wide = false, size = wide ? "wide" : "default", returnFocusRef: explicitReturnFocusRef, bodyLabel, bodyRef }) {
+export function Dialog({ eyebrow, title, onClose, leave = null, beforeClose = null, closePending = false, closeBlocked, closeOperationKey, children, wide = false, size = wide ? "wide" : "default", returnFocusRef: explicitReturnFocusRef, bodyLabel, bodyRef, describedBy }) {
   const { t } = useLang();
+  const signInOffer = useContext(SignInOfferContext);
   const backdropRef = useRef(null);
   const surfaceRef = useRef(null);
   const headingRef = useRef(null);
@@ -26,7 +28,10 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
   const [closeFeedback, setCloseFeedback] = useState(null);
   const vetoCleared = closeBlocked === false && closeFeedback === "dialogs.closeBlocked";
   const closeStatus = vetoCleared ? null : closeFeedback;
-  const { mounted, phase, closing, onTransitionEnd, requestClose: requestSurfaceClose } = useDetailSurfaceClose(onClose);
+  const { mounted, phase, closing, onTransitionEnd, requestClose: closeSurface } = useDetailSurfaceClose(onClose);
+  // `leave` of a kept form (lib/keptDrafts.jsx) asks before closing would lose
+  // what is typed, while the dialog is still open.
+  const requestSurfaceClose = useCallback(() => { if (leave) leave(closeSurface); else closeSurface(); }, [closeSurface, leave]);
   useModalIsolation(backdropRef, { active: mounted });
 
   useLayoutEffect(() => {
@@ -38,6 +43,7 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
   }, [vetoCleared]);
 
   const requestClose = useCallback(() => {
+    if (closePending) return;
     if (!beforeClose) {
       requestSurfaceClose();
       return;
@@ -51,6 +57,11 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
       .then((allowed) => {
         if (closeGuardPendingRef.current !== check) return;
         closeGuardPendingRef.current = null;
+        // The window shows its own question, so the general line stays away.
+        if (allowed === "asked") {
+          setCloseFeedback(null);
+          return;
+        }
         if (allowed === false) {
           setCloseFeedback("dialogs.closeBlocked");
           return;
@@ -66,7 +77,7 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
         closeGuardPendingRef.current = null;
         setCloseFeedback("dialogs.closeCheckFailed");
       });
-  }, [beforeClose, requestSurfaceClose]);
+  }, [beforeClose, closePending, requestSurfaceClose]);
 
   useEffect(() => {
     if (!mounted || closing) return;
@@ -110,32 +121,43 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
     }, { modal: true });
   }, [mounted]);
 
-  if (!mounted) return null;
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || closing) return undefined;
+    // Shell notices can be portaled here. Trap against DOM ancestry so their
+    // controls participate in the same keyboard loop as the dialog form.
+    function trapFocus(event) {
+      if (event.key !== "Tab") return;
+      const focusable = [...surface.querySelectorAll(
+        "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+      )].filter((element) => !element.hasAttribute("inert") && element.getAttribute("aria-hidden") !== "true"
+        // Tab never reaches a control taken out of the tab order (the tabs of a
+        // tab list other than the chosen one) or inside a hidden tab panel.
+        && element.getAttribute("tabindex") !== "-1" && !element.closest("[hidden]"));
+      if (focusable.length === 0) {
+        event.preventDefault();
+        headingRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (
+        document.activeElement === first
+        || document.activeElement === headingRef.current
+        || !surface.contains(document.activeElement)
+      )) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !surface.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    surface.addEventListener("keydown", trapFocus);
+    return () => surface.removeEventListener("keydown", trapFocus);
+  }, [closing, mounted]);
 
-  function trapFocus(event) {
-    if (event.key !== "Tab" || closing) return;
-    const focusable = [...(surfaceRef.current?.querySelectorAll(
-      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
-    ) || [])].filter((element) => !element.hasAttribute("inert") && element.getAttribute("aria-hidden") !== "true");
-    if (focusable.length === 0) {
-      event.preventDefault();
-      headingRef.current?.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (
-      document.activeElement === first
-      || document.activeElement === headingRef.current
-      || !surfaceRef.current?.contains(document.activeElement)
-    )) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !surfaceRef.current?.contains(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
+  if (!mounted) return null;
 
   // While the close fade runs the dialog keeps focus (as the reference does)
   // but nothing inside it may act: a click, a press, a submit or a key that
@@ -159,13 +181,14 @@ export function Dialog({ eyebrow, title, onClose, beforeClose = null, closeBlock
       onTransitionEnd={onTransitionEnd}
       onMouseDown={(event) => event.target === event.currentTarget && !closing && requestClose()}
     >
-      <section ref={surfaceRef} className={`app-dialog sg-detail-surface ${size === "wide" ? "app-dialog--wide" : size === "detail" ? "app-dialog--detail" : ""}${beforeClose && closeStatus ? " app-dialog--close-feedback" : ""}`} role="dialog" aria-modal="true" aria-labelledby={headingId} onKeyDown={trapFocus} onClickCapture={holdWhileClosing} onPointerDownCapture={holdWhileClosing} onMouseDownCapture={holdWhileClosing} onKeyDownCapture={holdWhileClosing} onKeyUpCapture={holdWhileClosing} onSubmitCapture={holdWhileClosing}>
+      <section ref={surfaceRef} className={`app-dialog sg-detail-surface ${size === "wide" ? "app-dialog--wide" : size === "detail" ? "app-dialog--detail" : ""}${beforeClose && closeStatus ? " app-dialog--close-feedback" : ""}`} role="dialog" aria-modal="true" aria-labelledby={headingId} aria-describedby={describedBy} onClickCapture={holdWhileClosing} onPointerDownCapture={holdWhileClosing} onMouseDownCapture={holdWhileClosing} onKeyDownCapture={holdWhileClosing} onKeyUpCapture={holdWhileClosing} onSubmitCapture={holdWhileClosing}>
         <header>
           <div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2 ref={headingRef} id={headingId} tabIndex={-1}>{title}</h2></div>
-          <button ref={closeRef} type="button" aria-label={t("dialogs.close")} aria-describedby={beforeClose && closeStatus ? closeStatusId : undefined} onClick={requestClose}><X size={20} /></button>
+          {/* blocked-control: The caller shows the reason for the wait inside the dialog body. */}
+          <button ref={closeRef} type="button" disabled={closePending} aria-busy={closePending || undefined} aria-label={t("dialogs.close")} aria-describedby={beforeClose && closeStatus ? closeStatusId : undefined} onClick={requestClose}><X size={20} /></button>
         </header>
         {beforeClose && <p id={closeStatusId} className="app-dialog__close-status" aria-live="polite" aria-atomic="true">{closeStatus ? t(closeStatus) : ""}</p>}
-        <div ref={bodyRef} className="app-dialog__body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
+        <div ref={bodyRef} className="app-dialog__body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{signInOffer}{children}</div>
       </section>
     </div>
   );

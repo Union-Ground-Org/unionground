@@ -93,15 +93,15 @@ function column({ key, workstream = null, status = null, left, right, groups = [
 }
 
 // Board mode: two workstream columns with a 16px gutter between them
-// (0…272 and 288…560). Chapter holds an in_progress group of two and a
+// (0…272 and 288…560). Campaign holds an in_progress group of two and a
 // backlog group of one; Communications is empty.
 function boardRects() {
   return {
     draggedId: "dragged",
     columns: [
       column({
-        key: "Chapter",
-        workstream: "Chapter",
+        key: "Campaign",
+        workstream: "Campaign",
         left: 0,
         right: 272,
         groups: [
@@ -137,8 +137,8 @@ describe("computeDropTarget", () => {
     const rects = boardRects();
     // c1 spans 200…300, so its midpoint is 250: above it the card goes first.
     expect(computeDropTarget(rects, { x: 100, y: 240 })).toEqual({
-      colKey: "Chapter",
-      workstream: "Chapter",
+      colKey: "Campaign",
+      workstream: "Campaign",
       status: "in_progress",
       index: 0,
       beforeId: "c1",
@@ -155,7 +155,7 @@ describe("computeDropTarget", () => {
     // (432…532). An in_progress card dropped here becomes a backlog card,
     // without the member touching a status control.
     expect(computeDropTarget(rects, { x: 100, y: 500 })).toMatchObject({
-      workstream: "Chapter",
+      workstream: "Campaign",
       status: "backlog",
       index: 1,
       beforeId: null,
@@ -197,7 +197,7 @@ describe("computeDropTarget", () => {
   it("snaps a gutter drop to the NEAREST column, not to the one it started in", () => {
     const rects = boardRects();
     // The gutter runs 272…288. Six pixels from the right edge of Chapter:
-    expect(computeDropTarget(rects, { x: 278, y: 240 })).toMatchObject({ colKey: "Chapter" });
+    expect(computeDropTarget(rects, { x: 278, y: 240 })).toMatchObject({ colKey: "Campaign" });
     // Six pixels from the left edge of Communications:
     expect(computeDropTarget(rects, { x: 282, y: 240 })).toMatchObject({ colKey: "Communications" });
   });
@@ -205,7 +205,7 @@ describe("computeDropTarget", () => {
   it("forgives half a column of overshoot and refuses more", () => {
     const rects = boardRects();
     // 160px outside the leftmost column still lands in it…
-    expect(computeDropTarget(rects, { x: -160, y: 240 })).toMatchObject({ colKey: "Chapter" });
+    expect(computeDropTarget(rects, { x: -160, y: 240 })).toMatchObject({ colKey: "Campaign" });
     // …one pixel further is an abort, not a guess. A drop out on the page
     // chrome must cancel rather than fire a write at the closest column.
     expect(computeDropTarget(rects, { x: -161, y: 240 })).toBeNull();
@@ -224,7 +224,7 @@ describe("computeDropTarget", () => {
 function renderRealBoard(overrides = {}) {
   const props = {
     tasks: structuredClone(fallbackData).tasks,
-    workstreamNames: ["Chapter", "Communications", "Organizing", "Grievances", "Safety", "Bargaining"],
+    workstreamNames: ["Campaign", "Communications", "Organizing", "Grievances", "Safety", "Bargaining"],
     chapterId: "wor",
     t,
     lang: "en",
@@ -352,8 +352,8 @@ describe("the drag session", () => {
     // carries an order change and nothing else. That is the same-column
     // reorder, and it used to be announced with the transfer sentence.
     const { props } = renderRealBoard({
-      tasks: structuredClone(fallbackData).tasks.filter((task) => task.workstream === "Chapter" && task.status === "backlog"),
-      workstreamNames: ["Chapter"],
+      tasks: structuredClone(fallbackData).tasks.filter((task) => task.workstream === "Campaign" && task.status === "backlog"),
+      workstreamNames: ["Campaign"],
     });
     const card = screen.getByText("Prepare August campaign meeting").closest("article");
     down(card);
@@ -361,8 +361,8 @@ describe("the drag session", () => {
     fireEvent.pointerUp(window, { pointerId: 1 });
 
     expect(props.onDropTask).toHaveBeenCalledWith("task-demo-1", { beforeId: null });
-    expect(props.liveAnnounce).toHaveBeenLastCalledWith("Reordered in Chapter");
-    expect(props.liveAnnounce).not.toHaveBeenCalledWith(t("kanban.moved", { name: "Chapter" }));
+    expect(props.liveAnnounce).toHaveBeenLastCalledWith("Reordered in Campaign");
+    expect(props.liveAnnounce).not.toHaveBeenCalledWith(t("kanban.moved", { name: "Campaign" }));
   });
 
   it("cleans up after itself when the board unmounts mid-drag", () => {
@@ -407,7 +407,7 @@ async function drop(taskId, target) {
 // is the only same-group pair the fixture can offer.
 function twoInChapterBacklog() {
   const data = structuredClone(fallbackData);
-  data.tasks.find((task) => task.id === "task-demo-2").workstream = "Chapter";
+  data.tasks.find((task) => task.id === "task-demo-2").workstream = "Campaign";
   data.tasks.find((task) => task.id === "task-demo-2").status = "backlog";
   return data;
 }
@@ -586,7 +586,7 @@ describe("a drop is one write", () => {
     expect(props.onUpdateTask).toHaveBeenCalledTimes(1);
     expect(props.onUpdateTask).toHaveBeenCalledWith("task-demo-1", { workstream: "Communications", orderIndex: 1000 });
     expect(props.onUpdateTask.mock.calls[0][1]).not.toHaveProperty("status");
-    await waitFor(() => expect(document.querySelector("p.visually-hidden[aria-live='polite']")).toHaveTextContent("Moved to Communications"));
+    await waitFor(() => expect(document.querySelector(".visually-hidden[aria-live='polite']")).toHaveTextContent("Moved to Communications"));
   });
 
   it("carries both keys when the drop crossed a column AND a group", async () => {
@@ -624,11 +624,11 @@ describe("the renumber, when the midpoint gap has closed", () => {
     const props = renderTasks({ data });
 
     // Drop the Organizing in_progress card between them.
-    await drop("task-demo-3", { workstream: "Chapter", status: "backlog", beforeId: "task-demo-2" });
+    await drop("task-demo-3", { workstream: "Campaign", status: "backlog", beforeId: "task-demo-2" });
 
     expect(props.onUpdateTask.mock.calls).toEqual([
       ["task-demo-1", { orderIndex: 1000 }],
-      ["task-demo-3", { workstream: "Chapter", status: "backlog", orderIndex: 2000 }],
+      ["task-demo-3", { workstream: "Campaign", status: "backlog", orderIndex: 2000 }],
       ["task-demo-2", { orderIndex: 3000 }],
     ]);
     // task-demo-8 is Chapter/DONE at order 20 — inside the same workstream,
@@ -644,16 +644,16 @@ describe("the renumber, when the midpoint gap has closed", () => {
     data.tasks.find((task) => task.id === "task-demo-2").orderIndex = 11;
     const onMoveTask = vi.fn(async () => [
       { ...data.tasks.find((task) => task.id === "task-demo-1"), orderIndex: 1000 },
-      { ...data.tasks.find((task) => task.id === "task-demo-3"), workstream: "Chapter", status: "backlog", orderIndex: 2000 },
+      { ...data.tasks.find((task) => task.id === "task-demo-3"), workstream: "Campaign", status: "backlog", orderIndex: 2000 },
       { ...data.tasks.find((task) => task.id === "task-demo-2"), orderIndex: 3000 },
     ]);
     const props = renderTasks({ data, onMoveTask });
 
-    await drop("task-demo-3", { workstream: "Chapter", status: "backlog", beforeId: "task-demo-2" });
+    await drop("task-demo-3", { workstream: "Campaign", status: "backlog", beforeId: "task-demo-2" });
 
     expect(onMoveTask).toHaveBeenCalledTimes(1);
     expect(onMoveTask).toHaveBeenCalledWith("task-demo-3", {
-      workstream: "Chapter",
+      workstream: "Campaign",
       status: "backlog",
       beforeId: "task-demo-2",
       orderIndex: 2000,
@@ -713,7 +713,7 @@ describe("a drop into Done keeps the toast and its Undo", () => {
     await drop("task-demo-1", { status: "done", beforeId: null });
 
     await waitFor(() => expect(screen.getByText("Marked done · progress set to 100%")).toBeInTheDocument());
-    expect(document.querySelector("p.visually-hidden[aria-live='polite']")).toHaveTextContent("Moved to Done");
+    expect(document.querySelector(".visually-hidden[aria-live='polite']")).toHaveTextContent("Moved to Done");
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     // Undo restores both: once done_at is nulled the server cannot give the

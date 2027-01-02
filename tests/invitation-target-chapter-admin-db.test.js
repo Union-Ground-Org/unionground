@@ -20,8 +20,15 @@ const MIGRATION = "20261004010000_invitation_target_chapter_admin";
 // REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171) re-emits the list
 // to name each invitation's source and sending member; found by name because
 // its stamp follows the migration queue.
-const MEMBER_SENT_LIST = readdirSync(new URL("../supabase/migrations/", import.meta.url))
-  .find((name) => name.endsWith("_member_sent_invitations.sql"));
+// An earlier access fix area 3
+// then re-emits the list on the shared read admission. #14087 adds only the
+// existing replacement link; the same chapter admission remains in force.
+const ADVISOR_MIGRATION = "20261218279000_advisor_grants_and_invitations.sql";
+const RESEND_WITHOUT_ADDRESS = readdirSync(new URL("../supabase/migrations/", import.meta.url)).find((name) => name.endsWith("_clear_deleted_account_notice_names.sql"));
+const APPROVAL_EXECUTION = readdirSync(new URL("../supabase/migrations/", import.meta.url))
+  .find((name) => name.endsWith("_second_admin_approval_execution.sql"));
+const LINKED_READ_LIST = readdirSync(new URL("../supabase/migrations/", import.meta.url))
+  .find((name) => name.endsWith("_invitation_links_and_civic_archive_lock.sql"));
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const HASH = (pair) => pair.repeat(32);
 
@@ -83,14 +90,39 @@ describe("invitation target chapter (static)", () => {
       // create with the steward's unit choice.
       // #9273 extracts system expiry from create and former; their desk and
       // target-chapter gates remain byte for byte under the new source proof.
-      const expected = ["create", "former"].includes(key) ? migrationFiles().find(({name}) => name.endsWith("_invitation_expiry_system_maintenance.sql")).name : ["resend", "revoke"].includes(key)
+      // #9520 re-emits former to ask the language registry in place of the
+      // English/Spanish pair; its gates are unchanged. #14659 re-emits create
+      // to refuse Regional rep starting access (B1); its gates are unchanged.
+      // #14661 (20261218279000) re-emits create, list, resend, revoke and
+      // delivery behind the manager gates, which call the desk gates unchanged
+      // for an Admin or President and add an Advisor in reach; the
+      // target-chapter rule for an Admin is unchanged.
+      // #14660 passes the validated unit to the approval trigger on create only.
+      // #15250 (20261220216000) re-emits the list to add a per-chapter
+      // presides flag; its gates and chapters are unchanged.
+      // #15601 re-emits resend to refuse an invitation whose address was
+      // removed; its gates are unchanged.
+      const advisorReach = ["create", "list", "resend", "revoke", "delivery"].includes(key);
+      const expected = key === "former" ? "20261206104040_languages_registry_and_record_translations.sql"
+        : key === "create" ? APPROVAL_EXECUTION
+        : key === "list" ? "20261220216000_president_invitations_presides_flag.sql"
+        : key === "resend" ? RESEND_WITHOUT_ADDRESS
+        : advisorReach ? ADVISOR_MIGRATION : ["resend", "revoke"].includes(key)
         ? "20261104111500_learning_period_messages_notices_invites_exports.sql"
-        : key === "list" ? MEMBER_SENT_LIST
+        : key === "list" ? LINKED_READ_LIST
         : key === "resend" ? "20261022171700_roster_invitation_import.sql"
         : president ? "20261004040000_president_own_chapter_invitations.sql" : `${MIGRATION}.sql`;
       expect(name, key).toBe(expected);
-      expect(body, key).toMatch(/\$function\$\s*begin\s+perform private\.lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\);\s*declare/);
-      expect(body, key).toContain(president
+      // #12895 area 3 moves only the list read to the shared read admission and
+      // the writers' gate without its locks; the same checks and refusals.
+      expect(body, key).toMatch(key === "list"
+        ? /\$function\$\s*begin\s+perform private\.lock_case_graph_read\(\);\s*declare/
+        : /\$function\$\s*begin\s+perform private\.lock_case_graph\(array\[auth\.uid\(\)\], array\[\]::uuid\[\]\);\s*declare/);
+      expect(body, key).toContain(key === "list"
+        ? "caller_chapter text := private.member_invitation_manager_chapter_read();"
+        : advisorReach
+        ? "caller_chapter text := private.require_member_invitation_manager_chapter();"
+        : president
         ? "caller_chapter text := private.require_member_invitation_inviter_chapter();"
         : "caller_chapter text := private.require_member_invitation_admin_chapter();");
       expect(body, key).toContain("private.member_invitation_chapter_administrable(");
@@ -109,7 +141,7 @@ describe("invitation target chapter (static)", () => {
     const list = latestFunction(SIGNATURES.list).body;
     expect(list).toContain("'chapters', coalesce((");
     // The cap stays per chapter: one busy chapter cannot hide another's rows.
-    expect(list).toContain("from pg_catalog.unnest(administrable || presided) as a(chapter_id)\n      cross join lateral (");
+    expect(list).toContain("from pg_catalog.unnest(administrable || advised || presided) as a(chapter_id)\n      cross join lateral (");
     expect(list).toContain("where i.chapter_id = a.chapter_id and i.status <> 'superseded'");
     expect(list).toContain("'chapterName', s.chapter_name");
   });
@@ -284,7 +316,7 @@ live("invitation target chapter on a disposable database", () => {
 
       expect(listed.ok, listed.message).toBe(true);
       expect(listed.value.chapter).toEqual({ id: t.local, name: "Harbor Local" });
-      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true }, { id: t.hhs, name: "HHS Chapter", grantsAccess: true }]);
+      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true, grantableRoles: null, presides: false }, { id: t.hhs, name: "HHS Chapter", grantsAccess: true, grantableRoles: null, presides: false }]);
       expect(listed.value.items).toEqual([expect.objectContaining({ id: invitationId, chapterId: t.hhs, chapterName: "HHS Chapter" })]);
 
       await actAs(multi);
@@ -373,7 +405,7 @@ live("invitation target chapter on a disposable database", () => {
         expect(result.message).toBe("invitation not permitted");
       }
       expect(control.ok, control.message).toBe(true);
-      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true }]);
+      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true, grantableRoles: null, presides: false }]);
       expect(listed.value.items.map((item) => item.chapterId)).toEqual([t.local]);
       expect(resent.value).toEqual({ accepted: true, send: false });
       expect(recorded.value).toEqual({ recorded: false });
@@ -420,7 +452,7 @@ live("invitation target chapter on a disposable database", () => {
 
       expect(crossTenant).toMatchObject({ ok: false, code: "42501", message: "invitation not permitted" });
       expect(sameTenant.ok, sameTenant.message).toBe(true);
-      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true }]);
+      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true, grantableRoles: null, presides: false }]);
       expect(listed.value.items.map((item) => item.chapterId)).not.toContain(t.other);
       expect(resent.value).toEqual({ accepted: true, send: false });
       expect(recorded.value).toEqual({ recorded: false });
@@ -455,7 +487,7 @@ live("invitation target chapter on a disposable database", () => {
       expect(intoHhs.ok, intoHhs.message).toBe(true);
       expect(await invitationRow(intoHhs.value.invitationId)).toMatchObject({ chapter_id: t.hhs });
       expect(intoTransit).toMatchObject({ ok: false, code: "42501", message: "invitation not permitted" });
-      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true }, { id: t.hhs, name: "HHS Chapter", grantsAccess: true }]);
+      expect(listed.value.chapters).toEqual([{ id: t.local, name: "Harbor Local", grantsAccess: true, grantableRoles: null, presides: false }, { id: t.hhs, name: "HHS Chapter", grantsAccess: true, grantableRoles: null, presides: false }]);
       expect(await selectedChapter(orgAdmin)).toBe(t.local);
     } finally {
       await client.query("rollback");

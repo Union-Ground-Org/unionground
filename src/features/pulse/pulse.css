@@ -22,16 +22,19 @@
 .pulse-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .pulse-filters label, .pulse-builder__fields label { color: var(--foreground); font-size: 0.875rem; font-weight: 600; }
 .pulse-filters select, .pulse-builder select, .pulse-builder input:not([type="checkbox"]) {
-  min-height: 40px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+  min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--input); color: var(--foreground); font: inherit; max-width: 100%; min-width: 0;
 }
 .pulse-floor { margin: 0 0 0 auto; color: var(--muted-foreground); font-size: 0.8125rem; }
 
 .pulse-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pulse-chip, .pulse-button {
-  min-height: 40px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px;
+  min-height: 44px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px;
   background: var(--card); color: var(--card-foreground); font: inherit; font-size: 0.875rem; cursor: pointer;
 }
+/* "Open details" and the other plain buttons were
+   regular weight beside 650 chips; a button label reads at 600. */
+.pulse-button { font-weight: 600; }
 .pulse-chip[aria-pressed="true"] { background: var(--secondary); color: var(--secondary-foreground); border-color: var(--ring); font-weight: 650; }
 .pulse-button--primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); font-weight: 650; }
 .pulse-button:disabled { cursor: progress; opacity: 0.75; }
@@ -39,19 +42,220 @@
 .pulse-filters select:focus-visible, .pulse-builder :is(select, input):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pulse-link { padding: 0; border: 0; background: none; color: var(--card-foreground); font: inherit; font-weight: 650; text-decoration: underline; cursor: pointer; }
 .pulse-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pulse-downloads, .pulse-downloads .pulse-note { flex-basis: 100%; }
+.pulse-downloads .pulse-button { min-height: 48px; }
+.pulse-linked, .pulse-suggestion {
+  padding: 10px 12px;
+  border-radius: var(--sg-corner-control);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.pulse-linked span, .pulse-suggestion span { flex: 1 1 14rem; }
+.pulse-linked .pulse-button, .pulse-suggestion .pulse-button { min-height: 48px; }
+.pulse-insight { color: var(--card-foreground); margin-top: 6px; }
+.pulse-insight summary { display: list-item; cursor: pointer; padding: 14px 0; min-height: 48px; font-weight: 600; }
+.pulse-insight summary:focus-visible { outline: 3px solid var(--ring); }
 
 .pulse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+/* The cards of one row share subgrid rows (head, latest
+   figure, chart or note, action), so charts and "Open details" sit at one
+   depth across the row, and a locked card's spare room is above its button,
+   not a blank band below it. A subgrid takes its parent's row gap, so the
+   space between rows of cards is the card's bottom margin. */
+.pulse-grid { row-gap: 0; }
+.pulse-board-toolbar { display: grid; gap: 8px; min-width: 0; }
+/* Sharing inside Edit board. One column; long names wrap. */
+.pulse-board-share { display: grid; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+.pulse-board-shares { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.pulse-board-shares li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.pulse-board-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 8px;
+  border-block: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+.pulse-board-tools .pulse-actions { gap: 4px; }
+.pulse-board-tools .pulse-actions:nth-child(2) { flex: 1 1 13rem; max-width: 16rem; }
+.pulse-board-grip, .pulse-board-tools button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 48px;
+  min-height: 48px;
+  padding-inline: 6px;
+}
+.pulse-board-grip { cursor: grab; font-weight: 600; }
+.pulse-board-grip:active { cursor: grabbing; }
+.pulse-board-tools select {
+  flex: 1 1 6rem;
+  min-width: 0;
+  min-height: 48px;
+  color: var(--foreground);
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--sg-corner-control);
+  font: inherit;
+}
+.pulse-board-tools select:focus-visible { outline: 3px solid var(--ring); }
+/* Keep the current responsive grid until a width is chosen. A half
+   column collapses on narrow boards, without changing the draft. */
+.sg-app .screen.pulse[data-pulse-hat] .pulse-grid[data-board-sized] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(16rem, 50% - 7px)), 1fr));
+}
+.pulse-grid > [data-board-size="wide"] { grid-column: 1 / -1; }
+.pulse-grid > .pulse-card { grid-row: span 4; grid-template-rows: subgrid; row-gap: 10px; margin-bottom: 12px; }
+.pulse-grid > .pulse-card > .pulse-card__head { grid-row: 1; }
+.pulse-grid > .pulse-card > .pulse-card__hero { grid-row: 2; }
+.pulse-grid > .pulse-card > :is(.pulse-chart, .pulse-note) { grid-row: 3; }
+.pulse-grid > .pulse-card > :is(.pulse-button, .pulse-actions) { grid-row: 4; align-self: end; }
+/* A card still waiting for its figures holds the room
+   its latest figure (69px) and chart (90px) take once they arrive, so the
+   cards and the saved charts below them do not jump when the figures land. */
+.pulse-grid > .pulse-card--loading > .pulse-note { min-height: 159px; }
 .pulse-card, .pulse-detail, .pulse-builder { display: grid; align-content: start; gap: 10px; padding: 16px; border-radius: 14px; background: var(--card); color: var(--card-foreground); }
 .pulse-card__head { display: grid; gap: 4px; }
+/* A chart inside a message. The message is its card, and a wide
+   screen does not stretch it past a readable width. */
+.shared-chart { max-width: 32rem; min-width: 0; padding: 4px 0; background: transparent; overflow-wrap: anywhere; }
+/* The reader's own message is dark green, and a chart's words and line are made
+   for a light card: there it brings its card along, as it does on the phones. */
+.inbox-msg--out .shared-chart { padding: 12px; background: var(--card); }
 .pulse-card__hero { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; }
 .pulse-card__hero strong { color: var(--card-foreground); font-size: 1.75rem; font-variant-numeric: tabular-nums; }
 .pulse-pin { color: var(--card-foreground); }
 
-.pulse-chart { display: grid; gap: 4px; margin: 0; }
+.pulse-chart { display: grid; align-content: start; min-width: 0; gap: 4px; margin: 0; }
+.pulse-chart__stack { position: relative; display: flex; height: 48px; align-items: center; }
+.pulse-chart__stack > span { height: 24px; }
+.pulse-chart__stack > [data-selected="true"] { outline: 2px solid var(--card-foreground); outline-offset: 1px; }
+.pulse-chart__target { position: relative; }
+.pulse-chart__plot { display: block; }
+.pulse-chart__slider { position: absolute; inset: 0; cursor: crosshair; }
+.pulse-chart__marker {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  background: var(--card);
+  border: 2px solid var(--card-foreground);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.pulse-chart__readout {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border-radius: var(--sg-corner-control);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-chart__readout > span { flex: 1; text-align: center; overflow-wrap: anywhere; }
+.pulse-chart__readout button, .pulse-chart__label {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  cursor: pointer;
+  font: inherit;
+}
+.pulse-chart__readout button:hover, .pulse-chart__label:hover { background: var(--sg-button-secondary-hover); }
+.pulse-chart__readout button:active, .pulse-chart__label:active { background: var(--sg-button-secondary-pressed); }
+.pulse-chart :is(button, [role="slider"]):focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+.pulse-chart__label { text-align: start; justify-items: start; padding: 4px 8px; max-width: 100%; }
+.pulse-chart__label[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
+.pulse-chart__stack > span { flex-basis: 0; }
+.pulse-chart__stack > span + span { box-shadow: inset 2px 0 var(--card); }
+.pulse-chart__values {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  color: var(--card-foreground);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-chart__values > div { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.pulse-chart__values dd { margin: 0; }
+.pulse-chart__values > div:has(.arrive-meter) { padding-bottom: 12px; }
+.pulse-chart__values .arrive-meter { position: absolute; bottom: 0; left: 0; height: 8px; }
+@media screen {
+  .pulse-chart__values:has(> :nth-child(13)) { max-height: 24rem; overflow: auto; }
+}
 .pulse-chart__plot { width: 100%; height: 72px; }
 .pulse-chart--large .pulse-chart__plot { height: 160px; }
 .pulse-chart__axis { stroke: var(--border); stroke-width: 0.5; vector-effect: non-scaling-stroke; }
-.pulse-chart__axis-labels { display: flex; justify-content: space-between; color: var(--muted-foreground); font-size: 0.75rem; }
+.pulse-reference { stroke: var(--card-foreground); stroke-width: 1.5; }
+.pulse-reference-key { display: flex; flex-wrap: wrap; gap: 4px 12px; overflow-wrap: anywhere; }
+.pulse-reference-key > span { display: flex; align-items: baseline; gap: 6px; }
+.pulse-reference-key > span::before { content: ""; flex: 0 0 24px; border-top: 2px dashed currentColor; transform: translateY(-0.25em); }
+.pulse-reference-key > .pulse-reference-key__median::before { border-top-style: dotted; }
+.pulse-timeline { display: grid; gap: 6px; min-width: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.pulse-timeline label { font-weight: 600; }
+.pulse-timeline textarea, .pulse-timeline input[type="number"] {
+  width: 100%; min-height: 48px; box-sizing: border-box; padding: 8px 10px;
+  resize: vertical; background: var(--card); color: var(--card-foreground);
+  border: 1px solid var(--border); border-radius: var(--sg-corner-control); font: inherit;
+}
+.pulse-timeline textarea:focus-visible { outline: 3px solid var(--ring); }
+.pulse-timeline :is(.pulse-link, .pulse-button) { min-height: 48px; }
+.pulse-timeline .pulse-note { white-space: pre-wrap; }
+.pulse-chart__axis-labels { display: flex; gap: 8px; justify-content: space-between; overflow-wrap: anywhere; color: var(--muted-foreground); font-size: 0.75rem; }
+.pulse-chart__axis-labels span:last-child { text-align: end; }
+
+.pulse-compare, .pulse-compare__result { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.pulse-compare__fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.pulse-compare__fields label { display: grid; align-content: end; gap: 4px; font-size: 0.875rem; }
+.pulse-compare__fields select {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+  border: 1px solid var(--border);
+  background: var(--input);
+  color: var(--foreground);
+  font: inherit;
+}
+.pulse-compare__fields select:focus-visible { outline: 3px solid var(--ring); }
+.pulse-compare__pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 8px;
+  text-align: start;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--card-foreground);
+}
+button.pulse-compare__pair {
+  cursor: pointer;
+  min-height: 48px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--sg-corner-control);
+}
+.pulse-compare__pair:hover { border-color: var(--ring); }
+.pulse-compare__pair[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ring); }
+.pulse-compare__cell { display: grid; grid-template-rows: 1fr auto 8px; gap: 4px; font-variant-numeric: tabular-nums; }
+.pulse-compare__summary { margin: 0; font-size: 0.875rem; }
+.pulse-chart > .pulse-button, .pulse-analysis-tools .pulse-button, .pulse-compare .pulse-button { min-height: 48px; }
+.pulse-analysis-tools .pulse-button[aria-expanded="true"] { background: var(--secondary); color: var(--secondary-foreground); }
+.pulse-compare .pulse-button[aria-disabled="true"] { cursor: default; color: var(--muted-foreground); border-color: var(--border); }
+.pulse-compare .pulse-table { table-layout: fixed; }
+.pulse-compare .pulse-table :last-child:is(th, td) { width: 38%; }
 
 .pulse-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .pulse-table caption { text-align: start; color: var(--muted-foreground); padding-bottom: 4px; }
@@ -61,9 +265,29 @@
 .pulse-detail__head, .pulse-saved__head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; }
 .pulse-saved { display: grid; gap: 12px; }
 .pulse-builder__fields { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); align-items: center; gap: 8px 12px; }
-.pulse-builder__check { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--card-foreground); font-size: 0.875rem; }
+.pulse-builder__check { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--card-foreground); font-size: 0.875rem; }
 .pulse-builder__check input { width: 20px; height: 20px; accent-color: var(--primary); }
 .pulse-builder__preview { display: grid; gap: 6px; }
+.pulse-palette { border: 0; min-width: 0; margin: 0; padding: 0; font-size: 0.875rem; }
+.pulse-palette legend { padding: 0; font-weight: 600; }
+.pulse-palette .pulse-actions { margin-block: 8px; }
+.pulse-palette label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 48px;
+  padding-inline: 10px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: var(--sg-corner-control);
+  color: var(--card-foreground);
+  background: var(--card);
+}
+.pulse-palette label:hover, .pulse-palette label:has(:checked) { border-color: var(--ring); }
+.pulse-palette label:has(:checked) { box-shadow: inset 0 0 0 1px var(--ring); }
+.pulse-builder .pulse-palette input[type="radio"] { margin: 0; padding: 0; width: 16px; height: 16px; min-height: 16px; accent-color: var(--primary); }
+.sg-app[data-fern-layout] .pulse[data-pulse-hat] .pulse-builder .pulse-palette input[type="radio"] { min-height: 16px; }
+.pulse-palette label span { width: 16px; height: 16px; border-radius: 50%; }
 
 /* .screen has no side inset and the phone shell gives none, so the page sets
    its own (phone-page-gutter-contract); the header keeps that one inset. */
@@ -73,4 +297,9 @@
 @media (max-width: 560px) {
   .pulse-builder__fields { grid-template-columns: minmax(0, 1fr); }
   .pulse-floor { margin-left: 0; }
+}
+
+@media (max-width: 767px) {
+  .pulse-filters select, .pulse-builder select, .pulse-builder input:not([type="checkbox"]),
+  .pulse-chip, .pulse-button, .pulse-builder__check { min-height: 48px; }
 }

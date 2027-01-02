@@ -194,10 +194,11 @@ export function sectionPrefixFor(instrumentKey, identity) {
   return match;
 }
 
-export function insertSectionId(source, prefix, sectionId) {
+export function insertSectionId(source, prefix, sectionId, before) {
   const ast = sourceSyntax(source);
   const list = namedCall(ast, "sectionKeys", prefix, `section list ${prefix}`).arguments[1];
   if (list?.type !== "ArrayExpression") throw new Error(`section list ${prefix} does not close`);
+  if (before !== undefined) return placeSectionId(source, list, prefix, sectionId, before);
   if (list.elements.some((element) => literalValue(element) === sectionId)) return source;
   const close = list.end - 1;
   const separator = trailingSeparator(ast, list.elements, list.end);
@@ -205,6 +206,24 @@ export function insertSectionId(source, prefix, sectionId) {
     ? `${separator}\n  ${JSON.stringify(sectionId)},\n`
     : `${separator} ${JSON.stringify(sectionId)}`;
   return source.slice(0, close) + insertion + source.slice(close);
+}
+
+// A section edit with `before` puts its section directly ahead of an existing
+// one, moving it there when the list already has it (a section released in
+// the wrong place is corrected by a later release, not by hand). Without
+// `before` a new section is appended, as every earlier release did.
+function placeSectionId(source, list, prefix, sectionId, before) {
+  const elements = list.elements;
+  const anchor = elements.find((element) => literalValue(element) === before);
+  if (!anchor || before === sectionId) throw new Error(`section list ${prefix} has no other section ${before} to place ${sectionId} before`);
+  const index = elements.findIndex((element) => literalValue(element) === sectionId);
+  if (index >= 0 && elements[index + 1] === anchor) return source;
+  const edits = [{ start: anchor.start, end: anchor.start, text: `${JSON.stringify(sectionId)}, ` }];
+  if (index > 0) edits.push({ start: elements[index - 1].end, end: elements[index].end, text: "" });
+  if (index === 0) edits.push({ start: elements[0].start, end: elements[1].start, text: "" });
+  return edits
+    .sort((left, right) => right.start - left.start)
+    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
 }
 
 export function upsertCatalogueValue(source, key, next, prior) {
@@ -442,6 +461,9 @@ export function validatePendingFile(file, name) {
       if (edit.kind === "section") {
         if (edit.body !== undefined) pair(edit.body, `${name} ${edit.identity} body`);
         if (edit.prior !== null && edit.prior !== undefined) pair(edit.prior, `${name} ${edit.identity} prior`);
+        if (edit.before !== undefined && (typeof edit.before !== "string" || !edit.before)) throw new Error(`${name} ${edit.identity} before must name a section`);
+      } else if (edit.before !== undefined) {
+        throw new Error(`${name} ${edit.identity} places a ${edit.kind} edit; only a section edit takes before`);
       } else if (edit.kind === "document") {
         validateDocumentEdit(edit, name);
       } else {
@@ -471,6 +493,20 @@ export function validatePendingFile(file, name) {
     }
     if (cookie && writer.row.source !== writer.source) throw new Error(`${name} staged telemetry cookie row must name the writer's own file`);
     if (cookie) pair(writer.row.purpose, `${name} ${writer.row.key} purpose`);
+    // A deletion is still a tracked cookie assignment, but it must not add
+    // another row or replace the SDK as the writer of the fallback cookie.
+    if (writer.kind === "cookie-expiry") {
+      const expiry = telemetrySourcePin([
+        'document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=Lax`',
+        'document.cookie = `${name}=; Max-Age=0; Path=/; Domain=${DEFAULT_DEMO_HOST}; Secure; SameSite=Lax`',
+      ]);
+      if (writer.source !== "src/lib/analyticsPreference.js" || writer.row.key !== "ph_{project}_posthog"
+        || writer.pin !== expiry || Object.keys(writer.row).sort().join() !== "key,purpose,source"
+        || writer.configPins !== undefined || !/^sha256:[a-f0-9]{64}$/.test(writer.sourcePin)
+        || writer.prior?.source !== "node_modules/posthog-js/lib/src/posthog-persistence.js") {
+        throw new Error(`${name} invalid demo cookie expiry`);
+      }
+    }
     stagedTelemetryConfigPins(writer);
   }
   // Document edits live in an instrument's edits so that an older generator
@@ -498,7 +534,7 @@ export function validatePendingSet(files) {
     }
   }
   for (const [identity, edits] of byIdentity) {
-    const nexts = new Set(edits.map((edit) => stable({ key: edit.key, kind: edit.kind, next: edit.next, body: edit.body ?? null, sectionId: edit.sectionId ?? null, surface: edit.surface ?? null, field: edit.field ?? null })));
+    const nexts = new Set(edits.map((edit) => stable({ key: edit.key, kind: edit.kind, next: edit.next, body: edit.body ?? null, sectionId: edit.sectionId ?? null, before: edit.before ?? null, surface: edit.surface ?? null, field: edit.field ?? null })));
     const priors = new Set(edits.map((edit) => stable(edit.prior ?? null)));
     if (nexts.size > 1 || priors.size > 1) {
       throw new Error(`incompatible pending edits for ${identity}`);
@@ -674,7 +710,7 @@ export function applyLegalRelease(tree, options) {
       appliedEdits.add(edit.identity);
       if (edit.kind === "section") {
         const prefix = sectionPrefixFor(edit.key, edit.identity);
-        instruments = insertSectionId(instruments, prefix, edit.sectionId || edit.identity.split(".").at(-1));
+        instruments = insertSectionId(instruments, prefix, edit.sectionId || edit.identity.split(".").at(-1), edit.before);
       }
       const titleKey = edit.kind === "section" ? `${edit.identity}.title` : edit.identity;
       const bodyKey = edit.kind === "section" ? `${edit.identity}.body` : null;
@@ -711,6 +747,15 @@ export function applyLegalRelease(tree, options) {
         // the row and the pin, a name not yet published, and the exact calls
         // the declaration names still present in that file.
         if (writer.row.source !== writer.source) throw new Error(`telemetry cookie ${writer.row.key} names another file than its writer`);
+        if (writer.kind === "cookie-expiry") {
+          if (!publishedRow || stable(publishedRow) !== stable(writer.prior)
+            || typeof tree[writer.source] !== "string" || `sha256:${sha256(tree[writer.source])}` !== writer.sourcePin
+            || telemetrySourcePin(telemetryFileWrites(tree[writer.source]).cookies) !== writer.pin) {
+            throw new Error("demo cookie expiry does not match the inventory or source");
+          }
+          publishedRow.purpose = writer.row.purpose;
+          continue;
+        }
         if (publishedRow) throw new Error(`telemetry row ${writer.row.key} is already published`);
         if (typeof tree[writer.source] !== "string" || telemetrySourcePin(telemetryFileWrites(tree[writer.source]).cookies) !== writer.pin) {
           throw new Error(`staged telemetry cookie writer ${writer.source} does not match its source`);
@@ -783,7 +828,7 @@ export function applyLegalRelease(tree, options) {
   // One staged pin per key across the pending files, as readStagedTelemetryPins
   // reads them while staging: an identical entry in a second declaration is
   // applied once (a replacement retires its pin once), and a conflicting one
-  // is refused (gate stage 203, r1s1).
+  // is refused.
   const appliedPins = new Map();
   for (const file of pending) {
     for (const writer of file.telemetryWriters || []) {
@@ -830,6 +875,10 @@ export function applyLegalRelease(tree, options) {
       if (!next[path] || JSON.parse(next[path]).key !== key) throw new Error(`staged telemetry pin names an untracked key ${key}`);
       const source = key.startsWith("config/") ? key.slice("config/".length) : null;
       if (source && (typeof tree[source] !== "string" || `sha256:${sha256(tree[source])}` !== value)) throw new Error(`staged telemetry configuration does not match ${source}`);
+      if (key.startsWith("keySources/")) {
+        const module = tree[key.slice("keySources/".length)];
+        if (typeof module !== "string" || telemetryKeySourcePin(module) !== value) throw new Error(`staged telemetry keys do not match ${key}`);
+      }
       const library = key.startsWith("sdkSources/") ? key.slice("sdkSources/".length) : null;
       if (library && typeof tree[library] === "string" && `sha256:${sha256(tree[library])}` !== value) throw new Error(`staged telemetry library file does not match ${library}`);
       next[path] = `${JSON.stringify({ key, value }, null, 2)}\n`;
@@ -1160,6 +1209,13 @@ export function verifyWorkingTree(root = process.cwd(), run = execFileSync, rend
     try { base = gitText(run, root, ["merge-base", "HEAD", "origin/main"]).trim(); } catch { base = ""; }
   }
   if (!base) throw new Error("legal release comparison base unavailable");
+  // Main may move on between the cut and the merge. A pull request's base is
+  // Main as it is now; its own change starts where it left Main, at the pin.
+  if (stamp.release && stamp.release.baseCommit !== base) {
+    try {
+      if (localGitText(run, root, ["merge-base", base, "HEAD"]).trim() === stamp.release.baseCommit) base = stamp.release.baseCommit;
+    } catch { /* The pin check below decides. */ }
+  }
   const names = [
     ...FILE_SURFACES,
     ...LOCALE_SOURCES,
@@ -1178,11 +1234,20 @@ export function verifyWorkingTree(root = process.cwd(), run = execFileSync, rend
   let previousStamp = null;
   try { previousStamp = JSON.parse(gitText(run, root, ["show", `${base}:${STAMP_PATH}`])); } catch { /* Initial baseline has no prior stamp. */ }
   const stampChanged = listed.includes(STAMP_PATH) || stable(stamp) !== stable(previousStamp);
+  // The hash check above already proved the published surfaces match the
+  // stamp. A pin-only repair can restore those bytes under the same stamp.
+  const restoresTelemetryPins = !stampChanged && changed.length > 0
+    && changed.every((path) => path.startsWith(`${TELEMETRY_PINS}/`)
+      && /^[a-f0-9]{64}\.json$/u.test(path.slice(TELEMETRY_PINS.length + 1)));
   if (changed.length > 0 && !stamp.release) {
     throw new Error(`published legal surface edited outside a release: ${changed.join(", ")}`);
   }
-  if ((changed.length > 0 || stampChanged) && stamp.release) {
-    if (stamp.release.baseCommit !== base) throw new Error("release base is not the pinned comparison commit");
+  if ((changed.length > 0 || stampChanged) && stamp.release && !restoresTelemetryPins) {
+    // The merge queue, and Main right after the merge, compare with the Main
+    // the release really lands on. The rebuild below runs on that commit, so a
+    // legal input Main changed after the cut still fails; anything else passes.
+    const landing = ["merge_group", "push"].includes(process.env.GITHUB_EVENT_NAME);
+    if (stamp.release.baseCommit !== base && !landing) throw new Error("release base is not the pinned comparison commit");
     const baseTree = listedTree(root, base, run);
     const headTree = listedTree(root, "HEAD", run);
     for (const entry of stamp.release.consumed || []) {

@@ -43,7 +43,9 @@ describe("officer member directory and export (static)", () => {
 
   it("admits officers to the directory without widening its chapter scope", () => {
     const directory = lower(latestFnBody("get_admin_member_directory"));
-    expect(directory).toContain("or private.member_directory_officer(caller_org, caller_chapter)) then");
+    // #9687: an organization Admin with no profile chapter is admitted; the
+    // officer and chapter Admin paths still need the caller's chapter.
+    expect(directory).toContain("or (caller_chapter is not null and (private.member_has_chapter_role(caller_chapter, array['admin'])\n         or private.member_directory_officer(caller_org, caller_chapter)\n         or private.chapter_roster_office_holder(caller_org, caller_chapter)))) then");
     expect(directory).toContain("case when org_admin then null else caller_chapter end");
     expect(directory).toContain("and (org_admin or c.id = caller_chapter)");
     expect(directory).toContain("private.member_invitation_chapter_administrable(s.chapter_id)");
@@ -193,7 +195,8 @@ live("officer member directory and export on a disposable database", () => {
         expect(ids).not.toContain(foreignPresident);
         expect(read.value.items.every((item) => item.displayTitleEditable === false)).toBe(true);
         expect(read.value.context).toEqual({ organizationId: t.orgA, chapterId: t.main });
-        expect((await access(officer)).value).toEqual({ canRead: true, scope: "chapter", chapterId: t.main });
+        // #14657: the Secretary-Treasurer reads but no longer exports.
+        expect((await access(officer)).value).toEqual({ canRead: true, canExport: officer === president, scope: "chapter", chapterId: t.main });
         // A restricted PIN session holds no office read.
         expect(await directory(officer, { pin: true })).toMatchObject({ ok: false, code: "42501" });
         expect((await access(officer, { pin: true })).value).toEqual({ canRead: false });
@@ -207,6 +210,127 @@ live("officer member directory and export on a disposable database", () => {
       const foreign = await directory(foreignPresident);
       expect(foreign.ok, foreign.message).toBe(true);
       expect(foreign.value.items.map((item) => item.userId)).toEqual([foreignPresident]);
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  it("finds accented names with or without accents inside the caller's existing scope", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const officer = await person(t, t.main, { role: "vp" });
+      const admin = await person(t, t.main);
+      await client.query("insert into public.organization_role_grants(organization_id,user_id,role) values ($1,$2,'admin')", [t.orgA, admin]);
+      const mainMatch = await person(t, t.main, { name: "Adrián Flores" });
+      const eastMatch = await person(t, t.east, { name: "Adrián Flores" });
+      await person(t, t.other, { organization: t.orgB, name: "Adrián Flores" });
+
+      const search = (userId, query, cursor = null, limit = 25) => as(userId,
+        "select public.get_admin_member_directory($1, $2, $3, $4) as v",
+        [query, cursor?.name ?? null, cursor?.id ?? null, limit]);
+      const ids = (response) => response.value.items.map((item) => item.userId);
+
+      const accented = await search(officer, "Adrián Flores");
+      expect(accented).toMatchObject({ ok: true, value: { items: [{ userId: mainMatch, fullName: "Adrián Flores" }] } });
+      for (const query of ["Adrian Flores", "ADRIAN FLORES", "Adria\u0301n Flores"]) {
+        expect(await search(officer, query)).toEqual(accented);
+      }
+      const all = await search(admin, "Adrian Flores");
+      expect(all.ok, all.message).toBe(true);
+      expect(ids(all)).toEqual([mainMatch, eastMatch].sort());
+      expect(all.value.items.map((item) => item.fullName)).toEqual(["Adrián Flores", "Adrián Flores"]);
+      const first = await search(admin, "Adrian Flores", null, 1);
+      const cursor = first.value.nextCursor;
+      expect(cursor).toEqual({ name: "Adrián Flores", id: ids(all)[0] });
+      const second = await search(admin, "Adrián Flores", cursor, 1);
+      expect(ids(second)).toEqual([ids(all)[1]]);
+      expect(second.value.nextCursor).toBeNull();
+      expect(await search(mainMatch, "Adrian Flores")).toMatchObject({ ok: false, code: "42501" });
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  it("keeps directory search metacharacters literal and preserves empty and invalid results", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const officer = await person(t, t.main, { role: "vp" });
+      const literal = await person(t, t.main, { name: "María %_ Test" });
+      await person(t, t.main, { name: "María XX Test" });
+      const search = (query, limit = 25) => as(officer,
+        "select public.get_admin_member_directory($1, null, null, $2) as v", [query, limit]);
+
+      expect((await search("Maria %_")).value.items.map((item) => item.userId)).toEqual([literal]);
+      expect(await search("No matching fixture")).toMatchObject({ ok: true, value: { items: [], nextCursor: null } });
+      expect(await search("x")).toMatchObject({ ok: false, code: "22023" });
+      expect(await search("\u0301\u0300")).toMatchObject({ ok: false, code: "22023" });
+      expect(await search("Maria", 51)).toMatchObject({ ok: false, code: "22023" });
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  // #14657: the Secretary-Treasurer budget office loses the export,
+  // keeps the directory read, and is refused with a plain reason naming who
+  // can export; Admins and the President keep their export.
+  it("refuses the budget office's export with a plain reason and keeps every other export", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const president = await person(t, t.main, { role: "vp" });
+      const secretaryTreasurer = await person(t, t.main, { office: "secretary_treasurer" });
+      const chapterAdmin = await person(t, t.main, { role: "admin" });
+      const orgAdmin = await person(t, t.main);
+      await client.query("insert into public.organization_role_grants(organization_id,user_id,role) values ($1,$2,'admin')", [t.orgA, orgAdmin]);
+      const audits = async () => (await client.query(
+        "select count(*)::int as n from public.organization_audit_ledger where organization_id = $1 and event_type = 'member_directory_export'", [t.orgA])).rows[0].n;
+
+      const before = await audits();
+      // #14875 line 2: while the roster office switch is held (held means
+      // invisible), the refusal names only admins and the chapter President.
+      const refused = await exportedIn(secretaryTreasurer, t.orgA, t.main);
+      expect(refused).toMatchObject({
+        ok: false, code: "42501",
+        message: "Only admins and the chapter President can export the member directory.",
+      });
+      expect(await audits()).toBe(before);
+      // Once the switch is released for the organization, it names the roster officer too.
+      // The release is undone even when the expectation fails, so the rest
+      // of the test never runs with the switch released.
+      await client.query("savepoint released");
+      try {
+        await client.query("update public.platform_setting_definitions set release_at = null where key = 'features.member_invitations.roster_office'");
+        expect(await exportedIn(secretaryTreasurer, t.orgA, t.main)).toMatchObject({
+          ok: false, code: "42501",
+          message: "Only admins, the chapter President and the chapter roster officer can export the member directory.",
+        });
+      } finally {
+        await client.query("rollback to savepoint released");
+      }
+      expect(await audits()).toBe(before);
+      // The office keeps its read of its own chapter.
+      const read = await directory(secretaryTreasurer);
+      expect(read.ok, read.message).toBe(true);
+      expect(read.value.items.map((item) => item.userId)).toEqual(expect.arrayContaining([president, secretaryTreasurer]));
+      expect((await access(secretaryTreasurer)).value).toEqual({ canRead: true, canExport: false, scope: "chapter", chapterId: t.main });
+
+      // A President who also holds the budget office still exports, as President.
+      await client.query("update public.member_chapter_memberships set budget_office='secretary_treasurer' where user_id=$1 and chapter_id=$2", [president, t.main]);
+      for (const [exporter, role, scope] of [[president, "president", "chapter"], [chapterAdmin, "chapter_admin", "chapter"], [orgAdmin, "organization_admin", "organization"]]) {
+        const result = await exportedIn(exporter, t.orgA, t.main);
+        expect(result.ok, result.message).toBe(true);
+        expect(result.value).toMatchObject({ scope });
+        const audit = (await client.query(
+          "select metadata from public.organization_audit_ledger where organization_id = $1 and actor_user_id = $2 and event_type = 'member_directory_export'", [t.orgA, exporter])).rows;
+        expect(audit.map((row) => row.metadata.role)).toEqual([role]);
+        expect((await access(exporter)).value).toMatchObject({ canRead: true, canExport: true });
+      }
+      expect(await audits()).toBe(before + 3);
+      // No export is ever recorded under the budget office's basis.
+      expect((await client.query(
+        "select count(*)::int as n from public.organization_audit_ledger where event_type = 'member_directory_export' and metadata->>'role' = 'secretary_treasurer' and organization_id = $1", [t.orgA])).rows[0].n).toBe(0);
     } finally {
       await client.query("rollback");
     }
@@ -267,7 +391,7 @@ live("officer member directory and export on a disposable database", () => {
       expect(await exportedIn(president, null, null)).toMatchObject({ ok: false, code: "PT409" });
       expect((await client.query("select count(*)::int as n from public.organization_audit_ledger where organization_id = $1", [t.orgA])).rows[0].n).toBe(audited);
       // The internal platform organization stays outside union exports
-      // (codex review, P1): its President exports nothing and no row is audited.
+      // Its President exports nothing and no row is audited.
       await client.query("update public.organizations set kind = 'platform' where id = $1", [t.orgA]);
       expect(await exportedIn(president, t.orgA, t.main)).toMatchObject({ ok: false, code: "42501", message: "platform organization is private" });
       expect((await client.query("select count(*)::int as n from public.organization_audit_ledger where organization_id = $1 and event_type = 'member_directory_export'", [t.orgA])).rows[0].n).toBe(1);

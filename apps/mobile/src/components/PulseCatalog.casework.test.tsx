@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { caseworkCard } from '../lib/pulseCasework';
+import { leadershipPulse, leadershipPulseForDisplay } from '../lib/leadershipPulse';
 import type { PulseCard } from '../lib/pulseCatalog';
 import { resolveTheme } from '../theme/tokens';
 
@@ -13,13 +14,14 @@ const runtime = vi.hoisted(() => ({ language: 'en' as 'en' | 'es' }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: runtime.language, dashboard: null }) }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => resolveTheme('union-ground', false) }));
 vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => true, reduceMotionKnown: () => true }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }: { children?: unknown }) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('react-native', async () => {
   const h = (await import('react')).createElement;
   const view = ({ children, accessibilityLabel, accessibilityRole }: { children?: ReactNode; accessibilityLabel?: string; accessibilityRole?: string }) =>
     h('div', { 'aria-label': accessibilityLabel, 'data-role': accessibilityRole }, children);
   const text = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
+    Platform: { OS: 'ios' },
     View: view, Text: text, TextInput: text, ScrollView: text,
     Modal: ({ children }: { children?: ReactNode }) => h('div', { role: 'dialog' }, children),
     Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode; onPress: () => void; accessibilityLabel?: string }) =>
@@ -68,8 +70,9 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 
 describe('Issue work charts in the Pulse frame (real renderer)', () => {
   it.each([false, true])('draws a withheld chart as its note with no columns or figures (sheet: %s)', async (sheet) => {
-    await render(caseworkCard('ready:open-overdue', { state: 'withheld', open: null, overdue: null, resolvedThisMonth: null }), sheet);
-    expect(host.textContent).toContain('Withheld: a group of people behind these figures is too small to share safely.');
+    await render(caseworkCard('ready:open-overdue', { state: 'withheld', counts: 'members', open: null, overdue: null, resolvedThisMonth: null }), sheet);
+    expect(host.textContent).toContain('Withheld to protect privacy: too few workers are behind these figures to share them safely.');
+    expect(host.textContent).toContain('A small campaign may not have enough workers with issues for these figures to show.');
     expect(columns()).toBe(0);
     expect(host.textContent).not.toMatch(/Open\s*\d|Overdue\s*\d/);
   });
@@ -82,22 +85,65 @@ describe('Issue work charts in the Pulse frame (real renderer)', () => {
   });
 
   it('draws one column per released week and leaves a withheld week out, with its note', async () => {
-    const weeks = starts.map((weekStart, index) => index >= 6 ? { weekStart, state: 'ready', resolved: 25, meanDays: index === 7 ? 10.4 : 12 } : { weekStart, state: 'withheld' });
-    await render(caseworkCard('ready:days-to-resolve', { state: 'ready', weeks, comparison: null }));
+    const weeks = starts.map((weekStart, index) => index >= 6 ? { weekStart, state: 'ready', cohort: 30, resolved: 15, percentage: index === 7 ? 50 : 60 } : { weekStart, state: 'withheld' });
+    await render(caseworkCard('ready:resolution-rate', { state: 'ready', counts: 'members', weeks }));
     expect(columns()).toBe(2);
-    expect(host.querySelector('[data-role="image"]')?.getAttribute('aria-label')).toBe('Week of November 9: 12. Week of November 16: 10.4');
+    expect(host.querySelector('[data-role="image"]')?.getAttribute('aria-label')).toBe('Week of November 9: 60. Week of November 16: 50');
     expect(host.textContent).toContain('6 weeks are withheld');
     expect(host.textContent).toContain('week of Nov 16');
+  });
+
+  it('draws days to resolve as three columns of workers for the latest released week (#12669)', async () => {
+    const weeks = starts.map((weekStart, index) => index === 7 ? { weekStart, state: 'ready', under30: 25, from30to60: 27, over60: 30 } : { weekStart, state: 'withheld' });
+    await render(caseworkCard('ready:days-to-resolve', { state: 'ready', counts: 'members', weeks }));
+    expect(columns()).toBe(3);
+    expect(host.querySelector('[data-role="image"]')?.getAttribute('aria-label')).toBe('Under 30 days: 25. 30 to 60 days: 27. Over 60 days: 30');
+    expect(host.textContent).toContain('Week of November 16, workers');
+    expect(host.textContent).toContain('7 weeks are withheld');
+    expect(host.textContent).not.toMatch(/average days|Average \d/);
   });
 
   it('draws a Spanish workspace’s withheld note and spoken week names in Spanish', async () => {
     runtime.language = 'es';
     const weeks = starts.map((weekStart, index) => index === 7 ? { weekStart, state: 'ready', cohort: 30, resolved: 15, percentage: 50 } : { weekStart, state: 'withheld' });
-    await render(caseworkCard('ready:resolution-rate', { state: 'ready', weeks }, 'es'));
-    expect(host.querySelector('[data-role="image"]')?.getAttribute('aria-label')).toBe('Semana del 16 de noviembre: 50');
+    await render(caseworkCard('ready:resolution-rate', { state: 'ready', counts: 'members', weeks }, 'es'));
+    // One released week is a figure, not a one-column chart: the headline carries it.
+    expect(host.querySelector('[data-role="image"]')).toBeNull();
+    // It is spoken with the full week name, and offers details, not a chart.
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toMatch(/50 en Semana del 16 de noviembre\. Ampliar detalles$/);
     expect(host.textContent).toContain('Tasa de resolución');
     expect(host.textContent).toContain('7 semanas están ocultas');
     expect(host.textContent).not.toMatch(/Week of|withheld|Resolution rate/);
   });
+});
+
+it.each<['en' | 'es', string[], string[]]>([
+  ['en', ['Active', 'Resolved'], ['Draft', 'Submitted', 'In review', 'Approved', 'Returned']],
+  ['es', ['Activo', 'Resuelto'], ['Borrador', 'Enviado', 'En revisión', 'Aprobado', 'Devuelto']],
+])('mounts readable issue and form state labels in %s', async (language, cases, forms) => {
+  runtime.language = language;
+  const floors = { privacy: 25, chapterHealth: 25 };
+  const caseRows = ['active', 'resolved'].flatMap((status, index) =>
+    Array.from({ length: 25 + index }, (_, person) => ({
+      status, user_id: `${status}-${person}`, chapter_id: 'chapter-a', steward_user_id: null,
+    })));
+  const flow = leadershipPulseForDisplay(leadershipPulse('coordinator', {
+    floors, cases: { data: caseRows, error: null },
+  }), language)!.cards.find((card) => card.id === 'flow')!;
+  const states = ['draft', 'submitted', 'in_review', 'approved', 'returned'].map((status, index) => ({ status, count: 25 + index }));
+  const formCard = leadershipPulseForDisplay(leadershipPulse('admin', {
+    floors, forms: { data: { withheld: false, privacyFloor: 25, states }, error: null },
+  }), language)!.cards.find((card) => card.id === 'forms')!;
+
+  const cards: [PulseCard, string[]][] = [[flow, cases], [formCard, forms]];
+  for (const [card, labels] of cards) {
+    await render(card);
+    expect(host.querySelector('[data-role="image"]')?.getAttribute('aria-label')).toBe(labels.map((label, index) => `${label}: ${25 + index}`).join('. '));
+    const axis = Array.from(host.querySelectorAll('svg text'), (node) => node.textContent).join(' ');
+    for (const [index, label] of labels.entries()) {
+      expect(axis).toContain(label);
+      expect(host.querySelector(`[aria-label="${label}: ${25 + index}"]`)?.textContent).toContain(label);
+    }
+  }
 });
 

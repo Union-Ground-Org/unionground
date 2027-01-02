@@ -1,0 +1,28 @@
+{
+  "note": "#8359 batch 43. Read-only dues controls use the fictional administrator’s selected financial identity. The proof checks a populated own response for each call and compares it in full after a separate organization gains a different provider label and ledger amount.",
+  "functions": {
+    "get_dues_provider_status(p_selected_hat text)": {
+      "reason": "The administrator selects the financial hat and reads the organization’s seeded provider status.",
+      "arguments": {
+        "p_selected_hat": "admin"
+      }
+    },
+    "get_dues_workspace(p_query text, p_status text, p_due_on date, p_after_id uuid, p_limit integer, p_selected_hat text)": {
+      "reason": "The administrator reads a nonempty ledger and summary for the selected financial organization.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_limit": 25
+      }
+    },
+    "preview_dues_assessment_batch(p_title text, p_description text, p_scope_kind text, p_chapter_id text, p_amount_cents integer, p_due_on date, p_selected_hat text, p_currency text)": {
+      "reason": "The administrator previews an organization assessment for its existing member subjects.",
+      "arguments": {
+        "p_title": "Fictional batch 43 preview",
+        "p_scope_kind": "organization",
+        "p_amount_cents": 1500,
+        "p_due_on": "2035-02-01",
+        "p_selected_hat": "admin"
+      }
+    }
+  }
+}

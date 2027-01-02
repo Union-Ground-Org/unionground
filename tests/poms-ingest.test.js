@@ -1,5 +1,5 @@
 // @vitest-environment node
-// REQ-UG-POMS-FUNCTION-REMOVAL-20261003. Owner decision, October 3, 2026:
+// REQ-UG-POMS-FUNCTION-REMOVAL-20261003.
 // "yes delete it all. everything poms needs to go." This file used to test the
 // POMS ingestion function; it now keeps that function gone. It fails if a later
 // change brings back the route, the page, the client wrappers, the copy or a

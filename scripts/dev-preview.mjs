@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 // Clean-clone onboarding has no SAMPLE keys. VITE_APP_SURFACE=demo alone
 // selects the SAMPLE surface, but MemberApp only boots fixtures when
 // isTestHarness() is true; otherwise requiresBackendConfig() shows the
-// configuration-error screen. VITE_VISUAL_AUDIT is the local fixture
+// screen that says Union Ground didn't load. VITE_VISUAL_AUDIT is the local fixture
 // seam that does not open Playwright-only window hooks.
 export const PREVIEW_DEMO_ENV = Object.freeze({
   VITE_APP_SURFACE: "demo",

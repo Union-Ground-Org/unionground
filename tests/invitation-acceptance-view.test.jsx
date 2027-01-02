@@ -71,7 +71,7 @@ function renderView({
   // button on the page; when there is no usable secret there is none at all
   // and nothing is clicked.
   if (agreeToTerms) {
-    // A state, then both boxes: the terms and, since the owner decision of
+    // A state, then both boxes: the terms and, since
     // October 16, 2026, the age attestation that state selects.
     const state = screen.queryByRole("combobox");
     if (state) fireEvent.change(state, { target: { value: "TX" } });
@@ -88,7 +88,7 @@ function renderView({
 describe("fragment-only invitation acceptance view", () => {
   it.each([
     ["en", "Use at least 24 characters.", /we will email you a temporary sign-in password/, /Then choose your own password in Settings/],
-    ["es", "Usa al menos 24 caracteres.", /te enviaremos una contraseña temporal por correo/, /Luego elige tu propia contraseña en Configuración/],
+    ["es", "Usa al menos 24 caracteres.", /te enviaremos una contraseña temporal por correo/, /Luego elige tu propia contraseña en Ajustes/],
   ])("explains email delivery and the later password choice before accepting (%s)", async (lang, rule, before, after) => {
     const fetcher = vi.fn().mockResolvedValue(response({ accepted: true }));
     renderView({ lang, fetcher, agreeToTerms: false });
@@ -325,7 +325,7 @@ describe("fragment-only invitation acceptance view", () => {
       fireEvent.click(readTerms);
     });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("button", { name: catalogue.en["inviteAccept.refreshing"] })).toBeDisabled();
+    expect(screen.getByRole("button", { name: catalogue.en["inviteAccept.refreshing"] })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("checkbox")).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(7999));
     expect(refreshSignal.aborted).toBe(false);
@@ -668,5 +668,45 @@ describe("referral code on the invitation page", () => {
     await findStatus(catalogue.en["inviteAccept.continuing"]);
     const accept = fetcher.mock.calls.find(([url]) => String(url).includes("/api/accept-invitation"));
     expect(JSON.parse(accept[1].body)).not.toHaveProperty("referralCode");
+  });
+});
+
+describe("the web invitation referral outcome", () => {
+  it.each([
+    ["en", "attributed", "Your referral code was recorded."],
+    ["en", "declined", "We couldn’t apply your referral code. Your invitation was accepted."],
+    ["en", "unconfirmed", "We couldn’t confirm whether your referral code was recorded. Your invitation was accepted."],
+    ["es", "attributed", "Se registró tu código de referido."],
+    ["es", "declined", "No se pudo aplicar tu código de referido. Tu invitación fue aceptada."],
+    ["es", "unconfirmed", "No pudimos confirmar si se registró tu código de referido. Tu invitación fue aceptada."],
+    ["es", undefined, "No pudimos confirmar si se registró tu código de referido. Tu invitación fue aceptada."],
+  ])("announces the %s result for %s while completing the invitation", async (lang, referralOutcome, message) => {
+    const copy = catalogue[lang];
+    const fetcher = vi.fn().mockResolvedValue(response({ accepted: true, referralOutcome }));
+    renderView({ lang, fetcher, agreeToTerms: false });
+    const field = screen.getByLabelText(copy["inviteAccept.referralLabel"]);
+    fireEvent.change(field, { target: { value: "AB12-CD34-EF56" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "TX" } });
+    screen.getAllByRole("checkbox").forEach((box) => fireEvent.click(box));
+    fireEvent.click(screen.getByRole("button", { name: copy["inviteAccept.terms.action"] }));
+    const status = await findStatus(message);
+    expect(status).toHaveTextContent(copy["inviteAccept.continuing"]);
+    expect(status).not.toHaveTextContent("AB12-CD34-EF56");
+  });
+
+  it("explains the code format without blocking invitation acceptance", async () => {
+    const fetcher = vi.fn().mockResolvedValue(response({ accepted: true, referralOutcome: "declined" }));
+    renderView({ fetcher, agreeToTerms: false });
+    const field = screen.getByLabelText("Referral code (optional)");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Use 12 characters, digits and letters A–F, for example 1A2B-3C4D-5E6F."));
+    fireEvent.change(field, { target: { value: "typo" } });
+    fireEvent.blur(field);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveValue("typo");
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "TX" } });
+    screen.getAllByRole("checkbox").forEach((box) => fireEvent.click(box));
+    fireEvent.click(screen.getByRole("button", { name: catalogue.en["inviteAccept.terms.action"] }));
+    await findStatus("We couldn’t apply your referral code. Your invitation was accepted.");
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 });

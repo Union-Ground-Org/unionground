@@ -8,3 +8,58 @@
   border-color: var(--destructive);
   box-shadow: inset 0 0 0 1px var(--destructive);
 }
+
+/* The existing chapters drew as browser disc bullets at body size.
+   They are a compact two-column list, a line between rows. */
+.setup-review__chapters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  column-gap: 24px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-review__chapters > li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* The review card mixed four text sizes in one block
+   (title, 15 px step titles, 16 px choice and chapter lines, 13 px notes).
+   Step titles and the lines under them now share the 14 px body size, so the
+   card reads as title, body and notes. */
+#admin-setup-review :is(.xus-etitle, .xus-check, .setup-review__chapters > li, .setup-plan summary, .setup-plan__name) {
+  font-size: 14px;
+}
+
+/* What Create will do. The lines share the list look above; the name
+   carries the weight and every reason sits under it. */
+.setup-plan summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.setup-plan__lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-plan__lines > li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.setup-plan__name {
+  font-weight: 700;
+}

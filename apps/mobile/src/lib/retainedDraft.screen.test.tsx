@@ -108,6 +108,29 @@ describe('useRetainedDraft', () => {
     expect(probe.pending).toBe(false);
     expect(probe.value.body).toBe('New invitation');
   });
+  it('keeps the mark of a send without an answer until the draft ends (#17080)', async () => {
+    const attempt = () => { let held!: NonNullable<ReturnType<Probe['begin']>>; act(() => { held = probe.begin()!; }); return held; };
+    const marked = (is: boolean) => { expect(probe.unanswered).toBe(is); expect(probe.isUnanswered()).toBe(is); };
+    const lose = () => { const held = attempt(); act(() => { held.settle({ failed: 'unconfirmed', afterRead: { value: { body: 'Kept' }, basis: '' }, unanswered: true }); }); };
+    act(() => probe.set({ body: 'Unsent' })); marked(false);
+    lose(); marked(true);
+    expect(probe.pending).toBe(false);
+    act(() => probe.set({ body: 'Edited' })); marked(true);
+    let next = attempt(); marked(true);
+    act(() => { next.settle({ failed: 'verification' }); }); marked(true);
+    next = attempt();
+    act(() => { next.settle({ failed: 'caseChanged', afterRead: { value: { body: 'Edited' }, basis: '' } }); }); marked(true);
+    next = attempt();
+    act(() => { next.settle('uncertain'); }); marked(true);
+    // Concealed during a session check, and known again after it.
+    boot(); await again(); expect(probe.unanswered).toBe(false);
+    restore(); await again(); marked(true);
+    next = attempt();
+    act(() => { next.settle('done'); }); marked(false);
+    act(() => probe.set({ body: 'New' })); marked(false);
+    lose(); act(() => probe.discard()); marked(false);
+    act(() => probe.set({ body: 'Newer' })); marked(false);
+  });
   it('settles a confirmed attempt after an unmount, and not after the scope retired', async () => {
     act(() => probe.set({ body: 'Unsent' }));
     let attempt!: NonNullable<ReturnType<Probe['begin']>>;
@@ -135,6 +158,9 @@ describe('useRetainedDraft', () => {
     act(() => probe.refused(new TypeError('Network request failed')));
     expect(probe.value.body).toBe('Unsent');
     act(() => probe.refused({ code: 'PGRST301' }));
+    expect(probe.value.body).toBe('Unsent');
+    // A PIN session has not lost its access: it needs the password (#15526).
+    act(() => probe.refused(Object.assign(new Error('Issue unavailable'), { cause: { code: '42501', message: 'step-up required' } })));
     expect(probe.value.body).toBe('Unsent');
     act(() => probe.refused({ code: '42501' }));
     expect(probe.value.body).toBe('');

@@ -440,6 +440,7 @@
       ],
       "classes": [
         "kan-files__open",
+        "kan-pill",
         "task-owned"
       ]
     },
@@ -1415,7 +1416,8 @@
         "span"
       ],
       "classes": [
-        "task-owned"
+        "task-owned",
+        "tasks-report__thin"
       ]
     },
     {
@@ -1428,8 +1430,7 @@
         "strong"
       ],
       "classes": [
-        "task-owned",
-        "tasks-report__thin"
+        "task-owned"
       ]
     }
   ]

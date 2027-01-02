@@ -18,3 +18,22 @@ export const RIGHTS_FALLBACK = {
   ],
   script: "I am not going to discuss organizing activity. If this conversation could affect my job, I want a coworker present and I will get back to you.",
 };
+
+const RIGHTS_FALLBACK_ES = {
+  id: RIGHTS_FALLBACK.id,
+  label: "Sección 7",
+  title: "Puedes hablar sobre formar un sindicato",
+  description: "Úsalo si alguien de supervisión te pregunta quién organiza, qué se dijo en una reunión o si firmaste una tarjeta.",
+  steps: [
+    "Tú y tus compañeros de trabajo pueden hablar del salario, la seguridad y de formar un sindicato fuera del tiempo de trabajo.",
+    "La ley no permite que un supervisor te espíe, te amenace, te prometa favores ni te interrogue sobre la organización.",
+    "No tienes que decir quién participa, quién firmó ni qué se dijo en una reunión.",
+    "Anota qué te preguntaron, quién estaba presente y la hora. Cuéntaselo a un miembro del comité o a un organizador.",
+  ],
+  script: "No voy a hablar sobre la organización. Si esta conversación puede afectar mi trabajo, quiero que esté presente un compañero o compañera, y te responderé después.",
+};
+
+// The default walkthrough in the reader's language.
+export function rightsFallback(language) {
+  return language === "es" ? RIGHTS_FALLBACK_ES : RIGHTS_FALLBACK;
+}

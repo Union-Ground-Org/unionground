@@ -49,7 +49,7 @@ try {
   for (const [index, id] of allUsers.entries()) {
     await client.query("insert into auth.users (id, email) values ($1, $2)", [id, `chapter-event-proof-${index}@example.invalid`]);
   }
-  await client.query("update public.member_profiles set chapter_id = 'wor', full_name = 'Worcester event proof' where id = any($1::uuid[])", [[ids.worAdmin, ids.worMember]]);
+  await client.query("update public.member_profiles set chapter_id = 'wor', full_name = 'Harborview event proof' where id = any($1::uuid[])", [[ids.worAdmin, ids.worMember]]);
   await client.query("update public.member_profiles set chapter_id = 'bos', full_name = 'Boston event proof' where id = any($1::uuid[])", [[ids.bosAdmin, ids.bosMember]]);
   await client.query("update public.member_profiles set chapter_id = 'dcf-bos', full_name = 'DCF event proof' where id = $1", [ids.dcfMember]);
   await client.query("update public.member_profiles set chapter_id = null, full_name = 'No chapter event proof' where id = $1", [ids.noChapter]);

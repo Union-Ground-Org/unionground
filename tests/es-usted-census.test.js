@@ -41,17 +41,14 @@ describe("ES usted census", () => {
 
   it("matches the committed tier-1 inventory key for key", () => {
     expect(census.errors).toEqual([]);
-    // The public Spanish Terms use tú here, and the removed dues feature
-    // has no catalogue copy. The held-recovery line remains a false positive.
-    expect(census.tier1).toHaveLength(15);
-    expect(inventory.tier1.keys).not.toHaveProperty("dues.stripeNotConnectedNote");
-    expect(census.tier1.filter((row) => row.owner == null)).toHaveLength(9);
+    expect(census.tier1).toHaveLength(11);
+    expect(census.tier1.filter((row) => row.owner == null)).toHaveLength(5);
   });
 
   it("dispositions the held-recovery third-person subjunctive with its existing full-copy pin", () => {
     const entry = inventory.tier1.keys["reset.recoveryHeld"];
     expect(entry).toMatchObject({ disposition: "false_positive", owner: null });
-    expect(entry.note).toContain("('cuando lo haga')");
+    expect(entry.note).toContain("tu Administrador/a de capítulo ('cuando lo haga')");
     expect(entry.note).toContain("tests/es-usted-tier1-register.test.jsx LATER_FALSE_POSITIVES");
     expect(census.tier1.find((row) => row.key === "reset.recoveryHeld"))
       .toMatchObject({ disposition: "false_positive", owner: null });
@@ -61,10 +58,7 @@ describe("ES usted census", () => {
 
   it("triages the measured tier-2 keys once, into exactly one class", () => {
     expect(inventory.tier2.reader_addressed).toHaveLength(8);
-    // 65 before dues.reminderDelivery left with the dues copy.
-    expect(inventory.tier2.third_person).toHaveLength(64);
-    expect(inventory.tier2.third_person).not.toContain("dues.reminderDelivery");
-    expect(inventory.history).toContain("dues.reminderDelivery left the tier-2 third-person class");
+    expect(inventory.tier2.third_person).toHaveLength(63);
     const reader = new Set(inventory.tier2.reader_addressed);
     expect(inventory.tier2.third_person.filter((key) => reader.has(key))).toEqual([]);
   });
@@ -91,8 +85,8 @@ describe("ES usted census", () => {
   it("prints both tiers from the command line", () => {
     const report = execFileSync(process.execPath, ["scripts/census-es-usted.mjs"], { encoding: "utf8" });
     expect(report).toBe(`${formatCensusReport(census, inventory)}\n`);
-    expect(report).toContain("Tier 1 (usted/ustedes + formal-imperative union): 15");
-    expect(report).toContain("UNOWNED: 9");
+    expect(report).toContain("Tier 1 (usted/ustedes + formal-imperative union): 11");
+    expect(report).toContain("UNOWNED: 5");
     expect(report).toMatch(/Tier 2 \(su\/sus\/le\/les only\): \d+ \(\d+ reader-addressed, \d+ third-person, \d+ untriaged\)/);
     expect(report).toContain("  hub.intake.convertHelp\treader_addressed\tUNOWNED\tElija");
     expect(report).toContain("  reset.recoveryHeld\tfalse_positive\tUNOWNED\thaga");
@@ -108,10 +102,10 @@ describe("ES usted census", () => {
 describe("ES tier-2 reader-addressed repair", () => {
   const inventory = loadInventory();
   const REPAIRED = [
-    "operations.audit.sourceUnavailable", "accessHistory.sub", "pay.publisherHelp",
+    "operations.audit.sourceUnavailable", "pay.publisherHelp",
     "hub.governance.sub", "hub.lifecycle.exportTitle", "hub.lifecycle.exportBody", "hub.lifecycle.exported",
     "hub.lifecycle.deleteTitle", "hub.lifecycle.deleteBody", "hub.lifecycle.deleteDialogTitle", "hub.lifecycle.deleteWarning",
-    "hub.lifecycle.deleteRetained", "hub.lifecycle.deleteNotPermitted", "hub.lifecycle.deletedPendingAudit", "civic.unavailable",
+    "hub.lifecycle.deletePreserved", "hub.lifecycle.deleteRetained", "hub.lifecycle.deleteLeadersTold", "hub.lifecycle.deleteNotPermitted", "hub.lifecycle.deletedPendingAudit", "civic.unavailable",
     "accessHistory.loading", "accessHistory.empty", "accessHistory.failure.unauthorized", "accessHistory.action.viewed_profile",
     "accessHistory.action.viewed_case", "accessHistory.action.updated_profile", "accessHistory.action.updated_case",
     "accessHistory.action.granted_role", "accessHistory.action.revoked_role",
@@ -125,7 +119,6 @@ describe("ES tier-2 reader-addressed repair", () => {
       expect(value, key).not.toMatch(TIER1_MARKERS);
     }
     expect(t("es", "hub.lifecycle.deleteTitle")).toBe("Elimina tu cuenta");
-    expect(t("es", "accessHistory.sub")).toMatch(/^Mira cuándo .* tus asuntos, .* en tu cuenta\./);
     expect(t("es", "accessHistory.action.granted_role")).toBe("te dio un rol de personal");
   });
 

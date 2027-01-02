@@ -1,4 +1,5 @@
-// REQ-UG-QUOTES-MINI-LESSONS-20260928: the form controls for governed
+import { ReasonedPressable } from '../../components/ReasonedPressable';
+// REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: the form controls for governed
 // learning content. Every control is a semantic native primitive with a
 // visible label, an accessibility role and label, and at least a 48pt target;
 // character counters count Unicode code points, the unit the server enforces.
@@ -7,13 +8,18 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../../components/Text';
 
+import { ActionsWithDock } from '../../components/KeyboardActionDock';
+import { useKeyboardRevealBlocks } from '../../components/keyboardRevealBlocks';
 import { Button } from '../../components/ui';
+import { SwitchControl } from '../../components/SwitchControl';
+import { useAccessibilityAnnouncementQueue } from '../../lib/announce';
 import { codePointLength } from '../../lib/learningContentModel';
 import type { LearningCopy } from '../../lib/learningContentCopy';
 import { haptics } from '../../services/haptics';
+import { useAlertAnnouncement } from '../../lib/useAlertAnnouncement';
 import { useTheme } from '../../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../../theme/tokens';
 
@@ -90,7 +96,7 @@ export function LearningChoiceGroup<T extends string>({ label, options, value, o
       <Text style={[styles.label, { color: theme.cardForeground }]}>{label}</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
         {options.map((option) => (
-          <Button
+          <Button fitWords keepPill
             key={option.value}
             label={option.label}
             variant={option.value === value ? 'primary' : 'secondary'}
@@ -127,14 +133,7 @@ export function LearningToggleRow({ label, body, value, onValueChange }: {
         <Text style={[styles.label, { color: theme.cardForeground }]}>{label}</Text>
         {body ? <Text style={[styles.hint, { color: theme.mutedForeground }]}>{body}</Text> : null}
       </View>
-      <Switch
-        accessibilityLabel={label}
-        style={{ minWidth: minimumTouchTarget, minHeight: minimumTouchTarget }}
-        value={value}
-        onValueChange={(next) => { void haptics.select(); onValueChange(next); }}
-        trackColor={{ false: theme.muted, true: theme.primary }}
-        thumbColor={value ? theme.primaryForeground : theme.mutedForeground}
-      />
+      <SwitchControl accessibilityLabel={label} value={value} onValueChange={(next) => { void haptics.select(); onValueChange(next); }} />
     </View>
   );
 }
@@ -168,10 +167,24 @@ export function LearningListField({ label, addLabel, values, max, entryLimit, on
   errors: readonly (string | null)[];
   editable?: boolean;
 }) {
+  const canAdd = values.length < max;
+  const reveal = useKeyboardRevealBlocks()('add-learning-entry', { dock: canAdd });
+  const dockedEntry = canAdd ? reveal.dockedField : null;
+  const dockError = dockedEntry === null ? null : errors[Number(dockedEntry)];
   const theme = useTheme();
+  const announce = useAccessibilityAnnouncementQueue(`learning-list:${label}`);
+
+  function addEntry() {
+    onChange([...values, '']);
+    if (Platform.OS === 'ios' && values.length + 1 === max) {
+      announce(copy.entryCount(max, max));
+    }
+  }
+
   return (
-    <View style={styles.field}>
+    <View {...reveal.block} style={styles.field}>
       <Text style={[styles.label, { color: theme.cardForeground }]}>{label}</Text>
+      <Text style={[styles.hint, { color: theme.mutedForeground }]}>{copy.entryLimit(max)}</Text>
       {values.map((value, index) => {
         const entryLabel = copy.entryLabel(label, index + 1);
         const count = codePointLength(value.trim());
@@ -180,6 +193,7 @@ export function LearningListField({ label, addLabel, values, max, entryLimit, on
           <View key={index} style={styles.listEntry}>
             <View style={styles.listRow}>
               <TextInput
+                {...reveal.fieldFor(String(index))}
                 accessibilityLabel={entryLabel}
                 accessibilityState={{ disabled: !editable }}
                 editable={editable}
@@ -189,19 +203,19 @@ export function LearningListField({ label, addLabel, values, max, entryLimit, on
                 onChangeText={(text) => onChange(values.map((entry, position) => (position === index ? text : entry)))}
                 style={[styles.input, styles.flex, { backgroundColor: theme.input, borderColor: error ? theme.destructive : theme.border, color: theme.foreground }]}
               />
-              <Pressable
+              <ReasonedPressable
                 accessibilityRole="button"
                 accessibilityLabel={copy.removeEntry(label, index + 1)}
                 accessibilityState={{ disabled: !editable }}
-                disabled={!editable}
+                disabled={!editable} disabledReason={copy.editLocked}
                 onPress={() => { void haptics.select(); onChange(values.filter((_, position) => position !== index)); }}
                 style={({ pressed }) => [styles.iconButton, { borderColor: theme.border, backgroundColor: pressed ? theme.muted : theme.secondary }]}
               >
                 <Ionicons name="close" size={20} color={theme.secondaryForeground} accessibilityElementsHidden />
-              </Pressable>
+              </ReasonedPressable>
             </View>
             <View style={styles.fieldFooter}>
-              {error ? <Text style={[styles.error, { color: theme.destructive }]}>{error}</Text> : <View style={styles.flex} />}
+              {error && dockedEntry !== String(index) ? <Text style={[styles.error, { color: theme.destructive }]}>{error}</Text> : <View style={styles.flex} />}
               <Text accessibilityLabel={copy.counterLabel(entryLabel, count, entryLimit)} style={[styles.counter, { color: count > entryLimit ? theme.destructive : theme.mutedForeground }]}>
                 {copy.counter(count, entryLimit)}
               </Text>
@@ -209,18 +223,28 @@ export function LearningListField({ label, addLabel, values, max, entryLimit, on
           </View>
         );
       })}
-      {values.length < max ? <Button label={addLabel} variant="secondary" disabled={!editable} onPress={() => onChange([...values, ''])} /> : null}
+      {canAdd ? <ActionsWithDock reveal={reveal} notice={dockError ? <Text style={[styles.error, { color: theme.destructive }]}>{dockError}</Text> : null}>
+        <Button label={addLabel} variant="secondary" disabled={!editable} disabledReason={copy.editLocked} onPress={addEntry} />
+      </ActionsWithDock> : null}
+      <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: theme.mutedForeground }]}>
+        {values.length >= max ? copy.entryCount(values.length, max) : ''}
+      </Text>
     </View>
   );
 }
 
-export function LearningMessages({ heading, messages, tone = 'error' }: { heading?: string; messages: readonly string[]; tone?: 'error' | 'status' }) {
+export function LearningMessages({ heading, messages, tone = 'error', attempt }: {
+  heading?: string; messages: readonly string[]; tone?: 'error' | 'status';
+  /** The press these words answer (record 16114): they are then spoken on both phones, again for each press, not by the live region TalkBack alone has. */
+  attempt?: unknown;
+}) {
   const theme = useTheme();
+  useAlertAnnouncement(attempt === undefined ? null : messages.join(' '), attempt);
   if (messages.length === 0) return null;
   const error = tone === 'error';
   return (
     <View
-      accessibilityLiveRegion="polite"
+      accessibilityLiveRegion={attempt === undefined ? 'polite' : 'none'}
       style={[styles.messages, { backgroundColor: theme.card, borderColor: error ? theme.destructive : theme.border }]}
     >
       <Ionicons
@@ -287,6 +311,8 @@ export function LearningLinkButton({ label, accessibilityLabel, onPress, expande
   );
 }
 
+const LINK_LINE_HEIGHT = 21;
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   field: { gap: spacing.xs },
@@ -329,6 +355,10 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   rowActionText: { fontSize: 16, lineHeight: 20, ...typeface.controlStrong },
-  link: { minHeight: minimumTouchTarget, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
-  linkText: { fontSize: 16, lineHeight: 21, ...typeface.controlStrong },
+  // Record 12862 (feature rights and Home: 'Read lesson' floated in a dead band,
+  // about 35 pt below the body and 25 pt above the card's edge): the link keeps
+  // its 48 pt touch target, but the target's empty half-height above and below
+  // the 21 pt line overlaps the card's gap and padding instead of adding to them.
+  link: { minHeight: minimumTouchTarget, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginVertical: -(minimumTouchTarget - LINK_LINE_HEIGHT) / 2 },
+  linkText: { fontSize: 16, lineHeight: LINK_LINE_HEIGHT, ...typeface.controlStrong },
 });

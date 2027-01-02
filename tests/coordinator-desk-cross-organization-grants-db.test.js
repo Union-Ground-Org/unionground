@@ -20,6 +20,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { findMigrationName, fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { floorKpis, installUnflooredKpis, UNFLOORED_KPIS } from "./helpers/unfloored-coordinator-kpis.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 
 const SLUG = "coordinator_desk_cross_organization_grants";
@@ -35,12 +36,9 @@ const TENANT = "(c.organization_id = (select private.current_member_organization
 const GRANT_BRANCH = "or ( c.id in ( select g.case_id from public.casework_access_grants g where g.grantee_user_id = (select auth.uid()) and g.revoked_at is null ) and public.staff_can_see_user(c.user_id, 'coordinator') and private.casework_staff_can_access(c.id) )";
 
 describe("coordinator desk cross-organization grant migration", () => {
-  // A later, unrelated migration must not fail this test: "newest on Main" held
-  // only until the next migration merged (#5732's merge group, run 39775212921).
-  // What must hold is that this migration's bodies are the live ones: it runs
-  // after the grantee-reach repair and no later migration replaces a function it
-  // replaces.
-  it("runs after the grantee-reach repair, later KPI privacy guards preserve its scope, inside one bounded transaction", () => {
+  // Later migrations may replace the readers while preserving grant scope.
+  // Require an explicit scope check for each such replacement.
+  it("runs after the grantee-reach repair and preserves grant scope in later reader definitions", () => {
     const name = findMigrationName(SLUG);
     expect(name > "20261021034151_casework_grant_access_grantee_reach.sql").toBe(true);
     const directory = new URL("../supabase/migrations/", import.meta.url);
@@ -63,23 +61,64 @@ describe("coordinator desk cross-organization grant migration", () => {
         if (fn === "public.get_coordinator_kpis") {
           expect(latest(fn)).toContain(TENANT);
           // #7593 absorbs the grant branch's duplicate read check into the
-          // final composed read rule, and resolves the identical coordinator
-          // visible-member set once. The live proof retains both grant controls.
+          // final composed read rule. #16153 asks about the shared case itself
+          // instead of its member. The live proof retains both grant controls.
           expect(latest(fn)).toContain("active_grants as materialized ( select g.case_id from public.casework_access_grants g where g.grantee_user_id = (select auth.uid()) and g.revoked_at is null )");
-          expect(latest(fn)).toContain("or (c.id in (select case_id from active_grants) and c.user_id in (select id from coordinator_members))");
-          expect(latest(fn)).toContain("select private.staff_visible_member_ids('coordinator') as id");
+          expect(latest(fn)).toContain("or (c.id in (select case_id from active_grants) and private.coordinator_covers_case(c))");
           expect(latest(fn)).toContain("private.case_scope_and_identity_allowed(t.case_row)");
         } else if (fn === "private.casework_dashboard_open_cases" &&
           (later.endsWith("_platform_organization_boundary.sql") || later.endsWith("_unit_committee_scoped_access.sql"))) {
-          // Platform and scoped access retain the explicit grant bound and
-          // apply the shared read oracle, including scope/privacy restrictions.
-          expect(latest(fn)).toContain(`and ( ${TENANT} ${GRANT_BRANCH.replaceAll("casework_staff_can_access", "casework_staff_can_read")} ) and private.casework_staff_can_read(c.id) and not private.organization_is_platform(c.organization_id);`);
+          // Check each historical definition against the read helper it used.
+          const grantBranch = later.endsWith("_unit_committee_scoped_access.sql")
+            ? GRANT_BRANCH.replaceAll("casework_staff_can_access", "casework_staff_can_read")
+            : GRANT_BRANCH;
+          const helper = later.endsWith("_unit_committee_scoped_access.sql")
+            ? "casework_staff_can_read"
+            : "casework_staff_can_access";
+          expect(squash(fnBody(text, fn))).toContain(
+            `and ( ${TENANT} ${grantBranch} ) and private.${helper}(c.id) and not private.organization_is_platform(c.organization_id);`,
+          );
+        } else if (fn === "private.casework_dashboard_open_cases" &&
+          (later.endsWith("_casework_dashboard_bound_open_scope.sql") || later.endsWith("_large_chapters_read_and_notify_in_time.sql"))) {
+          // Resolve chapter and live grant candidates separately, without
+          // duplicating chapter cases or bypassing the final read checks.
+          // #15743 asks the final read check once for all candidates.
+          const body = squash(fnBody(text, fn));
+          const readable = later.endsWith("_large_chapters_read_and_notify_in_time.sql")
+            ? "c.id in ( select reading.case_id from private.case_reads_for_caller(array(select candidates.id from candidates)) reading where reading.staff_can_read)"
+            : "private.casework_staff_can_read(c.id)";
+          expect(body).toContain("with caller as materialized ( select auth.uid() as user_id, private.current_member_organization() as organization_id, private.current_member_chapter() as chapter_id )");
+          expect(body).toContain("candidates as materialized");
+          expect(body).toContain("false as grant_only from caller join public.member_cases c on c.organization_id = caller.organization_id and c.chapter_id = caller.chapter_id where c.status = 'active' union all");
+          expect(body).toContain("true as grant_only from caller cross join lateral ( select distinct g.case_id from public.casework_access_grants g where g.grantee_user_id = caller.user_id and g.revoked_at is null ) grants join public.member_cases c on c.id = grants.case_id");
+          expect(body).toContain("where c.status = 'active' and c.organization_id is not null and c.chapter_id is not null and (c.organization_id = caller.organization_id and c.chapter_id = caller.chapter_id) is not true");
+          // #16153: a shared case is judged by its own chapter.
+          const shared = later.endsWith("_large_chapters_read_and_notify_in_time.sql")
+            ? "private.coordinator_covers_case_id(c.id)" : "public.staff_can_see_user(c.user_id, 'coordinator')";
+          expect(body).toContain(`from candidates c where (not c.grant_only or ${shared}) and ${readable} and not private.organization_is_platform(c.organization_id);`);
         } else if (fn === "public.list_coordinator_cases" &&
-          (later.endsWith("_deadlines_and_desks_eastern_day.sql") || later.endsWith("_case_deadline_time_zones.sql"))) {
+          (later.endsWith("_deadlines_and_desks_eastern_day.sql") || later.endsWith("_case_deadline_time_zones.sql")
+            || later.endsWith("_coordinator_desk_reads_check_access_on_fewer_rows.sql")
+            // #15888 changes only which cases are due: the next deadline's ids.
+            || later.endsWith("_desk_counts_follow_the_next_deadline.sql")
+            // #16153 asks about the shared case instead of its member.
+            || later.endsWith("_moved_member_case_counted_shared_and_restricted.sql")
+            // #16347 changes the order and the page of the due cases, not who is asked.
+            || later.endsWith("_due_list_by_next_deadline_and_one_macro_notice.sql"))) {
+          if (later.endsWith("_due_list_by_next_deadline_and_one_macro_notice.sql")) {
+            // The ids it orders come from the same two places: the open chapter and live grants.
+            expect(squash(fnBody(text, "private.coordinator_due_case_page"))).toContain(`and c.status = 'active' and (${TENANT} or c.id in ( select g.case_id from public.casework_access_grants g where g.grantee_user_id = (select auth.uid()) and g.revoked_at is null))`);
+          }
           // #8568 part B moves only the pager's due window to the Eastern day,
           // and #9446 part 4a moves it to the case's own zone; the tenant bound
-          // and the grant branch stay as they are.
-          expect(latest(fn)).toContain(`( ${TENANT} ${GRANT_BRANCH} )`);
+          // and the grant branch stay as they are. #10112 states the same OR as
+          // two disjoint UNION ALL branches (own chapter; the grant branch
+          // minus the own chapter); its own test compares both forms row by row.
+          // The grant branch tests the caller's open grants as one array
+          // (c.id = any(...), the same set as c.id in (...)), with the same checks.
+          const own = TENANT.slice(1, -1);
+          expect(latest(fn)).toContain(`and c.chapter_id is not null and ${own} and (p_focus <> 'due'`);
+          expect(latest(fn)).toContain("and c.chapter_id is not null and c.id = any(array( select g.case_id from public.casework_access_grants g where g.grantee_user_id = (select auth.uid()) and g.revoked_at is null )) and private.coordinator_covers_case_id(c.id) and private.casework_staff_can_access(c.id) and " + TENANT + " is not true and (p_focus <> 'due'");
         } else expect(text.includes(`function ${fn}(`), `${later} replaces ${fn}`).toBe(false);
       }
     }
@@ -113,7 +152,10 @@ describe("coordinator desk cross-organization grant migration", () => {
     for (const sig of Object.values(READERS)) {
       const entry = entries.find((candidate) => candidate?.sig === sig);
       expect(entry, sig).toBeTruthy();
-      expect(entry.bodyContains, sig).toContain("g.grantee_user_id = (select auth.uid())");
+      const grantee = sig === READERS["private.casework_dashboard_open_cases"]
+        ? "caller.user_id"
+        : "(select auth.uid())";
+      expect(entry.bodyContains, sig).toContain(`g.grantee_user_id = ${grantee}`);
     }
   });
 });
@@ -144,7 +186,11 @@ live("the coordinator desk shows a cross-organization case only to its grantee",
   const desk = async (actor, session) => {
     await act(actor, session);
     const queue = (await client.query("select id from public.list_coordinator_cases('all', null, null, 200)")).rows.map((row) => row.id);
-    const kpis = (await client.query("select public.get_coordinator_kpis() as k")).rows[0].k;
+    // #13913: the live KPI floors its counts (never under 25); these few
+    // fictional cases are counted by its unfloored twin, and the live answer
+    // must be the twin's, floored.
+    const kpis = (await client.query(`select ${UNFLOORED_KPIS}() as k`)).rows[0].k;
+    expect((await client.query("select public.get_coordinator_kpis() as k")).rows[0].k).toEqual(floorKpis(kpis));
     const tiles = (await client.query("select step, case_count from public.casework_dashboard_open_cases_by_step()")).rows;
     const tileTotal = tiles.reduce((sum, row) => sum + Number(row.case_count), 0);
     const readable = (await client.query("select id from public.member_cases where id = any($1::uuid[])", [[id.restrictedCase, id.openCase]])).rows.map((row) => row.id);
@@ -161,6 +207,7 @@ live("the coordinator desk shows a cross-organization case only to its grantee",
     await client.query("begin");
     await client.query("set local statement_timeout = '60s'");
     await client.query("set local lock_timeout = '15s'");
+    await installUnflooredKpis(client);
 
     const people = [
       [id.member, id.memberSession], [id.caseCoordinator, id.caseCoordinatorSession],
@@ -227,7 +274,7 @@ live("the coordinator desk shows a cross-organization case only to its grantee",
     expect(granted.rows).toHaveLength(1);
     await client.query("reset role");
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -257,9 +304,10 @@ live("the coordinator desk shows a cross-organization case only to its grantee",
     expect(view.queue).toHaveLength(view.tileTotal);
   });
 
-  it("keeps an unrestricted case of the same member off the grantee's desk: only the grant widens it", async () => {
+  it("keeps an unrestricted case of the same member closed to the grantee: only the grant widens it", async () => {
     const view = await desk(id.grantee, id.granteeSession);
-    expect(view.readable).toContain(id.openCase);
+    // #15854: a grant opens the case it names and no other.
+    expect(view.readable).not.toContain(id.openCase);
     expect(view.queue).not.toContain(id.openCase);
   });
 

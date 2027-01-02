@@ -250,7 +250,7 @@ describe("browser Supabase clients keep the cross-tab auth lock without the depr
     expect(first.tab.appAuthSessionIsClosed(stored())).toBe(false);
   });
 
-  // The  gate finding (r1s1, r2s1): tab A's getUser for a session that is
+  // Tab A's getUser for a session that is
   // signed out meanwhile answers late with session_not_found; tab B has
   // adopted a replacement session and tab A has read it. Auth-js removes the
   // stored session on that answer without checking which session it asked

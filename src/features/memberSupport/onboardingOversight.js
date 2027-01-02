@@ -84,7 +84,7 @@ export function normalizeOnboardingOversight(payload) {
       planId: row.planId,
       memberUserId: row.memberUserId,
       memberLabel: text(row.memberLabel) || "Worker",
-      status: STATUSES.has(row.status) ? row.status : "not_started",
+      status: STATUSES.has(row.status) ? row.status : null,
       completedStepIds: (Array.isArray(row.completedStepIds) ? row.completedStepIds : []).filter((id) => stepIds.has(id)),
       completedSteps: nonNegative(row.completedSteps),
       percentComplete: Math.min(100, nonNegative(row.percentComplete)),

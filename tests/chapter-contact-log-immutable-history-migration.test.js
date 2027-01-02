@@ -34,7 +34,7 @@ describe("chapter contact-log immutable history", () => {
     expect(updateBranch).not.toMatch(/select \* into pre from public\.chapter_contact_log/);
   });
 
-  it("records created, edited, archived, and unarchived without copying the summary into the audit event", () => {
+  it("records created, edited, archived, and unarchived without copying the summary into the audit meeting", () => {
     expect(save).toContain("'created'");
     expect(save).toContain("'edited'");
     expect(save).toContain("'archived'");

@@ -39,7 +39,7 @@ describe("live visual-audit target runtime boundary", () => {
       describeRuntimeHttpFailure,
       describeRuntimeNetworkFailure,
     } = await import(runtimeBoundaryPath.href);
-    const baseUrl = "https://app.example.org";
+    const baseUrl = "https://demo.example.com";
 
     expect(describeRuntimeHttpFailure({
       status: 500,
@@ -48,7 +48,7 @@ describe("live visual-audit target runtime boundary", () => {
     })).toBe("HTTP 500 upstream: /rest/v1/rpc/get_steward_desk_kpis");
     expect(describeRuntimeHttpFailure({
       status: 404,
-      responseUrl: "https://app.example.org/missing?member=protected",
+      responseUrl: "https://demo.example.com/missing?member=protected",
       baseUrl,
     })).toBe("HTTP 404 app: /missing");
     expect(describeRuntimeNetworkFailure({

@@ -1,0 +1,249 @@
+{
+  "note": "#8359 area C (tasks and work). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "add_chapter_task_attachment(p_task_id uuid, p_label text, p_record_url text)": {
+      "reason": "Chapter staff link an in-app record to a live task of their own chapter.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks",
+        "p_label": "Fictional area C record link",
+        "p_record_url": "/m/tasks"
+      }
+    },
+    "add_chapter_task_comment(p_task_id uuid, p_body text, p_mention_ids uuid[])": {
+      "reason": "Chapter staff comment on a live task of their own chapter, mentioning no one.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks",
+        "p_body": "Fictional area C comment"
+      }
+    },
+    "add_chapter_task_dependency(p_task_id uuid, p_depends_on_id uuid)": {
+      "reason": "Chapter staff make the chapter's task depend on the chapter's batch 28 check-off task, two live tasks with no link yet.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks",
+        "p_depends_on_id": "@b28__task"
+      }
+    },
+    "add_chapter_task_subtask(p_parent_task_id uuid, p_subtask_id uuid)": {
+      "reason": "Chapter staff make the chapter's batch 28 check-off task a subtask of the chapter's task, two live tasks with no link yet.",
+      "arguments": {
+        "p_parent_task_id": "@chapter_tasks",
+        "p_subtask_id": "@b28__task"
+      }
+    },
+    "confirm_chapter_task_file_upload(p_file_id uuid)": {
+      "reason": "The steward who uploaded an unconfirmed file to the chapter's task confirms it once its Storage object has a clean scan (area C fixture, made by the real inspection workflow).",
+      "arguments": {
+        "p_file_id": "@b8359c__uploadFile"
+      }
+    },
+    "convert_chapter_task_to_template(p_task_id uuid, p_template_key text, p_fields jsonb)": {
+      "reason": "Chapter staff turn the chapter's general task into a document request with both required fields.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks",
+        "p_template_key": "document_request",
+        "p_fields": "{\"record_category\": \"policy\", \"record_source\": \"employer\"}"
+      }
+    },
+    "create_chapter_task(p_fields jsonb)": {
+      "reason": "Chapter staff create a task in their own chapter with a title only.",
+      "arguments": {
+        "p_fields": "{\"title\": \"Fictional area C task\"}"
+      }
+    },
+    "create_chapter_task_from_message(p_fields jsonb, p_kind text, p_id text, p_chapter_id text, p_organization_id uuid)": {
+      "reason": "Chapter staff replay their own already-linked private message through the same source and staff authorization; the complete existing task and attachment are compared without masks. The fixture first creates and replays the link through this RPC.",
+      "arguments": {
+        "p_fields": "{\"title\":\"Fictional source-linked replay\"}",
+        "p_kind": "private_message",
+        "p_id": "@b8359m__adminMessage",
+        "p_chapter_id": "$chapterId",
+        "p_organization_id": "$organizationId"
+      }
+    },
+    "create_chapter_task_from_source(p_source_kind text, p_source_id text)": {
+      "reason": "Chapter staff open a follow-up task from a grievance case of their own chapter they may read.",
+      "arguments": {
+        "p_source_kind": "case",
+        "p_source_id": "@member_cases"
+      }
+    },
+    "create_chapter_task_from_template(p_template_key text, p_title text, p_workstream text, p_fields jsonb)": {
+      "reason": "Chapter staff create a document request task in their chapter's General workstream with both required fields.",
+      "arguments": {
+        "p_template_key": "document_request",
+        "p_title": "Fictional area C request",
+        "p_workstream": "General",
+        "p_fields": "{\"record_category\": \"policy\", \"record_source\": \"employer\"}"
+      }
+    },
+    "create_connected_workflow_task(p_kind text, p_id text, p_chapter_id text, p_organization_id uuid)": {
+      "reason": "Chapter staff open the task a task message of their own chapter already belongs to (nothing is created).",
+      "arguments": {
+        "p_kind": "task_message",
+        "p_id": "@chapter_task_messages__task",
+        "p_chapter_id": null,
+        "p_organization_id": null
+      }
+    },
+    "create_task_checkoff_list(p_task_id uuid, p_mode text, p_member_ids uuid[], p_steward_ids uuid[], p_manual jsonb)": {
+      "reason": "Chapter staff start a shared check-off list on the chapter's task, which has none, for themselves as an active chapter member.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks",
+        "p_mode": "shared",
+        "p_member_ids": "$callerId",
+        "p_steward_ids": [],
+        "p_manual": null
+      },
+      "release": "features.tasks.coop_checkoff_lists"
+    },
+    "create_unit_task_from_template(p_template_key text, p_title text, p_workstream text, p_fields jsonb, p_unit uuid, p_actor uuid, p_chapter text, p_organization uuid)": {
+      "reason": "Chapter staff create a document request task from their own work context (caller, chapter, organization and unit).",
+      "arguments": {
+        "p_template_key": "document_request",
+        "p_title": "Fictional area C unit request",
+        "p_workstream": "General",
+        "p_fields": "{\"record_category\": \"policy\", \"record_source\": \"employer\"}",
+        "p_unit": "$unitId",
+        "p_actor": "$callerId",
+        "p_chapter": "$chapterId",
+        "p_organization": "$organizationId"
+      }
+    },
+    "finalize_chapter_task_file_removal(p_file_id uuid, p_removal_id uuid)": {
+      "reason": "The task's creator finalizes the removal they requested of a confirmed task file whose object is already gone (area C fixture).",
+      "arguments": {
+        "p_file_id": "@b8359c__removingFile",
+        "p_removal_id": "@b8359c__removal"
+      }
+    },
+    "mi1_delete_automation_routing_rule(p_rule_id uuid)": {
+      "reason": "An organization automation approver archives an active routing rule of the organization (area C fixture).",
+      "arguments": {
+        "p_rule_id": "@b8359c__rule"
+      }
+    },
+    "mi1_get_automation_definition(p_definition_id uuid)": {
+      "reason": "An organization automation approver reads a draft automation definition of the organization (area C fixture).",
+      "arguments": {
+        "p_definition_id": "@b8359c__draft"
+      }
+    },
+    "mi1_get_automation_run(p_run_id uuid, p_page integer, p_page_size integer)": {
+      "reason": "An organization automation approver reads the first page of a previewed automation run of the organization (area C fixture).",
+      "arguments": {
+        "p_run_id": "@b8359c__run",
+        "p_page": 1,
+        "p_page_size": 20
+      }
+    },
+    "mi1_restore_automation_routing_rule(p_rule_id uuid)": {
+      "reason": "An organization automation approver restores an archived routing rule of the organization (area C fixture).",
+      "arguments": {
+        "p_rule_id": "@b8359c__archivedRule"
+      }
+    },
+    "mi1_review_automation_definition(p_definition_id uuid, p_expected_version integer, p_action text, p_note text)": {
+      "reason": "An organization automation approver approves the submitted version of an automation definition of the organization (area C fixture).",
+      "arguments": {
+        "p_definition_id": "@b8359c__submitted",
+        "p_expected_version": 1,
+        "p_action": "approve",
+        "p_note": null
+      }
+    },
+    "mi1_save_automation_definition_v2(p_definition jsonb)": {
+      "reason": "An organization automation approver edits the organization's area C draft definition (fixed id) at its current version.",
+      "arguments": {
+        "p_definition": "{\"id\": \"b8359c00-0000-4000-8000-000000000021\", \"expectedVersion\": 1, \"schemaVersion\": 2, \"name\": \"Fictional area C edited automation\", \"triggerKind\": \"overdue_task\", \"thresholdDays\": 2, \"taskPriority\": \"medium\", \"cadence\": \"daily\", \"conditions\": {}, \"actionKind\": \"assign_task\", \"actionConfig\": {\"assigneeId\": \"c0000000-0000-4000-8000-0000000000a3\"}}"
+      }
+    },
+    "mi1_save_automation_routing_rule(p_rule jsonb)": {
+      "reason": "An organization automation approver edits the organization's area C routing rule (fixed id) for the caller's chapter.",
+      "arguments": {
+        "p_rule": "{\"id\": \"b8359c00-0000-4000-8000-000000000011\", \"name\": \"Fictional area C routing edited\", \"eventKind\": \"overdue_task\", \"routeTo\": \"chapter_stewards\", \"enabled\": true, \"priorities\": [\"high\"], \"chapterId\": \"ni-fresh-main\", \"sortOrder\": 18}"
+      }
+    },
+    "mi1_submit_automation_definition(p_definition_id uuid, p_expected_version integer)": {
+      "reason": "An organization automation approver submits a draft automation definition of the organization for review at its version (area C fixture).",
+      "arguments": {
+        "p_definition_id": "@b8359c__draft",
+        "p_expected_version": 1
+      }
+    },
+    "rollback_organization_automation_run(p_run_id uuid, p_confirmation text)": {
+      "reason": "An organization automation operator rolls back a succeeded run of the organization inside its rollback window with its exact phrase (area C fixture, no effect rows left to undo).",
+      "arguments": {
+        "p_run_id": "@b8359c__rollbackRun",
+        "p_confirmation": "ROLL BACK B8359C00"
+      }
+    },
+    "save_configured_workload_log(p_entry_id uuid, p_version integer, p_values jsonb, p_status text, p_organization_id uuid)": {
+      "reason": "A member edits their own workload log entry of the organization with the version stored on it (area C fixture).",
+      "arguments": {
+        "p_entry_id": "@b8359c__workloadLog",
+        "p_version": 0,
+        "p_values": "{\"priority\": 2}",
+        "p_status": "logged",
+        "p_organization_id": "$organizationId"
+      }
+    },
+    "save_organization_workload_categories(p_categories jsonb)": {
+      "reason": "An organization admin saves the eight workload categories in their usual order, all shown.",
+      "arguments": {
+        "p_categories": "[{\"key\": \"priority\", \"visible\": true}, {\"key\": \"pending\", \"visible\": true}, {\"key\": \"unread_docs\", \"visible\": true}, {\"key\": \"todos\", \"visible\": true}, {\"key\": \"referrals\", \"visible\": true}, {\"key\": \"ce_activities\", \"visible\": true}, {\"key\": \"assistance_requests\", \"visible\": true}, {\"key\": \"aged_cases\", \"visible\": true}]"
+      }
+    },
+    "save_organization_workload_configuration(p_definition jsonb, p_expected_version integer, p_expected_organization_id uuid)": {
+      "reason": "An organization admin saves the default workload definition, unchanged, as the organization's first configuration version.",
+      "arguments": {
+        "p_definition": "{\"title\":\"Workload log\",\"period\":\"month\",\"statuses\":[\"logged\"],\"fields\":[{\"key\":\"priority\",\"type\":\"number\",\"label\":\"workload.cat.priority\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"pending\",\"type\":\"number\",\"label\":\"workload.cat.pending\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"unread_docs\",\"type\":\"number\",\"label\":\"workload.cat.unread_docs\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"todos\",\"type\":\"number\",\"label\":\"workload.cat.todos\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"referrals\",\"type\":\"number\",\"label\":\"workload.cat.referrals\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"ce_activities\",\"type\":\"number\",\"label\":\"workload.cat.ce_activities\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"assistance_requests\",\"type\":\"number\",\"label\":\"workload.cat.assistance_requests\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"aged_cases\",\"type\":\"number\",\"label\":\"workload.cat.aged_cases\",\"kind\":\"category\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"count\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"weeklyAssigned\",\"type\":\"number\",\"label\":\"workload.weeklyAssigned\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"employment\",\"type\":\"select\",\"label\":\"Employment\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[\"full_time\",\"part_time\"]},{\"key\":\"ptHours\",\"type\":\"number\",\"label\":\"workload.ptHours\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"hours\",\"summary\":\"none\",\"options\":[]},{\"key\":\"onPlan\",\"type\":\"boolean\",\"label\":\"workload.onPlan\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"otWorked\",\"type\":\"boolean\",\"label\":\"workload.otWorked\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"otHours\",\"type\":\"number\",\"label\":\"workload.otHours\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"hours\",\"summary\":\"none\",\"options\":[]},{\"key\":\"leaveType\",\"type\":\"select\",\"label\":\"Leave\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[\"sick_leave\",\"annual_leave\",\"lwop\",\"fmla\",\"admin_leave\",\"comp_time\"]},{\"key\":\"leaveTiming\",\"type\":\"select\",\"label\":\"Leave timing\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[\"planned\",\"unplanned\"]},{\"key\":\"noIntake\",\"type\":\"boolean\",\"label\":\"workload.noIntake\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"halfDay\",\"type\":\"boolean\",\"label\":\"workload.halfDay\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"workedOn\",\"type\":\"date\",\"label\":\"workload.workedOn\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]},{\"key\":\"hoursWorked\",\"type\":\"number\",\"label\":\"workload.hoursWorked\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"hours\",\"summary\":\"sum\",\"options\":[]},{\"key\":\"note\",\"type\":\"text\",\"label\":\"Note\",\"kind\":\"field\",\"required\":false,\"visible\":true,\"retired\":false,\"unit\":\"\",\"summary\":\"none\",\"options\":[]}]}",
+        "p_expected_version": 0,
+        "p_expected_organization_id": "$organizationId"
+      }
+    },
+    "save_unit_workload_log(p_entry_id uuid, p_version integer, p_values jsonb, p_status text, p_organization_id uuid, p_unit uuid, p_settings_revision text, p_actor uuid, p_chapter text)": {
+      "reason": "A member edits their own workload log entry from their own work context (area C fixture).",
+      "arguments": {
+        "p_entry_id": "@b8359c__workloadLog",
+        "p_version": 0,
+        "p_values": "{\"priority\": 3}",
+        "p_status": "logged",
+        "p_organization_id": "$organizationId",
+        "p_unit": "$unitId",
+        "p_settings_revision": null,
+        "p_actor": "$callerId",
+        "p_chapter": "$chapterId"
+      }
+    },
+    "send_chapter_task_message(p_task_id uuid, p_body text)": {
+      "reason": "The creator or the assignee of a task of their own chapter sends the other a task message (area C fixture task assigned to the chapter's member).",
+      "arguments": {
+        "p_task_id": "@b8359c__messageTask",
+        "p_body": "Fictional area C task message"
+      }
+    },
+    "send_chapter_task_message(p_task_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "The task's steward creator retries a task message already sent with the same operation key, so the stored message comes back; the assignee sends a new one with that key (area C fixture).",
+      "arguments": {
+        "p_task_id": "@b8359c__messageTask",
+        "p_body": "Fictional area C sent message",
+        "p_operation_id": "@b8359c__messageOperation"
+      }
+    },
+    "set_organization_automation_definition_status(p_definition_id uuid, p_status text, p_expected_version integer)": {
+      "reason": "An organization automation approver pauses a draft automation definition of the organization at its version (area C fixture).",
+      "arguments": {
+        "p_definition_id": "@b8359c__draft",
+        "p_status": "paused",
+        "p_expected_version": 1
+      }
+    },
+    "set_organization_automation_enabled(p_enabled boolean, p_confirmation text)": {
+      "reason": "An organization automation operator turns the organization's automation on with the exact phrase.",
+      "arguments": {
+        "p_enabled": true,
+        "p_confirmation": "ENABLE AUTOMATION"
+      }
+    }
+  }
+}

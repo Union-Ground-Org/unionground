@@ -33,7 +33,7 @@ describe("chapters reference table", () => {
     }
     expect(sql).toContain("create unique index chapters_one_default_idx on public.chapters (is_default) where is_default");
     const defaults = sql.match(/\('\w+', '[^']+', true, \d\)/g) || [];
-    expect(defaults, "exactly one seeded default chapter").toHaveLength(1);
+    expect(defaults, "exactly one seeded default campaign").toHaveLength(1);
     expect(defaults[0]).toContain("'wor'");
   });
 });
@@ -54,7 +54,7 @@ describe("member_profiles chapter column", () => {
     expect(phased, "index must live in the phased apply section").toContain("create index member_profiles_chapter_idx on public.member_profiles(chapter_id)");
   });
 
-  it("locks chapter_id out of the member self-update surface", () => {
+  it("locks chapter_id out of the worker self-update surface", () => {
     expect(sql).toContain("revoke update on public.member_profiles from authenticated");
     const grantStart = sql.indexOf("grant update (");
     expect(grantStart, "column-scoped self-update grant must exist").toBeGreaterThan(-1);
@@ -217,7 +217,7 @@ describe("function grants", () => {
 });
 
 describe("client chapter threading", () => {
-  it("loads chapters fail-soft and maps the profile chapter", () => {
+  it("loads chapters fail-soft and maps the profile campaign", () => {
     expect(memberApi).toContain('client.from("chapters").select("id,name").order("order_index")');
     expect(memberApi).toContain("chapterId: profile.chapter_id || \"\"");
     expect(memberApi).toContain("chapterNameById.get(profile.chapter_id) || profile.chapter_id || \"\"");

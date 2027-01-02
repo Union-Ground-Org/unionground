@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "migration": "20261221067246_event_poll_and_minutes_notices_in_portions.sql",
+  "migration_sha256": "7ebed4523a01a7c2491a34e5f3374d3efd7f18fee154f3053aae0afca0b4b2b6",
+  "add": [
+    {
+      "child": "private.notice_misses",
+      "parent": "public.organizations",
+      "name": "notice_misses_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.notice_misses",
+      "parent": "auth.users",
+      "name": "notice_misses_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.notice_sends",
+      "parent": "auth.users",
+      "name": "notice_sends_actor_fkey",
+      "columns": "{actor}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.notice_sends",
+      "parent": "public.organizations",
+      "name": "notice_sends_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

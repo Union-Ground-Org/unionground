@@ -126,7 +126,7 @@ describe("XLSX worksheet cell extraction", () => {
 
   it("identifies both parser libraries and the changed pipeline in provenance", () => {
     expect(resolveKnowledgeConverter("policy.xlsx", "")).toMatchObject({
-      converterName: "fflate-saxes", converterVersion: "0.8.3+6.0.0", pipelineVersion: "2026.10.23",
+      converterName: "fflate-saxes", converterVersion: "0.8.4+6.0.0", pipelineVersion: "2026.10.23",
     });
   });
 });

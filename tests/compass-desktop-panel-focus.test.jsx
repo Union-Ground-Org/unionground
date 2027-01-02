@@ -212,11 +212,48 @@ describe("desktop Compass panel focus", () => {
     const question = at("Ask Union Ground Guide a question");
     expect(header).toBeGreaterThanOrEqual(0);
     expect(conversation).toBeGreaterThan(header);
-    expect(suggestion).toBeGreaterThan(conversation);
-    expect(question).toBeGreaterThan(suggestion);
+    expect(suggestion).toBe(-1);
+    expect(at("Open the full Guide page")).toBeGreaterThan(header);
+    expect(question).toBeGreaterThan(conversation);
 
     view.unmount();
     await waitFor(() => expect(opener).toHaveFocus());
     opener.remove();
+  });
+});
+
+describe("desktop Union Ground Guide panel focus", () => {
+  it("keeps the question box focused when a discarded mount restores late", async () => {
+    stubMatchMedia(true);
+    const opener = document.createElement("button");
+    opener.setAttribute("aria-label", "Union Ground Guide AI");
+    document.body.append(opener);
+    opener.focus();
+    const first = render(
+      <LanguageProvider lang="en">
+        <Assistant threads={[]} onSend={vi.fn()} onClose={vi.fn()} />
+      </LanguageProvider>,
+    );
+    first.unmount();
+    render(
+      <LanguageProvider lang="en">
+        <Assistant threads={[]} onSend={vi.fn()} onClose={vi.fn()} />
+      </LanguageProvider>,
+    );
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByRole("textbox", { name: "Ask Union Ground Guide a question" })).toHaveFocus();
+    opener.remove();
+  });
+
+  it("keeps the phone takeover focused on the sheet", () => {
+    stubMatchMedia(false);
+    render(
+      <LanguageProvider lang="en">
+        <Assistant threads={[]} onSend={vi.fn()} onClose={vi.fn()} />
+      </LanguageProvider>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Union Ground Guide" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveFocus();
   });
 });

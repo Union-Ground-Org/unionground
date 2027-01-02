@@ -9,22 +9,24 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 //
 // seed: { rows, cursor, total, error? } derived from the desk, or null while loading.
 // fetcher: (params & { cursor }) => Promise<{ rows, nextCursor, total }>.
+// total null: the server does not know how many there are; the cursor alone
+// says whether there is more.
 // defaults: the params the desk's own first page was fetched with.
 //
-// sol-review hardening (PR #734):
-//   - Adoption runs in useLayoutEffect so the desk's rows land BEFORE paint —
-//     a committed frame can never flash "no rows yet" between the desk
-//     arriving and the seed being adopted (F4).
-//   - A cursor is trimmed to null the moment the loaded rows cover the TRUE
-//     total, so a page that ends exactly on the boundary never renders a
-//     phantom "Load more" (F5).
-//   - A failed "load more" keeps the rows and the cursor and sets moreError;
-//     the pager retries by walking the same cursor again. Only a failed
-//     page-one fetch blanks the list (F3 — retry used to re-adopt the seed
-//     and silently throw away every loaded page).
-//   - retry() forces a FRESH page-one fetch even under default params, so the
-//     "list changed while you walked it" disclosure has a real refresh to
-//     offer (keyset over a mutable sort key can strand rows mid-walk — F1).
+// sol-review hardening:
+// - Adoption runs in useLayoutEffect so the desk's rows land BEFORE paint —
+// a committed frame can never flash "no rows yet" between the desk
+// arriving and the seed being adopted (F4).
+// - A cursor is trimmed to null the moment the loaded rows cover the TRUE
+// total, so a page that ends exactly on the boundary never renders a
+// phantom "Load more" (F5).
+// - A failed "load more" keeps the rows and the cursor and sets moreError;
+// the pager retries by walking the same cursor again. Only a failed
+// page-one fetch blanks the list (F3 — retry used to re-adopt the seed
+// and silently throw away every loaded page).
+// - retry forces a FRESH page-one fetch even under default params, so the
+// "list changed while you walked it" disclosure has a real refresh to
+// offer (keyset over a mutable sort key can strand rows mid-walk — F1).
 function paramsEqual(a, b) {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) if (a[key] !== b[key]) return false;
@@ -51,7 +53,7 @@ function trimCursor(cursor, rowCount, total) {
 export function usePagedQueue(seed, fetcher, defaults) {
   const [params, setParams] = useState(defaults);
   const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState({ rows: [], cursor: null, total: 0, loading: false, firstPageLoading: false, error: false, moreError: false });
+  const [state, setState] = useState({ rows: [], cursor: null, total: 0, loading: false, firstPageLoading: false, settled: false, error: false, moreError: false });
   const gen = useRef(0);
   // A failed seed is only this generation's answer until the hook has asked
   // the server itself. Once it has, a failed seed on default params (the same
@@ -78,27 +80,27 @@ export function usePagedQueue(seed, fetcher, defaults) {
       // A failed initial read belongs to this generation only. A later
       // filtered fetch or retry replaces it just like any other page.
       if (seed.error) {
-        setState({ rows: [], cursor: null, total: null, loading: false, firstPageLoading: false, error: true, moreError: false });
+        setState({ rows: [], cursor: null, total: null, loading: false, firstPageLoading: false, settled: true, error: true, moreError: false });
         return;
       }
       const total = seed.total ?? seed.rows.length;
-      setState({ rows: seed.rows, cursor: trimCursor(seed.cursor ?? null, seed.rows.length, total), total, loading: false, firstPageLoading: false, error: false, moreError: false });
+      setState({ rows: seed.rows, cursor: trimCursor(seed.cursor ?? null, seed.rows.length, total), total, loading: false, firstPageLoading: false, settled: true, error: false, moreError: false });
       return;
     }
     leftFailedSeed.current = true;
     // Retained rows/total belong to the previous page-one parameters until
     // this response arrives. Consumers can hide their stale count separately
     // from a load-more fetch, whose current count still describes its set.
-    setState((prev) => ({ ...prev, loading: true, firstPageLoading: true, error: false, moreError: false }));
+    setState((prev) => ({ ...prev, loading: true, firstPageLoading: true, settled: false, error: false, moreError: false }));
     fetcher({ ...params, cursor: null }).then((page) => {
       if (gen.current !== g) return;
-      const total = page.total ?? 0;
-      setState({ rows: page.rows, cursor: trimCursor(page.nextCursor, page.rows.length, total), total, loading: false, firstPageLoading: false, error: false, moreError: false });
+      const total = page.total === null ? null : page.total ?? 0;
+      setState({ rows: page.rows, cursor: trimCursor(page.nextCursor, page.rows.length, total), total, loading: false, firstPageLoading: false, settled: true, error: false, moreError: false });
     }).catch(() => {
       if (gen.current !== g) return;
       // The rows on screen predate the failed request — drop them rather than
       // caption stale rows with the new filter's totals.
-      setState({ rows: [], cursor: null, total: 0, loading: false, firstPageLoading: false, error: true, moreError: false });
+      setState({ rows: [], cursor: null, total: 0, loading: false, firstPageLoading: false, settled: true, error: true, moreError: false });
     });
     // paramsEqual walks both objects, so params/defaults identity churn never
     // refires this — only real value changes, a new seed, or a retry do.
@@ -114,7 +116,7 @@ export function usePagedQueue(seed, fetcher, defaults) {
       setState((prev) => {
         const rows = dedupeById([...prev.rows, ...page.rows]);
         const total = page.total ?? prev.total;
-        return { rows, cursor: trimCursor(page.nextCursor, rows.length, total), total, loading: false, firstPageLoading: false, error: false, moreError: false };
+        return { rows, cursor: trimCursor(page.nextCursor, rows.length, total), total, loading: false, firstPageLoading: false, settled: prev.settled, error: false, moreError: false };
       });
     }).catch(() => {
       if (gen.current !== g) return;

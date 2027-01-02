@@ -5,7 +5,7 @@ import handler from "../api/guide.js";
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 const targetId = "d9cc6efb-fd83-43b3-9712-8b646a857b66";
 const reservation = "00000000-0000-4000-8000-000000000001";
-const source = { source_id: "kb:article-12", kind: "contract", title: "Article 12", ref: "Article 12", snippet: "Just cause and progressive discipline apply." };
+const source = { source_id: "kb:article-12", kind: "faq", title: "Article 12", ref: "Article 12", snippet: "Just cause and progressive discipline apply." };
 const sensitive = "Marisol Alvarez has lupus, SSN 123-45-6789 and email marisol@example.org.";
 // Union Ground has no approved mesh (the Guide refuses mesh_unconfigured), so
 // the provider boundary is exercised through the one path that can answer: a
@@ -21,7 +21,7 @@ function setup({ meshProvider = false, messages = [{ actor: targetId, body: `${s
     requests.push({ url, body });
     let value;
     if (url.endsWith("/auth/v1/user")) value = { id: "user-1" };
-    else if (url.endsWith("authorize_engagement_staff")) value = true;
+    else if (/authorize_(?:engagement_staff|message_briefing)$/u.test(url)) value = true;
     else if (url.endsWith("get_compass_ai_context")) value = { organization_id: organizationId,
       ...(scope && ["lexical", "hybrid"].includes(body.p_kind) ? { scope } : {}),
       data: body.p_kind === "briefing" ? { sourceKind: "private", targetId, messages, sourceRevision: "source-revision-proof" }

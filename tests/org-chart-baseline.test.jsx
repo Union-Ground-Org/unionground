@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { zoneDay, UNSET_GROUP_TIME_ZONE } from "../src/lib/zoneTime.js";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { normalizeOrganizationStructure } from "../src/lib/memberApi.js";
 import { OrgStructureView } from "../src/views/OrgStructureView.jsx";
 import {
   buildOrgChartCsv,
-  easternToday,
   effectiveSeatStatus,
   initiallyExpanded,
   outlineRows,
@@ -17,9 +18,10 @@ import {
 // collapse, filtering, print and phone reflow), never the content: every
 // fixture here is synthetic and belongs to no organization.
 
-const TODAY = easternToday();
+const day = zoneDay(new Date(), UNSET_GROUP_TIME_ZONE);
+const TODAY = { organization: day, scoped: day };
 const daysAgo = (days) => {
-  const [y, m, d] = TODAY.split("-").map(Number);
+  const [y, m, d] = day.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10);
 };
 
@@ -59,6 +61,37 @@ const show = (structure = STRUCTURE) => render(
 const outline = () => screen.getByRole("list", { name: "Union hierarchy" });
 
 afterEach(() => vi.restoreAllMocks());
+
+it("keeps a western organization's confirmed seat current until its own midnight in the outline, filter and CSV", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-11-01T06:59:59Z"));
+    const confirmed = { seatStatus: "confirmed", seatStatusReviewedOn: "2025-10-31" };
+    const structure = { ...STRUCTURE, charts: [{ chartKind: "union", edges: [], nodes: [
+      node("wide", null, "Council seat", confirmed),
+      node("local", null, "Chapter seat", { ...confirmed, chapterId: STRUCTURE.chapterId }),
+    ] }] };
+    const zones = { released: true, organization: { timeZone: "America/Los_Angeles" },
+      chapters: [{ chapterId: STRUCTURE.chapterId, timeZone: "Asia/Tokyo" }], units: [] };
+    render(<LanguageProvider lang="en"><GroupTimeZonesProvider value={{ zones }}>
+      <OrgStructureView structure={structure} />
+    </GroupTimeZonesProvider></LanguageProvider>);
+    const status = label => within(within(outline()).getByRole("button", { name: new RegExp("^" + label) })).queryByText("Stale");
+    expect(status("Council seat")).toBeNull();
+    expect(status("Chapter seat")).toBeInTheDocument();
+    const blobs = [];
+    Object.assign(URL, { createObjectURL: blob => { blobs.push(blob); return "blob:seat"; }, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Download chart (CSV)" }));
+    expect(await blobs[0].text()).toContain("Council seat,role,,,Confirmed,No,2025-10-31");
+    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: "needsReview" } });
+    expect(within(outline()).queryByRole("button", { name: /^Council seat/ })).toBeNull();
+    act(() => vi.advanceTimersByTime(1001));
+    expect(status("Council seat")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("seat state model", () => {
   it("reads absent or unknown values as unconfirmed and aged confirmations as stale", () => {
@@ -210,5 +243,18 @@ describe("organization chart page", () => {
       today: TODAY,
     });
     expect(csv).toContain("\"'=HYPERLINK(\"\"http://example.invalid\"\")\"");
+  });
+
+  // #15201: a formula after leading spaces is written as text too, and an
+  // ordinary name is left exactly as it was.
+  it("keeps a formula after leading spaces inert and ordinary names unchanged", () => {
+    const csv = buildOrgChartCsv({
+      chart: { chartKind: "union", nodes: [node("x", null, "  =HYPERLINK(\"http://example.invalid\")"), node("y", null, "Synthetic steward")] },
+      organizationId: "org-synthetic",
+      today: TODAY,
+    });
+    expect(csv).toContain("\"'  =HYPERLINK(\"\"http://example.invalid\"\")\"");
+    expect(csv).toContain(",Synthetic steward,");
+    expect(csv).not.toContain("'Synthetic steward");
   });
 });

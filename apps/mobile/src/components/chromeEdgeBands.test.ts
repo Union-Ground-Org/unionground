@@ -326,10 +326,10 @@ describe('phone chrome draws no line or band at a screen edge (#9128)', () => {
     expect(findEdgeBands('app/_layout.tsx', layout.replace('headerShadowVisible: false', 'headerShadowVisible: true')).map(keyOf))
       .toContain('app/_layout.tsx layout headerShadowVisible');
     const header = readFileSync(join(MOBILE_ROOT, 'src/components/PinnedHeader.tsx'), 'utf8');
-    const backing = 'backgroundColor: theme.background }]';
-    expect(header).toContain(backing);
+    const frame = 'height: controlTop + sideBarLift + bandHeight';
+    expect(header).toContain(frame);
     expect(findEdgeBands('src/components/PinnedHeader.tsx', header)).toEqual([]);
-    const brokenBackings: Array<[string, string[]]> = [
+    const brokenFrames: Array<[string, string[]]> = [
       ['borderBottomWidth: StyleSheet.hairlineWidth', ['borderBottomWidth']],
       ["'borderBottomWidth': StyleSheet.hairlineWidth", ['borderBottomWidth']],
       ['borderWidth: StyleSheet.hairlineWidth', ['borderWidth']],
@@ -353,8 +353,8 @@ describe('phone chrome draws no line or band at a screen edge (#9128)', () => {
       expect(broken, label).not.toBe(header);
       expect(findEdgeBands('src/components/PinnedHeader.tsx', broken).map(keyOf), label).toEqual(['src/components/PinnedHeader.tsx PinnedHeaderScreen borderWidth']);
     }
-    for (const [edge, rules] of brokenBackings) {
-      expect(findEdgeBands('src/components/PinnedHeader.tsx', header.replace(backing, `backgroundColor: theme.background, ${edge} }]`)).map(keyOf), edge)
+    for (const [edge, rules] of brokenFrames) {
+      expect(findEdgeBands('src/components/PinnedHeader.tsx', header.replace(frame, `${frame}, ${edge}`)).map(keyOf), edge)
         .toEqual(rules.map((rule) => `src/components/PinnedHeader.tsx PinnedHeader ${rule}`));
     }
     // The tab bar: a transparent shadow colour draws no line; a coloured one does.
@@ -370,5 +370,39 @@ describe('phone chrome draws no line or band at a screen edge (#9128)', () => {
     expect(findEdgeBands('src/components/ui.tsx', ui)).toEqual([]);
     expect(findEdgeBands('src/components/ui.tsx', ui.replace(screenStyle, '  screen: { borderBottomWidth: 1, paddingHorizontal: spacing.lg,')).map(keyOf))
       .toEqual(['src/components/ui.tsx Screen borderBottomWidth']);
+  });
+});
+
+// UX-UNIONGROUND-AUDIT-APPS-TOP-EDGE-BAND-20261207 (#12845): UIKit's
+// iOS 26 scroll-edge effect frosts whatever scrolls under the clock into a
+// blurred band. Every stack turns all four edges off in its own screenOptions,
+// because a nested stack (app/civic) does not inherit the root stack's, and
+// the tab roots' scroll view turns all four off too.
+const NO_EDGE_EFFECTS = "{ top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' }";
+
+function stackLayouts(dir: string): string[] {
+  return readdirSync(join(MOBILE_ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return stackLayouts(path);
+    return entry.name === '_layout.tsx' && /<Stack\b/u.test(readFileSync(join(MOBILE_ROOT, path), 'utf8')) ? [path] : [];
+  });
+}
+
+describe('no blurred band behind the clock (#12845)', () => {
+
+  it('turns every scroll-edge effect off in every stack, nested ones included', () => {
+    const layouts = stackLayouts('app');
+    expect(layouts).toEqual(expect.arrayContaining(['app/_layout.tsx']));
+    for (const layout of layouts) {
+      const source = readFileSync(join(MOBILE_ROOT, layout), 'utf8');
+      const stacks = source.match(/<Stack\b[^>]*screenOptions=/gu) ?? [];
+      expect(stacks.length, layout).toBeGreaterThan(0);
+      expect(source.split(`scrollEdgeEffects: ${NO_EDGE_EFFECTS}`).length - 1, layout).toBe(stacks.length);
+    }
+  });
+
+  it('turns every scroll-edge effect off on the tab roots, top included', () => {
+    const ui = readFileSync(join(MOBILE_ROOT, 'src/components/ui.tsx'), 'utf8');
+    expect(ui).toContain(`['scrollEdgeEffects'] = ${NO_EDGE_EFFECTS};`);
   });
 });

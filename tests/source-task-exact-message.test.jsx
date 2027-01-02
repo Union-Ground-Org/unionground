@@ -11,6 +11,9 @@ import { MessagesView } from "../src/views/MessagesView.jsx";
 import { StewardView } from "../src/views/StewardView.jsx";
 import { chooseReminder } from "./helpers/reminderPicker.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 // REQ-UG-CONNECTED-WORKFLOW-SHORTCUTS-20260928. A staff task used to hang off
 // whichever member message was newest, one button under the whole thread. It now
 // belongs to the exact message it is pressed on: every eligible message carries
@@ -53,11 +56,11 @@ describe("SourceTaskAction source identity", () => {
   it("starts clean when the same control is reused for another source", async () => {
     const view = renderAction({ onOpenTask: vi.fn() });
     await createAndSettle();
-    expect(screen.getByRole("status")).toHaveTextContent("Task created");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Task created");
 
     view.again({ sourceId: "m-2" });
     expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(SPOKEN)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open task" })).not.toBeInTheDocument();
   });
 
@@ -73,7 +76,7 @@ describe("SourceTaskAction source identity", () => {
     await act(async () => finish(created));
 
     expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(SPOKEN)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open task" })).not.toBeInTheDocument();
     expect(onOpenTask).not.toHaveBeenCalled();
     // The other source is not locked by the abandoned request.
@@ -360,15 +363,15 @@ function messagesData(extraMessages = []) {
         id: "conv-1", counterpartRole: "steward", sender: "Chapter steward", initials: "CS",
         preview: "PRIVATE second note 509", dateLabel: "Jul 12", unread: 0,
         messages: [
-          { id: "m-old", sender_kind: "member", sender_name: "Member", body: "PRIVATE first note 509", created_at: "2026-07-12T09:00:00.000Z" },
+          { id: "m-old", sender_kind: "member", sender_name: "Worker", body: "PRIVATE first note 509", created_at: "2026-07-12T09:00:00.000Z" },
           { id: "m-steward", sender_kind: "steward", sender_name: "Chapter steward", body: "Noted, thanks", created_at: "2026-07-12T10:00:00.000Z" },
-          { id: "m-new", sender_kind: "member", sender_name: "Member", body: "PRIVATE second note 509", created_at: "2026-07-12T11:00:00.000Z" },
+          { id: "m-new", sender_kind: "member", sender_name: "Worker", body: "PRIVATE second note 509", created_at: "2026-07-12T11:00:00.000Z" },
           ...extraMessages,
         ],
       },
       {
-        id: "conv-2", counterpartRole: "steward", sender: "Other steward", initials: "OS", preview: "Different thread text", dateLabel: "Jul 11", unread: 0,
-        messages: [{ id: "m-other", sender_kind: "member", sender_name: "Member", body: "Different thread text", created_at: "2026-07-11T09:00:00.000Z" }],
+        id: "conv-2", counterpartRole: "steward", sender: "other committee member", initials: "OS", preview: "Different thread text", dateLabel: "Jul 11", unread: 0,
+        messages: [{ id: "m-other", sender_kind: "member", sender_name: "Worker", body: "Different thread text", created_at: "2026-07-11T09:00:00.000Z" }],
       },
     ],
     broadcasts: [],
@@ -414,7 +417,7 @@ describe("Messages: task action on each exact message", () => {
     openConversation("PRIVATE second note 509");
     const reply = articleOf("Noted, thanks");
     fireEvent.click(within(reply).getByRole("button", { name: "Create task" }));
-    await within(reply).findByRole("status");
+    await within(reply).findByText(SPOKEN);
     expect(onCreateTaskFromSource).toHaveBeenCalledWith("message", "m-steward");
     expect(JSON.stringify(onCreateTaskFromSource.mock.calls)).not.toMatch(/Noted|thanks/);
   });
@@ -425,13 +428,13 @@ describe("Messages: task action on each exact message", () => {
     openConversation("PRIVATE second note 509");
     const older = articleOf("PRIVATE first note 509");
     fireEvent.click(within(older).getByRole("button", { name: "Create task" }));
-    await within(older).findByRole("status");
+    await within(older).findByText(SPOKEN);
     expect(onCreateTaskFromSource).toHaveBeenCalledTimes(1);
     expect(onCreateTaskFromSource).toHaveBeenCalledWith("message", "m-old");
-    expect(within(older).getByRole("status")).toHaveTextContent("Task created");
+    expect(within(older).getByText(SPOKEN)).toHaveTextContent("Task created");
     // The other message did not gain a result and can still be converted.
     expect(within(articleOf("PRIVATE second note 509")).getByRole("button", { name: "Create task" })).toBeEnabled();
-    expect(within(articleOf("PRIVATE second note 509")).queryByRole("status")).toBeNull();
+    expect(within(articleOf("PRIVATE second note 509")).queryByText(SPOKEN)).toBeNull();
   });
 
   it("copies nothing private into the request or the control", async () => {
@@ -494,9 +497,9 @@ describe("Messages: task action on each exact message", () => {
 
   it("skips messages that are pending, client-made or removed", () => {
     const data = messagesData([
-      { id: "m-pending", sender_kind: "member", sender_name: "Member", body: "still sending 509", created_at: "2026-07-12T12:00:00.000Z", pending: true },
-      { id: "local-resource-1", sender_kind: "member", sender_name: "Member", body: "shared file 509", created_at: "2026-07-12T12:01:00.000Z" },
-      { id: "m-gone", sender_kind: "member", sender_name: "Member", body: "", redacted_at: "2026-07-12T12:02:00.000Z", redaction_reason: "sender_removed", created_at: "2026-07-12T12:02:00.000Z" },
+      { id: "m-pending", sender_kind: "member", sender_name: "Worker", body: "still sending 509", created_at: "2026-07-12T12:00:00.000Z", pending: true },
+      { id: "local-resource-1", sender_kind: "member", sender_name: "Worker", body: "shared file 509", created_at: "2026-07-12T12:01:00.000Z" },
+      { id: "m-gone", sender_kind: "member", sender_name: "Worker", body: "", redacted_at: "2026-07-12T12:02:00.000Z", redaction_reason: "sender_removed", created_at: "2026-07-12T12:02:00.000Z" },
     ]);
     renderMessages({ data, onCreateTaskFromSource: vi.fn(), staffAccess: true });
     const pane = openConversation("PRIVATE second note 509");
@@ -529,7 +532,7 @@ describe("Messages: task action on each exact message", () => {
   it("renders the same per-message controls in the phone dialog", () => {
     renderMessages({ desktop: false, onCreateTaskFromSource: vi.fn(), staffAccess: true });
     fireEvent.click(screen.getByText("PRIVATE second note 509", { selector: ".inbox-row__preview" }));
-    const dialog = screen.getByRole("dialog", { name: "Chapter steward" });
+    const dialog = screen.getByRole("dialog", { name: "Campaign committee member" });
     expect(within(dialog).getAllByRole("button", { name: "Create task" })).toHaveLength(3);
   });
 
@@ -609,7 +612,7 @@ function stewardDesk() {
       id: "conv-1", memberName: "Renata Cole", memberInitials: "RC", preview: "PRIVATE latest note 509", updatedAt: "2026-07-21T09:00:00Z", awaitingReply: true,
       messages: [
         { id: "m-old", sender_kind: "member", sender_name: "Renata Cole", body: "PRIVATE earliest note 509", created_at: "2026-07-21T08:00:00Z" },
-        { id: "m-reply", sender_kind: "steward", sender_name: "Sam Okafor", body: "Steward reply text", created_at: "2026-07-21T08:30:00Z" },
+        { id: "m-reply", sender_kind: "steward", sender_name: "Sam Okafor", body: "Committee member reply text", created_at: "2026-07-21T08:30:00Z" },
         { id: "m-new", sender_kind: "member", sender_name: "Renata Cole", body: "PRIVATE latest note 509", created_at: "2026-07-21T09:00:00Z" },
       ],
     }],
@@ -643,7 +646,7 @@ describe("Steward thread: task action on each exact message", () => {
     const buttons = within(dialog).getAllByRole("button", { name: "Create task" });
     expect(buttons).toHaveLength(3);
     expect(buttons.every((button) => button.closest("article"))).toBe(true);
-    expect(within(within(dialog).getByText("Steward reply text").closest("article")).getByRole("button", { name: "Create task" })).toBeInTheDocument();
+    expect(within(within(dialog).getByText("Committee member reply text").closest("article")).getByRole("button", { name: "Create task" })).toBeInTheDocument();
   });
 
   it("creates from the older message that was pressed and opens it with its context", async () => {

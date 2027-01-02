@@ -31,7 +31,7 @@ describe("the Announcements tab", () => {
     expect(await screen.findByRole("heading", { name: "Post a notice" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Post notice" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Act as Admin here" })).toBeNull());
-    // Sol final on #6606: switching filters hides the desk without losing an
+    // #6606: switching filters hides the desk without losing an
     // unsent notice.
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsent notice" } });
     fireEvent.click(screen.getByRole("button", { name: /^Unread/u }));

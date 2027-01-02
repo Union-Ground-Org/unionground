@@ -4,6 +4,7 @@ import { StewardAppointmentsPanel } from "../src/components/StewardAppointmentsP
 import { StewardSharedAccessPanel } from "../src/features/chapterAccess/StewardSharedAccessPanel.jsx";
 import { createChapterAccessApi } from "../src/lib/chapterAccessApi.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { SHELL_LOAD_DEADLINE_MS } from "../src/lib/loadDeadline.js";
 
 // REQ-UG-APPOINTMENTS-EMPTY-STATE-20261102: with no weekly hours the
 // appointments desk showed a small Availability button at one edge and "No
@@ -20,7 +21,7 @@ const desk = {
   upcoming: [], recent: [],
   stats: { noShows30d: 0, completed30d: 0 },
 };
-const booking = { id: "sa-1", memberName: "Jordan Mills", type: "office_hours", durationMinutes: 30, startsAt: "2036-08-06T13:30:00Z", endsAt: "2036-08-06T14:00:00Z", status: "confirmed", reasonCategory: "pay", routedVia: "committee member" };
+const booking = { id: "sa-1", memberName: "Jordan Mills", type: "office_hours", durationMinutes: 30, startsAt: "2036-08-06T13:30:00Z", endsAt: "2036-08-06T14:00:00Z", status: "confirmed", reasonCategory: "pay", routedVia: "steward" };
 
 function api(first = desk, overrides = {}) {
   const withHours = { ...first, schedule: { timezone: "America/New_York", minNoticeMinutes: 240, bufferBeforeMinutes: 10, bufferAfterMinutes: 10, maxPerDay: 6, accepting: true }, windows: [{ id: "w1", weekday: 4, startMinute: 780, endMinute: 840 }] };
@@ -28,7 +29,7 @@ function api(first = desk, overrides = {}) {
     loadAppointments: vi.fn().mockResolvedValueOnce(JSON.parse(JSON.stringify(first))).mockResolvedValue(withHours),
     markOutcome: vi.fn(), cancelAppointment: vi.fn(), slots: vi.fn(), rescheduleAppointment: vi.fn(),
     setSchedule: vi.fn().mockResolvedValue({}), setWindows: vi.fn().mockResolvedValue({}),
-    addBlackout: vi.fn(), removeBlackout: vi.fn(), requestConnection: vi.fn(), removeConnection: vi.fn(),
+    addBlackout: vi.fn(), archiveBlackout: vi.fn(), requestConnection: vi.fn(), removeConnection: vi.fn(),
     ...overrides,
   };
 }
@@ -77,7 +78,8 @@ describe("appointments with no weekly hours", () => {
 });
 
 describe("drafts shared with the steward", () => {
-  const wrap = (stub) => render(<LanguageProvider lang="en"><StewardSharedAccessPanel api={stub} /></LanguageProvider>);
+  const wrap = (stub, lang = "en") => render(<LanguageProvider lang={lang}><StewardSharedAccessPanel api={stub} /></LanguageProvider>);
+  const draft = { id: "f", answers: { answer: "Shared answer" }, template: { key: "custom", version: 1, label_en: "Shared form", label_es: "Formulario compartido", field_schema: { steps: [{ fields: [{ key: "answer", type: "text", label: { en: "Question", es: "Pregunta" } }] }] } } };
 
   it("stays out of the way while loading and when nothing is shared", async () => {
     let finish;
@@ -90,7 +92,6 @@ describe("drafts shared with the steward", () => {
   });
 
   it("still shows what is shared and a failed read", async () => {
-    const draft = { id: "f", answers: { answer: "Shared answer" }, template: { key: "custom", version: 1, label_en: "Shared form", label_es: "Formulario compartido", field_schema: { steps: [{ fields: [{ key: "answer", type: "text", label: { en: "Question", es: "Pregunta" } }] }] } } };
     wrap({ sharedDrafts: vi.fn(async () => [draft]), privateGrievances: vi.fn(async () => []) });
     expect(await screen.findByRole("region", { name: "Drafts shared with you" })).toHaveTextContent("Shared form");
     cleanup();
@@ -99,15 +100,71 @@ describe("drafts shared with the steward", () => {
   });
 
   // BUG-UG-STEWARD-SHARED-ACCESS-PANEL-TIMEOUT-AT-SCALE-20261106 (#7209):
-  // a private-grievance read that fails (statement timeout) is an error with a
-  // retry, never an empty "nothing shared" panel.
-  it("shows a timed-out private-grievance read as an error, not as nothing shared", async () => {
+  // a timed-out grievance read must be visible even when no grievances return.
+  it("names the timed-out grievance read and still shows the draft that loaded", async () => {
     const rpc = vi.fn(async (name) => name === "list_private_grievance_summaries"
       ? { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } }
-      : { data: [], error: null });
-    const view = wrap(createChapterAccessApi({ rpc }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Access could not be loaded");
-    expect(view.container).not.toBeEmptyDOMElement();
+      : { data: [draft], error: null });
+    wrap(createChapterAccessApi({ rpc }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Issues with private identities could not be loaded.");
+    expect(screen.getByText("Shared form")).toBeInTheDocument();
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith("list_private_grievance_summaries", undefined);
+  });
+
+  it("names the refused draft read in Spanish and keeps the private grievance summary", async () => {
+    const rpc = vi.fn(async (name) => name === "list_shared_member_drafts"
+      ? { data: null, status: 403, error: { code: "42501", message: "permission denied for function list_shared_member_drafts" } }
+      : { data: [{ id: "c", status: "resolved" }], error: null });
+    wrap(createChapterAccessApi({ rpc }), "es");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No se pudieron cargar los borradores compartidos contigo.");
+    expect(alert).not.toHaveTextContent("quejas");
+    expect(screen.getByText(/Queja privada/)).toBeInTheDocument();
+    expect(screen.queryByText("No hay resultados en esta página.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the empty drafts notice when that read succeeds and a grievance is listed", async () => {
+    const rpc = vi.fn(async (name) => ({
+      data: name === "list_shared_member_drafts" ? [] : [{ id: "c", status: "active" }], error: null,
+    }));
+    wrap(createChapterAccessApi({ rpc }));
+    expect(await screen.findByText(/Private issue/)).toBeInTheDocument();
+    expect(screen.getByText("None on this page.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("names both failed reads when one is rate limited and the other returns a server error", async () => {
+    const rpc = vi.fn(async (name) => name === "list_shared_member_drafts"
+      ? { data: null, status: 429, error: { message: "Too many requests" } }
+      : { data: null, status: 503, error: { message: "Service unavailable" } });
+    wrap(createChapterAccessApi({ rpc }), "es");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No se pudieron cargar los borradores compartidos contigo. No se pudieron cargar los asuntos con identidad privada.");
+    expect(within(alert).getAllByRole("button", { name: "Intentar de nuevo" })).toHaveLength(1);
+  });
+
+  it("offers retry when one list never answers and ignores its late reply after retry", async () => {
+    vi.useFakeTimers();
+    try {
+      let lateReply;
+      const rpc = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { lateReply = resolve; }))
+        .mockResolvedValue({ data: [], error: null });
+      const view = wrap(createChapterAccessApi({ rpc }));
+      expect(view.container).toBeEmptyDOMElement();
+      await act(async () => { await vi.advanceTimersByTimeAsync(SHELL_LOAD_DEADLINE_MS); });
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Drafts shared with you could not be loaded.");
+      expect(alert).not.toHaveTextContent("Grievances");
+      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(rpc).toHaveBeenCalledTimes(4);
+      expect(view.container).toBeEmptyDOMElement();
+      await act(async () => lateReply({ data: [draft], error: null }));
+      expect(view.container).toBeEmptyDOMElement();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

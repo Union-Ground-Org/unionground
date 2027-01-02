@@ -1,11 +1,17 @@
 vi.mock('react', async () => await import('react'));
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ mode: 'authenticated', session: null, profile: vi.fn(), search: vi.fn(), client: vi.fn(), profileClient: vi.fn(), push: vi.fn(), openURL: vi.fn() }));
+const state = vi.hoisted(() => ({ language: 'en', mode: 'authenticated', session: null, profile: vi.fn(), search: vi.fn(), client: vi.fn(), profileClient: vi.fn(), push: vi.fn(), openURL: vi.fn() }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: state.push }) }));
+vi.mock('../apps/mobile/src/features/unionMap/UnionMapCard', () => ({
+  ReleasedUnionMap: () => null,
+  ReleasedUnionMapProfile: ({ children }) => children,
+}));
 vi.mock('react-native', () => ({ Linking: { openURL: state.openURL } }));
-vi.mock('../apps/mobile/src/state/AppProvider', () => ({ useApp: () => ({ mode: state.mode, session: state.session, dashboard: { member: { language: 'en' } } }) }));
+vi.mock('../apps/mobile/src/state/AppProvider', () => ({ useApp: () => ({ mode: state.mode, session: state.session, dashboard: { member: { language: state.language } } }) }));
 vi.mock('../apps/mobile/src/services/unionCatalog', () => ({ getCatalogProfileClient: state.profileClient, getPublicCatalogClient: state.client, readUnionProfile: state.profile, readUnionSearch: state.search }));
+vi.mock('../apps/mobile/src/components/StatusPill', () => ({ StatusPill: ({ label }) => <span>{label}</span> }));
+vi.mock('../apps/mobile/src/components/PairedCards', () => ({ PairedCards: ({ children }) => <>{children}</> }));
 vi.mock('../apps/mobile/src/components/ui', () => ({
   Screen: ({ children }) => <main>{children}</main>,
   Card: ({ children }) => <section>{children}</section>,

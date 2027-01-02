@@ -1,10 +1,23 @@
 import { PublicContactLine, PublicDocumentShell } from "../components/PublicDocumentShell.jsx";
+import { LegalParagraphs } from "../components/LegalParagraphs.jsx";
+import { LegalSections, StatementIntro } from "./LegalSections.jsx";
+import { DocumentRelatedPages } from "../components/DocumentRelatedPages.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
+
+// A date never splits across lines ("Dec" / "6, 2026").
+const wholeDay = (value, lang) => formatCalendarDay(value, lang)?.replace(/ /g, "\u00a0");
+// "version 1.0.1" stays on one line; the text itself is unchanged.
+function KeepLastWords({ text }) {
+  const match = /^(.*\s)(\S+\s\S+)$/su.exec(text);
+  return match ? <>{match[1]}<span className="legal-nowrap">{match[2]}</span></> : text;
+}
 import { publicContact } from "../lib/publicContact.js";
 import { LEGAL_CONTENT_LAST_REVIEWED, PRIVACY_EFFECTIVE_DATE } from "../lib/legalContent.js";
 import { LEGAL_CHANGELOG_PATH, legalChangelog, legalInstrument, legalInstrumentForSummary } from "../lib/legalInstruments.js";
 import "../lib/i18n/features/subprocessorsStrings.js";
 import "../lib/i18n/features/telemetryStrings.js";
+import "./legalTables.css";
 
 const PAGES = {
   privacy: ["legal.privacy.title", "legal.privacy.intro", [
@@ -39,8 +52,8 @@ const PAGES = {
     ["legal.accessibility.report.title", "legal.accessibility.report.body"],
     ["legal.accessibility.alternative.title", "legal.accessibility.alternative.body"],
   ]],
-  // REQ-UG-FORMAL-ACCESSIBILITY-STATEMENT-20261010 (owner decision
-  // D-10, 2026-10-10): the formal statement is its own route behind the
+  // REQ-UG-FORMAL-ACCESSIBILITY-STATEMENT-20261010:
+  // the formal statement is its own route behind the
   // summary. Every sentence comes from the retained 2026-09-13 VoiceOver
   // evaluation and the records it opened; nothing here claims conformance,
   // an external audit, or an appearance mode.
@@ -91,6 +104,13 @@ const RELATED_LINKS = {
   privacy: ["legal.privacy.links.title", [
     ["/retention", "legal.privacy.links.retention"],
     ["/privacy/deletion-request", "legal.privacy.links.deletion"],
+    ["/subprocessors", "subprocessors.title"],
+    ["/telemetry", "telemetry.title"],
+  ]],
+  // The AI page's two links sit under a heading, as on its siblings.
+  aiDisclosure: ["legal.privacy.links.title", [
+    ["/subprocessors", "subprocessors.title"],
+    ["/telemetry", "telemetry.title"],
   ]],
   deletionRequest: ["legal.deletionRequest.links.title", [
     ["/privacy", "legal.deletionRequest.links.privacy"],
@@ -103,6 +123,18 @@ const RELATED_LINKS = {
   ]],
   accessibilityStatement: ["legal.accessibility.links.title", [
     ["/accessibility", "legal.accessibilityStatement.links.summary"],
+  ]],
+  // Every summary ends with its related pages, so
+  // the terms and the retention schedule carry the row too, in the catalogue
+  // entries their siblings already publish.
+  terms: ["legal.privacy.links.title", [
+    ["/privacy", "legal.deletionRequest.links.privacy"],
+    ["/retention", "legal.privacy.links.retention"],
+    ["/ai-disclosure", "legal.aiDisclosure.title"],
+  ]],
+  retention: ["legal.privacy.links.title", [
+    ["/privacy", "legal.deletionRequest.links.privacy"],
+    ["/privacy/deletion-request", "legal.privacy.links.deletion"],
   ]],
 };
 
@@ -125,12 +157,17 @@ const NOTICE_BY_PAGE = {
   accessibilityStatement: "legal.accessibilityStatement.notice",
 };
 
+// A section body renders through LinkedText (inside LegalParagraphs), so its emails, the
+// deletion-request address and the site's own page paths read as links while
+// the published wording stays exactly as written.
 export function LegalView({ page }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const [titleKey, introKey, sections] = PAGES[page] || PAGES.privacy;
   const [contactBodyKey, contact] = CONTACT_BY_PAGE[page] || CONTACT_BY_PAGE.privacy;
   const [relatedTitleKey, relatedLinks] = RELATED_LINKS[page] || [null, []];
+  const attribution = page === "aiDisclosure" ? t("telemetry.attribution") : null;
   const documentSections = sections.map(([headingKey, bodyKey, params], index) => ({
+    bodyKey,
     id: `legal-section-${index + 1}`,
     heading: t(headingKey),
     body: t(bodyKey, params),
@@ -151,40 +188,31 @@ export function LegalView({ page }) {
   const effectiveDated = (page === "privacy" || page === "deletionRequest") && Boolean(PRIVACY_EFFECTIVE_DATE);
   const notice = [
     t(NOTICE_BY_PAGE[page] ?? (page === "terms" ? "legal.termsNotice" : "legal.summaryNotice")),
-    t("legal.lastReviewed", { date: LEGAL_CONTENT_LAST_REVIEWED }),
-    effectiveDated ? t("legal.privacy.effective", { date: PRIVACY_EFFECTIVE_DATE }) : null,
+    t("legal.lastReviewed", { date: wholeDay(LEGAL_CONTENT_LAST_REVIEWED, lang) }),
+    effectiveDated ? t("legal.privacy.effective", { date: wholeDay(PRIVACY_EFFECTIVE_DATE, lang) }) : null,
   ].filter(Boolean).join(" ");
   return (
     <PublicDocumentShell
       eyebrow={`Union Ground · ${t("legal.publicInformation")}`}
       title={t(titleKey)}
-      intro={t(introKey)}
+      intro={page === "accessibilityStatement" ? <StatementIntro text={t(introKey)} /> : t(introKey)}
       notice={notice}
       sections={documentSections}
       indexSections={[...documentSections, ...(instrumentSection ? [instrumentSection] : []), ...(relatedSection ? [relatedSection] : []), contactSection]}
     >
-      {documentSections.map((section) => <section id={section.id} key={section.id}><h2>{section.heading}</h2><p>{section.body}</p></section>)}
+      <LegalSections sections={documentSections} />
       {instrumentSection ? (
         <section id={instrumentSection.id} aria-labelledby="legal-instrument-title">
           <h2 id="legal-instrument-title">{instrumentSection.heading}</h2>
           <p>
             <a href={instrument.path}>
-              {t("legal.summary.instrument.link", { name: t(instrument.summaryTitleKey), version: instrument.version })}
+              <KeepLastWords text={t("legal.summary.instrument.link", { name: t(instrument.summaryTitleKey), version: instrument.version })} />
             </a>
           </p>
         </section>
       ) : null}
-      {relatedSection ? (
-        <section id={relatedSection.id} aria-labelledby="legal-related-title">
-          <h2 id="legal-related-title">{relatedSection.heading}</h2>
-          <ul>
-            {relatedLinks.map(([href, labelKey]) => <li key={href}><a href={href}>{t(labelKey)}</a></li>)}
-          </ul>
-        </section>
-      ) : null}
-      {page === "privacy" || page === "aiDisclosure" ? <p><a href="/subprocessors">{t("subprocessors.title")}</a></p> : null}
-      {page === "privacy" || page === "aiDisclosure" ? <p><a href="/telemetry">{t("telemetry.title")}</a></p> : null}
-      {page === "aiDisclosure" ? <p>{t("telemetry.attribution")}</p> : null}
+      {relatedSection ? <DocumentRelatedPages id={relatedSection.id} titleKey={relatedTitleKey} links={relatedLinks} /> : null}
+      {attribution && (attribution.includes("\n") ? <LegalParagraphs text={attribution} /> : <p>{attribution}</p>)}
       <section id={contactSection.id} className="legal-page__contact" aria-labelledby="legal-contact-title">
         <h2 id="legal-contact-title">{contactSection.heading}</h2>
         <PublicContactLine body={t(contactBodyKey)} contact={contact} />
@@ -200,7 +228,7 @@ export function LegalView({ page }) {
 // to the version history. Version and date come from src/lib/legalInstruments.js, the
 // one source web and native share, so they cannot drift apart.
 export function LegalInstrumentView({ instrumentKey }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const instrument = legalInstrument(instrumentKey);
   if (!instrument) return null;
   const name = t(instrument.summaryTitleKey);
@@ -210,14 +238,16 @@ export function LegalInstrumentView({ instrumentKey }) {
   const documentSections = [
     ...instrument.sections,
     ["legal.instrument.acceptance.title", "legal.instrument.acceptance.body"],
-  ].map(([headingKey, bodyKey], index) => ({ id: `legal-section-${index + 1}`, heading: t(headingKey), body: t(bodyKey) }));
+  ].map(([headingKey, bodyKey], index) => ({ id: `legal-section-${index + 1}`, bodyKey, heading: t(headingKey), body: t(bodyKey) }));
   const relatedSection = { id: "legal-related", heading: t("legal.privacy.links.title") };
   const contactSection = { id: "legal-contact", heading: t("legal.contact.title") };
   const operative = instrument.status === "operative";
   const notice = [
     t("legal.instrument.version", { version: instrument.version }),
     instrument.effectiveDate
-      ? t("legal.privacy.effective", { date: instrument.effectiveDate })
+      ? t("legal.privacy.effective", {
+          date: formatCalendarDay(instrument.effectiveDate, lang) || instrument.effectiveDate,
+        })
       : t("legal.instrument.pendingEffective"),
     operative ? null : t("legal.instrument.notOperative"),
   ].filter(Boolean).join(" ");
@@ -230,14 +260,8 @@ export function LegalInstrumentView({ instrumentKey }) {
       sections={documentSections}
       indexSections={[...documentSections, relatedSection, contactSection]}
     >
-      {documentSections.map((section) => <section id={section.id} key={section.id}><h2>{section.heading}</h2><p>{section.body}</p></section>)}
-      <section id={relatedSection.id} aria-labelledby="legal-related-title">
-        <h2 id="legal-related-title">{relatedSection.heading}</h2>
-        <ul>
-          <li><a href={instrument.summaryPath}>{t("legal.instrument.links.summary")}</a></li>
-          <li><a href={LEGAL_CHANGELOG_PATH}>{t("legal.instrument.links.changelog")}</a></li>
-        </ul>
-      </section>
+      <LegalSections sections={documentSections} />
+      <DocumentRelatedPages id={relatedSection.id} links={[[instrument.summaryPath, "legal.instrument.links.summary"], [LEGAL_CHANGELOG_PATH, "legal.instrument.links.changelog"]]} />
       <section id={contactSection.id} className="legal-page__contact" aria-labelledby="legal-contact-title">
         <h2 id="legal-contact-title">{t("legal.contact.title")}</h2>
         <PublicContactLine body={t(contactBodyKey)} contact={contact} />
@@ -251,11 +275,14 @@ export function LegalInstrumentView({ instrumentKey }) {
 // whether the change was material — the same flag the re-acceptance prompt of
 // REQ-UG-VERSIONED-TERMS-ACCEPTANCE-20261010 reads.
 export function LegalChangelogView() {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const changes = legalChangelog();
   const documentSections = changes.map((change, index) => ({
     id: `legal-section-${index + 1}`,
-    heading: `${t(change.instrument.summaryTitleKey)} · ${t("legal.changelog.entry", { version: change.version, date: change.date })}`,
+    heading: `${t(change.instrument.summaryTitleKey)} · ${t("legal.changelog.entry", {
+      version: change.version,
+      date: formatCalendarDay(change.date, lang) || change.date,
+    })}`,
     body: `${t(change.noteKey)} ${change.material ? t("legal.changelog.material") : t("legal.changelog.notMaterial")}`,
   }));
   const contactSection = { id: "legal-contact", heading: t("legal.contact.title") };
@@ -264,7 +291,7 @@ export function LegalChangelogView() {
       eyebrow={`Union Ground · ${t("legal.publicInformation")}`}
       title={t("legal.changelog.title")}
       intro={t("legal.changelog.intro")}
-      notice={t("legal.lastReviewed", { date: LEGAL_CONTENT_LAST_REVIEWED })}
+      notice={t("legal.lastReviewed", { date: wholeDay(LEGAL_CONTENT_LAST_REVIEWED, lang) })}
       sections={documentSections}
       indexSections={[...documentSections, contactSection]}
     >
@@ -276,7 +303,7 @@ export function LegalChangelogView() {
             <p>{section.body}</p>
             <p>
               <a href={change.instrument.path}>
-                {t("legal.summary.instrument.link", { name: t(change.instrument.summaryTitleKey), version: change.instrument.version })}
+                {t("publicDocument.currentInstrumentLink", { name: t(change.instrument.summaryTitleKey), version: change.instrument.version })}
               </a>
             </p>
           </section>

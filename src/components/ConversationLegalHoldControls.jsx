@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { BusyButton, BusySelect } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { localeFor } from "../lib/i18n.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
 import { LEGAL_HOLD_REASONS } from "../features/messaging/bodyLifecycle.js";
+import { failedSaveKey, settleLostSave } from "../lib/lostReply.js";
 
 export function ConversationLegalHoldControls({ conversationId, api, onNotice, onChange }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   // Preservation order (legal hold). `status` is the server's answer for THIS
   // caller — whether the conversation is held, and whether the caller may
   // change that — so the controls below never guess from a client-side role.
@@ -56,6 +59,21 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
     void loadLegalHold();
   }, [loadLegalHold, conversationId, api]);
 
+  const retryRef = useRef(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (legalHold.loading || !pressed.current) return;
+    pressed.current = false;
+    const active = document.activeElement;
+    if (legalHold.error && (!active || active === document.body)) retryRef.current?.focus();
+  }, [legalHold]);
+
+  // Whether the conversation is held now; null when it cannot be read.
+  async function holdNow() {
+    const now = await api.loadLegalHold?.(conversationId);
+    return typeof now?.held === "boolean" ? now.held : null;
+  }
+
   function placeHold(event) {
     return runBusyWrite(busyWriteRef, "hold", () => placeHoldNow(event), event);
   }
@@ -65,7 +83,10 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
     if (holdBusy || !api?.placeLegalHold) return;
     setHoldBusy(true);
     try {
-      const result = await api.placeLegalHold(conversationId, holdReason);
+      const result = await settleLostSave(() => api.placeLegalHold(conversationId, holdReason), async () => {
+        const held = await holdNow();
+        return held && { held };
+      });
       if (result?.held !== true) throw new Error("hold-not-confirmed");
       setHoldAction(null);
       onNotice(t("steward.legalHoldPlaced"));
@@ -76,10 +97,15 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
         ? { status: { ...current.status, held: true, reasonCode: holdReason }, loading: current.loading, error: false }
         : current);
       await loadLegalHold();
-    } catch {
+    } catch (error) {
       // The action ended without a confirmed change; return focus to the trigger.
       setHoldAction(null);
-      onNotice(t("steward.legalHoldFailed"));
+      onNotice(t(failedSaveKey(error, "steward.legalHoldFailed")));
+      // Never offer Place or Release from what was read before the press. When
+      // the hold cannot be read, the button that had the focus goes: Try again
+      // takes it.
+      pressed.current = true;
+      await loadLegalHold();
     } finally {
       setHoldBusy(false);
     }
@@ -93,7 +119,10 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
     if (holdBusy || !api?.releaseLegalHold) return;
     setHoldBusy(true);
     try {
-      const result = await api.releaseLegalHold(conversationId);
+      const result = await settleLostSave(() => api.releaseLegalHold(conversationId), async () => {
+        const held = await holdNow();
+        return held === null ? null : !held && { released: true };
+      });
       setHoldAction(null);
       // released:false is the server's "there was nothing to release", which
       // is news (someone else got there first), not a failure.
@@ -107,30 +136,37 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
           : current);
       }
       await loadLegalHold();
-    } catch {
+    } catch (error) {
       setHoldAction(null);
-      onNotice(t("steward.legalHoldFailed"));
+      onNotice(t(failedSaveKey(error, "steward.legalHoldFailed")));
+      // Never offer Place or Release from what was read before the press. When
+      // the hold cannot be read, the button that had the focus goes: Try again
+      // takes it.
+      pressed.current = true;
+      await loadLegalHold();
     } finally {
       setHoldBusy(false);
     }
   }
 
+  const reasonCode = legalHold.status?.reasonCode;
+  const placedAt = reasonCode ? formatGroupMoment(legalHold.status.placedAt, lang, organizationTimeZone, regionalFormats) : "";
   return <>
       {/* Loading-only paragraph for the genuine first load; reloads keep the known status rendered. */}
       {legalHold.loading && !legalHold.status && <p role="status">{t("app.loading")}</p>}
       {legalHold.error && (
         <p className="cwk-empty" role="status">
           {t("steward.legalHoldUnavailable")}{" "}
-          <button className="cwk-btn cwk-btn--ghost" type="button" onClick={loadLegalHold}>{t("steward.tryAgain")}</button>
+          <button ref={retryRef} className="cwk-btn cwk-btn--ghost" type="button" onClick={loadLegalHold}>{t("steward.tryAgain")}</button>
         </p>
       )}
       {legalHold.status?.held && (
         <p className="cwk-empty cwk-legal-hold" role="status" data-testid="legal-hold-marker">
           <span className="cwk-chip cwk-chip--rest">{t("steward.legalHoldChip")}</span>{" "}
-          {legalHold.status.reasonCode
-            ? t("steward.legalHoldActiveReason", {
-              reason: t(`steward.legalHoldReason.${legalHold.status.reasonCode}`),
-              date: legalHold.status.placedAt ? new Date(legalHold.status.placedAt).toLocaleDateString(localeFor(lang)) : "",
+          {reasonCode
+            ? t(placedAt ? "steward.legalHoldActiveReason" : "steward.legalHoldActiveReasonWithoutDate", {
+              reason: t(`steward.legalHoldReason.${reasonCode}`),
+              date: placedAt,
             })
             : t("steward.legalHoldActive")}
         </p>
@@ -168,7 +204,7 @@ export function ConversationLegalHoldControls({ conversationId, api, onNotice, o
         <div className="stack-form" role="group" aria-label={t("steward.legalHoldRelease")}>
           <p>{t("steward.legalHoldReleaseConfirm")}</p>
           <div className="cwk-actions">
-            <BusyButton ref={releaseConfirmRef} type="button" className="cwk-btn cwk-btn--green" pending={holdBusy} onClick={releaseHold}>{t("steward.legalHoldReleaseGo")}</BusyButton>
+            <BusyButton ref={releaseConfirmRef} type="button" className="cwk-btn cwk-btn--green cwk-btn--destructive" pending={holdBusy} onClick={releaseHold}>{t("steward.legalHoldReleaseGo")}</BusyButton>
             <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={holdBusy} onClick={() => setHoldAction(null)}>{t("tasks.cancel")}</BusyButton>
           </div>
         </div>

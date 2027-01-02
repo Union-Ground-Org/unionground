@@ -52,7 +52,14 @@ describe("steward desk initial-wave latency migration", () => {
     for (const needle of ["language plpgsql", "stable", "security definer", "set search_path = ''", "return query"]) {
       expect(helper).toContain(needle);
     }
-    for (const needle of helperEntry.bodyContains) expect(helper).toContain(needle);
+    // #9491 adds the chapters a group assignment reaches; every earlier needle still holds in both.
+    const current = fnBody(stripComments(loadMigrationSql("officer_reach_and_settings_follow_group_chain")), "private.staff_visible_member_ids");
+    const added = ["assigned_chapters as materialized (", "cross join lateral private.group_anchor_chapters(caller.uid, p_role) anchor"];
+    expect(helperEntry.bodyContains).toEqual(expect.arrayContaining(added));
+    for (const needle of helperEntry.bodyContains) {
+      expect(current).toContain(needle);
+      if (!added.includes(needle)) expect(helper).toContain(needle.replace("private.effective_chapter_roles", "public.member_role_chapters"));
+    }
     expect(executable).toContain("revoke all on function private.staff_visible_member_ids(text)\n  from public, anon, authenticated, service_role;");
     expect(executable).toContain("grant execute on function private.staff_visible_member_ids(text)\n  to authenticated, service_role;");
   });
@@ -62,7 +69,7 @@ describe("steward desk initial-wave latency migration", () => {
     expect(helperEntry.bodyContains).toContain("profile.chapter_id = any (array(select visible_chapters.id from visible_chapters))");
     expect(helperEntry.bodyContains).toContain("from public.member_profiles profile");
     expect(helperEntry.bodyContains).not.toContain("join visible_chapters");
-    expect(helperEntry.bodyContains).toContain("public.member_role_chapters");
+    expect(helperEntry.bodyContains).toContain("private.effective_chapter_roles");
     expect(helperEntry.note).toContain("20260911044500");
     expect(contract.indexes.find((item) => item.name === "member_profiles_chapter_id_idx")).toMatchObject({
       table: "member_profiles", defContains: ["USING btree (chapter_id, id)"],

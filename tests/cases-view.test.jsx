@@ -23,7 +23,7 @@ function caseRow(overrides) {
   return {
     id: "c-1",
     reference: "G-1",
-    title: "Case",
+    title: "Issue",
     type: "Discipline",
     articles: "Art. 12",
     step: "Step 1",
@@ -70,11 +70,11 @@ describe("member issues list", () => {
       caseRow({ id: "c-resolved", title: "Settled", status: "resolved", deadlineValue: isoDay(2) }),
     ]);
 
-    const titles = [...document.querySelectorAll(".mcases-case .mcases-case__title")].map((node) => node.textContent.replace("›", "").trim());
+    const titles = [...document.querySelectorAll(".fern-case .fern-case__title")].map((node) => node.textContent.replace("›", "").trim());
     expect(titles).toEqual(["Soon", "Later", "Undated"]);
 
-    expect(screen.getByRole("heading", { name: "Closed" })).toBeInTheDocument();
-    const closed = document.querySelector(".mcases-closed");
+    expect(screen.getByRole("heading", { name: "Closed issues" })).toBeInTheDocument();
+    const closed = document.querySelector(".fern-cases__closed");
     expect(within(closed).getByRole("button", { name: /Settled/ })).toBeInTheDocument();
     expect(within(closed).queryByRole("button", { name: /Soon|Later|Undated/ })).toBeNull();
   });
@@ -84,22 +84,22 @@ describe("member issues list", () => {
       caseRow({ id: "c-soon", title: "Soon", deadlineValue: isoDay(3), deadline: "Jul 23" }),
       caseRow({ id: "c-none", title: "Undated", deadlineValue: "", deadline: "Not set" }),
     ]);
-    const [soon, undated] = document.querySelectorAll(".mcases-case");
-    expect(within(soon).getByText("Due Jul 23")).toBeInTheDocument();
+    const [soon, undated] = document.querySelectorAll(".fern-case");
+    expect(within(soon).getByText(/Jul 23/)).toBeInTheDocument();
     expect(within(undated).getByText("No deadline yet")).toBeInTheDocument();
     expect(within(undated).queryByText(/Due Not set/)).toBeNull();
   });
 
   it("shows no grievance step on the issue cards, mobile or desktop", () => {
     const { unmount } = renderCases([caseRow({ id: "c-1", title: "Shift swap", step: "Step 2" })]);
-    const card = document.querySelector(".mcases-case");
-    expect(card.querySelector(".mcases-case__stepchip").textContent).toBe("Open");
+    const card = document.querySelector(".fern-case");
+    expect(card.querySelector(".fern-case__step").textContent).toBe("Open");
     expect(within(card).queryByText(/Step 2/)).toBeNull();
     unmount();
 
     renderCases([caseRow({ id: "c-1", title: "Shift swap", step: "Step 2" })], { desktop: true });
-    const desk = document.querySelector(".mcases-desk");
-    expect(desk.querySelector(".mcases-desk__chip").textContent).toBe("Open");
+    const desk = document.querySelector(".fern-case");
+    expect(desk.querySelector(".fern-case__step").textContent).toBe("Open");
     expect(within(desk).queryByText(/Step 2/)).toBeNull();
   });
 });
@@ -109,11 +109,18 @@ describe("member issue forms carry no step or contract articles", () => {
     renderCases([]);
     fireEvent.click(screen.getAllByRole("button", { name: /Start|New/ })[0]);
     const dialog = screen.getByRole("dialog");
+    const none = () => {
+      expect(dialog.querySelector("[name='articles']")).toBeNull();
+      expect(dialog.querySelector("[name='step']")).toBeNull();
+    };
     expect(dialog.querySelector("[name='title']")).not.toBeNull();
+    none();
+    fireEvent.change(dialog.querySelector("[name='title']"), { target: { value: "Short staffing" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(dialog.querySelector("[name='caseType']")).not.toBeNull();
+    fireEvent.click(within(dialog).getByText("Already filed or given a deadline?"));
     expect(dialog.querySelector("[name='deadline']")).not.toBeNull();
-    expect(dialog.querySelector("[name='articles']")).toBeNull();
-    expect(dialog.querySelector("[name='step']")).toBeNull();
+    none();
   });
 
   it("offers no step field and names no articles in the issue detail", () => {

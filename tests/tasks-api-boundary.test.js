@@ -75,7 +75,7 @@ function recordingClient({ tables = {}, rpcs = {} } = {}) {
 
 const PROFILE = {
   id: "user-1", first_name: "D", full_name: "D F", initials: "DF",
-  role_line: "Member", member_since: 2023, language: "en",
+  role_line: "Worker", member_since: 2023, language: "en",
   notification_prefs: {}, chapter_id: "wor",
 };
 
@@ -145,7 +145,7 @@ describe("the bounded board read", () => {
 
     const taskCalls = client.calls.filter(([table]) => table === "chapter_tasks");
     const selectCall = taskCalls.find(([, method]) => method === "select");
-    expect(selectCall[2][0]).toBe(CHAPTER_TASK_COLUMNS);
+    expect(selectCall[2][0]).toBe(`${CHAPTER_TASK_COLUMNS},settings_scope`);
     const orCall = taskCalls.find(([, method]) => method === "or");
     expect(orCall, "chapter_tasks read lost its window").toBeDefined();
     // Open work always loads; done work only inside the 60-day window.
@@ -328,7 +328,7 @@ describe("the RPC wrappers", () => {
     await restoreChapterTask(client, "t1");
     await loadChapterTaskReport(client, "2026-01-01", "2026-06-30");
     await loadChapterTaskReport(client);
-    await renameChapterWorkstream(client, "w1", "  Events  ");
+    await renameChapterWorkstream(client, "w1", "  Meetings  ");
     await previewChapterWorkstreamMerge(client, "w1", "w2");
     await mergeChapterWorkstreams(client, "w1", "w2", 14);
     await mergeChapterWorkstreams(client, "w1", "w2");
@@ -338,7 +338,7 @@ describe("the RPC wrappers", () => {
       ["chapter_task_report", { p_from: "2026-01-01", p_to: "2026-06-30" }],
       // A null bound means unbounded on that side; the server names the window.
       ["chapter_task_report", { p_from: null, p_to: null }],
-      ["rename_chapter_workstream", { p_workstream_id: "w1", p_name: "Events" }],
+      ["rename_chapter_workstream", { p_workstream_id: "w1", p_name: "Meetings" }],
       ["preview_chapter_workstream_merge", { p_source_id: "w1", p_target_id: "w2" }],
       ["merge_chapter_workstreams", { p_source_id: "w1", p_target_id: "w2", p_expected_moving: 14 }],
       ["merge_chapter_workstreams", { p_source_id: "w1", p_target_id: "w2", p_expected_moving: null }],
@@ -361,7 +361,7 @@ describe("the RPC wrappers", () => {
     // 40001 stale preview -> re-read, 22023 -> named editor errors). Matching
     // English message text instead would break on the first reword.
     const client = { rpc: async () => ({ data: null, error: { message: "that name is already in use in this chapter", code: "23505" } }) };
-    const failure = await renameChapterWorkstream(client, "w1", "Events").catch((error) => error);
+    const failure = await renameChapterWorkstream(client, "w1", "Meetings").catch((error) => error);
     expect(failure).toBeInstanceOf(Error);
     expect(failure.code).toBe("23505");
     expect(failure.message).toBe("Rename workstream: that name is already in use in this chapter");

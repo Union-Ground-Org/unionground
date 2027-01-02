@@ -8,14 +8,14 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
 const CLAIM = {
-  id: "c1", status: "pending", chapterId: "north", chapterName: "North Chapter", claimantName: "Casey Claimant",
+  id: "c1", status: "pending", chapterId: "north", chapterName: "North Campaign", claimantName: "Casey Claimant",
   claimedAt: "2026-10-02T12:00:00.000Z", effectiveAt: "2026-10-05T12:00:00.000Z", inactiveLeaderCount: 2,
 };
 
 function claimsPanel(reject) {
   const api = { listLeadershipClaims: vi.fn(async () => ({ enabled: true, inactivityMonths: 6, coolingOffHours: 72, items: [CLAIM] })), rejectLeadershipClaim: reject };
   render(<LanguageProvider lang="en"><LeadershipClaimsPanel api={api} onNotice={vi.fn()} /></LanguageProvider>);
-  return screen.findByRole("button", { name: "Reject Casey Claimant's claim for North Chapter" });
+  return screen.findByRole("button", { name: "Reject Casey Claimant's claim for North Campaign" });
 }
 
 describe("leadership claims while a rejection is saved", () => {

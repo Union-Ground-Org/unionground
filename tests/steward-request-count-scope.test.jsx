@@ -32,6 +32,14 @@ it.each([
   expect(load).toHaveBeenCalledWith(expect.objectContaining({ status: "closed" }));
 });
 
+it.each([["Abiertas", "1 abierta"], ["Cerradas", "1 cerrada"]])("uses singular Spanish in the %s request filter", async (filter, text) => {
+  start("es", vi.fn(async () => ({ rows: [row], total: 1, nextCursor: null })));
+  await screen.findByText("418 en total");
+  const section = within(document.getElementById("steward-requests"));
+  fireEvent.click(section.getByRole("button", { name: filter, exact: true }));
+  expect(await section.findByText(text)).toBeVisible();
+});
+
 it.each([
   ["en", "12 open requests · Estimated worker profiles: 1,002", "12 open requests · Worker profile count unavailable"],
   ["es", "12 solicitudes abiertas · Estimación de perfiles de trabajadores: 1.002", "12 solicitudes abiertas · Conteo de perfiles de trabajadores no disponible"],
@@ -108,7 +116,7 @@ it.each(["en", "es"])("keeps the current pager and busy control while loading an
   expect(caption).toHaveFocus();
 });
 
-// G9-8033 r2: a first-page fetch must not unmount a focused pager control.
+// #8033: a first-page fetch must not unmount a focused pager control.
 it.each(["en", "es"])("keeps focus on the pager and announces loading, then the new count, after its own Try again in %s", async (lang) => {
   let answer;
   const load = vi.fn()

@@ -1,0 +1,13 @@
+/* The Steward's meeting guide in the case window. */
+.meeting-guide .meeting-guide__heading { margin: 12px 0 4px; font-size: .95rem; }
+.meeting-guide .meeting-guide__text { margin: 0; }
+.meeting-guide__list { display: grid; gap: 4px; margin: 0; padding-inline-start: 20px; }
+.meeting-guide__more > summary { box-sizing: border-box; min-height: 48px; padding: 13px 0; color: var(--primary); font-weight: 600; cursor: pointer; }
+/* Sharing chosen parts with the member: every row is a full-height target, and
+   the preview keeps the message's own lines. */
+.member-share { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.member-share__parts { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
+.member-share__legend { margin: 0; padding: 0; font-size: .95rem; font-weight: 600; }
+.member-share__part { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.member-share__part > input { flex: none; width: 20px; min-height: 20px; margin: 0; accent-color: var(--primary); }
+.member-share__message { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--background); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }

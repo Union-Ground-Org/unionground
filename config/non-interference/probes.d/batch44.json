@@ -1,0 +1,11 @@
+{
+  "note": "#8359 batch 44. An administrator reads the staged import receipt for the selected organization. A second organization with the same receipt key does not change the populated answer.",
+  "functions": {
+    "get_member_operations_import_batch_for_key(p_idempotency_key uuid)": {
+      "reason": "A fixed stage key points to the fictional administrator's uploaded import batch.",
+      "arguments": {
+        "p_idempotency_key": "b44a0000-0000-4000-8000-000000000001"
+      }
+    }
+  }
+}

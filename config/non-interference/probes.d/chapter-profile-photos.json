@@ -1,0 +1,31 @@
+{
+  "note": "#14450: the caller's selected chapter controls reads and writes. A different chapter must not reveal or change a photo.",
+  "functions": {
+    "chapter_profile_photo(p_chapter_id text, p_viewer_id uuid, p_user_id uuid, p_conversation_id uuid)": {
+      "reason": "The viewer is pinned to the session. Read self in the selected chapter; neither a guessed chapter nor a different person grants access.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_viewer_id": "$callerId",
+        "p_user_id": "$userId",
+        "p_conversation_id": null
+      }
+    },
+    "set_chapter_profile_photo(p_action text, p_chapter_id text, p_viewer_id uuid, p_pixels bytea)": {
+      "reason": "Dismiss the prompt inside a savepoint. Only the caller in the selected chapter can do this. No image is required and a prior photo survives.",
+      "arguments": {
+        "p_action": "skip",
+        "p_chapter_id": "$chapterId",
+        "p_viewer_id": "$callerId",
+        "p_pixels": null
+      }
+    }
+  },
+  "stateControls": {
+    "chapter_profile_photo(p_chapter_id text, p_viewer_id uuid, p_user_id uuid, p_conversation_id uuid)": {
+      "effect": "reads"
+    },
+    "set_chapter_profile_photo(p_action text, p_chapter_id text, p_viewer_id uuid, p_pixels bytea)": {
+      "effect": "writes"
+    }
+  }
+}

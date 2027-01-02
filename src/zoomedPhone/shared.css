@@ -1,0 +1,44 @@
+/* The zoomed-phone tier: pages narrower than 320 pixels.
+
+   A 390 pixel phone at 200% zoom lays a page out 195 pixels wide, and a split
+   window can leave 280. src/lib/zoomedPhone.js loads this folder only on such
+   a page, and every rule in it sits inside the media query below, so nothing
+   here can change a page at 320 pixels or wider
+   (tests/zoomed-phone.test.js holds both). At these widths, rows that sit side
+   by side elsewhere stack, tall bars scroll away instead of sticking over the
+   text, and no text or control is cut off or needs sideways scrolling.
+
+   A view's own sheet can load after this one, so each selector starts at
+   :root to outrank it. This file is the frame every page shares. */
+@media (max-width: 319px) {
+  /* At a phone's 200% a long word breaks with a hyphen, in the page's own
+     language, not between any two letters. Short words stay whole, addresses
+     never gain one, and at 280 pixels words still fit without. */
+  @media (max-width: 240px) {
+    :root body { -webkit-hyphens: auto; hyphens: auto; -webkit-hyphenate-limit-before: 4; -webkit-hyphenate-limit-after: 4; hyphenate-limit-chars: 9 4 4; }
+    :root :is(a[href^="mailto:"], a[href^="http"], code, input, textarea, .site-foot__address, .contact-address) { -webkit-hyphens: manual; hyphens: manual; }
+  }
+
+  /* Signed out: the header's Sign in takes a second row when it does not fit
+     beside the mark and the menu, and the taller bar scrolls away. */
+  :root .site-head { position: relative; }
+  :root .site-head__row { flex-wrap: wrap; gap: 6px 10px; padding-block: 8px; }
+  :root .site-head__tools { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+  :root .site-head__signin { padding-inline: 12px; }
+  :root .site-foot__links,
+  :root .site-foot__group--legal { grid-template-columns: minmax(0, 1fr); }
+
+  /* Signed in: the bar's three round controls keep their row; All features,
+     the page's name and the role switch each take one below. */
+  :root .mobile-top { position: relative; padding-inline: 10px; }
+  :root .mobile-top:not(.mobile-top--hat-only) { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto; gap: 8px 4px; }
+  :root .mobile-top .mobile-top__bell { grid-column: 3; grid-row: 1; }
+  :root .mobile-top .mobile-top__avatar { grid-column: 4; grid-row: 1; }
+  :root .mobile-top .mobile-top__menu { grid-column: 1 / -1; grid-row: 2; }
+  :root .mobile-top .mobile-top__role { grid-column: 1 / -1; grid-row: 3; white-space: normal; letter-spacing: .04em; overflow-wrap: anywhere; }
+  :root .mobile-top :is(.mobile-top__hat-select, .mobile-top__hat) { grid-column: 1 / -1; grid-row: 4; min-width: 0; }
+
+  /* The bottom tabs share the row by the length of their names. */
+  :root .sg-app .fern-phone-tabs { inset-inline: 4px; grid-auto-columns: auto; justify-content: space-between; gap: 0; padding-inline: 2px; }
+  :root .sg-app .fern-phone-tabs > :is(a, button) { min-width: 30px; padding-inline: 1px; letter-spacing: -.01em; overflow-wrap: normal; -webkit-hyphens: manual; hyphens: manual; }
+}

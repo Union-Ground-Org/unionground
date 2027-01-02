@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "migration": "20261221067208_clear_deleted_account_notice_names.sql",
+  "migration_sha256": "d12fe544c4e8c0a8dd31b3ca82d3aaa0c4893510d4808cca64a9770dc00d2460",
+  "add": [
+    {
+      "child": "private.member_notification_named_accounts",
+      "parent": "public.member_notifications",
+      "name": "member_notification_named_accounts_notification_id_fkey",
+      "columns": "{notification_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

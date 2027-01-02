@@ -22,7 +22,7 @@ function renderRights(focus, { lang = "en", alt = false } = {}) {
 }
 
 describe("a Compass citation on its page", () => {
-  it("shows the knowledge article on Know your rights in English and Spanish", () => {
+  it("shows the knowledge article on Organizing rights in English and Spanish", () => {
     const focus = { view: "rights", compassSource: true, sourceId: "cards-and-recognition", slug: "cards-and-recognition" };
     const { unmount } = renderRights(focus);
     expect(screen.getByRole("heading", { name: rights.title })).toBeInTheDocument();
@@ -33,7 +33,7 @@ describe("a Compass citation on its page", () => {
     expect(screen.getByText(rights.body_es)).toBeInTheDocument();
   });
 
-  it("leaves Know your rights unchanged when nothing was cited", () => {
+  it("leaves Organizing rights unchanged when nothing was cited", () => {
     renderRights(null);
     expect(screen.queryByText(rights.body)).not.toBeInTheDocument();
   });

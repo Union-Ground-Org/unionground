@@ -1,104 +1,4 @@
-/* Legacy adapter: the October 10 design's look on the production pages the
-   alternate shell still mounts unchanged (`.ug-legacy`). Hand-written, loaded
-   after design.css and shell.css, and only ever under `.ugalt`, so the classic
-   shell is untouched.
 
-   1. Tokens. Every classic page paints through the identity roles in
-      sg-tokens.css (`--sg-light-*`, the work board's `--kan-*`). The
-      workspace-theme scopes in styles.css derive all their aliases from
-      those roles with var(), and var() resolves on the
-      element that declares it, so restating the ROLES on the alt root moves
-      every alias at once. The selector is `.ugalt.sg-app:is([data-workspace-theme], *)`:
-      the :is() lends attribute specificity (0,3,0) whether or not the
-      attribute is present, which outranks every `.sg-app[data-workspace-theme=…]`
-      scope (0,2,0) without !important. The design is light only; App renders
-      the light identity under the alternate shell.
-   2. Canvas. The design's dotted grid sits behind the top of every page
-      (App mounts <DotGrid> before the legacy wrap); page-level containers
-      that painted the classic canvas go transparent so it shows through.
-   3. Primitives. Type, buttons, cards, inputs and disclosures take the
-      design's shapes. Rules only restate radius, colour, font and shadow;
-      they never change a border WIDTH, a size or a layout property, so a
-      classic page keeps its geometry and its tests.
-   4. Pop-open. Every classic detail surface (Dialog, the task modal, the
-      workstream editor) shares `.sg-detail-layer`. Under the alternate shell
-      it opens and closes the way the design's modal does: the scrim fades
-      over .2s and the surface settles from translateY(14px) scale(.98) in
-      .28s on the design's ease (design.css `.ug-scrim` / `.ug-modal`). */
-
-/* ── 1. tokens ─────────────────────────────────────────────────────────── */
-.ugalt.sg-app:is([data-workspace-theme], *) {
-  --sg-light-brand: var(--ug-ink);
-  --sg-light-brand-deep: var(--ug-forest);
-  --sg-light-brand-2: var(--ug-forest-3);
-  --sg-light-on-primary: #ffffff;
-  --sg-light-brand-text: var(--ug-green-text);
-  --sg-light-brand-tint: var(--ug-green-soft);
-  --sg-light-brand-tint-2: var(--ug-green-tint);
-  --sg-light-on-brand-tint: var(--ug-green);
-  --sg-light-accent: var(--ug-gold);
-  --sg-light-on-accent: var(--ug-gold-ink);
-  --sg-light-accent-soft: var(--ug-gold-soft);
-  --sg-light-accent-text: var(--ug-act-text);
-  --sg-light-gold-mark: var(--ug-mark);
-  --sg-light-canvas: var(--ug-paper);
-  --sg-light-paper: var(--ug-paper);
-  --sg-light-card: var(--ug-surface);
-  --sg-light-card-2: var(--ug-panel);
-  --sg-light-fill: var(--ug-panel);
-  --sg-light-fill-2: var(--ug-panel-2);
-  --sg-light-line: var(--ug-panel-3);
-  --sg-light-line-strong: var(--ug-line-in);
-  --sg-light-ink: var(--ug-ink);
-  --sg-light-ink-2: var(--ug-sec);
-  --sg-light-placeholder: var(--ug-muted);
-  --sg-light-info: var(--ug-case-text);
-  --sg-light-info-soft: var(--ug-case-soft);
-  --sg-light-ok: var(--ug-green-text);
-  --sg-light-ok-fill: var(--ug-win);
-  --sg-light-ok-soft: var(--ug-green-soft);
-  --sg-light-danger: var(--ug-danger-text);
-  --sg-light-danger-fill: var(--ug-danger);
-  --sg-light-danger-soft: var(--ug-danger-soft);
-  --sg-light-due: var(--ug-act-text);
-  --sg-light-due-soft: var(--ug-gold-soft);
-  --sg-light-focus: var(--ug-hero);
-  --sg-light-focus-halo: var(--ug-ring-soft);
-  --sg-light-scrim: rgba(13, 36, 30, .42);
-  --sg-type-family-serif: var(--ug-display);
-  --sg-depth-1: 0 1px 2px rgba(13, 36, 30, .06);
-  --sg-depth-2: var(--ug-shadow-card);
-  --sg-depth-3: var(--ug-shadow-float);
-  --sg-shadow-card: var(--ug-shadow-card);
-  --sg-shadow-pop: var(--ug-shadow-card);
-  --sg-shadow-flyout: var(--ug-shadow-float);
-  --sg-shadow-modal: 0 40px 80px -30px rgba(0, 0, 0, .45);
-  --sg-motion-ease-emphasized: var(--ug-ease);
-  /* Aliases that are not derived from a role in every scope. */
-  --hero-surface: var(--ug-green);
-  --hero-ink: #ffffff;
-  --divider: var(--ug-line);
-  --display: var(--ug-display);
-  /* The work board: the design's board is white cards on warm panels with
-     gold, not lime, as its accent. */
-  --kan-canvas: var(--ug-paper);
-  --kan-ink: var(--ug-ink);
-  --kan-muted: var(--ug-sec);
-  --kan-card: var(--ug-surface);
-  --kan-card-2: var(--ug-panel);
-  --kan-pill: var(--ug-panel);
-  --kan-pill-ink: var(--ug-ink);
-  --kan-pill-muted: var(--ug-sec);
-  --kan-popover: var(--ug-surface);
-  --kan-modal: var(--ug-surface);
-  --kan-accent: var(--ug-gold);
-  --kan-accent-ink: var(--ug-gold-ink);
-  --kan-accent-text: var(--ug-act-text);
-  --kan-line: var(--ug-line-2);
-  --kan-line-soft: var(--ug-line);
-  --kan-track: var(--ug-panel-2);
-  color-scheme: light;
-}
 
 /* ── 2. canvas ─────────────────────────────────────────────────────────── */
 /* No stacking context here (isolation or z-index): the classic dialogs are
@@ -128,7 +28,7 @@
 
 .ugalt .ug-legacy :is(h1, h2, h3, h4) {
   font-family: var(--ug-display);
-  letter-spacing: -.02em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.02em);
 }
 .ugalt .ug-legacy :is(h2, h3, h4) { font-weight: 700; }
 
@@ -138,7 +38,7 @@
   font-weight: 500;
   font-size: clamp(28px, calc(2 * var(--ug-vw) + 14px), 42px);
   line-height: 1.04;
-  letter-spacing: -.035em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.035em);
 }
 
 /* #9971: the Civic page's h1 names the page as the rail does and is drawn as
@@ -149,6 +49,9 @@
    h1 to h4. */
 .ugalt .ug-legacy h1.civic-host-title {
   margin: 0 0 8px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
   font: 700 13px/1.2 var(--sg-font-family-body);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -156,7 +59,7 @@
 }
 .ugalt .ug-legacy :is(.civic-watch__item, .civic-watch__contract) h5 {
   font-family: var(--ug-display);
-  letter-spacing: -.02em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.02em);
   font-weight: 700;
 }
 
@@ -189,6 +92,11 @@
   border-color: var(--ug-line);
   box-shadow: var(--ug-shadow-card);
 }
+/* The hub's panel and a chart inside a thread are only wrappers: the cards
+   in or around them carry the surface. */
+.ugalt .ug-legacy .hub2 section.hub2-panel,
+.ugalt .ug-legacy .hub2-thread div.ug-pareto-card { box-shadow: none; }
+@media (max-width: 480px) { .ugalt .ug-legacy .gq-views :is(button, a) { gap: 4px; padding-inline: 4px; } }
 /* The hairline above replaces every side's colour; the cards whose classic
    look is a coloured side accent get that side back (.ugalt.sg-app outranks
    the card rule). */
@@ -198,7 +106,7 @@
 .ugalt.sg-app .ug-legacy .pkpi--terra { border-left-color: var(--terra); }
 .ugalt.sg-app .ug-legacy .pkpi--purple { border-left-color: var(--gq-accent); }
 .ugalt.sg-app .ug-legacy .gq-outreach-card { border-left-color: var(--casework-primary); }
-.ugalt.sg-app .ug-legacy .gq-card--due { border-top-color: var(--casework-critical); border-left-color: var(--casework-critical); }
+.ugalt.sg-app .ug-legacy .gq-card--due { border-top: 1px solid var(--casework-control-border); }
 
 /* The design's case card on the board: 18px, a hairline lift, and the hover
    rise of `.ug-case:hover`. */
@@ -229,19 +137,8 @@
    deep green and the panel radius. */
 .ugalt .ug-legacy [class$="-hero"] { border-radius: var(--ug-r-lg); }
 
-/* The chooser is inside a bounded, scrolling flex pane. Its header must
-   keep its content height, or the workflow action spills outside the header. */
+/* The inbox header in the bounded, scrolling flex pane keeps its content height. */
 .ugalt .inbox-screen--split .inbox-head { flex-shrink: 0; }
-.ugalt .inbox-screen--split .message-workflow-onboarding {
-  max-height: 50dvh;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-}
-.ugalt .inbox-screen--split .message-workflow-picker {
-  min-height: 0;
-  overflow-y: auto;
-  align-content: start;
-  grid-auto-rows: max-content;
-}
 
 /* Pay tabs wrap as whole labels instead of shrinking and breaking words. */
 .ugalt [data-mi1-surface="pay-tools"] .mwl-tabs { flex-wrap: wrap; }
@@ -261,14 +158,14 @@
    control in an error state (aria-invalid) keeps its classic error border,
    and every control keeps its own solid focus outline (the halo alone is
    about 1.3:1 and borderless controls have no edge to recolour). */
-.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea) {
+.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not(:where(.site-guide *, .free-cosmetics *)) {
   border-radius: 14px;
   font-family: var(--ug-body);
 }
-.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not([aria-invalid="true"]) {
+.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not(:where(.site-guide *, .free-cosmetics *)):not([aria-invalid="true"]) {
   border-color: var(--ug-line-in);
 }
-.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not([aria-invalid="true"]):focus-visible {
+.ugalt .ug-legacy :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not(:where(.site-guide *, .free-cosmetics *, .cwk-receipt-deadline *)):not([aria-invalid="true"]):focus-visible {
   border-color: var(--ug-hero);
   box-shadow: 0 0 0 3px var(--ug-ring-soft);
 }
@@ -290,16 +187,16 @@
   color: #ffffff;
 }
 
-/* Disclosures (workspace directories, settings groups): a panel row that
-   pops its contents open with the design's toast entrance (`ug-tin`). */
-.ugalt .ug-legacy details:not([class]) {
+/* Bare disclosures take the adapter panel. Settings' shared directory draws
+   its own cards in workspacePages.css. */
+.ugalt .ug-legacy details:not([class], :where(.ug-alt-help :is(.workspace-directory, .workspace-directory__stack) > details)) {
   border-radius: var(--ug-r-sm);
   background: var(--ug-panel);
   padding: 0 18px;
   margin-block: 8px;
   border: 0;
 }
-.ugalt .ug-legacy details:not([class]) > summary {
+.ugalt .ug-legacy details:not([class], :where(.ug-alt-help :is(.workspace-directory, .workspace-directory__stack) > details)) > summary {
   min-height: 52px;
   display: flex;
   align-items: center;
@@ -307,11 +204,11 @@
   cursor: pointer;
   font-family: var(--ug-display);
   font-weight: 600;
-  letter-spacing: -.01em;
+  letter-spacing: var(--ug-fern-tight-tracking, -.01em);
   list-style: none;
 }
-.ugalt .ug-legacy details:not([class]) > summary::-webkit-details-marker { display: none; }
-.ugalt .ug-legacy details:not([class]) > summary::after {
+.ugalt .ug-legacy details:not([class], :where(.ug-alt-help :is(.workspace-directory, .workspace-directory__stack) > details)) > summary::-webkit-details-marker { display: none; }
+.ugalt .ug-legacy details:not([class], :where(.ug-alt-help :is(.workspace-directory, .workspace-directory__stack) > details)) > summary::after {
   content: "";
   width: 9px;
   height: 9px;
@@ -322,7 +219,7 @@
   transform: translateY(-2px) rotate(45deg);
   transition: transform .2s var(--ug-ease);
 }
-.ugalt .ug-legacy details:not([class])[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.ugalt .ug-legacy details:not([class], :where(.ug-alt-help :is(.workspace-directory, .workspace-directory__stack) > details))[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 @media (prefers-reduced-motion: no-preference) {
   .ugalt .ug-legacy details[open] > :not(summary) { animation: ug-tin .28s var(--ug-ease); }
 }
@@ -374,7 +271,7 @@
   .ugalt .app-dialog:not(.app-dialog--detail) { border-radius: 24px; }
 }
 .ugalt .app-dialog { border-radius: 30px; box-shadow: 0 40px 80px -30px rgba(0, 0, 0, .45); }
-.ugalt .app-dialog > header h2 { font-family: var(--ug-display); font-weight: 500; letter-spacing: -.03em; font-size: 26px; }
+.ugalt .app-dialog > header h2 { font-family: var(--ug-display); font-weight: 500; letter-spacing: var(--ug-fern-tight-tracking, -.03em); font-size: 26px; }
 .ugalt .app-dialog > header button { background: var(--ug-panel); }
 .ugalt .kan-modal__card { border-radius: 26px; }
 

@@ -1,0 +1,12 @@
+{
+  "note": "#9307: use the existing chapter check-off task in the strict roster proof. The unit-neighbour world keeps that same chapter task.",
+  "functions": {
+    "list_task_checkoff_candidates(p_task_id uuid)": {
+      "reason": "Use the fictional chapter task from the check-off fixtures and release the held feature for this read. The unit steward's complete candidate response must remain stable as the other unit, chapter or organization is populated.",
+      "arguments": {
+        "p_task_id": "@b28__task"
+      },
+      "release": "features.tasks.coop_checkoff_lists"
+    }
+  }
+}

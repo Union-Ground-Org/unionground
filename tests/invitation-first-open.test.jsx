@@ -137,7 +137,7 @@ describe("an invitation link on its first open", () => {
     Date.now.mockReturnValue(now + PENDING_INVITATION_LIFETIME_MS);
     openTab();
     expect(await screen.findByRole("alert")).toHaveTextContent(en["inviteAccept.timedOutTitle"]);
-    // r2s2: local expiry says nothing about what the server did with an
+    // Local expiry says nothing about what the server did with an
     // acceptance whose answer may have been lost.
     expect(screen.getByRole("alert")).not.toHaveTextContent(/nothing was accepted/i);
     expect(window.sessionStorage.getItem(PENDING_INVITATION_KEY)).toBeNull();

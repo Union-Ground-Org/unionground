@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskFieldNotesView } from "../src/views/TaskFieldNotesView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick, expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const copy = {
   "tasks.view.field_notes": "Field notes",
   "tasks.fieldNotesTitle": "Field notes",
@@ -112,6 +115,22 @@ function queuedAnimationFrames() {
 describe("Green desktop Field notes", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it.each([
+    ["en", "2026-11-22T21:30:21Z", "Nov 22, 2026, 4:30 PM EST"],
+    ["es", "2026-08-22T03:30:25Z", "21 ago 2026, 11:30 p. m. EDT"],
+  ])("labels the time zone in the %s index, thread and packet picker", (lang, createdAt, expected) => {
+    const { container } = setup({
+      lang,
+      tasks: [baseTasks[0]],
+      comments: [comment("note", "task-a", createdAt, "A field note")],
+      packet: { noteLimit: 4, draft: vi.fn() },
+    });
+    fireEvent.click(within(container).getByRole("button", { name: "Draft a packet" }));
+    const stamps = [...container.querySelectorAll("time")];
+    expect(stamps.map((stamp) => stamp.textContent)).toEqual([expected, expected, expected]);
+    expect(stamps.every((stamp) => stamp.dateTime === createdAt)).toBe(true);
+  });
+
   it("indexes every visible task and inner-joins comments by task and chapter", () => {
     const rendered = setup({
       comments: [
@@ -180,7 +199,7 @@ describe("Green desktop Field notes", () => {
     await waitFor(() => expect(rendered.props.onAddComment)
       .toHaveBeenCalledWith("task-a", "Durable update", ["member-2"]));
     await waitFor(() => expect(composer).toHaveValue(""));
-    expect(within(rendered.container).getByRole("status")).toHaveTextContent("Field note added.");
+    expect(within(rendered.container).getByText(SPOKEN)).toHaveTextContent("Field note added.");
     expect(composer).toHaveFocus();
   });
 
@@ -251,7 +270,7 @@ describe("Green desktop Field notes", () => {
     expect(composer).toHaveValue(outcome === "success" ? "" : "  Keep the exact draft  ");
     expect(within(rendered.container).getByRole("button", { name: "@Priya Shah" }))
       .toHaveAttribute("aria-pressed", outcome === "success" ? "false" : "true");
-    expect(within(rendered.container).getByRole(outcome === "success" ? "status" : "alert"))
+    expect(outcome === "success" ? within(rendered.container).getByText(SPOKEN) : within(rendered.container).getByRole("alert"))
       .toHaveTextContent(outcome === "success" ? "Field note added." : "The field note was not added. Try again.");
 
     const other = within(rendered.container).getByRole("button", { name: "New note" });
@@ -283,7 +302,7 @@ describe("Green desktop Field notes", () => {
       expect(composer).toHaveFocus();
       expect(focus).toHaveBeenCalledTimes(attempt);
       expect(composer).toHaveValue(outcome === "success" ? "" : `Draft ${attempt}`);
-      expect(within(rendered.container).getByRole(outcome === "success" ? "status" : "alert"))
+      expect(outcome === "success" ? within(rendered.container).getByText(SPOKEN) : within(rendered.container).getByRole("alert"))
         .toHaveTextContent(outcome === "success" ? "Field note added." : "not added");
     }
     expect(onAddComment).toHaveBeenCalledTimes(2);
@@ -482,7 +501,9 @@ describe("Green desktop Field notes", () => {
     const rendered = setup({ comments, packet: { noteLimit: 4, draft } });
     fireEvent.click(within(rendered.container).getByRole("button", { name: "Draft a packet" }));
     const panel = within(rendered.container).getByRole("form", { name: "Draft packet from field notes" });
-    expect(within(panel).getByRole("button", { name: "Draft the packet" }).disabled).toBe(true);
+    const blocked = within(panel).getByRole("button", { name: "Draft the packet" });
+    expect(blocked).toHaveAttribute("aria-disabled", "true");
+    expect(blocked).toHaveAccessibleDescription("Choose at least one field note.");
 
     fireEvent.click(within(panel).getAllByRole("checkbox")[0]);
     await act(async () => { fireEvent.click(within(panel).getByRole("button", { name: "Draft the packet" })); });
@@ -631,10 +652,10 @@ describe("Field note save outcome after a task switch", () => {
     fireEvent.click(within(index).getByRole("button", { name: /Second task/ }));
     await act(async () => { if (outcome === "success") pending.resolve({ id: "created" }); else pending.reject(new Error("refused")); });
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByRole("status")).toHaveTextContent("");
+    expect(rendered.container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
     fireEvent.click(within(index).getByRole("button", { name: /First task/ }));
     if (outcome === "success") {
-      expect(view.getByRole("status")).toHaveTextContent("Field note added.");
+      expect(view.getByText(SPOKEN)).toHaveTextContent("Field note added.");
       expect(view.getByRole("textbox")).toHaveValue("");
     } else {
       expect(view.getByRole("alert")).toHaveTextContent("The field note was not added. Try again.");
@@ -643,7 +664,7 @@ describe("Field note save outcome after a task switch", () => {
     // Leaving the task drops its message, as before.
     fireEvent.click(within(index).getByRole("button", { name: /Second task/ }));
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByRole("status")).toHaveTextContent("");
+    expect(rendered.container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
   });
 });
 
@@ -664,13 +685,13 @@ describe("Field note save outcome kept through work on other tasks", () => {
     await act(async () => { if (outcome === "success") pending.resolve({ id: "created-a" }); else pending.reject(new Error("refused")); });
     fireEvent.change(view.getByRole("textbox"), { target: { value: "Note for B" } });
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "Add note" })); });
-    expect(view.getByRole("status")).toHaveTextContent("Field note added.");
+    expect(view.getByText(SPOKEN)).toHaveTextContent("Field note added.");
     open(/Third task/);
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByRole("status")).toHaveTextContent("");
+    expect(rendered.container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
     open(/First task/);
     if (outcome === "success") {
-      expect(view.getByRole("status")).toHaveTextContent("Field note added.");
+      expect(view.getByText(SPOKEN)).toHaveTextContent("Field note added.");
       expect(view.getByRole("textbox")).toHaveValue("");
     } else {
       expect(view.getByRole("alert")).toHaveTextContent("The field note was not added. Try again.");
@@ -680,7 +701,7 @@ describe("Field note save outcome kept through work on other tasks", () => {
     // Second's own message was dropped when the member left it, as before.
     open(/Second task/);
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByRole("status")).toHaveTextContent("");
+    expect(rendered.container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
   });
 
   it("keeps the open task's message when its own button is pressed again, and drops it when the member types there", async () => {
@@ -728,7 +749,7 @@ describe("Field note outcome messages across a scope change and a list change", 
     rerenderWith(rendered, { memberId: "member-3" });
     await act(async () => pending.reject(new Error("refused")));
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByRole("status")).toHaveTextContent("");
+    expect(rendered.container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBeEmptyDOMElement();
   });
 
   it("drops a task's unseen outcome when the task leaves the list", async () => {
@@ -755,7 +776,7 @@ describe("Field note late answers after the list or the member changed and came 
   async function nextPressOnFirst(view, onAddComment) {
     fireEvent.change(view.getByRole("textbox"), { target: { value: "Next note" } });
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "Add note" })); });
-    expect(view.getByRole("status")).toHaveTextContent("Field note added.");
+    expect(view.getByText(SPOKEN)).toHaveTextContent("Field note added.");
     expect(onAddComment.mock.calls.map((call) => [call[0], call[1]])).toEqual([["task-a", "Night shift is short."], ["task-a", "Next note"]]);
   }
 
@@ -789,5 +810,18 @@ describe("Field note late answers after the list or the member changed and came 
     expect(view.queryByRole("alert")).toBeNull();
     expect(view.queryByText(FAILED)).toBeNull();
     await nextPressOnFirst(view, onAddComment);
+  });
+});
+
+// #12804 (U05-73, U05-77): on SAMPLE the detail pane stretched to the task
+// list's height, one note over a tall blank area. The lazy Work sheet lets the
+// pane end at its own content, above the eager stretch rule's specificity.
+describe("Field notes pane height", () => {
+  it("ends the detail pane at its notes and composer instead of the list's height", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/views/fernTaskWorkspace.css`, "utf8");
+    expect(css).toContain(".sg-app.sg-app--desktop .tasks-screen--desktop-work .tasks-field-notes__workspace { align-items: start; }");
+    const eager = readFileSync(`${process.cwd()}/src/styles.css`, "utf8");
+    expect(eager).toContain(".sg-app--desktop .tasks-screen--desktop-work .tasks-field-notes__workspace {");
   });
 });

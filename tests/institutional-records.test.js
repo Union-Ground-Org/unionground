@@ -166,7 +166,7 @@ describe("institutional migration invariants", () => {
   it("records donor provenance and refuses legacy shortcuts", () => {
     expect(sql).toContain("donor-baseline-20260721");
     expect(sql).toContain("Rejected from that baseline");
-    expect(sql).not.toMatch(/insert into public\.(organizations|chapters|member_profiles)\b/i);
+    expect(sql).not.toMatch(/insert into public\.(organizations|Campaigns|member_profiles)\b/i);
   });
   it("enforces version, tenant, RLS, entitlement-spend, and export ceilings", () => {
     for (const needle of ["chapter_record_versions", "member_weekly_question_promotions", "private.current_member_organization()", "enable row level security", "p_expected_version", "limit 10001", "organization export role required"]) expect(sql).toContain(needle);
@@ -326,10 +326,9 @@ live("institutional export durable audit (live)", () => {
     expect(url).toBeTruthy();
     const parsed = new URL(url);
     expect(["127.0.0.1", "localhost", "::1"]).toContain(parsed.hostname);
-    // The same refusal scripts/verify-institutional-records-local.mjs makes:
-    // no hosted Supabase target and nothing on the sibling deny list.
-    expect(url).not.toContain("supabase.co");
-    expect(siblingIdentityIn(url)).toEqual([]);
+    for (const forbidden of ["productionprojectref", "supabase.co", "unionground."]) {
+      expect(url).not.toContain(forbidden);
+    }
 
     const client = new pg.Client({ connectionString: url, ssl: false });
     await client.connect();

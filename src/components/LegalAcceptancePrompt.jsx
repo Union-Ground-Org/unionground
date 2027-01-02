@@ -10,12 +10,10 @@ import {
   legalInstrument,
 } from "../lib/legalInstruments.js";
 import { recordLegalAcceptanceOutcome } from "../lib/legalAcceptance.js";
-import { loadPublishedWebVersions } from "../lib/legalReleaseBundle.js";
+import { loadPublishedWebVersions } from "../lib/legalReleaseLoader.js";
 import { isResidenceRegion } from "../lib/residenceRegions.js";
 
-const TERMS_INSTRUMENT = "terms-of-use";
-
-// REQ-UG-INVITE-TERMS-AGE-STATE-FORM-CLARITY-20261030: a reload while
+// A reload while
 // the gate was up made the person fill it in twice. The chosen state (never
 // either agreement) is kept for this tab for at most 15 minutes, bound to the
 // signed-in account so another account in the same tab never inherits it,
@@ -100,8 +98,6 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
     .filter(Boolean)
     .map((entry) => t(entry.summaryTitleKey))
     .join(", ");
-  const termsVersion = legalInstrument(TERMS_INSTRUMENT)?.version ?? "";
-
   const complete = agreed && ageAttested && isResidenceRegion(residenceState);
   // Record 8435: the acceptance is checked first, then written under a
   // synchronous lock, refused before React commits busy.
@@ -139,7 +135,7 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
           return;
         }
         if (outcome !== "recorded") {
-          setState("error");
+          setState(outcome === "organization-required" ? outcome : "error");
           return;
         }
         forgetAcceptanceDraftState();
@@ -156,8 +152,7 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
       <h2>{t("legalAcceptance.title")}</h2>
       <p>{t("legalAcceptance.body", { instruments: names })}</p>
       <p>{t(changed.size < LEGAL_INSTRUMENTS.length ? "legalAcceptance.whyAll" : "legalAcceptance.whyAllChanged", { count: LEGAL_INSTRUMENTS.length })}</p>
-      <p>{t("legalAcceptance.version", { version: termsVersion })}</p>
-      <ul>
+      <ul className="legal-acceptance__documents">
         {LEGAL_INSTRUMENTS.map((entry) => (
           <li key={entry.key}>
             <a href={entry.path} target="_blank" rel="noopener noreferrer" style={DOCUMENT_LINK_STYLE}>
@@ -168,7 +163,7 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
         ))}
       </ul>
       <p><a href={LEGAL_CHANGELOG_PATH} style={DOCUMENT_LINK_STYLE}>{t("legalAcceptance.changelog")}</a></p>
-      <label htmlFor="legal-acceptance-agree">
+      <label className="legal-acceptance__check" htmlFor="legal-acceptance-agree">
         <input
           id="legal-acceptance-agree"
           type="checkbox"
@@ -183,9 +178,11 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
         onResidenceState={setResidenceState}
         ageAttested={ageAttested}
         onAgeAttested={setAgeAttested}
+        checkLabelClassName="legal-acceptance__check"
       />
       {missingAgreement && !complete && <p role="alert">{missingSentences(t, "legalAcceptance", agreed, residenceState, ageAttested)}</p>}
       {state === "error" && <p role="alert">{t("legalAcceptance.error")}</p>}
+      {state === "organization-required" && <p role="alert">{t("legalAcceptance.organizationRequired")}</p>}
       {state === "unavailable" && <p role="alert">{t("legalAcceptance.unavailable")}</p>}
       {/* BUG-UG-LEGAL-ACCEPTANCE-ACTION-HIERARCHY-20261020: the card
           stands alone in the workspace column, so its two controls use the
@@ -196,7 +193,7 @@ export function LegalAcceptancePrompt({ instruments = [], client, onAccepted, on
       </BusyButton>
       {/* The profile dialog holds Sign out; the phone Home route has no top
           bar while this card stands in for the views. */}
-      {onProfile && <button className="dialog-secondary" type="button" onClick={onProfile}>{t("topbar.profile")}</button>}
+      {onProfile && <button className="dialog-secondary" type="button" onClick={onProfile}>{t("legalAcceptance.openProfileToSignOut")}</button>}
     </aside>
   );
 }

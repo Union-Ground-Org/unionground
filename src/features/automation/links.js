@@ -1,5 +1,4 @@
-import { isUuid } from "./controlPlane.js";
-import { automationAccess } from "./access.js";
+import { automationAccess, isUuid } from "./access.js";
 import { TAB_PAGE_GROUPS } from "../../lib/workspacePages.js";
 
 export function validAutomationSource(kind, id) {

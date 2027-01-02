@@ -1,6 +1,13 @@
 {
-  "note": "#8359 batch 42, in batch 41's reviewed shape and C437's screening order (administrator functions alphabetical after batch 41). Each answer is a seeded row or a literal, never a new generated id, and each is the success path it is counted for. The fresh chapter has one pending expense request (b42__finRequest), the fresh organization one uploaded member import batch with one row (b42__importBatch), and the fresh unit member, who calls nothing, a two-step reset boundary whose member notice is owed and not sent (b42__resetTarget); every seeded time is fixed. Every \"@\" argument names an existing neighbour row (batch42NeighbourFor: a pending request of the neighbour's chapter, an uploaded batch of the neighbour organization, the neighbour member with an owed notice), and the \"batch 42 neighbour targets\" phase fails the run on a null, missing or own one, except where a pair shares the row: the unit pair shares the chapter and so its request, and the chapter and unit pairs share the organization and so its batch. A shared row is read in that pair's neighbour snapshot, so every refused call there must leave it unchanged. The \"batch 42 foreign row state\" phase calls every function as every persona of each pair, with own and neighbour arguments while the neighbour exists, asserts that no neighbour row any of them writes changes, and reads the caller's own side around each own call; the \"batch 42 administrator own writes\" phase reads back the staff member's own approval, discard and notice before the rollback. stateControls declares each a writer and names the chapter and unit pairs refused, with the reason; each persona of a declared pair must show its refused own call. Screened out, with the reason in C473-RESULT.md: the casework, coordinator and task creators (a new id), claim_chapter_leadership (a new claim), commit_member_operations_import (runs the importer, new rows), complete_steward_library_upload and confirm_chapter_task_file_upload (need a stored, inspected upload), create_admin_chapter (the chapter id namespace is global, a C300 policy item), create_task_checkoff_list (new entry ids), delete_organization_analytics_layout (a C300 policy item), disable_compass_platform_fireworks (platform operator), disconnect_dues_stripe_account (dues financial identity), download_steward_library_file (a random download handle), draft_field_note_packet (MFA-backed authorization, a new packet).",
+  "note": "#8359 batch 42, in batch 41's reviewed shape and screening order (administrator functions alphabetical after batch 41). Each answer is a seeded row or a literal, never a new generated id, and each is the success path it is counted for. The fresh chapter has one pending expense request (b42__finRequest), the fresh organization one uploaded member import batch with one row (b42__importBatch), and the fresh unit member, who calls nothing, a two-step reset boundary whose member notice is owed and not sent (b42__resetTarget); every seeded time is fixed. Every \"@\" argument names an existing neighbour row (batch42NeighbourFor: a pending request of the neighbour's chapter, an uploaded batch of the neighbour organization, the neighbour member with an owed notice), and the \"batch 42 neighbour targets\" phase fails the run on a null, missing or own one, except where a pair shares the row: the unit pair shares the chapter and so its request, and the chapter and unit pairs share the organization and so its batch. A shared row is read in that pair's neighbour snapshot, so every refused call there must leave it unchanged. The \"batch 42 foreign row state\" phase calls every function as every persona of each pair, with own and neighbour arguments while the neighbour exists, asserts that no neighbour row any of them writes changes, and reads the caller's own side around each own call; the \"batch 42 administrator own writes\" phase reads back the staff member's own approval, discard and notice before the rollback. stateControls declares each a writer and names the chapter and unit pairs refused, with the reason; each persona of a declared pair must show its refused own call. Screened out, with the reason: the casework, coordinator and task creators (a new id), claim_chapter_leadership (a new claim), commit_member_operations_import (runs the importer, new rows), complete_steward_library_upload (needs a stored, inspected upload; confirm_chapter_task_file_upload, screened out here for the same reason, has been probed by #8359 area C since #12559, with a real scanned upload), create_admin_chapter (the chapter id namespace is global, a policy item), create_task_checkoff_list (new entry ids), delete_organization_analytics_layout (a C300 policy item), disable_compass_platform_fireworks (platform operator), disconnect_dues_stripe_account (dues financial identity), download_steward_library_file (a random download handle), draft_field_note_packet (MFA-backed authorization, a new packet).",
   "functions": {
+    "archive_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)": {
+      "reason": "#11120: the archive endpoint preserves the rows of the administrator's own staged batch; an existing foreign batch cannot be archived.",
+      "arguments": {
+        "p_batch_id": "@b42__importBatch",
+        "p_idempotency_key": "b42a0000-0000-4000-8000-0000000000e2"
+      }
+    },
     "decide_chapter_financial_request(p_org uuid, p_chapter text, p_id uuid, p_revision integer, p_decision text, p_note text)": {
       "reason": "#8359 batch 42: the organization administrator approves the fresh chapter's seeded pending expense request at revision 1 (status, note, revision and decision time change); the row comes back, revision 2.",
       "arguments": {
@@ -13,7 +20,7 @@
       }
     },
     "discard_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)": {
-      "reason": "#8359 batch 42: the organization administrator discards the fresh organization's seeded uploaded import batch (its state changes and its row is removed); its id and \"discarded\" come back.",
+      "reason": "#8359 batch 42 and #11120: the administrator archives the fresh organization's uploaded import, retaining its rows; the legacy endpoint returns the id and \"discarded\".",
       "arguments": {
         "p_batch_id": "@b42__importBatch",
         "p_idempotency_key": "b42a0000-0000-4000-8000-0000000000e1"
@@ -24,9 +31,32 @@
       "arguments": {
         "p_user_id": "@b42__resetTarget"
       }
+    },
+    "list_archived_member_operations_imports(p_before_archived_at timestamp with time zone, p_before_id uuid, p_limit integer)": {
+      "reason": "#11120: the administrator sees the real archived batch in their organization and never receives the foreign batch in its own archive.",
+      "arguments": {
+        "p_before_archived_at": null,
+        "p_before_id": null,
+        "p_limit": 10
+      }
+    },
+    "restore_member_operations_import(p_batch_id uuid, p_expected_archived_at timestamp with time zone, p_idempotency_key uuid)": {
+      "reason": "#11120: the administrator returns their archived batch to staging, with a matching version timestamp and rows kept. A different organization's existing batch with the same timestamp must be refused.",
+      "arguments": {
+        "p_batch_id": "@b42__archivedImport",
+        "p_expected_archived_at": "2026-11-20T12:00:00Z",
+        "p_idempotency_key": "b42a0000-0000-4000-8000-0000000000e3"
+      }
     }
   },
   "stateControls": {
+    "archive_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may archive a staged import; no chapter pair persona holds that role",
+        "unit": "the unit pair has a steward and no organization administrator"
+      }
+    },
     "decide_chapter_financial_request(p_org uuid, p_chapter text, p_id uuid, p_revision integer, p_decision text, p_note text)": {
       "effect": "writes",
       "refusedPairs": {
@@ -46,6 +76,20 @@
       "refusedPairs": {
         "chapter": "only an organization administrator may send a member's two-step reset notice; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
         "unit": "only an organization administrator may send a member's two-step reset notice; the unit pair's one persona is the unit steward"
+      }
+    },
+    "list_archived_member_operations_imports(p_before_archived_at timestamp with time zone, p_before_id uuid, p_limit integer)": {
+      "effect": "reads",
+      "refusedPairs": {
+        "chapter": "the archive list is for organization administrators; no chapter pair persona holds that role",
+        "unit": "the unit pair has a steward and no organization administrator"
+      }
+    },
+    "restore_member_operations_import(p_batch_id uuid, p_expected_archived_at timestamp with time zone, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may restore an archived import; no chapter pair persona holds that role",
+        "unit": "the unit pair has a steward and no organization administrator"
       }
     }
   }

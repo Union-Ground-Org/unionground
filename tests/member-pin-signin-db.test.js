@@ -9,7 +9,7 @@
 // members-only eligibility, a gained staff role deletes the PIN, MFA refusal,
 // escalating lockout, throttles, cross-tenant switch semantics, the admin
 // failed-login inbox and the audit trail.
-import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { migrateLegacyStewardFixtures, scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -468,7 +468,7 @@ live("member PIN sign-in on a disposable database", () => {
 // A PIN sign-in is a RESTRICTED session.
 // api/auth-pin-signin.js marks the GoTrue session it mints; the database then
 // refuses the surfaces the old app hid from PIN sessions, with 42501
-// "step-up required", until the member signs in with a password or passkey.
+// "step-up required", until the worker signs in with a password or passkey.
 const STEP_UP_TABLES = [
   "member_cases", "member_case_updates", "member_case_files", "member_case_contacts", "member_case_outcomes",
   "member_conversations", "member_messages", "member_scheduled_messages", "member_message_reminders", "member_message_resources",
@@ -631,15 +631,18 @@ live("restricted PIN sessions on a disposable database", () => {
       await client.query("update public.member_profiles set chapter_id = $2, full_name = $3 where id = $1", [ids[person], chapter[homes[person][0]], `Proof ${person}`]);
     }
     await client.query("insert into public.organization_role_grants (organization_id, user_id, role, granted_by) values ($1, $2, 'steward', $2)", [ids.orgR, ids.stewardR]);
-    // 20261006030000 refuses a steward message nobody could read; stewardR has
-    // no second factor, so a second organization steward who has one reads it.
+    // #11289 requires a reader who covers the sender's unit. Keep stewardR
+    // without a second factor for the PIN assertions and use a verified reader
+    // scoped to the sender's chapter's default unit.
     const reader = randomUUID();
     await client.query("insert into auth.users (id, email) values ($1, $2)", [reader, `${reader}@example.invalid`]);
     await client.query("insert into public.organization_memberships (organization_id, user_id, status) values ($1, $2, 'active')", [ids.orgR, reader]);
     await client.query("insert into public.member_chapter_memberships (user_id, chapter_id, status) values ($1, $2, 'active')", [reader, chapter.orgR]);
     await client.query("update public.member_profiles set chapter_id = $2 where id = $1", [reader, chapter.orgR]);
     await client.query("insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at) values (gen_random_uuid(), $1, 'totp', 'verified', now(), now())", [reader]);
-    await client.query("insert into public.organization_role_grants (organization_id, user_id, role, granted_by) values ($1, $2, 'steward', $2)", [ids.orgR, reader]);
+    await client.query("insert into public.member_roles (user_id, role, chapter_id) values ($1, 'steward', $2)", [reader, chapter.orgR]);
+    await client.query("insert into public.member_role_chapters (user_id, role, chapter_id) values ($1, 'steward', $2)", [reader, chapter.orgR]);
+    await scopeFixtureSteward(client, reader, chapter.orgR);
     // The member's own record, created from a full session: a case and a
     // conversation with the chapter steward. Then a PIN, and one verified PIN
     // attempt, which is what opens the attempt-state row a mark needs.
@@ -709,7 +712,13 @@ live("restricted PIN sessions on a disposable database", () => {
        from pg_policy p join pg_class c on c.oid = p.polrelid
        where p.polname = 'member_pin_step_up' order by 1`,
     );
-    expect(policies.map((row) => row.relname)).toEqual([...STEP_UP_TABLES, "member_guide_threads", "member_guide_messages"].sort());
+    expect(policies.map((row) => row.relname)).toEqual([
+      ...STEP_UP_TABLES,
+      "member_guide_threads",
+      "member_guide_messages",
+      "member_evidence_log_entries",
+      "member_evidence_log_files",
+    ].sort());
     for (const row of policies) expect(row).toMatchObject({ polpermissive: false, roles: ["authenticated"] });
     // The case and form file buckets: their storage read predicates refuse a
     // restricted session even for an object it names directly.
@@ -729,7 +738,7 @@ live("restricted PIN sessions on a disposable database", () => {
   });
 
 
-  it.each([["get_member_home_takeover","()"],["get_member_message_actions","('private', $1)"],["get_member_message_replies","('private', $1, null)"],["get_member_message_reply_counts","('private', array[$1]::uuid[])"],["search_member_cases","('Proof', 20)"],["get_my_case_ulp_summary","()"],["get_form_filing_status","(null)"],["cosign_invite_preview","(null)"],["get_member_support_workspace","()"],["get_member_chapter_stewards","()"],["recommend_organization_coverage","($1)"],["list_member_event_contact_messages","(null)"],["list_contract_clause_grievance_counts","()"],["casework_get_case_procedure","($1)"],["list_share_case_destinations","(100)"],["get_my_steward_contact_visibility","()"],["sensitive_case_upload_target","(null)"],["authorize_private_upload_inspection","('case', null)"]])('refuses restricted PIN content through %s and preserves the full-session result', async (name, args) => {
+  it.each([["get_member_home_takeover","()"],["get_member_message_actions","('private', $1)"],["get_member_message_replies","('private', $1, null)"],["get_member_message_reply_counts","('private', array[$1]::uuid[])"],["search_member_cases","('Proof', 20)"],["get_my_case_ulp_summary","()"],["get_form_filing_status","(null)"],["cosign_invite_preview","(null)"],["get_member_support_workspace","()"],["get_member_support_workspace","('member')"],["get_member_chapter_stewards","()"],["recommend_organization_coverage","($1)"],["list_member_event_contact_messages","(null)"],["list_contract_clause_grievance_counts","()"],["casework_get_case_procedure","($1)"],["list_share_case_destinations","(100)"],["get_my_steward_contact_visibility","()"],["sensitive_case_upload_target","(null)"],["authorize_private_upload_inspection","('case', null)"]])('refuses restricted PIN content through %s and preserves the full-session result', async (name, args) => {
     const caseId = (await asPostgres('select id from public.member_cases where user_id=$1 limit 1', [ids.pinner]))[0].id;
     const messageId = (await asPostgres('select id from public.member_messages where user_id=$1 limit 1', [ids.pinner]))[0].id;
     const values = args.includes('$1') ? [name === 'recommend_organization_coverage' ? chapter.orgR : name === 'casework_get_case_procedure' ? caseId : messageId] : [];
@@ -761,6 +770,21 @@ live("restricted PIN sessions on a disposable database", () => {
     const conversation = "$1::uuid";
     const refused = [
       ["select public.create_member_case('From a PIN', null, 'Pay', '')"],
+      // #15505: the case intake entry points say the same thing, so the website
+      // offers the password or passkey sign-in instead of a plain failure.
+      ["select public.open_member_case(null,'From a PIN','Pay','',null,null,null,null,null,false)"],
+      ["select public.open_member_case(null,'From a PIN','Pay','',null,null,null,null,null,false,$1,'member')", [chapter.orgR]],
+      ["select public.begin_member_case_file_upload($1,$2,'a.txt','text/plain',9,$3)", [randomUUID(), randomUUID(), chapter.orgR]],
+      ["select public.confirm_member_case_file_upload($1,$2)", [randomUUID(), chapter.orgR]],
+      ["select public.convert_steward_intake_report($1,'case',$2)", [randomUUID(), chapter.orgR]],
+      ["select public.assign_member_case($1,null,null,null)", [randomUUID()]],
+      ["select public.list_case_member_candidates('From','steward',$1)", [chapter.orgR]],
+      ["select public.list_case_steward_candidates($1)", [randomUUID()]],
+      ["select public.list_steward_open_intake_reports($1)", [chapter.orgR]],
+      ["select public.casework_get_intake_deadline_config($1,$2,'Pay','steward')", [randomUUID(), chapter.orgR]],
+      ["select public.casework_list_escalation_flags($1)", [[randomUUID()]]],
+      ["select public.member_pay_offer_ranges($1, true)", [randomUUID()]],
+      ["select public.member_pay_offer_ranges($1)", [randomUUID()]],
       [`select public.send_member_message(${conversation}, 'From a PIN')`, [conversationId]],
       ["select public.get_member_data_export()"],
       ["select public.list_my_sessions()"],

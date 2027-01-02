@@ -9,8 +9,10 @@ export function FounderInvitationPanel({ row, t, busy, onInvite, onInvited }) {
   const [open, setOpen] = useState(false);
   const [organization, setOrganization] = useState(row.organizationName ?? "");
   const [name, setName] = useState("");
+  const [refusal, setRefusal] = useState(null);
   const organizationId = useId();
   const nameId = useId();
+  const cancelReasonId = useId();
   const fullName = name.trim();
   const organizationName = organization.trim();
   const nameTooShort = fullName.length < MIN_NAME_LENGTH;
@@ -33,13 +35,17 @@ export function FounderInvitationPanel({ row, t, busy, onInvite, onInvited }) {
     event.preventDefault();
     if (busy || reason) return;
     const started = focusedElement();
-    if (await onInvite(row, { organizationName, fullName }, event)) {
+    setRefusal(null);
+    const result = await onInvite(row, { organizationName, fullName }, event, started);
+    if (result?.invited) {
       setName(""); setOpen(false);
       onInvited?.(started);
+    } else if (result?.refusal) {
+      setRefusal(result.refusal);
     }
   }
   return <section className="xus-intake-pass" aria-label={t(`${P}.heading`)}>
-    {!open && <button type="button" className="xus-btn" disabled={Boolean(busy)} onClick={() => setOpen(true)}>{t(`${P}.open`)}</button>}
+    {!open && <BusyButton type="button" className="xus-btn" pending={Boolean(busy)} onClick={() => setOpen(true)}>{t(`${P}.open`)}</BusyButton>}
     {open && <form className="xus-intake-passform" onSubmit={submit}>
       <p className="xus-note">{t(`${P}.confirm`, { email: row.email })}</p>
       <p className="xus-note">{row.email}</p>
@@ -50,10 +56,14 @@ export function FounderInvitationPanel({ row, t, busy, onInvite, onInvited }) {
         <input id={nameId} className="xus-input" required minLength={MIN_NAME_LENGTH} maxLength={120} value={name} readOnly={Boolean(busy)} autoComplete="off" onChange={(event) => setName(event.target.value)} />
       </label>
       <p className="xus-note">{t(`${P}.nameHelp`)}</p>
+      {refusal && <p className="xus-note xus-note--error" role="alert">{t(`${P}.refusal.${refusal}`)}</p>}
       <div className="xus-btnrow">
         <BusyButton className="xus-btn xus-btn--go" type="submit" pending={busy === "founder"} disabled={Boolean(busy || reason)} disabledReason={disabledReason}>{t(`${P}.submit`)}</BusyButton>
-        <button type="button" className="xus-btn" disabled={Boolean(busy)} onClick={() => { setOpen(false); setName(""); }}>{t(`${P}.cancel`)}</button>
+        {/* blocked-control: The status below explains why the form cannot close during an intake action. */}
+        <button type="button" className="xus-btn" disabled={Boolean(busy)} aria-describedby={busy ? cancelReasonId : undefined}
+          onClick={() => { setOpen(false); setName(""); setRefusal(null); }}>{t(`${P}.cancel`)}</button>
       </div>
+      {busy && <p className="xus-note" id={cancelReasonId} role="status">{t(`${P}.cancelPending`)}</p>}
     </form>}
   </section>;
 }

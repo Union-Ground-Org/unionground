@@ -534,7 +534,7 @@ export function ChapterCatalogWorkspace({ chapter, onClose }) {
           {activity.length > 20 && <button type="button" className="dialog-secondary"
             aria-expanded={showAllActivity} aria-controls={activityId}
             onClick={() => setExpandedChapter(showAllActivity ? null : chapter.id)}>
-            {showAllActivity ? t("today.feedShowRecent") : t("today.feedShowAll", { count: activity.length })}
+            {showAllActivity ? t("today.feedShowRecent") : t("today.feedShowMore", { more: activity.length - 20, total: activity.length })}
           </button>}
         </section>
         <section aria-labelledby="chapter-catalog-shared-title">

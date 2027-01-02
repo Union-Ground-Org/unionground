@@ -47,6 +47,6 @@ describe("sign-in card stays quiet until it is needed", () => {
     const demo = rule(".sgauth-column .auth-demo");
     expect(demo).toMatch(/text-wrap:\s*balance/);
     expect(demo).toMatch(/text-align:\s*center/);
-    expect(rule(".auth-demo")).toMatch(/border:\s*2px dashed var\(--green\)/);
+    expect(rule(".auth-demo")).toMatch(/border:\s*var\(--sg-button-edge\) solid var\(--sg-button-secondary-edge\)/);
   });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.unmock('../../../../src/lib/trustedBackends.js');
 
 import { isApprovedBackend, parseMobileConfig, UNIONGROUND_UNPROVISIONED_PORTAL_ORIGIN, trustedPortalForBackend } from './configPolicy';
+import { isUnionGroundBackend } from './configPolicy';
 
 describe('mobile configuration', () => {
   it('fails closed for placeholders', () => {
@@ -35,7 +36,7 @@ describe('mobile configuration', () => {
     // Sibling-product projects, including the shared SAMPLE one, are refused.
     for (const supabaseUrl of [
       'https://unionground-sample.supabase.co',
-      'https://productionprojectref.supabase.co',
+      'https://unionground-live.supabase.co',
       'https://example.supabase.co',
     ]) {
       const config = parseMobileConfig({ supabaseUrl, supabasePublishableKey: 'sb_publishable_example', compassNetworkEnabled: true });

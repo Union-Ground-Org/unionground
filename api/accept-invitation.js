@@ -1,6 +1,7 @@
 import { accountEmailDomainBlocked, EMAIL_DOMAIN_BLOCKED } from "./_lib/accountEmailDomains.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { signupPosture } from "./_lib/signupPosture.js";
+import { referralCodeFrom } from "../src/lib/invitationReferral.js";
 import { currentLegalVersions } from "../src/lib/legalInstruments.js";
 import { isResidenceRegion } from "../src/lib/residenceRegions.js";
 import { json, methodGuard, requireEnv, supabaseRpc } from "./_lib/http.js";
@@ -12,7 +13,7 @@ import {
 } from "./_lib/memberInvitations.js";
 import { usableSecret } from "./_lib/secretStrength.js";
 
-// D-08 (owner decision, October 10, 2026): the clickwrap is the acceptance.
+// D-08: the clickwrap is the acceptance.
 // Versioned clients record exactly the versions they displayed and refuse
 // anything else, so a stale page cannot bind someone to text it did not
 // show. Since every acceptance must
@@ -73,17 +74,26 @@ async function recordAcceptance(config, invitationId, versions, residenceState) 
 // Best effort, after the acceptance has committed: an unknown, foreign or own
 // code records nothing, and a failure never turns an accepted invitation into
 // an error.
-export function referralCodeFrom(value) {
-  if (typeof value !== "string" || value.length > 32) return null;
-  const code = value.replace(/[\s-]/g, "").toUpperCase();
-  return /^[0-9A-F]{12}$/.test(code) ? code : null;
+async function recordReferral(config, invitationId, code) {
+  try {
+    const result = await serviceRpc(config, "record_member_referral", { p_invitation_id: invitationId, p_code: code });
+    if (result?.recorded === true) return "attributed";
+    // Older databases return false without a reason for either kind of
+    // duplicate. Leave attribution unconfirmed for that reply.
+    if (result?.recorded === false
+        && ["invalid-code", "invitation-not-accepted", "no-member", "different-referral"].includes(result.reason)) {
+      return "declined";
+    }
+  } catch { /* The invitation was accepted even if attribution cannot be confirmed. */ }
+  return "unconfirmed";
 }
 
-async function recordReferral(config, invitationId, code) {
-  if (!code) return;
-  try {
-    await serviceRpc(config, "record_member_referral", { p_invitation_id: invitationId, p_code: code });
-  } catch { /* the referral is optional; the acceptance stands */ }
+async function acceptedInvitation(response, config, invitationId, submittedCode, reactivated = false) {
+  const body = reactivated ? { accepted: true, reactivated: true } : { accepted: true };
+  if (typeof submittedCode !== "string" || !submittedCode.trim()) return secureJson(response, 200, body);
+  const code = referralCodeFrom(submittedCode);
+  const referralOutcome = reactivated || !code ? "declined" : await recordReferral(config, invitationId, code);
+  return secureJson(response, 200, { ...body, referralOutcome });
 }
 
 async function markFailed(config, invitationId, code) {
@@ -169,7 +179,7 @@ export default async function handler(request, response) {
     ? null
     : safeParse(request.body);
   const token = typeof parsedBody?.token === "string" ? parsedBody.token : "";
-  const referralCode = referralCodeFrom(parsedBody?.referralCode);
+  const submittedReferralCode = parsedBody?.referralCode;
   // The database consumes the network bucket before the caller learns whether
   // this digest belongs to a pending invitation. An invalid token uses the
   // original platform bucket and receives the same unavailable response.
@@ -236,8 +246,7 @@ export default async function handler(request, response) {
     // then record the failure so the row is resendable instead of stuck.
     const recovered = await recoverLease(config, invitation, { versions: versionsInForce, residenceState });
     if (recovered.accepted) {
-      await recordReferral(config, invitation.invitationId, referralCode);
-      return secureJson(response, 200, { accepted: true });
+      return acceptedInvitation(response, config, invitation.invitationId, submittedReferralCode);
     }
     if (recovered.ready && await markFailed(config, invitation.invitationId, "auth_unavailable")) {
       return secureJson(response, 410, { error: "invitation-unavailable" });
@@ -285,7 +294,7 @@ export default async function handler(request, response) {
     //): the person was already a member, and their earlier check-ins
     // would activate a referral at once.
     if (reactivated?.accepted === true && reactivated?.reactivated === true) {
-      return secureJson(response, 200, { accepted: true, reactivated: true });
+      return acceptedInvitation(response, config, invitation.invitationId, submittedReferralCode, true);
     }
     // The RPC may have committed before its reply was lost, timed out or
     // arrived malformed. Acceptance clears the token digest for every kind, so
@@ -297,7 +306,7 @@ export default async function handler(request, response) {
       p_invitation_id: invitation.invitationId,
     }).catch(() => null);
     if (outcome?.accepted === true) {
-      return secureJson(response, 200, { accepted: true, reactivated: true });
+      return acceptedInvitation(response, config, invitation.invitationId, submittedReferralCode, true);
     }
     return secureJson(response, 502, { error: "acceptance-unavailable" });
   }
@@ -305,8 +314,7 @@ export default async function handler(request, response) {
   if (invitation.recovery) {
     const recovered = await recoverLease(config, invitation, { versions: versionsInForce, residenceState });
     if (recovered.accepted) {
-      await recordReferral(config, invitation.invitationId, referralCode);
-      return secureJson(response, 200, { accepted: true });
+      return acceptedInvitation(response, config, invitation.invitationId, submittedReferralCode);
     }
     if (!recovered.ready) {
       return secureJson(response, 502, { error: "acceptance-unavailable" });
@@ -403,6 +411,5 @@ export default async function handler(request, response) {
     return secureJson(response, 502, { error: "acceptance-unavailable" });
   }
 
-  await recordReferral(config, invitation.invitationId, referralCode);
-  return secureJson(response, 200, { accepted: true });
+  return acceptedInvitation(response, config, invitation.invitationId, submittedReferralCode);
 }

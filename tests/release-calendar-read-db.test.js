@@ -162,4 +162,31 @@ live("release calendar read on a disposable database", () => {
       await c.query("rollback");
     }
   });
+
+  it("keeps the Compass governance reader inside the MFA platform operator boundary (#8359)", async () => {
+    await c.query("begin");
+    try {
+      const [operator, organizationAdmin, operatorWithoutStepUp] = [
+        await person({ operator: true }),
+        await person({ admin: true }),
+        await person({ operator: true, aal: "aal1" }),
+      ];
+      const readGovernance = "select public.get_compass_ai_governance() r";
+      const accepted = await call(readGovernance, [], operator);
+      expect(accepted).toMatchObject({
+        ok: true,
+        rows: [{ r: { enabled: expect.any(Boolean), gateway: expect.any(String), roleLimits: expect.any(Array) } }],
+      });
+      expect(accepted.rows[0].r.roleLimits.length).toBeGreaterThan(0);
+      for (const caller of [organizationAdmin, operatorWithoutStepUp]) {
+        expect(await call(readGovernance, [], caller)).toEqual({
+          ok: false, code: "42501", message: "MFA-verified platform AI operator required",
+        });
+      }
+      expect(await q("select pg_catalog.has_function_privilege('anon', 'public.get_compass_ai_governance()', 'execute') as allowed"))
+        .toEqual([{ allowed: false }]);
+    } finally {
+      await c.query("rollback");
+    }
+  });
 });

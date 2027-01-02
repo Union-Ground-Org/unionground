@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { canonicalUrlForPath, metadataForPath, robotsForPath, SOCIAL_IMAGE_URL } from "../src/lib/publicPageMetadata.js";
+import { applyBrandName } from "../src/lib/shared-core/brand.js";
+import { servedPageText } from "./lib/public-served-text.mjs";
 import { LEGAL_CHANGELOG_PATH, LEGAL_INSTRUMENT_PATHS } from "../src/lib/legalInstruments.js";
 
 export const PUBLIC_STATIC_ROUTES = [
@@ -38,6 +40,16 @@ function replaceMeta(html, attribute, key, content) {
   return html.replace(pattern, (tag) => tag.replace(/content=["'][^"']*["']/i, `content="${escapeHtml(content)}"`));
 }
 
+// The shell's crawl text is Home's. Every other public page puts its own
+// heading and words in its place and keeps what follows: the independence
+// line, the crawler notice in both languages, and the company links.
+const HOME_TEXT = /<h1>[^<]*<\/h1>[\s\S]*?(?=<p>The public demonstration uses fictional)/;
+
+function replaceServedText(html, text) {
+  if (!HOME_TEXT.test(html)) throw new Error("The shell's crawl text has moved; update HOME_TEXT");
+  return html.replace(HOME_TEXT, () => `${text}\n        `);
+}
+
 export function renderPublicRouteHtml(shell, route) {
   const metadata = metadataForPath(route);
   if (metadata.path !== route) throw new Error(`No public metadata registered for ${route}`);
@@ -59,6 +71,46 @@ export function renderPublicRouteHtml(shell, route) {
   html = replaceMeta(html, "name", "twitter:title", metadata.title);
   html = replaceMeta(html, "name", "twitter:description", metadata.description);
   if (SOCIAL_IMAGE_URL) html = replaceMeta(html, "name", "twitter:image", SOCIAL_IMAGE_URL);
+  return replaceServedText(html, servedPageText(route, metadata));
+}
+
+// What a built public page must say, compared with the text as the document
+// writes it: a title with "&" in it is "&amp;" in the HTML. The build check and
+// tests/site-discovery.test.js both read this, so a title the check would
+// refuse fails a test before it can stop a Production build.
+export function publicRouteHtmlProblem(html, route, brandName = "Union Ground") {
+  const canonical = canonicalUrlForPath(route);
+  const title = applyBrandName(metadataForPath(route).title, brandName);
+  if (!html.includes(`<title>${escapeHtml(title)}</title>`)) return "has the wrong title";
+  if (canonical) {
+    if (!html.includes(`rel="canonical" href="${canonical}"`)) return "has the wrong canonical URL";
+    if (!html.includes(`property="og:url" content="${canonical}"`)) return "has the wrong Open Graph URL";
+  } else {
+    // No public origin yet: no document may claim a canonical or og:url.
+    if (html.includes('rel="canonical"')) return "names a canonical URL without a public origin";
+    if (html.includes('property="og:url"')) return "names an Open Graph URL without a public origin";
+  }
+  if (!html.includes(`name="robots" content="${robotsForPath(route)}"`)) return "has the wrong robots policy";
+  return null;
+}
+
+// UX-UNIONGROUND-AUDIT-SIGNEDOUT-NOT-FOUND-PAGE-20261207 (#12800): the
+// document the host serves, with a 404 status, for every address it does not
+// know. It is the app's own document, so an unknown address gets the app's
+// not-found page (src/views/NotFoundView.jsx) in the site's header and footer
+// and the day's look, never a second, hand-drawn page that drifts from the
+// site. It names no canonical address and stays out of every index.
+export const NOT_FOUND_DOCUMENT = "404.html";
+export const NOT_FOUND_TITLE = "Page not found | Union Ground";
+export const NOT_FOUND_ROBOTS = "noindex, nofollow, noarchive, noai, noimageai";
+
+export function renderNotFoundHtml(shell) {
+  let html = shell.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(NOT_FOUND_TITLE)}</title>`);
+  html = html.replace(/\s*<link\s+rel=["']canonical["'][^>]*>/i, "");
+  html = html.replace(/\s*<meta\s+property=["']og:url["'][^>]*>/i, "");
+  html = replaceMeta(html, "name", "robots", NOT_FOUND_ROBOTS);
+  html = replaceMeta(html, "property", "og:title", NOT_FOUND_TITLE);
+  html = replaceMeta(html, "name", "twitter:title", NOT_FOUND_TITLE);
   return html;
 }
 
@@ -109,6 +161,7 @@ export function publicRouteMetadataPlugin() {
           source: renderPublicRouteHtml(shell, route),
         });
       }
+      this.emitFile({ type: "asset", fileName: NOT_FOUND_DOCUMENT, source: renderNotFoundHtml(shell) });
     },
   };
 }

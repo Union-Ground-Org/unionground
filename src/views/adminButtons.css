@@ -1,0 +1,166 @@
+/* Button system B on Admin (2.17; record 13528 area 9): access, settings,
+   imports and organization setup, in every look, including the workspace layout. It lives in
+   the view's own sheet, which loads with Admin, so the eager sheet does not
+   grow. Admin's button families (the shared xus buttons, the form-template
+   buttons, the legal hold's casework buttons, Member operations and chapter
+   appointments) take two ranks: green actions are the primary, the rest the
+   green-edged secondary, one 10px shape; a held one has the dashed disabled
+   look. Red steps on Main and the steps that remove, revoke, deactivate or
+   clear are the red-edged destructive kind. Toggles (aria-pressed), icon
+   buttons, row buttons and decorative labels keep their looks. Each rule
+   outweighs fern-admin-tools.css. Member operations' own sheet marks its
+   kinds !important, so that family's rules are too. */
+/* The shared xus buttons. */
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:is(.xus-btn--danger, .xus-btn--destructive) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:is(.xus-btn--danger, .xus-btn--destructive):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+/* Form templates and organization forms. */
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn.ftm-btn--primary:where(:not([aria-pressed], .ftm-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn.ftm-btn--primary:where(:not([aria-pressed], .ftm-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn.ftm-btn--primary:where(:not([aria-pressed], .ftm-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:is(.ftm-btn--danger, .ftm-btn--danger-quiet, .ftm-btn--destructive) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:is(.ftm-btn--danger, .ftm-btn--danger-quiet, .ftm-btn--destructive):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .ftm-btn:where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+/* The legal hold's casework buttons, as on the Casework desk (area 6). */
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn.cwk-btn--destructive {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn.cwk-btn--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+/* Chapter appointments: its plain buttons were secondary and its reassign, more and submit buttons primary. */
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts button:where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .chapter-appts button:where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+/* Member operations (the member directory and imports): its plain buttons were primary. */
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main)) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge) !important;
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill) !important;
+  color: var(--sg-button-secondary-label) !important;
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main)):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover) !important; }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main)):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed) !important; }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main, .member-operations-secondary, .member-operations-destructive)) {
+  border-color: var(--sg-button-primary-fill) !important;
+  background: var(--sg-button-primary-fill) !important;
+  color: var(--sg-button-primary-label) !important;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main, .member-operations-secondary, .member-operations-destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover) !important; background: var(--sg-button-primary-hover) !important; }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main, .member-operations-secondary, .member-operations-destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed) !important; background: var(--sg-button-primary-pressed) !important; }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button.member-operations-destructive {
+  border-color: var(--sg-button-destructive-edge) !important;
+  background: var(--sg-button-secondary-fill) !important;
+  color: var(--sg-button-destructive-label) !important;
+}
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button.member-operations-destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge) !important; background: var(--sg-button-destructive-hover) !important; }
+.sg-app.sg-app:not(.sg-app--public) .xus-plane .member-operations button:where(:not([aria-pressed], .member-operations-row__main)):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed !important;
+  border-color: var(--sg-button-disabled-edge) !important;
+  background: var(--sg-button-disabled-fill) !important;
+  color: var(--sg-button-disabled-label) !important;
+}

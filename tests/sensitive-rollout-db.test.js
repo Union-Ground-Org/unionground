@@ -53,7 +53,7 @@ databaseIt("rehearses real migration, encrypted backfill, key recovery and fail-
   const client = new pg.Client({ connectionString: url });
   const storage = createSensitiveStorage(status.API_URL,status.SERVICE_ROLE_KEY);
   const formStorage = createSensitiveStorage(status.API_URL,status.SERVICE_ROLE_KEY,{ bucket: "member-form-files" });
-  const org = randomUUID(), user = randomUUID(), caseId = randomUUID(), file = randomUUID(), accommodation = randomUUID();
+  const org = randomUUID(), otherOrg = randomUUID(), user = randomUUID(), caseId = randomUUID(), file = randomUUID(), accommodation = randomUUID();
   const chapter = `enc-rollout-${randomUUID()}`;
   const oldName = `${user}/${caseId}/${file}-synthetic.txt`;
   const plaintext = Buffer.alloc(10 * 1024 * 1024,97);
@@ -124,12 +124,14 @@ databaseIt("rehearses real migration, encrypted backfill, key recovery and fail-
     }
     await client.query("insert into auth.users(id,email) values($1,$2)",[user,`${user}@example.invalid`]);
     await client.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,'Synthetic ENC rollout',$3)",[org,`enc-${org}`,user]);
+    await client.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,'Synthetic ENC second organization',$3)",[otherOrg,`enc-${otherOrg}`,user]);
     await client.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,'Synthetic ENC rollout',$1,$2,false,9903)",[chapter,org]);
     await client.query("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')",[org,user]);
     await client.query("insert into public.member_chapter_memberships(user_id,chapter_id,status,pinned,last_selected_at) values($1,$2,'active',true,now())",[user,chapter]);
     await client.query("update public.member_profiles set chapter_id=$2 where id=$1",[user,chapter]);
     await client.query("insert into public.member_cases(id,user_id,reference,title,case_type) values($1,$2,$3,'Synthetic legacy case','other')",[caseId,user,`enc-${caseId}`]);
     await client.query("insert into public.member_accommodation_requests(id,organization_id,member_user_id,request_type,description) values($1,$2,$3,'schedule','Synthetic legacy confidential detail')",[accommodation,org,user]);
+    await client.query("insert into public.member_accommodation_requests(id,organization_id,member_user_id,request_type,description) values($1,$2,$3,'schedule','Synthetic second organization detail')",[accommodation,otherOrg,user]);
     await client.query("insert into public.member_case_files(id,case_id,user_id,object_name,filename,mime_type,size_bytes,uploaded_by) values($1,$2,$3,$4,'synthetic.txt','text/plain',$5,$3)",[file,caseId,user,oldName,plaintext.length]);
     expect((await storage.upload(oldName,plaintext,{ contentType:"text/plain" })).error).toBeNull();
     expect((await client.query("select has_schema_privilege('authenticated','public','USAGE') allowed")).rows[0].allowed).toBe(false);
@@ -141,7 +143,19 @@ databaseIt("rehearses real migration, encrypted backfill, key recovery and fail-
     await applySensitiveMigration(client);
     // Opening early fails; the namespace stays closed, even with valid keys.
     await expect(openSensitiveWindow(client,storage,{formStorage,ring})).rejects.toThrow();
-    await maintainSensitiveFields(client, { ring });
+    // The real worker, envelope guard and persisted cursor must handle a
+    // duplicate UUID in a different organization, one committed row per page.
+    const firstFieldPage = await maintainSensitiveFields(client, { ring, limit: 1 });
+    expect(firstFieldPage.processed).toBe(1);
+    const secondFieldPage = await maintainSensitiveFields(client, { ring, limit: 1, cursors: firstFieldPage.cursors });
+    expect(secondFieldPage.processed).toBe(1);
+    const firstVerifyPage = await maintainSensitiveFields(client, { ring, mode: "verify", limit: 1 });
+    expect(firstVerifyPage.processed).toBe(1);
+    expect((await maintainSensitiveFields(client, { ring, mode: "verify", limit: 1, cursors: firstVerifyPage.cursors })).processed).toBe(1);
+    const tiedFields = (await client.query("select * from public.member_accommodation_requests where id=$1 order by organization_id", [accommodation])).rows;
+    expect(tiedFields).toHaveLength(2);
+    for (const row of tiedFields) expect(revealRow("member_accommodation_requests", row, ring).description)
+      .toBe(row.organization_id === org ? "Synthetic legacy confidential detail" : "Synthetic second organization detail");
     for (const failure of [503, 401, 403, "timeout", "malformed"]) {
       const unavailableStorage = { download: async () => {
         if (failure === "timeout") throw new Error("synthetic timeout");
@@ -167,10 +181,17 @@ databaseIt("rehearses real migration, encrypted backfill, key recovery and fail-
     expect(stored.equals(plaintext)).toBe(false);
     expect(decryptCaseDocument(stored,row,ring).equals(plaintext)).toBe(true);
     expect((await storage.download(oldName)).error).toBeTruthy();
-    const field = (await client.query("select * from public.member_accommodation_requests where id=$1",[accommodation])).rows[0];
+    const field = (await client.query("select * from public.member_accommodation_requests where id=$1 and organization_id=$2",[accommodation,org])).rows[0];
     expect(field.description).toBe("[encrypted]");
     expect(revealRow("member_accommodation_requests",field,ring).description).toBe("Synthetic legacy confidential detail");
     await runSensitiveMaintenance(client,storage,{ring:next,oldRing:ring,mode:"rewrap",formStorage});
+    const rotatedTies = (await client.query("select * from public.member_accommodation_requests where id=$1 order by organization_id", [accommodation])).rows;
+    expect(rotatedTies).toHaveLength(2);
+    for (const row of rotatedTies) {
+      expect(row.encrypted_content.description.keyVersion).toBe("v2");
+      expect(revealRow("member_accommodation_requests", row, next).description)
+        .toBe(row.organization_id === org ? "Synthetic legacy confidential detail" : "Synthetic second organization detail");
+    }
     const moved = (await client.query("select f.*,c.organization_id from public.member_case_files f join public.member_cases c on c.id=f.case_id where f.id=$1",[file])).rows[0];
     expect(moved.encrypted_content.payload).toEqual(row.encrypted_content.payload);
     expect(decryptCaseDocument(stored,moved,next).equals(plaintext)).toBe(true);

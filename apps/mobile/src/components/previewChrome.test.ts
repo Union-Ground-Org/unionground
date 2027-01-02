@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 function walkSources(directory: string, found: string[] = []): string[] {
@@ -76,6 +77,53 @@ function discoverTextInputFiles(): string[] {
   return discovered.sort();
 }
 
+function isVoidType(node: ts.TypeNode | undefined): boolean {
+  return node?.kind === ts.SyntaxKind.VoidKeyword;
+}
+
+function isPromiseVoid(node: ts.TypeNode | undefined): boolean {
+  if (!node || !ts.isTypeReferenceNode(node) || !ts.isIdentifier(node.typeName) || node.typeName.text !== 'Promise') return false;
+  const args = node.typeArguments;
+  return Boolean(args && args.length === 1 && isVoidType(args[0]));
+}
+
+function isOptionalRefusalCallback(member: ts.TypeElement): boolean {
+  if (!ts.isPropertySignature(member) || !member.questionToken || !member.type) return false;
+  if (!ts.isIdentifier(member.name) || member.name.text !== 'onRefusal') return false;
+  if (!ts.isFunctionTypeNode(member.type) || member.type.parameters.length !== 1 || !isVoidType(member.type.type)) return false;
+  const errorParam = member.type.parameters[0];
+  return Boolean(errorParam && !errorParam.dotDotDotToken && !errorParam.questionToken && errorParam.type?.kind === ts.SyntaxKind.UnknownKeyword);
+}
+
+// #14483 extended AppContextValue.refreshChapterMemberships with an optional
+// refusal callback (`options?: { onRefusal?: (error: unknown) => void }`).
+// Keep both the options parameter and its callback optional so zero-argument
+// callers (ChapterRail, FeatureScreen, seniority) remain valid.
+function hasRefreshChapterMembershipsSignature(sourceText: string, fileName = 'AppProvider.tsx'): boolean {
+  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let matched = false;
+  const visit = (node: ts.Node) => {
+    if (matched) return;
+    if (ts.isTypeAliasDeclaration(node) && node.name.text === 'AppContextValue' && ts.isTypeLiteralNode(node.type)) {
+      for (const member of node.type.members) {
+        if (!ts.isMethodSignature(member) || member.questionToken || !ts.isIdentifier(member.name) || member.name.text !== 'refreshChapterMemberships') continue;
+        if (!isPromiseVoid(member.type) || member.parameters.length !== 1) continue;
+        const optionsParam = member.parameters[0];
+        if (!optionsParam || !optionsParam.questionToken || optionsParam.dotDotDotToken) continue;
+        if (!optionsParam.type || !ts.isTypeLiteralNode(optionsParam.type)) continue;
+        const optionMembers = optionsParam.type.members;
+        if (optionMembers.length === 0) continue;
+        const allOptional = optionMembers.every((entry) => ts.isPropertySignature(entry) && Boolean(entry.questionToken));
+        const hasOnRefusal = optionMembers.some((entry) => isOptionalRefusalCallback(entry));
+        if (allOptional && hasOnRefusal) matched = true;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return matched;
+}
+
 describe('sample-only preview chrome', () => {
   it('keeps the unlocked-demo banner off every screen (owner request 2026-08-19)', () => {
     const screen = readFileSync(fileURLToPath(new URL('./ui.tsx', import.meta.url)), 'utf8');
@@ -88,8 +136,8 @@ describe('sample-only preview chrome', () => {
 
   it('keeps the SAMPLE boundary visible in the persistent preview hat pill', () => {
     const switcher = readFileSync(fileURLToPath(new URL('./HatSwitcher.tsx', import.meta.url)), 'utf8');
-    expect(switcher).toContain('PREVIEW · {current.label}');
-    expect(switcher).toContain('PREVIEW demo, switch role');
+    expect(switcher).toContain('{modeLabel} · {catalogLabel(current.label)}');
+    expect(switcher).toContain('Demo, switch role');
     expect(switcher).toContain('adjustsFontSizeToFit');
     expect(switcher).toContain('maxFontSizeMultiplier={1.4}');
     expect(switcher).toContain('minimumFontScale={0.7}');
@@ -145,10 +193,12 @@ describe('sample-only preview chrome', () => {
     const membershipRead = refreshBlock.indexOf('await withProviderReadDeadline(loadMobileChapterMemberships(');
     expect(membershipRead).toBeGreaterThanOrEqual(0);
     expect(membershipRead).toBeLessThan(refreshBlock.indexOf('membershipRequest.current !== request'));
-    expect(refreshBlock).toContain('if (previousSelected !== null && nextSelected !== previousSelected) {');
+    // #14298: a confirmed first chapter after a confirmed no-chapter list also
+    // resets and reloads (behaviour in state/chapterRailMemberships.test.ts).
+    expect(refreshBlock).toContain('if ((previousSelected !== null && nextSelected !== previousSelected) || firstChapterConfirmed) {');
     expect(refreshBlock).toContain('liveChannelStore.resetForSession();');
     expect(refreshBlock.indexOf('setDashboard(null)')).toBeLessThan(refreshBlock.indexOf('await fetchDashboard(session)'));
-    expect(provider).toContain('refreshChapterMemberships(): Promise<void>;');
+    expect(hasRefreshChapterMembershipsSignature(provider, 'apps/mobile/src/state/AppProvider.tsx')).toBe(true);
     const rail = readFileSync(fileURLToPath(new URL('./ChapterRail.tsx', import.meta.url)), 'utf8');
     expect(rail).toContain('refreshChapterMemberships, setChapterPinned, switchChapter } = useApp()');
     // Opening refreshes and their request counts execute against the real
@@ -156,8 +206,53 @@ describe('sample-only preview chrome', () => {
     // old dependency array here would require the membership read loop.
     // A refused switch re-reads the active-membership list, so the row the
     // server no longer honors leaves the rail immediately.
-    expect(rail).toMatch(/\} catch \(nextError\) \{[\s\S]*?refreshChapterMemberships\(\)\.catch\(\(\) => undefined\);\s*setActionError\(nextError instanceof Error/);
-    expect(rail).toMatch(/\} catch \{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*refreshChapterMemberships\(\)\.catch\(\(\) => undefined\);\s*setActionError\('The campaign pin could not be changed/);
+    expect(rail).toMatch(/\} catch \{[\s\S]*?readList\(\);\s*setActionError\(liveLabel\("We couldn't switch/);
+    expect(rail).toMatch(/\} catch \{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*readList\(\);\s*setActionError\(liveLabel\("We couldn't change the campaign pin/);
+    // readList reads it through the provider and says when it could not (state/chapterListSecondStep.screen.test.tsx).
+    expect(rail).toMatch(/const readList = useCallback\(\(\) => \{[\s\S]*?refreshMembershipsRef\.current\(\)\.then\(/);
+  });
+
+  it('rejects refreshChapterMemberships signatures that drop zero-arg support or the optional refusal callback', () => {
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }): Promise<void>; };',
+    )).toBe(true);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = {\n  refreshChapterMemberships(\n    options?: {\n      silent?: boolean;\n      onRefusal?: (err: unknown) => void;\n    },\n  ): Promise<void>;\n};',
+    )).toBe(true);
+
+    // Negative controls: required options/properties break zero-arg callers.
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options: { onRefusal?: (error: unknown) => void }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { onRefusal: (error: unknown) => void }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void; force: boolean }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }, extra?: boolean): Promise<void>; };',
+    )).toBe(false);
+
+    // Negative controls: missing refusal callback, wrong return, optional method, or wrong type/comment.
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { silent?: boolean }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }): void; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { refreshChapterMemberships?(options?: { onRefusal?: (error: unknown) => void }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type Other = { refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }): Promise<void>; };',
+    )).toBe(false);
+    expect(hasRefreshChapterMembershipsSignature(
+      'type AppContextValue = { /* refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }): Promise<void>; */ };',
+    )).toBe(false);
   });
 
   it('uses UUIDs for SAMPLE conversations and keeps preview sign-out recoverable', () => {
@@ -229,26 +324,24 @@ describe('sample-only preview chrome', () => {
     expect(offenders, 'keyboardAppearance must read theme.appearance, never a literal').toEqual([]);
   });
 
-  it('keeps the shortcut deck, organizing work widgets, overlay drawers, and one palette for every hat', () => {
+  it('keeps the shortcut deck, the overlay drawer, and one palette for every hat', () => {
     const theme = readFileSync(fileURLToPath(new URL('../theme/ThemeProvider.tsx', import.meta.url)), 'utf8');
     const home = readFileSync(fileURLToPath(new URL('../../app/(tabs)/home.tsx', import.meta.url)), 'utf8');
     const carousel = readFileSync(fileURLToPath(new URL('./HomeCarousel.tsx', import.meta.url)), 'utf8');
     const deck = readFileSync(fileURLToPath(new URL('./FunctionDeck.tsx', import.meta.url)), 'utf8');
     expect(deck).toContain('railCircle');
     expect(deck).toContain('Shortcuts');
-    const widgets = readFileSync(fileURLToPath(new URL('./WorkWidgets.tsx', import.meta.url)), 'utf8');
-    expect(widgets).toContain('moveVisibleWidgetKey');
-    expect(widgets).toContain('widgetSourceFor');
     expect(home).toContain('<HomeCarousel');
-    expect(carousel).toContain('workItemsForHat(previewHat)');
+    expect(carousel).not.toContain('workItemsForHat');
     expect(carousel).not.toContain('<CompassPanel');
     expect(carousel).toContain("pointerEvents={activeDrawer === 'features' ? 'auto' : 'none'}");
     expect(carousel).toContain("zIndex: visibleDrawer === 'features' ? 1 : 0");
-    expect(carousel).toContain("zIndex: visibleDrawer === 'work' ? 1 : 0");
+    expect(carousel).not.toContain("visibleDrawer === 'work'");
     // Full-surface pan (Pixel 10a): edge-only arming sat inside Android's
-    // system back band, so the drawers arm on any decisively horizontal drag.
+    // system back band, so All features arms on any decisively horizontal drag
+    // toward the right; toward the left it reaches Compass.
     expect(carousel).not.toContain('EDGE_PAN_WIDTH');
-    expect(carousel).toContain('Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.15');
+    expect(carousel).toContain('if (Math.abs(gesture.dx) <= Math.abs(gesture.dy) * 1.15) return false;');
     expect(carousel).toContain('shortcutScope=');
     expect(deck).toContain('`${SHORTCUT_STORE_KEY}.${shortcutScope}`');
     // Union Ground wears one palette on every hat: no hat pins a theme.

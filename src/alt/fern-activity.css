@@ -1,0 +1,260 @@
+.sg-app[data-fern-layout] .ug-alt-updates-hero {
+  padding-block: 0;
+  background: transparent;
+}
+
+.sg-app[data-fern-layout] .ug-updates-intro,
+.sg-app[data-fern-layout] .bevoice-screen > .bevoice-hero {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 8px;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .ug-updates-intro :is(h1, .ug-accent),
+.sg-app[data-fern-layout] .bevoice-screen > .bevoice-hero h1 {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+
+.sg-app[data-fern-layout] .ug-updates-intro :is(.ug-lede, .ug-crumbs, .ug-crumbs a),
+.sg-app[data-fern-layout] .bevoice-hero .bevoice-ph__sub {
+  margin-block: 0;
+  color: var(--sg-light-brand-tint-2);
+  font: 500 14px/1.55 var(--sg-font-family-body);
+}
+
+.sg-app[data-fern-layout] .ug-updates-intro .ug-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.sg-app[data-fern-layout] .ug-updates-intro .ug-crumbs a:focus-visible {
+  outline: 3px solid var(--sg-light-on-primary);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .fern-activity-figures {
+  max-width: 100%;
+  margin-block: 4px 0;
+}
+
+.sg-app[data-fern-layout] .fern-activity-figures > div {
+  display: grid;
+  gap: 4px;
+  padding: 10px 15px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .fern-activity-figures dt { font-size: 12px; font-weight: 700; }
+.sg-app[data-fern-layout] .fern-activity-figures dd {
+  margin: 0;
+  font: 800 28px/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .ug-updates-filters {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 14px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .ug-updates-filters :is(.ug-toolbar, .ug-alt-updates-chips) { margin: 0; }
+.sg-app[data-fern-layout] .ug-updates-filters :is(.ug-seg, .ug-chips) { flex-wrap: wrap; gap: 6px; }
+.sg-app[data-fern-layout] .ug-updates-filters .ug-search-in {
+  min-width: 0;
+  min-height: 48px;
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+}
+.sg-app[data-fern-layout] .ug-updates-filters .ug-search-in input {
+  min-width: 0;
+  min-height: 48px;
+  color: var(--sg-light-ink);
+}
+.sg-app[data-fern-layout] .ug-updates-filters .ug-search-in input::placeholder { color: var(--sg-light-ink-2); opacity: 1; }
+.sg-app[data-fern-layout] .ug-updates-filters :is(.ug-seg button, .ug-chip) {
+  min-height: 48px;
+  min-width: 48px;
+  max-width: 100%;
+  border-radius: var(--sg-radius-pill);
+  white-space: normal;
+}
+
+/* Pill buttons and tabs are the workspace layout's own shape; in this theme they take the 10px
+   control corner. */
+.sg-app[data-fern-layout] .ug-updates-filters .ug-seg button {
+  border-radius: var(--sg-corner-control);
+}
+.sg-app[data-fern-layout] .ug-updates-filters :is(.ug-seg button, .ug-chip)[aria-pressed="true"] {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev {
+  min-width: 0;
+  max-width: 100%;
+  padding: clamp(16px, 2vw, 24px);
+  overflow-wrap: anywhere;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev:hover,
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev:active { background: var(--sg-light-canvas); transform: none; }
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-who .ug-av { background: var(--sg-light-brand-tint); color: var(--sg-light-brand-deep); }
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-who b { color: var(--sg-light-ink); }
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-who span,
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-meta div { color: var(--sg-light-ink-2); }
+.sg-app[data-fern-layout] .ug-alt-updates .ug-ev-kind .ug-tag { text-transform: none; letter-spacing: normal; }
+.sg-app[data-fern-layout] .ug-alt-updates .ug-alt-updates-more button { min-height: 48px; }
+
+.sg-app[data-fern-layout] .bevoice-screen {
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .bevoice-screen > .bevoice-hero {
+  box-sizing: border-box;
+  width: 100%;
+  margin-inline: 0;
+}
+
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 0 0;
+}
+
+.sg-app[data-fern-layout] .bevoice-screen :is(.bevoice-composer, .bevoice-cardgroup, .bevoice-steward, .bevoice-asks, .bevoice-weekly, .bevoice-empty) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-cardgroup { padding: 16px; }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-how { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 10px;
+  border: 0;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-canvas);
+}
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-card__icon { grid-row: span 2; margin: 0; color: var(--sg-light-brand-text); }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-card__body { grid-column: 2; }
+.sg-app[data-fern-layout] .bevoice-screen :is(.bevoice-kicker, .bevoice-scope__label, .bevoice-asks__chip, .bevoice-asks__head) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.sg-app[data-fern-layout] .bevoice-screen :is(.bevoice-composer__title, .bevoice-weekly__head h2, .bevoice-asks__head, .bevoice-steward__title) {
+  font-size: 17px;
+  line-height: 1.3;
+}
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-composer__input { min-height: 118px; }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-composer__input,
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-weekly__form input,
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-weekly__form textarea {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-sm);
+}
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-weekly__form p[role="alert"] { color: var(--sg-light-danger); }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-weekly__head { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-asks__row { flex-wrap: wrap; }
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-body button { min-height: 48px; min-width: 48px; max-width: 100%; white-space: normal; }
+
+.sg-app[data-fern-layout] .ug-updates-filters :is(button, input):focus-visible,
+.sg-app[data-fern-layout] .ug-alt-updates button:focus-visible,
+.sg-app[data-fern-layout] .bevoice-screen .bevoice-body :is(button, a, input, textarea):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+@container (min-width: 720px) {
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-body {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  }
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-body > :not(.bevoice-composer, .bevoice-cardgroup, .bevoice-steward) {
+    grid-column: 1 / -1;
+  }
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-steward:not(:has(+ .bevoice-steward)):not(.bevoice-steward + .bevoice-steward),
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-cardgroup:not(.bevoice-composer + .bevoice-cardgroup) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .ug-updates-intro,
+  .sg-app[data-fern-layout] .ug-updates-filters,
+  .sg-app[data-fern-layout] .ug-alt-updates .ug-ev-grid,
+  .sg-app[data-fern-layout] .bevoice-screen > .bevoice-hero,
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-body {
+    animation: fern-activity-rise 220ms ease-out both;
+  }
+  .sg-app[data-fern-layout] .ug-updates-filters,
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-body { animation-delay: 35ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-app[data-fern-layout] .ug-alt-updates .ug-ev:hover,
+  .sg-app[data-fern-layout] .ug-alt-updates .ug-ev:active { transform: none; }
+  .sg-app[data-fern-layout] .ug-updates-filters :is(button, input),
+  .sg-app[data-fern-layout] .ug-alt-updates .ug-ev,
+  .sg-app[data-fern-layout] .bevoice-screen .bevoice-body button { transition: none; }
+}
+@keyframes fern-activity-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* The "This list shows up to …" caption sits
+   directly in the asks card, so it takes the head's and rows' 16px inset
+   instead of starting at the card's edge. Both themes. */
+.bevoice-asks > .bevoice-asks__meta { padding-inline: 16px; }
+
+/* Both themes: the weekly question's footer was a space-between
+   row, so the length rule sat at the left and Submit question, with its
+   reason under it, floated at the right edge. The footer now reads down the
+   form's left edge: the rule, then the button with its reason under it. */
+.bevoice-screen .bevoice-weekly__form > div { flex-direction: column; align-items: flex-start; justify-content: flex-start; }

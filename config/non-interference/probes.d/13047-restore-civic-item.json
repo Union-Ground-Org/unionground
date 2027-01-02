@@ -1,0 +1,11 @@
+{
+  "functions": {
+    "restore_civic_item(p_kind text, p_id uuid)": {
+      "reason": "#13047: a chapter officer (staff in the organization pair, the chapter steward and coordinator) restores the archived campaign of their chapter (batch 35 fixture); the restore is rolled back with the call. Another organization's or another chapter's archived campaign is refused as a missing one is (42501 officers only). tests/civic-archive-db.test.js proves the restore itself, the grade kind and its one-current-grade refusal.",
+      "arguments": {
+        "p_kind": "campaign",
+        "p_id": "@b35__archivedCampaign"
+      }
+    }
+  }
+}

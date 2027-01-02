@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
-import { PersonalReminders } from "../src/features/personalReminders/PersonalReminders.jsx";
+import { RemindersWithClock } from "./fixtures/personalReminderClock.jsx";
 import { AnnouncementReaderSession } from "../src/features/platformAnnouncements/PlatformAnnouncements.jsx";
 import { announcementCopy } from "../src/features/platformAnnouncements/copy.js";
 
@@ -22,7 +22,7 @@ describe("personal reminders", () => {
 
   it("a failed first read says so with Try again, not \"No reminders yet\"", async () => {
     const list = vi.fn().mockImplementationOnce(offline).mockImplementation(() => ({ items: [], nextCursor: null }));
-    wrap(<PersonalReminders client={rpcClient({ list_personal_reminders: list })} />);
+    wrap(<RemindersWithClock client={rpcClient({ list_personal_reminders: list })} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(failed);
     expect(screen.queryByText(none)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -33,7 +33,7 @@ describe("personal reminders", () => {
 
   it("keeps the list on screen when a reread after a cancel fails", async () => {
     const list = vi.fn().mockImplementationOnce(() => ({ items: [reminder], nextCursor: null })).mockImplementation(offline);
-    wrap(<PersonalReminders client={rpcClient({ list_personal_reminders: list, cancel_personal_reminder: () => ({ id: "r1" }) })} />);
+    wrap(<RemindersWithClock client={rpcClient({ list_personal_reminders: list, cancel_personal_reminder: () => ({ id: "r1" }) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel the reminder Friday tally" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(failed);
     expect(screen.getByText("Friday tally")).toBeInTheDocument();
@@ -43,7 +43,7 @@ describe("personal reminders", () => {
   it("two quick Try again presses start one read, pending until it answers", async () => {
     let answer;
     const list = vi.fn().mockImplementationOnce(offline).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
-    wrap(<PersonalReminders client={rpcClient({ list_personal_reminders: list })} />);
+    wrap(<RemindersWithClock client={rpcClient({ list_personal_reminders: list })} />);
     const retry = await screen.findByRole("button", { name: "Try again" });
     act(() => { fireEvent.click(retry); fireEvent.click(retry); });
     expect(list).toHaveBeenCalledTimes(2);
@@ -57,7 +57,7 @@ describe("personal reminders", () => {
     const list = vi.fn().mockImplementationOnce(offline)
       .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
       .mockImplementation(() => ({ items: [], nextCursor: null }));
-    wrap(<PersonalReminders client={rpcClient({ list_personal_reminders: list, save_personal_reminder: () => ({ id: "r2" }) })} />);
+    wrap(<RemindersWithClock client={rpcClient({ list_personal_reminders: list, save_personal_reminder: () => ({ id: "r2" }) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     fireEvent.change(screen.getByLabelText(t("en", "personalReminders.what")), { target: { value: "Shift" } });
     fireEvent.submit(screen.getByLabelText(t("en", "personalReminders.what")).closest("form"));
@@ -70,7 +70,7 @@ describe("personal reminders", () => {
   it("a failed reread after a save is not \"No reminders yet\" (Spanish)", async () => {
     const es = (key) => t("es", `personalReminders.${key}`);
     const list = vi.fn().mockImplementationOnce(() => ({ items: [], nextCursor: null })).mockImplementation(offline);
-    wrap(<PersonalReminders client={rpcClient({ list_personal_reminders: list, save_personal_reminder: () => ({ id: "r2" }) })} />, "es");
+    wrap(<RemindersWithClock client={rpcClient({ list_personal_reminders: list, save_personal_reminder: () => ({ id: "r2" }) })} />, "es");
     expect(await screen.findByText(es("empty"))).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(es("what")), { target: { value: "Turno" } });
     fireEvent.submit(screen.getByLabelText(es("what")).closest("form"));

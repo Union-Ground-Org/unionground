@@ -11,6 +11,7 @@ export {
 } from '../../../../src/features/organizationIntelligence/contract.js';
 export {
   canExportCollectiveActionParticipants,
+  canViewCollectiveActionGoalBreakdown,
   canManageCollectiveActions,
   canWriteOrganizationIntelligence,
   normalizeOrganizationIntelligenceActor,

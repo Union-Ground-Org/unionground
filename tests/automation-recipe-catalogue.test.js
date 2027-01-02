@@ -140,9 +140,9 @@ describe("bilingual recipe discovery", () => {
   it("searches English and Spanish content independently of display locale and ignores accents", () => {
     expect(searchAutomationRecipes({ query: "hearing" }).items.map((entry) => entry.id)).toContain("casework-hearing-preparation");
     expect(searchAutomationRecipes({ query: "apelacion" }).items.map((entry) => entry.id)).toContain("casework-appeal-preparation");
-    expect(searchAutomationRecipes({ query: "  CITA   COMPLETADA " }).items.map((entry) => entry.id)).toContain("completed-appointment-follow-up");
+    expect(searchAutomationRecipes({ query: "  REUNION   INDIVIDUAL COMPLETADA " }).items.map((entry) => entry.id)).toContain("completed-appointment-follow-up");
     expect(searchAutomationRecipes({ query: "bloqueo" }).items.every((entry) => entry.group === "tasks")).toBe(true);
-    expect(AUTOMATION_RECIPE_GROUPS.map((group) => group.label.es)).toContain("Gestión de casos");
+    expect(AUTOMATION_RECIPE_GROUPS.map((group) => group.label.es)).toContain("Seguimiento de asuntos");
   });
 
   it("filters real workflows and returns a useful empty result without showing unrelated recipes", () => {

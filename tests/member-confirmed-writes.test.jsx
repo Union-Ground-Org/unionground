@@ -2,10 +2,7 @@ import { capturedAppClientFixture } from "./helpers/capturedAppClientFixture.js"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
-import { MESSAGE_REACTIONS } from "../src/features/messaging/reactions.js";
-
-const supportGlyph = MESSAGE_REACTIONS.find(entry => entry.kind === "support").glyph;
-
+import { deviceParityValue } from "../src/lib/deviceParity.js";
 
 // Canonical double: tests/helpers/memberBackendHarness.js. These options are
 // the confirmed-writes suite's divergences from session-continuation.
@@ -51,6 +48,7 @@ beforeEach(() => {
     session: { user: backend.user("model-a"), access_token: "model-token" },
     loader: null, pending: [], operations: [], hold: false, holdResource: null, fail: null, canEdit: false, failAfterRightsWrite: false, persistTaskWrites: false, holdReply: false, replyPending: null, subscribers: [], namedSubscribers: {}, feeds: [], liveSequences: new Map(),
     rows: {
+      "rpc:get_member_organization_configuration": { regionalFormats: { country: "US" } },
       "table:member_rights_lessons": [{ id: "lesson", label: "Model lesson", title: "Model lesson", steps: ["One"], order_index: 1 }],
       "table:member_rights_progress": [{ lesson_id: "lesson", completed_steps: [] }],
       "table:member_guide_threads": [{ id: "guide", title: "Retained model conversation" }],
@@ -96,9 +94,9 @@ it.each(['signout-same-user','rapid-a-b-a','rapid-a-b-c'])('superseded Compass s
 it.each([true, false])("combined reaction aggregation, denial and confirmed tombstone survive projections (desktop=%s)", async desktop => {
   const state = backend.state;
   vi.stubGlobal("matchMedia", query => ({ matches: desktop && query.includes("min-width"), media: query, addEventListener() {}, removeEventListener() {} }));
-  const message = { id: "combined-message", conversation_id: "conv", body: "Combined lifecycle content", sender_kind: "member", created_at: "2026-09-06T00:00:00Z" };
+  const message = { id: "combined-message", conversation_id: "conv", user_id: "model-a", body: "Combined lifecycle content", sender_kind: "member", created_at: "2026-09-06T00:00:00Z" };
   const peerReaction = { id: "peer-reaction", actor_id: "model-peer", source_kind: "private", private_message_id: message.id, reaction: "support" };
-  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
+  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
   state.rows["table:member_messages"] = [message];
   state.rows["rpc:list_member_message_reactions"] = [peerReaction];
   let denied = false;
@@ -125,25 +123,25 @@ it.each([true, false])("combined reaction aggregation, denial and confirmed tomb
   render(<App />); await screen.findByRole("heading", { name: /Model/ });
   await flush(() => go("messages"));
   fireEvent.click(await screen.findByRole("button", { name: "Message your committee contact" }));
-  await waitFor(() => expect(document.querySelector(".inbox-reactions")).toHaveTextContent(`${supportGlyph} 1`));
+  expect(await screen.findByRole("button", { name: "Support: 1" })).toHaveTextContent("Support 1");
   // A pending control stays enabled and focusable (#8435); it is ready once
   // it no longer reads as unavailable.
   await waitFor(() => expect(screen.getByRole('button', { name: /^Support:/ })).not.toHaveAttribute('aria-disabled'));
   fireEvent.click(await screen.findByRole('button', { name: /^Support:/ }));
-  await waitFor(() => expect(document.querySelector(".inbox-reactions")).toHaveTextContent(`${supportGlyph} 2`));
+  expect(await screen.findByRole("button", { name: "Support: 2" })).toHaveTextContent("Support 2");
   await flush(() => state.namedSubscribers["member-notifications-model-a"]("SUBSCRIBED"));
   await flush(() => go("today")); await flush(() => go("messages"));
   // A restored count can render before the fresh action-capability response.
   // Keep that gap observable and wait for the actual control to become usable.
   delayActionState = true;
   fireEvent.click(await screen.findByRole("button", { name: "Message your committee contact" }));
-  expect(document.querySelector(".inbox-reactions")).toHaveTextContent(`${supportGlyph} 2`);
+  expect(screen.getByRole("button", { name: "Support: 2" })).toHaveTextContent("Support 2");
   denied = true;
   await waitFor(() => expect(screen.getByRole('button', { name: /^Support:/ })).not.toHaveAttribute('aria-disabled'));
   fireEvent.click(await screen.findByRole('button', { name: /^Support:/ }));
   await waitFor(() => expect(backend.client.rpc.mock.calls.filter(([name]) => name === "toggle_member_message_reaction")).toHaveLength(2));
   await waitFor(() => expect(screen.getByRole("button", { name: "React" })).not.toHaveAttribute("aria-disabled"));
-  expect(document.querySelector(".inbox-reactions")).toHaveTextContent(`${supportGlyph} 2`);
+  expect(screen.getByRole("button", { name: "Support: 2" })).toHaveTextContent("Support 2");
   expect(screen.getByRole("button", { name: "Support: 2" })).toHaveAttribute("aria-pressed", "true");
   await flush(); await flush();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -167,7 +165,7 @@ it.each(["edit", "reply"])("confirmed B04 %s survives failed reads and remount, 
   const state = backend.state;
   state.canEdit = true;
   const original = { id: "action-source", conversation_id: "conv", body: "Original action body", sender_kind: "member", created_at: "2026-09-06T00:00:00Z" };
-  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
+  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
   state.rows["table:member_messages"] = [original];
   const rpc = backend.client.rpc;
   vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
@@ -195,6 +193,78 @@ it.each(["edit", "reply"])("confirmed B04 %s survives failed reads and remount, 
   state.rows["table:member_messages"] = [];
   await act(async () => { await state.loader.loadRoute("messages", { force: true }); });
   await waitFor(() => expect(document.querySelector(".inbox-thread")).not.toHaveTextContent("Confirmed B04 body"));
+});
+
+it.each(["inline", "collapsed", "closing", "closed"])("announces a task archive role refusal exactly once (%s)", async (surface) => {
+  const state = backend.state;
+  vi.stubGlobal("matchMedia", query => ({ matches: query.includes("min-width"), media: query, addEventListener() {}, removeEventListener() {} }));
+  state.rows["table:member_roles"] = [{ role: "steward" }];
+  state.rows["table:chapter_workstreams"] = [{ id: "workstream", name: "General" }];
+  state.rows["table:chapter_tasks"] = [{
+    id: "task", title: "Task with an attached record", chapter_id: "chapter-model",
+    created_by: "model-a", assignee_id: "model-a", workstream: "General", status: "in_progress",
+    created_at: "2026-09-06T12:00:00Z", updated_at: "2026-09-06T12:00:00Z",
+  }];
+  state.rows["table:chapter_task_attachments"] = [{
+    id: "record", task_id: "task", chapter_id: "chapter-model", label: "Meeting record", record_url: "/m/organize",
+  }];
+  const rpc = backend.client.rpc;
+  const reply = Promise.withResolvers();
+  const calls = vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
+    if (name === "remove_chapter_task_attachment") return reply.promise;
+    return rpc(name, args);
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  const { applyDeviceParityState } = await import("../src/lib/deviceParity.js");
+  await flush(() => applyDeviceParityState("app.selectedStaffHat", "steward"));
+  await flush(() => go("tasks"));
+  fireEvent.click(await screen.findByRole("button", { name: "Task with an attached record" }));
+  const attachments = screen.getByRole("button", { name: /Attachments/ });
+  fireEvent.click(attachments);
+  fireEvent.click(screen.getByRole("button", { name: "Archive Meeting record" }));
+  const confirmation = screen.getByRole("group", { name: /^Archive Meeting record\?/ });
+  const confirm = within(confirmation).getByRole("button", { name: "Archive" });
+  confirm.focus();
+  fireEvent.click(confirm);
+
+  const refusal = /Your role does not allow this change/;
+  if (surface === "collapsed") {
+    fireEvent.click(attachments);
+    expect(attachments).toHaveAttribute("aria-expanded", "false");
+  } else if (surface !== "inline") {
+    const backdrop = confirmation.closest(".kan-modal-backdrop");
+    fireEvent.click(screen.getByRole("button", { name: "Close task editor" }));
+    expect(backdrop).toHaveAttribute("data-state", "closing");
+    if (surface === "closed") await waitFor(() => expect(confirmation).not.toBeInTheDocument());
+  }
+  await act(async () => { reply.resolve({ data: null, error: { code: "42501", message: "raw role refusal" } }); });
+  expect(calls.mock.calls.filter(([name]) => name === "remove_chapter_task_attachment")).toEqual([
+    ["remove_chapter_task_attachment", { p_attachment_id: "record" }],
+  ]);
+
+  if (surface !== "inline") {
+    const [notice] = await screen.findAllByText(refusal);
+    const announced = notice.closest('[role="alert"]');
+    expect(announced).not.toBeNull();
+    await waitFor(() => expect(screen.getAllByRole("alert")).toContain(announced));
+    expect(confirmation).not.toContainElement(notice);
+    expect(screen.getAllByText(refusal)).toEqual([notice]);
+    expect(notice).not.toHaveTextContent(/Retry|raw role refusal/);
+    return;
+  }
+
+  const alert = await within(confirmation).findByRole("alert");
+  expect(alert).toHaveTextContent(refusal);
+  expect(alert).not.toHaveTextContent(/Retry|raw role refusal/);
+  expect(within(confirmation).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  const keep = within(confirmation).getByRole("button", { name: "Keep the task" });
+  expect(keep).toHaveFocus();
+  expect(screen.getAllByText(refusal)).toEqual([alert]);
+  fireEvent.click(keep);
+  expect(screen.getByRole("link", { name: "Meeting record" })).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByText(refusal)).not.toBeInTheDocument();
 });
 
 it("confirmed task title survives a failed read and route return, then yields to authority", async () => {
@@ -237,8 +307,8 @@ it("confirmed task title survives a failed read and route return, then yields to
   expect(await screen.findByText("Authoritative replacement")).toBeVisible();
   expect(screen.queryByText("Confirmed task title")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Authoritative replacement" }));
-  fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
-  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove it" }));
+  fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive" }));
   await screen.findByRole("button", { name: "Undo" });
   await waitFor(() => expect(screen.queryByRole("button", { name: "Authoritative replacement" })).toBeNull());
   await flush(() => state.namedSubscribers["member-notifications-model-a"]("SUBSCRIBED"));
@@ -247,6 +317,38 @@ it("confirmed task title survives a failed read and route return, then yields to
   expect(await screen.findByRole("button", { name: "Authoritative replacement" })).toBeVisible();
   await flush(() => state.namedSubscribers["member-notifications-model-a"]("SUBSCRIBED"));
   expect(screen.getByRole("button", { name: "Authoritative replacement" })).toBeVisible();
+});
+
+it("shows a restored task on the active board after the refresh fails", async () => {
+  const state = backend.state;
+  vi.stubGlobal("matchMedia", query => ({ matches: query.includes("min-width"), media: query, addEventListener() {}, removeEventListener() {} }));
+  state.rows["table:member_roles"] = [{ role: "steward" }];
+  state.rows["table:chapter_workstreams"] = [{ id: "workstream", name: "General" }];
+  const task = {
+    id: "restored-task", title: "Field notes", chapter_id: "chapter-model",
+    created_by: "model-a", status: "in_progress", workstream: "General",
+    updated_at: "2026-09-07T01:00:00Z", deleted_at: null,
+  };
+  state.rows["rpc:list_archived_chapter_tasks"] = [{ id: task.id, title: task.title }];
+  state.rows["table:chapter_tasks"] = [];
+  const rpc = backend.client.rpc;
+  vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
+    if (name === "restore_chapter_task") {
+      state.rows["rpc:restore_chapter_task"] = { id: task.id, restored: true, task };
+      state.fail = "table:chapter_tasks";
+    }
+    return rpc(name, args);
+  });
+  render(<App />); await screen.findByRole("heading", { name: /Model/ });
+  const { applyDeviceParityState } = await import("../src/lib/deviceParity.js");
+  await flush(() => applyDeviceParityState("app.selectedStaffHat", "steward"));
+  await flush(() => go("tasks"));
+  fireEvent.click(await screen.findByRole("button", { name: "Archived" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Restore Field notes" }));
+  await screen.findByText("No archived tasks.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to active tasks" }));
+  expect(await screen.findByRole("button", { name: task.title })).toBeVisible();
+  expect(state.loader.failuresForResources(["table:chapter_tasks"])).toHaveLength(1);
 });
 
 it.each([false, true])("confirmed Compass exchange survives failed history (initial failure: %s) and authoritative replacement", async initialFailure => {
@@ -275,24 +377,24 @@ it.each([false, true])("confirmed Compass exchange survives failed history (init
   const retained = await screen.findByRole("dialog", { name: "Union Ground Guide" });
   expect(await within(retained).findAllByText("Saved model answer")).toHaveLength(2);
   state.rows["table:member_guide_threads"] = [{ id: "confirmed-guide", title: "Confirmed Compass question" }];
-  state.rows["table:member_guide_messages"] = [{ id: "authoritative-answer", thread_id: "confirmed-guide", role: "assistant", body: "Authoritative Compass answer" }];
+  state.rows["table:member_guide_messages"] = [{ id: "authoritative-answer", thread_id: "confirmed-guide", role: "assistant", body: "Authoritative Guide answer" }];
   state.fail = null;
   fireEvent.keyDown(window, { key: "Escape" });
   await act(async () => { await state.loader.loadRoute("voice", { force: true }); });
   fireEvent.click([...document.querySelectorAll(".morehub-row")].find(row => row.textContent.includes("Union Ground Guide")));
   const reopened = await screen.findByRole("dialog", { name: "Union Ground Guide" });
-  expect(await within(reopened).findByText("Authoritative Compass answer")).toBeVisible();
+  expect(await within(reopened).findByText("Authoritative Guide answer")).toBeVisible();
   expect(within(reopened).queryByText("Saved model answer")).toBeNull();
   state.rows["table:member_guide_threads"] = []; state.rows["table:member_guide_messages"] = [];
   await act(async () => { await state.loader.loadRoute("voice", { force: true }); });
-  await waitFor(() => expect(within(reopened).queryByText("Authoritative Compass answer")).toBeNull());
+  await waitFor(() => expect(within(reopened).queryByText("Authoritative Guide answer")).toBeNull());
 });
 
 // Round-7 review ordering regressions, using responses frozen at request start.
 it('ordering: confirmed message survives failed read', async () => {
  const state=backend.state;
- state.rows['table:member_conversations']=[{id:'conv',title:'Review Steward',counterpart_name:'Review Steward',counterpart_role:'steward',updated_at:'2026-09-06T00:00:00Z'}];
- state.rows['table:member_messages']=[{id:'old-message',conversation_id:'conv',body:'Existing reply',sender_kind:'steward',sender_name:'Review Steward',created_at:'2026-09-06T00:00:00Z'}];
+ state.rows['table:member_conversations']=[{id:'conv',title:'Review committee member',counterpart_name:'Review committee member',counterpart_role:'steward',updated_at:'2026-09-06T00:00:00Z'}];
+ state.rows['table:member_messages']=[{id:'old-message',conversation_id:'conv',body:'Existing reply',sender_kind:'steward',sender_name:'Review committee member',created_at:'2026-09-06T00:00:00Z'}];
  state.rows['rpc:send_member_message']={messageId:'confirmed-message',awardedPoints:0};
  const rpc=backend.client.rpc;
  vi.spyOn(backend.client,'rpc').mockImplementation((name,args)=>{
@@ -310,7 +412,7 @@ it('ordering: confirmed message survives failed read', async () => {
  await waitFor(()=>expect(state.pending.length).toBeGreaterThan(0));
  const frozen=state.pending.splice(0); state.holdResource=null;
  state.fail='table:member_messages';
- fireEvent.change(document.querySelector('input[name="message"]'),{target:{value:'Confirmed private message'}});
+ fireEvent.change(document.querySelector('textarea[name="message"]'),{target:{value:'Confirmed private message'}});
  fireEvent.submit(document.querySelector('.inbox-composer'));
  await waitFor(()=>expect(state.operations.some(x=>x.resource==='rpc:send_member_message')).toBe(true));
  await waitFor(()=>expect(state.loader.failuresForResources(['table:member_messages'])).toHaveLength(1));
@@ -334,8 +436,8 @@ it('ordering: confirmed message survives failed read', async () => {
 
 it("ordering: confirmed reaction survives failed reads, unrelated projections and remount, then yields to authority", async () => {
   const state = backend.state;
-  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
-  state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review Steward", created_at: "2026-09-06T00:00:00Z" }];
+  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
+  state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review committee member", created_at: "2026-09-06T00:00:00Z" }];
   state.rows["rpc:toggle_member_message_reaction"] = { id: "server-reaction", reacted: true };
   const rpc = backend.client.rpc;
   vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
@@ -375,8 +477,8 @@ it("ordering: confirmed Rights progress persists across navigation and is replac
   render(<App />);
   await screen.findByRole("heading", { name: /Model/ });
   await flush(() => go("rights"));
-  await screen.findByRole("heading", { name: "Learn" });
-  fireEvent.click(document.querySelector(".learn-hero__cta"));
+  await screen.findByRole("heading", { name: "Organizing rights" });
+  fireEvent.click(await screen.findByRole("button", { name: /^(Start|Continue) the walkthrough$/ }));
   state.holdResource="table:member_rights_progress"; let staleRead;
   await flush(()=>{state.loader.invalidateResources([state.holdResource]);staleRead=state.loader.loadRoute("rights");});
   await waitFor(()=>expect(state.pending.length).toBeGreaterThan(0));
@@ -389,8 +491,8 @@ it("ordering: confirmed Rights progress persists across navigation and is replac
   await flush(() => go("today"));
   await screen.findByRole("heading", { name: /Model/ });
   await flush(() => go("rights"));
-  await screen.findByRole("heading", { name: "Learn" });
-  fireEvent.click(document.querySelector(".learn-hero__cta"));
+  await screen.findByRole("heading", { name: "Organizing rights" });
+  fireEvent.click(await screen.findByRole("button", { name: /^(Start|Continue) the walkthrough$/ }));
   expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "true");
   const before = state.operations.length;
   await flush(); await flush();
@@ -400,8 +502,8 @@ it("ordering: confirmed Rights progress persists across navigation and is replac
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(state.loader.inspect().get("table:member_rights_progress")?.status).toBe("loaded"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
-  if (!document.querySelector(".learn-step")) fireEvent.click(document.querySelector(".learn-hero__cta"));
-  expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "false");
+  // The retry alert can clear before the lesson applies the returned progress.
+  await waitFor(() => expect(screen.getByRole("button", { name: "One" })).toHaveAttribute("aria-pressed", "false"));
 });
 
 
@@ -474,24 +576,24 @@ it("ordering: confirmed Compass exchange survives failed history through unrelat
   await flush(() => go("rights")); await flush(() => go("today"));
   expect(within(dialog).getAllByText("Saved model answer")).toHaveLength(1);
   state.rows["table:member_guide_threads"] = [{ id: "confirmed-guide", title: "Confirmed Compass question" }];
-  state.rows["table:member_guide_messages"] = [{ id: "authoritative-answer", thread_id: "confirmed-guide", role: "assistant", body: "Authoritative Compass answer" }];
+  state.rows["table:member_guide_messages"] = [{ id: "authoritative-answer", thread_id: "confirmed-guide", role: "assistant", body: "Authoritative Guide answer" }];
   state.fail = null;
   fireEvent.keyDown(window, { key: "Escape" });
   await act(async () => { await state.loader.loadRoute("voice", { force: true }); });
   fireEvent.click([...document.querySelectorAll(".morehub-row")].find(row => row.textContent.includes("Union Ground Guide")));
   const reopened = await screen.findByRole("dialog", { name: "Union Ground Guide" });
-  expect(await within(reopened).findByText("Authoritative Compass answer")).toBeVisible();
+  expect(await within(reopened).findByText("Authoritative Guide answer")).toBeVisible();
   expect(within(reopened).queryByText("Saved model answer")).toBeNull();
   state.rows["table:member_guide_threads"]=[];state.rows["table:member_guide_messages"]=[];
   await act(async()=>{await state.loader.loadRoute("voice",{force:true});});
-  await waitFor(()=>expect(within(reopened).queryByText("Authoritative Compass answer")).toBeNull());
+  await waitFor(()=>expect(within(reopened).queryByText("Authoritative Guide answer")).toBeNull());
 });
 
 it("reaction retained when the first optional reaction read also failed", async () => {
   const state = backend.state;
   state.fail = "rpc:list_member_message_reactions";
-  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
-  state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review Steward", created_at: "2026-09-06T00:00:00Z" }];
+  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
+  state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review committee member", created_at: "2026-09-06T00:00:00Z" }];
   state.rows["rpc:toggle_member_message_reaction"] = { id: "server-reaction", reacted: true };
   const rpc = backend.client.rpc;
   vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
@@ -516,7 +618,7 @@ it("reaction retained when the first optional reaction read also failed", async 
   state.fail = null;
   state.rows["rpc:list_member_message_reactions"][0].reaction = "like";
   await act(async () => { await state.loader.loadRoute("messages", { force: true }); });
-  await waitFor(() => expect(document.querySelector('.inbox-reactions')?.textContent).toContain("👍 1"));
+  expect(await screen.findByRole("button", { name: "Like: 1" })).toHaveTextContent("Like 1");
   expect(screen.queryByRole("button", { name: "Care: 1" })).toBeNull();
   state.rows["rpc:list_member_message_reactions"] = [];
   await act(async () => { await state.loader.loadRoute("messages", { force: true }); });
@@ -530,8 +632,8 @@ it.each(["send", "mark-read"].flatMap(operation => ["success", "failure"].map(ou
   "$operation preserves the selected thread and next draft through delayed $outcome refresh",
   async ({ operation, outcome }) => {
     const state = backend.state;
-    state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
-    state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review Steward", created_at: "2026-09-06T00:00:00Z" }];
+    state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
+    state.rows["table:member_messages"] = [{ id: "old-message", conversation_id: "conv", body: "Existing reply", sender_kind: "steward", sender_name: "Review committee member", created_at: "2026-09-06T00:00:00Z" }];
     state.rows["rpc:send_member_message"] = { messageId: "confirmed-message", awardedPoints: 0 };
     const rpc = backend.client.rpc;
     vi.spyOn(backend.client, "rpc").mockImplementation((name, args) => {
@@ -545,18 +647,18 @@ it.each(["send", "mark-read"].flatMap(operation => ["success", "failure"].map(ou
     fireEvent.click(open);
     await screen.findAllByText("Existing reply");
     const thread = document.querySelector(".inbox-thread");
-    const composer = document.querySelector('input[name="message"]');
+    const composer = document.querySelector('textarea[name="message"]');
     expect(thread).not.toBeNull();
     if (operation === "send") {
       await flush(); await flush();
       state.holdResource = "table:member_messages";
-      fireEvent.change(document.querySelector('input[name="message"]'), { target: { value: "Confirmed private message" } });
+      fireEvent.change(document.querySelector('textarea[name="message"]'), { target: { value: "Confirmed private message" } });
       fireEvent.submit(document.querySelector(".inbox-composer"));
       await waitFor(() => expect(state.operations.some(item => item.resource === "rpc:send_member_message")).toBe(true));
     }
     await waitFor(() => expect(state.pending.some(item => item.resource === "table:member_messages")).toBe(true));
     expect(document.querySelector(".inbox-thread")).toBe(thread);
-    expect(document.querySelector('input[name="message"]')).toBe(composer);
+    expect(document.querySelector('textarea[name="message"]')).toBe(composer);
     fireEvent.change(composer, { target: { value: "Next unsent draft" } });
     await flush();
     expect(document.querySelector(".inbox-thread")).toBe(thread);
@@ -567,7 +669,7 @@ it.each(["send", "mark-read"].flatMap(operation => ["success", "failure"].map(ou
     await waitFor(() => expect(state.loader.stateForRoute("messages").status).toBe("loaded"));
     await flush(); await flush();
     expect(document.querySelector(".inbox-thread")).toBe(thread);
-    expect(document.querySelector('input[name="message"]')).toBe(composer);
+    expect(document.querySelector('textarea[name="message"]')).toBe(composer);
     expect(composer).toHaveValue("Next unsent draft");
     expect(thread).toHaveTextContent("Existing reply");
     if (operation === "send") expect(thread).toHaveTextContent("Confirmed private message");
@@ -582,7 +684,7 @@ it.each(["messages", "rights"])("%s represents a completed write with no prior s
   const resource = kind === "messages" ? "table:member_messages" : "table:member_rights_progress";
   state.fail = resource;
   if (kind === "rights") state.rows["table:member_rights_lessons"][0].steps = ["One", "Two"];
-  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review Steward", counterpart_name: "Review Steward", counterpart_role: "steward" }];
+  state.rows["table:member_conversations"] = [{ id: "conv", title: "Review committee member", counterpart_name: "Review committee member", counterpart_role: "steward" }];
   state.rows["rpc:send_member_message"] = { messageId: "confirmed-message", awardedPoints: 0 };
   // Start on a route independent of both failed required resources.
   window.history.replaceState({}, "", "/m/events");
@@ -611,8 +713,8 @@ it.each(["messages", "rights"])("%s represents a completed write with no prior s
       fireEvent.click(await screen.findByRole("button", { name: "Message your committee contact" }));
       await waitFor(() => expect(document.querySelector(".inbox-thread")).toHaveTextContent("Confirmed first-read message"));
     } else {
-      await screen.findByRole("heading", { name: "Learn" });
-      fireEvent.click(document.querySelector(".learn-hero__cta"));
+      await screen.findByRole("heading", { name: "Organizing rights" });
+      fireEvent.click(await screen.findByRole("button", { name: /^(Start|Continue) the walkthrough$/ }));
       expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "true");
     }
   };
@@ -716,8 +818,8 @@ it.each([false, true].flatMap(initialFailure => [false, true].map(remove => ({ i
     }
     if (remove) {
       fireEvent.click(await screen.findByRole("button", { name: title }));
-      fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove it" }));
+      fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive" }));
       await screen.findByRole("button", { name: "Undo" });
       expect(state.rows["table:chapter_tasks"]).toEqual([]);
     }
@@ -735,3 +837,90 @@ it.each([false, true].flatMap(initialFailure => [false, true].map(remove => ({ i
     await waitFor(() => expect(screen.queryByRole("button", { name: "Authoritative task" })).toBeNull());
   },
 );
+
+
+it.each([false, true])("gate 13917: peer named-item results respect the sending session (switch account: %s)", async switchAccount => {
+  const state = backend.state;
+  const item = { kind: "task", id: "449532fb-112d-4453-9af4-86601087b877", title: "Private task", status: "open" };
+  const peer = (peerName) => ({ available: true, canRequest: true, incoming: [], outgoing: [], conversations: [{
+    id: "peer-session", peerName, peerInitials: "AP", state: "open", messages: [],
+  }] });
+  state.rows["rpc:list_reward_peer_contact"] = peer("Earlier private contact");
+  state.rows["rpc:list_conversation_named_items"] = { items: [item], nextCursor: null };
+  state.rows["rpc:read_conversation_named_items"] = { cards: [], nextCursor: null };
+  state.holdResource = "rpc:send_conversation_named_item";
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  await flush(() => go("messages"));
+  // At phone width Contacts waits behind More.
+  fireEvent.click(await screen.findByRole("button", { name: /^More in / }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Contacts/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Earlier private contact/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Attach a task or form" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Private task/ }));
+  const box = screen.getByLabelText("Write a private message to a coworker…");
+  fireEvent.change(box, { target: { value: "Earlier account private reply" } });
+  fireEvent.submit(box.closest("form"));
+  await waitFor(() => expect(state.pending.some(row => row.resource === state.holdResource)).toBe(true));
+  const held = state.pending.splice(0);
+  state.holdResource = null;
+  if (switchAccount) {
+    const oldLoader = state.loader;
+    state.rows["rpc:list_reward_peer_contact"] = peer("Current account contact");
+    await flush(() => {
+      state.session = { user: backend.user("model-b"), access_token: "b-token" };
+      state.auth("SIGNED_IN", state.session);
+    });
+    await waitFor(() => expect(state.loader).not.toBe(oldLoader));
+    await waitFor(() => expect(deviceParityValue("messages.peerWorkspace")?.conversations?.[0]?.peerName).toBe("Current account contact"));
+  } else {
+    // Closing a reader keeps a valid same-session confirmation publishable.
+    await flush(() => go("today"));
+  }
+  const message = { id: "late-peer-item", sentByMe: true, body: "Earlier account private reply", createdAt: "2026-12-10T12:00:00Z" };
+  if (!switchAccount) state.rows["rpc:list_reward_peer_contact"].conversations[0].messages = [message];
+  await flush(() => held.forEach(row => row.resolve({ data: { message }, error: null })));
+  await flush();
+  const workspace = deviceParityValue("messages.peerWorkspace");
+  expect(workspace.conversations[0].messages).toEqual(switchAccount ? [] : [message]);
+  expect(workspace.conversations[0].peerName).toBe(switchAccount ? "Current account contact" : "Earlier private contact");
+  if (!switchAccount) return;
+  // Remount Messages from App's projection too, not just the retained store.
+  await flush(() => go("today"));
+  await flush(() => go("messages"));
+  // At phone width Contacts waits behind More.
+  fireEvent.click(await screen.findByRole("button", { name: /^More in / }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Contacts/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Current account contact/ }));
+  await screen.findByLabelText("Write a private message to a coworker…");
+  expect(screen.queryByText(message.body, { selector: ".inbox-msg p" })).toBeNull();
+});
+
+it("gate 13917: a named-item send confirms loader history and preview through later projections",async()=>{
+ const state=backend.state, id="339532fb-112d-4453-9af4-86601087b877";
+ state.rows["table:member_roles"]=[{role:"steward"}];
+ const item={kind:"form",id:"449532fb-112d-4453-9af4-86601087b877",title:"Shared service request",status:"submitted"};
+ const row={id,conversation_id:"conv",user_id:"model-a",sender_kind:"member",body:"Please review the service request",created_at:"2026-09-07T01:00:00Z"};
+ state.rows["table:member_conversations"]=[{id:"conv",title:"Review committee member",counterpart_name:"Review committee member",counterpart_role:"steward"}];
+ state.rows["table:member_messages"]=[{id:"old-message",conversation_id:"conv",body:"Existing reply",sender_kind:"steward",created_at:"2026-09-06T00:00:00Z"}];
+ state.rows["rpc:list_conversation_named_items"]={items:[item],nextCursor:null};
+ state.rows["rpc:read_conversation_named_items"]={cards:[{messageId:id,item}],nextCursor:null};
+ state.rows["rpc:send_conversation_named_item"]={message:row};
+ const rpc=backend.client.rpc;vi.spyOn(backend.client,"rpc").mockImplementation((name,args)=>{if(name==="send_conversation_named_item")state.rows["table:member_messages"].push(row);return rpc(name,args);});
+ render(<App/>);await screen.findByRole("heading",{name:/Model/});
+ await flush(()=>go("messages"));await waitFor(()=>expect(state.loader.stateForRoute("messages").status).toBe("loaded"));
+ fireEvent.click(await screen.findByRole("button",{name:"Message your committee contact"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Attach a task or form"}));
+ fireEvent.click(await screen.findByRole("button",{name:/Shared service request/}));
+ fireEvent.change(document.querySelector('textarea[name="message"]'),{target:{value:row.body}});
+ fireEvent.submit(document.querySelector(".inbox-composer"));
+ await waitFor(()=>expect(state.operations.some(x=>x.resource==="rpc:send_conversation_named_item")).toBe(true));
+ expect(backend.client.rpc).toHaveBeenCalledWith("send_conversation_named_item",expect.objectContaining({p_selected_hat:"member"}));
+ await waitFor(()=>expect(document.querySelector(".inbox-send")).not.toBeDisabled());
+ expect(document.querySelector(".inbox-thread")).toHaveTextContent(row.body);
+ await flush(()=>state.namedSubscribers["member-notifications-model-a"]("SUBSCRIBED"));
+ expect(document.querySelector(".inbox-thread")).toHaveTextContent(row.body);
+ await flush(()=>go("today"));await screen.findByRole("heading",{name:/Model/});
+ await flush(()=>go("messages"));fireEvent.click(await screen.findByRole("button",{name:"Message your committee contact"}));
+ expect(document.querySelector(".inbox-thread")).toHaveTextContent(row.body);
+});

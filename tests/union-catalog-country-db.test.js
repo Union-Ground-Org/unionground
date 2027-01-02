@@ -94,6 +94,93 @@ live("country-aware catalog persistence and readers", () => {
     expect(old.rows.length).toBeGreaterThan(0);
   });
 
+  it("returns only published map fields, separating area, national and unlocated records", async () => {
+    const query = "select public.get_union_catalog_map($1,$2,$3) as value";
+    await client.query("savepoint map_fixture");
+    try {
+      await client.query("update private.catalog_organizations set latitude = 45.42, longitude = -75.69, geo_precision = 'city' where catalog_key = $1", [sampleKey("CA")]);
+      await client.query("update private.catalog_organizations set tier = 'local' where catalog_key = any($1)", [[sampleKey("MX"), sampleKey("CW")]]);
+      await client.query("update private.catalog_organizations set tier = 'national' where catalog_key = $1", [sampleKey("BR")]);
+      const ca = await asRole("anon", query, ["canada", null, null]);
+      expect(ca).toMatchObject({ available: true, release: combined.manifest.label, buckets: [], next: null });
+      expect(ca.pins).toEqual([[sampleKey("CA"), "Example CA Workers", "CA", "CA-ON", -75.69, 45.42,
+        "city", true, "official_site", "2026-11-12"]]);
+      const america = await asRole("anon", query, ["americas", null, null]);
+      expect(america.buckets).toEqual(expect.arrayContaining([
+        ["MX", "MX-JAL", "region", 1, 1],
+        ["BR", null, "national", 1, 1],
+        ["CW", null, "unlocated", 1, 1],
+      ]));
+      expect(JSON.stringify(america)).not.toContain("https://");
+      expect(await asRole("anon", query, ["canada", sampleKey("CA"), "stale-release"])).toEqual({ available: false });
+      await expect(asRole("anon", query, ["other", null, null])).rejects.toMatchObject({ code: "22023" });
+      await expect(asRole("anon", query, ["us", null, "invalid"])).rejects.toMatchObject({ code: "22023" });
+    } finally {
+      await client.query("rollback to savepoint map_fixture");
+      await client.query("release savepoint map_fixture");
+    }
+  });
+
+  it("searches document listings by words, kind and place, with links only for members (#15382)", async () => {
+    const query = "select public.search_union_catalog_documents($1,$2,$3,$4,$5) as value";
+    await client.query("savepoint document_search");
+    try {
+      const visitor = await asRole("anon", query, ["governing document", null, "CA", null, 1]);
+      expect(visitor).toMatchObject({ available: true, release: combined.manifest.label, documentLinks: "members", page: 1, pageSize: 20, total: 1 });
+      expect(visitor.rows).toEqual([expect.objectContaining({ kind: "bylaws", title: "Example governing document", url: null, urlHost: null,
+        organization: expect.objectContaining({ key: sampleKey("CA"), country: "CA" }) })]);
+      expect(JSON.stringify(visitor)).not.toContain("bylaws.pdf");
+      const member = await asRole("authenticated", query, ["governing document", null, "CA", null, 1], true);
+      expect(member).toMatchObject({ documentLinks: "included", total: 1 });
+      expect(member.rows[0]).toMatchObject({ url: "https://sampleca.example/bylaws.pdf", urlHost: "sampleca.example" });
+
+      const kinds = await asRole("anon", query, [null, "bylaws", null, null, 1]);
+      expect(kinds.total).toBeGreaterThanOrEqual(AMERICAS_COUNTRIES.length);
+      expect(kinds.rows.every((row) => row.kind === "bylaws" && row.url === null)).toBe(true);
+      expect((await asRole("anon", query, [null, "contract", "CA", null, 1])).total).toBe(0);
+
+      // A link inside a title is never searchable and a visitor reads only its site.
+      await client.query("update private.catalog_documents set title = 'Master agreement https://sampleca.example/hidden-path/terms.pdf' where catalog_key = $1", [sampleKey("CA")]);
+      for (const role of ["anon", "authenticated"]) {
+        expect((await asRole(role, query, ["hidden path", null, "CA", null, 1], role === "authenticated")).total, role).toBe(0);
+      }
+      const titled = await asRole("anon", query, ["master agreement", null, "CA", null, 1]);
+      expect(titled.total).toBe(1);
+      expect(JSON.stringify(titled)).not.toContain("hidden-path");
+
+      // Scheme-free, percent-encoded and entity-encoded links are set aside too, and a title the display
+      // scrub hides (a phone number) offers no words at all.
+      for (const [title, hidden, kept] of [
+        ["Side letter sampleca.example/secretpath/terms.pdf", "secretpath", "side letter"],
+        ["Wage table https%3A%2F%2Fsampleca.example%2Fpercentpath", "percentpath", "wage table"],
+        ["Overtime memo https&#58;//sampleca.example/entitypath", "entitypath", "overtime memo"],
+        ["Steward Jamie call 802-555-0147", "jamie", null],
+        ["https://sampleca.example/forms/\nsteward-casey-grievance.pdf", "casey", null],
+      ]) {
+        await client.query("update private.catalog_documents set title = $2 where catalog_key = $1", [sampleKey("CA"), title]);
+        for (const role of ["anon", "authenticated"]) {
+          expect((await asRole(role, query, [hidden, null, "CA", null, 1], role === "authenticated")).total, `${role} ${hidden}`).toBe(0);
+        }
+        if (kept) expect((await asRole("anon", query, [kept, null, "CA", null, 1])).total, kept).toBe(1);
+      }
+
+      // A document whose own title holds the words comes before one that matches only by its union's name.
+      await client.query("update private.catalog_documents set title = 'Workers handbook' where catalog_key = $1", [sampleKey("BR")]);
+      const ranked = await asRole("anon", query, ["workers", null, null, null, 1]);
+      expect(ranked.total).toBeGreaterThan(1);
+      expect(ranked.rows[0].organization.key).toBe(sampleKey("BR"));
+
+      for (const args of [["a", null, null, null, 1], [null, null, null, null, 1], ["!!", null, null, null, 1], [null, "memo", null, null, 1],
+        [null, "form", null, "NY", 1], [null, "form", "US", "New York", 1], [null, "form", "ZZ", null, 1], [null, "form", null, null, 41],
+        ["bad\u0001query", null, null, null, 1]]) {
+        await expect(asRole("anon", query, args), JSON.stringify(args)).rejects.toMatchObject({ code: "22023" });
+      }
+    } finally {
+      await client.query("rollback to savepoint document_search");
+      await client.query("release savepoint document_search");
+    }
+  });
+
   it("updates locale through every upsert, coverage rebuild and both research tables", async () => {
     const update = structuredClone(combined);
     update.manifest.label = update.release.label = "20261112-52";

@@ -107,8 +107,8 @@ describe("POST /api/intake-review", () => {
     expect((await run(handler, request({ action: "summary" }, { headers: { host: PORTAL_HOST, origin: "https://evil.example", authorization: `Bearer ${AAL2}` } }))).status).toBe(403);
     expect((await run(handler, request({ action: "summary" }, { method: "GET" }))).status).toBe(405);
     expect((await run(handler, request({ action: "summary" }, { url: "/api/intake-review?x=1" }))).status).toBe(400);
-    expect(await run(handler, request({ action: "summary" }, { headers: { host: SAMPLE_HOST, authorization: `Bearer ${AAL2}` } })))
-      .toMatchObject({ status: 404, body: { error: "not-available" } });
+    expect(await run(handler, request({ action: "summary" }, { headers: { host: "unionground.invalid", origin: "https://unionground.invalid", authorization: `Bearer ${AAL2}` } })))
+      .toMatchObject({ status: 403, body: { error: "untrusted-origin" } });
     expect(fetcher).not.toHaveBeenCalled();
   });
 

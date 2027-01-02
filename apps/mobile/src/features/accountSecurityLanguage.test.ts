@@ -12,6 +12,9 @@ import type { SignOutFailureKind, SignOutScope } from '../services/signOutFailur
 const state = vi.hoisted(() => ({
   language: 'es' as 'en' | 'es',
   platform: 'ios',
+  announce: vi.fn<(message: string) => void>(),
+  announceWithOptions: vi.fn<(message: string, options: { queue: boolean }) => void>(),
+  sessionPinRestrictionConfirmed: false,
   sessions: vi.fn(),
   signOut: vi.fn(async () => undefined),
   deleteAccount: vi.fn(async () => undefined),
@@ -22,12 +25,16 @@ const state = vi.hoisted(() => ({
   // The shared Button's own press handler, by label, so a test can call it as a stray press would.
   presses: new Map<string, () => void>(),
 }));
-type HostProps = { children?: ReactNode; accessibilityLabel?: string; accessibilityHint?: string };
+type HostProps = { children?: ReactNode; accessibilityLabel?: string; accessibilityHint?: string; accessibilityLiveRegion?: 'polite' };
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true }));
 vi.mock('react-native', () => {
-  const Host = ({ children, accessibilityLabel }: HostProps) => h('div', { 'aria-label': accessibilityLabel }, children);
+  const Host = ({ children, accessibilityLabel, accessibilityLiveRegion }: HostProps) =>
+    h('div', { 'aria-label': accessibilityLabel, 'aria-live': accessibilityLiveRegion }, children);
   return {
+    AccessibilityInfo: { announceForAccessibility: state.announce, announceForAccessibilityWithOptions: state.announceWithOptions },
     Platform: { get OS() { return state.platform; } }, StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
-    View: Host, Text: Host,
+    View: Host, Text: Host, Pressable: Host,
     TextInput: ({ accessibilityLabel, placeholder, value, onChangeText }: { accessibilityLabel?: string; placeholder?: string; value?: string; onChangeText?: (text: string) => void }) =>
       h('input', { 'aria-label': accessibilityLabel, placeholder, value, onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value) }),
   };
@@ -35,10 +42,11 @@ vi.mock('react-native', () => {
 vi.mock('../components/ui', () => {
   const Host = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
-    Card: Host, Body: Host, Heading: Host, Group: Host, GroupRow: Host,
-    Button: ({ label, disabled, disabledReason, onPress }: { label: string; disabled?: boolean; disabledReason?: string; onPress?: () => void }) => {
+    Card: Host, Heading: Host, Group: Host, GroupRow: Host,
+    Body: ({ children, accessibilityRole }: HostProps & { accessibilityRole?: string }) => h('div', { role: accessibilityRole }, children),
+    Button: ({ label, disabled, busy, disabledReason, onPress }: { label: string; disabled?: boolean; busy?: boolean; disabledReason?: string; onPress?: () => void }) => {
       if (onPress) state.presses.set(label, onPress);
-      return h('button', { disabled, 'data-disabled-reason': disabledReason || undefined, onClick: onPress }, label);
+      return h('button', { disabled: disabled || busy, 'data-disabled-reason': disabled && !busy ? disabledReason : undefined, onClick: onPress }, label);
     },
   };
 });
@@ -58,7 +66,7 @@ vi.mock('../services/supabase', () => ({
 vi.mock('../state/AppProvider', () => ({
   useApp: () => ({
     memberLanguage: state.language, dashboard: null, mode: 'authenticated', session: { user: { id: 'member-1', email: 'member@example.test', factors: [] }, access_token: 'a' },
-    sessionRestricted: false, sampleHat: null, liveSampleBackend: false, signOut: state.signOut, signOutError: state.signOutError, signOutBusy: false,
+    sessionRestricted: false, sessionPinRestrictionConfirmed: state.sessionPinRestrictionConfirmed, sampleHat: null, liveSampleBackend: false, signOut: state.signOut, signOutError: state.signOutError, signOutBusy: false,
     sampleEntryBusy: false, retrySessionAuthentication: vi.fn(async () => true), deleteAccount: state.deleteAccount,
     updatePassword: state.updatePassword, stepUpWithPassword: state.stepUpWithPassword,
   }),
@@ -80,6 +88,7 @@ const es = (english: string): string => {
 let root: Root; let container: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  state.sessionPinRestrictionConfirmed = false;
   state.language = 'es'; state.signOutError = null; state.proof = 'current'; vi.clearAllMocks();
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
@@ -97,6 +106,7 @@ const type = async (label: string, value: string) => {
   await act(async () => { setter?.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
 };
 const ROW: MemberSessionRow = { handle: 'a'.repeat(64), deviceLabel: 'apple_mobile', browserLabel: 'safari', current: true, createdAt: null, lastActiveAt: '2026-11-11T17:00:00Z' };
+
 
 describe.each(['ios', 'android'])('Account security in the saved worker language on %s', (platform) => {
   beforeEach(() => { state.platform = platform; });
@@ -119,16 +129,43 @@ describe.each(['ios', 'android'])('Account security in the saved worker language
     await act(async () => button(es('Permanently delete my account')).click());
     expect(state.deleteAccount).toHaveBeenCalledTimes(1);
     expect(button(es('Permanently delete my account')).disabled).toBe(true);
-    expect(reason()).toBeNull();
+    expect(reason()).toBe('Cierra la sesión para revisar tu cuenta. No vuelvas a enviar la solicitud.');
+  });
+
+  // A failure the card does not know proves nothing about the account.
+  it.each<['en' | 'es', string]>([['en', 'something new'], ['es', 'something new'], ['en', 'unauthenticated'], ['es', 'unauthenticated']])('in %s never calls the account not deleted for the failure "%s", and takes no second press', async (language, code) => {
+    state.language = language;
+    const say = (english: string) => language === 'es' ? es(english) : english;
+    state.deleteAccount.mockRejectedValueOnce(new Error(code));
+    await act(async () => root.render(h(NativeAccountDeletion)));
+    await act(async () => button(say('Delete my account')).click());
+    await type(say('Type DELETE MY ACCOUNT to confirm'), 'DELETE MY ACCOUNT');
+    await act(async () => button(say('Permanently delete my account')).click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(say('We could not confirm whether deletion finished. Do not submit it again. Sign out, then try signing in to check your account, or use Help and support below.'));
+    expect(container.textContent).not.toContain(say('Your account was not deleted. Try again when your connection is available.'));
+    expect(button(say('Permanently delete my account')).disabled).toBe(true);
+    await act(async () => state.presses.get(say('Permanently delete my account'))!());
+    expect(state.deleteAccount).toHaveBeenCalledOnce();
+    expect(button(say('Sign out to check account'))).toBeTruthy();
+  });
+
+  it.each(['account-delete-failed', 'session-missing', 'not-configured'])('keeps the plain sentence when nothing was deleted (%s)', async (code) => {
+    state.deleteAccount.mockRejectedValueOnce(new Error(code));
+    await act(async () => root.render(h(NativeAccountDeletion)));
+    await act(async () => button(es('Delete my account')).click());
+    await type(es('Type DELETE MY ACCOUNT to confirm'), 'DELETE MY ACCOUNT');
+    await act(async () => button(es('Permanently delete my account')).click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(es('Your account was not deleted. Try again when your connection is available.'));
+    expect(button(es('Permanently delete my account')).disabled).toBe(false);
   });
 
   it('words the sessions panel in Spanish through failure, retry, rows and the sign-out-everywhere confirmation', async () => {
     state.sessions.mockRejectedValueOnce(new MemberSessionsUnavailableError('service', 'refused')).mockResolvedValueOnce([ROW]);
     await act(async () => root.render(h(NativeSessionsCard)));
     const text = () => container.textContent ?? '';
-    expect(text()).toContain('Dónde tiene la sesión iniciada');
+    expect(text()).toContain('Dónde tienes la sesión iniciada');
     expect(text()).toContain('No se pudieron cargar las sesiones');
-    expect(text()).toContain('No se pudieron cargar sus sesiones porque el servicio rechazó la solicitud, no por su conexión.');
+    expect(text()).toContain('No se pudieron cargar tus sesiones porque el servicio rechazó la solicitud, no por tu conexión.');
     await act(async () => button('Volver a cargar las sesiones').click());
     expect(state.sessions).toHaveBeenCalledTimes(2);
     expect(text()).toContain('iPhone o iPad: este dispositivo');
@@ -148,19 +185,33 @@ describe.each(['ios', 'android'])('Account security in the saved worker language
   it('keeps DELETE MY ACCOUNT as the phrase to type and reports a refused password in Spanish', async () => {
     state.deleteAccount.mockRejectedValueOnce(new Error('reauth-failed'));
     await act(async () => root.render(h(NativeAccountDeletion)));
-    expect(container.textContent).toContain('Eliminar su cuenta');
+    expect(container.textContent).toContain('Eliminar tu cuenta');
     await act(async () => button('Eliminar mi cuenta').click());
-    expect(labels()).toEqual(expect.arrayContaining(['Su contraseña', 'Escriba DELETE MY ACCOUNT para confirmar']));
-    expect(container.textContent).toContain('Escriba DELETE MY ACCOUNT para confirmar.');
-    await type('Escriba DELETE MY ACCOUNT para confirmar', 'ELIMINAR MI CUENTA');
+    expect(labels()).toEqual(expect.arrayContaining(['Contraseña', 'Escribe DELETE MY ACCOUNT para confirmar']));
+    expect(container.textContent).toContain('Escribe DELETE MY ACCOUNT para confirmar.');
+    await type('Escribe DELETE MY ACCOUNT para confirmar', 'ELIMINAR MI CUENTA');
     expect(button('Eliminar mi cuenta para siempre').disabled).toBe(true);
-    await type('Su contraseña', 'secret-value');
-    await type('Escriba DELETE MY ACCOUNT para confirmar', 'DELETE MY ACCOUNT');
+    await type('Contraseña', 'secret-value');
+    await type('Escribe DELETE MY ACCOUNT para confirmar', 'DELETE MY ACCOUNT');
     expect(button('Eliminar mi cuenta para siempre').disabled).toBe(false);
     await act(async () => button('Eliminar mi cuenta para siempre').click());
     expect(state.deleteAccount).toHaveBeenCalledExactlyOnceWith('DELETE MY ACCOUNT', 'secret-value');
-    expect(container.textContent).toContain('Esa contraseña no coincide. Revísela y vuelva a intentarlo.');
+    expect(container.textContent).toContain('Esa contraseña no coincide. Revísala y vuelve a intentarlo.');
     expect(button('Cancelar')).toBeTruthy();
+  });
+
+  // #15538: an outage and a request still open each name their own cause, and the phrase stays for another try.
+  it.each([
+    ['account-lifecycle-unavailable', 'Tu cuenta no se eliminó porque no pudimos comunicarnos con Union Ground. Inténtalo de nuevo.'],
+    ['deletion-in-progress', 'Ya hay una solicitud en curso para eliminar tu cuenta. Espera unos 10 minutos e inténtalo de nuevo.'],
+  ])('answers %s with its own Spanish sentence and another try', async (code, sentence) => {
+    state.deleteAccount.mockRejectedValueOnce(new Error(code));
+    await act(async () => root.render(h(NativeAccountDeletion)));
+    await act(async () => button('Eliminar mi cuenta').click());
+    await type('Escribe DELETE MY ACCOUNT para confirmar', 'DELETE MY ACCOUNT');
+    await act(async () => button('Eliminar mi cuenta para siempre').click());
+    expect(container.textContent).toContain(sentence);
+    expect(button('Eliminar mi cuenta para siempre').disabled).toBe(false);
   });
 
   // Guidance and failures that
@@ -189,6 +240,29 @@ describe.each(['ios', 'android'])('Account security in the saved worker language
     await type(es('New password'), 'p'.repeat(NEW_PASSWORD_MIN - 4));
     expect(container.textContent).toContain(NEW_PASSWORD_TOO_SHORT.es.replace('{count}', String(NEW_PASSWORD_MIN - 4)));
     expect(container.textContent).not.toContain('Too short');
+  });
+
+  it.each<'en' | 'es'>(['en', 'es'])('announces a submitted mismatch once per press in %s', async language => {
+    state.language = language;
+    const copy = (text: string) => language === 'es' ? es(text) : text;
+    await act(async () => root.render(h(PasswordChangeCard)));
+    await type(copy('Current password'), 'fixture');
+    await type(copy('New password'), 'a'.repeat(NEW_PASSWORD_MIN));
+    await type(copy('Confirm new password'), 'b'.repeat(NEW_PASSWORD_MIN));
+    expect(state.announce).not.toHaveBeenCalled();
+    const expected = copy('The passwords do not match.');
+    const liveLines = () => [...container.querySelectorAll('[aria-live]')].filter(line => line.textContent === expected);
+    const fieldLines = liveLines().length;
+    for (const count of [1, 2]) {
+      await act(async () => button(copy('Change password')).click());
+      await act(async () => root.render(h(PasswordChangeCard)));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(container.textContent).toContain(expected);
+      expect(state.announce.mock.calls).toEqual(platform === 'android' ? Array.from({ length: count }, () => [expected]) : []);
+      expect(state.announceWithOptions.mock.calls).toEqual(platform === 'ios' ? Array.from({ length: count }, () => [expected, { queue: true }]) : []);
+      expect(liveLines()).toHaveLength(fieldLines);
+      expect(state.updatePassword).not.toHaveBeenCalled();
+    }
   });
 
   it('shows the thrown length rule in the saved language', async () => {

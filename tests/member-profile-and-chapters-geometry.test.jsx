@@ -42,6 +42,11 @@ it.each([[1680, "desktop", 248], [900, "tablet", 220]])("dims only the workspace
     expect(await shade.boundingBox()).toMatchObject({ x: railWidth, y: 0, width: width - railWidth, height: 920 });
     expect((await flyout.boundingBox()).x).toBe(railWidth);
     expect(await shade.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgba(6, 14, 11, 0.45)");
+    // Ledger 1740: the page stays live behind the dim, and Home's grey notes
+    // keep 4.5:1 through it only while the painted dim stays at or under .34.
+    const opacity = Number(await shade.evaluate(node => getComputedStyle(node).opacity));
+    expect(0.45 * opacity).toBeGreaterThan(0.2);
+    expect(0.45 * opacity).toBeLessThanOrEqual(0.34);
     expect(await flyout.evaluate(node => document.elementFromPoint(node.getBoundingClientRect().left + 20, 30).closest("nav") === node)).toBe(true);
   } finally { await page.close(); }
 });

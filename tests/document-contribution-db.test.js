@@ -52,11 +52,12 @@ async function begin(client, email, seed, patch = {}) {
     role: "officer", notes: "Two documents.", attested: true, permitted: true, files: FILES, website: "",
     code: null, choice: null, notify: "email", phone: null, address: null, ...patch,
   };
+  const geography = f.country === undefined ? [] : [f.country, f.subdivision ?? null];
   const { rows } = await client.query(
-    `select public.begin_union_document_contribution($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19) as result`,
+    `select public.begin_union_document_contribution($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19${geography.length ? ", $20, $21" : ""}) as result`,
     [email, f.organization, f.affiliation, f.state, f.contact, f.role, f.notes, f.attested, f.permitted,
       JSON.stringify(f.files), hex(`receipt:${seed}`), f.website, hex(`network:${seed}`), hex(`email:${email.trim().toLowerCase()}`),
-      f.code, f.choice, f.notify, f.phone, f.address],
+      f.code, f.choice, f.notify, f.phone, f.address, ...geography],
   );
   return rows[0].result;
 }
@@ -69,12 +70,12 @@ async function authorize(client, contributionId, fileId, receiptSeed, seed = "in
   return rows[0].result;
 }
 
-async function finish(client, attemptId, verdict, provenance = true) {
+async function finish(client, attemptId, verdict, provenance = true, { version = 28113, builtAt } = {}) {
   const now = new Date().toISOString();
   const { rows } = await client.query(
     "select public.finish_union_document_file_inspection($1, $2, $3, $4, $5, $6, $7) as result",
     provenance
-      ? [attemptId, verdict, hex(`bytes:${attemptId}`), "ClamAV 1.5.4", 28113, now, now]
+      ? [attemptId, verdict, hex(`bytes:${attemptId}`), "ClamAV 1.5.4", version, builtAt ?? now, now]
       : [attemptId, verdict, null, null, null, null, null],
   );
   return rows[0].result;
@@ -184,6 +185,29 @@ live("union document contributions (live)", () => {
     });
   });
 
+  it("stores international SMS and postal contact details and lists the matching country and subdivision", async () => {
+    await withCase(async (client) => {
+      const germany = { country: "DE", subdivision: "DE-BY", state: "outside-us", notify: "text", phone: "+4915123456789" };
+      for (const change of [{ subdivision: "CA-QC" }, { subdivision: "DE-ZZ" }, { state: "MA" }, { phone: "015123456789" }, { country: "XX" }]) {
+        await expectRefused(client, () => begin(client, EMAIL, "wrong-geography", { ...germany, ...change }), /invalid contribution/);
+      }
+      const address = "12 Rue Exemple\nMontréal QC H2Y 1G9\nCanada";
+      const sms = await begin(client, EMAIL, "international-text", germany);
+      const mail = await begin(client, EMAIL, "international-mail", {
+        country: "CA", subdivision: "CA-QC", state: "outside-us", notify: "mail", address,
+      });
+      expect(sms.stored).toBe(true);
+      expect(mail.stored).toBe(true);
+      const listed = (await list(client)).contributions;
+      expect(listed.find(({ id }) => id === sms.contributionId)).toMatchObject({
+        country: "DE", subdivision: "DE-BY", notifyVia: "text", notifyPhone: germany.phone,
+      });
+      expect(listed.find(({ id }) => id === mail.contributionId)).toMatchObject({
+        country: "CA", subdivision: "CA-QC", notifyVia: "mail", notifyMailAddress: address,
+      });
+    });
+  });
+
   it("refuses an invalid submission, answers a honeypot without a row, bounds the address per day and answers a stopped address exactly like any other", async () => {
     await withCase(async (client) => {
       for (const patch of [
@@ -225,8 +249,8 @@ live("union document contributions (live)", () => {
         { contact_email: OTHER, contact_suppressed: true },
       ]);
       expect((await list(client)).contributions.find((row) => row.id === stopped.contributionId).contactSuppressed).toBe(true);
-      // A stop confirmed after the submission is listed too (#5729 pre-review
-      // P2, comment 6424356892); the stored row keeps its submission-time flag.
+      // A stop confirmed after the submission is listed too (#5729);
+      // the stored row keeps its submission-time flag.
       const contributed = (await list(client)).contributions.find((row) => row.id === open.contributionId);
       expect(contributed.contactSuppressed).toBe(false);
       await asRole(client, "postgres");
@@ -304,8 +328,8 @@ live("union document contributions (live)", () => {
   });
 
   // Two imports of one code may not both validate against the same positions
-  // and then overwrite each other's appended organization (gate round 2, Sol
-  // r2s1). The sessions must commit to see each other, so the case removes
+  // and then overwrite each other's appended organization.
+  // The sessions must commit to see each other, so the case removes
   // its own codes afterwards.
   it("serializes concurrent imports of one code so a later import never overwrites an earlier append", async () => {
     const RACE = ["RACE2345", "RACF2345"];
@@ -398,6 +422,70 @@ live("union document contributions (live)", () => {
       }
       expect(await begin(client, OTHER, "shared-day:25", { code: "PRFM2345", choice: 1 })).toEqual({ accepted: false, refusal: "rate-limited" });
     });
+  });
+
+  it("accepts a clean aged contribution only with a matching publisher observation", async () => {
+    await withCase(async (client) => {
+      const { contributionId, files: [first] } = await begin(client, EMAIL, "publisher-gap");
+      await storeObject(client, first.objectPath, { size: 2048 });
+      const { attemptId } = await authorize(client, contributionId, first.fileId, "publisher-gap");
+      const age = { version: 38113, builtAt: new Date(Date.now() - 49 * 3600000).toISOString() };
+      await expectRefused(client, () => finish(client, attemptId, "clean", true, age), /invalid or stale scanner provenance/);
+      await client.query(`select public.record_private_upload_signature_observation(
+        statement_timestamp(), $1, $1, statement_timestamp())`, [age.version]);
+      expect(await finish(client, attemptId, "clean", true, age))
+        .toMatchObject({ recorded: true, fileId: first.fileId, status: "clean" });
+    });
+  });
+
+  it("waits for an in-flight publisher revoke before checking a clean contribution", async () => {
+    const observer = await connect();
+    const version = 38113;
+    let originalLease;
+    try {
+      originalLease = (await observer.query("select to_jsonb(lease) value from private.private_upload_signature_lease lease")).rows[0].value;
+      await observer.query("begin");
+      await observer.query("delete from private.private_upload_signature_lease where singleton");
+      await observer.query("insert into private.private_upload_signature_lease (checked_at) values ('-infinity')");
+      await asRole(observer, "service_role");
+      await observer.query(`select public.record_private_upload_signature_observation(
+        statement_timestamp(), $1, $1, statement_timestamp())`, [version]);
+      await observer.query("commit");
+
+      await withCase(async (client) => {
+        const { contributionId, files: [first] } = await begin(client, EMAIL, "publisher-revoke");
+        await storeObject(client, first.objectPath, { size: 2048 });
+        const { attemptId } = await authorize(client, contributionId, first.fileId, "publisher-revoke");
+        const age = { version, builtAt: new Date(Date.now() - 49 * 3600000).toISOString() };
+        await observer.query("begin");
+        await asRole(observer, "service_role");
+        await observer.query(`select public.record_private_upload_signature_observation(
+          statement_timestamp(), null, null, null)`);
+
+        await client.query("set local lock_timeout = '250ms'");
+        // The old observation remains visible to a plain MVCC read until
+        // this revoke commits. The finisher must wait to check it.
+        await expectRefused(client, () => finish(client, attemptId, "clean", true, age), /lock timeout/);
+        await observer.query("commit");
+        await expectRefused(client, () => finish(client, attemptId, "clean", true, age), /invalid or stale scanner provenance/);
+        const [file] = await rows(client, "select inspection_status from public.union_document_contribution_files where id = $1", [first.fileId]);
+        expect(file.inspection_status).toBe("pending");
+        expect((await list(client, "received")).contributions.some(({ id }) => id === contributionId)).toBe(false);
+      });
+    } finally {
+      try {
+        await observer.query("rollback");
+        if (originalLease) {
+          await observer.query("begin");
+          await observer.query("delete from private.private_upload_signature_lease where singleton");
+          await observer.query(`insert into private.private_upload_signature_lease
+            select * from jsonb_populate_record(null::private.private_upload_signature_lease, $1::jsonb)`, [JSON.stringify(originalLease)]);
+          await observer.query("commit");
+        }
+      } finally {
+        await observer.end();
+      }
+    }
   });
 
   it("counts a file received only after a clean verdict on a live lease for the stored object", async () => {

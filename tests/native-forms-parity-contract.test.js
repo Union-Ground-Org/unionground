@@ -37,7 +37,7 @@ describe("phone forms keep the website's server rules", () => {
   });
 
   it("sends sealed answers only through the website's sensitive-content transport", () => {
-    expect(phoneForms).toContain("import { sensitiveContentRpc as webSensitiveContentRpc } from '../../../../src/lib/sensitiveContentApi.js';");
+    expect(phoneForms).toMatch(/import\s*\{[^}]*\bsensitiveContentRpc as webSensitiveContentRpc\b[^}]*\}\s+from '(?:\.\.\/){4}src\/lib\/sensitiveContentApi\.js';/u);
     for (const operation of ["prepare_sealed_form", "save_sealed_form_draft", "get_sealed_forms"]) {
       expect(phoneForms).toContain(`'${operation}'`);
     }

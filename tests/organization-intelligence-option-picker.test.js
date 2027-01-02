@@ -7,7 +7,7 @@ import {
   optionPickerSearchNeedle,
 } from "../apps/mobile/src/components/optionPickerFilter";
 
-// Codex review round 1 on PR #2321 (P1): the Neuro Map member pickers must
+// #2321: the Neuro Map member pickers must
 // never mount one control per relationship node — the snapshot RPC can return
 // up to 5,000 nodes and the picker is instantiated twice inside Screen's
 // non-virtualized ScrollView. Searching plus a hard render cap bounds the

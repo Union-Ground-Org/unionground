@@ -197,9 +197,9 @@ live("casework case-graph indexes on the live catalogue and in the plan", () => 
     expect(cases.rows.every((row) => row.organization_id === ID.org && row.chapter_id === CHAPTER)).toBe(true);
     caseId = cases.rows[0].id;
     // Volume: EVENTS macro_applied rows spread across the org's cases, the
-    // shape the replay guard and the per-case reader walk. No ANALYZE: its
-    // pg_class.reltuples update is not rolled back with the fixture, and the
-    // plan already sees the volume through the table's page count.
+    // shape the replay guard and the per-case reader walk. The planner gets
+    // figures for exactly these rows: figures left by earlier files, from a few
+    // rows of one case, make it read the whole table.
     await client.query(
       `insert into public.casework_audit_events
          (organization_id, chapter_id, case_id, actor_user_id, event_type, entity_type, entity_id, metadata, created_at)
@@ -209,10 +209,13 @@ live("casework case-graph indexes on the live catalogue and in the plan", () => 
             (select pg_catalog.array_agg(id) ids from public.member_cases where organization_id = $1) c`,
       [ID.org, CHAPTER, ID.admin, EVENTS],
     );
+    await client.query("analyze public.casework_audit_events");
   });
 
   afterAll(async () => {
     await client?.query("rollback").catch(() => {});
+    // A rollback does not take back the row count that ANALYZE wrote.
+    await client?.query("analyze public.casework_audit_events").catch(() => {});
     await client?.end();
   });
 

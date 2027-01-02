@@ -3,8 +3,8 @@ if (process.argv[1] && import.meta.url === retiredPathToURL(process.argv[1]).hre
 // Isolated regression fixture for retired pre-bot behavior. Never imported by product code.
 // Three-year lived-in catalog for the SAMPLE demo seed.
 //
-// Owner request 2026-08-20: the SAMPLE database should read as a Cedar Ridge
-// DDS chapter that has been using the product since mid-2023 — ballots,
+// The SAMPLE database should read as a Cedar Ridge
+// chapter that has been using the product since mid-2023 — ballots,
 // pulses, charts, and communication included. Every user-visible string stays
 // unlabeled; the origin is the demo boundary. Production Postgres is never
 // a target of this module.
@@ -1308,7 +1308,7 @@ export const SAMPLE_HANDSHAKES = Object.freeze([
   {
     partnerOrgId: "ug-mna",
     title: "Contract language on mandatory overtime",
-    purpose: "Asked MNA whether their overtime-cap language could inform the DDS table. They declined a document share.",
+    purpose: "Asked the nurses' union whether their overtime-cap language could inform our table. They declined a document share.",
     dataScope: "docs_only",
     status: "declined",
     requestedDaysAgo: 780,

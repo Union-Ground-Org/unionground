@@ -40,6 +40,7 @@ vi.mock('react-native', () => ({ Platform: { get OS() { return host.platform; } 
 vi.mock('../../components/PressableScale', () => ({ PressableScale: 'PressableScale' }));
 vi.mock('../../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Screen: 'Screen', StateMessage: 'StateMessage', StatusPill: 'StatusPill' }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('expo-router/react-navigation', () => ({ usePreventRemove: () => {} }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'sample-request-key' }));
 vi.mock('../../services/haptics', () => ({ haptics: { select: vi.fn() } }));
 vi.mock('../../theme/ThemeProvider', () => ({ useTheme: () => palette[host.theme] }));
@@ -205,6 +206,17 @@ describe('native connection session rendering', () => {
     expect(matches).toHaveLength(1); expect(matches[0]!.props.onRequest).toBeUndefined();
   });
 
+  // #14888: the workspace reports the Admin grant the person holds, but the
+  // request admits only the admin hat (#14886), so another worn hat is not offered it.
+  it.each(['steward', 'vp', 'coordinator'])('offers no request to an Admin wearing the %s hat', async (hat) => {
+    host.rpc.mockImplementation(async (name) => ({ data: name === 'get_chapter_connection_workspace' ? { ...workspace(), canRequestHandshake: true }
+      : { rows: [{ ...profile('other'), handshake: { eligible: true, partnerOrgId: 'verified-org' } }], complete: true, nextCursor: null, snapshotToken: 'snapshot' }, error: null }));
+    const worn = { ...actor, selectedHat: hat, organizationRoles: ['admin', hat] };
+    const draw = () => render(() => ConnectionSession({ actor: worn, mode: 'authenticated', tr }));
+    draw(); await settle(); const matches = elements(draw()).filter((node) => node.props.match);
+    expect(matches).toHaveLength(1); expect(matches[0]!.props.onRequest).toBeUndefined();
+  });
+
   it('returns a fictional request to the preview lifecycle without calling the live backend', async () => {
     const onHandshakeRequested = vi.fn();
     const draw = () => render(() => ConnectionSession({ actor, mode: 'preview', tr, onHandshakeRequested }));
@@ -358,7 +370,7 @@ describe('native connection session rendering', () => {
     press(byLabel(tree, tr('showMore'))); tree = draw(); expect(elements(tree).filter((node) => node.props.match)).toHaveLength(24);
     press(byLabel(tree, tr('tuneOpen'))); tree = draw();
     const dials = elements(tree).filter((node) => node.type === ConnectionDial);
-    expect(dials.map((node) => node.props.label)).toEqual(['Location', 'Sectors', 'Shared issues', 'Committee expertise', 'Same local', 'Same union', 'Result variety']);
+    expect(dials.map((node) => node.props.label)).toEqual(['Location', 'Sectors', 'Shared issues', 'Committee expertise', 'Same organization', 'Same union', 'Result variety']);
     change(dials[0]!, 80); tree = draw(); expect(elements(tree).filter((node) => node.props.match)).toHaveLength(12);
   });
 

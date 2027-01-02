@@ -21,6 +21,7 @@
 //    under 1 s (runner-scaled) with the predecessor's rows.
 // Everything runs in one transaction that is rolled back.
 import pg from "pg";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
@@ -99,6 +100,8 @@ live("message resource reads resolve the caller's readable documents once per st
     await db.query(`insert into public.chapters(id,name,region,is_default,order_index,organization_id,slug)
       select '${P}-ch-'||n,'Scale chapter '||n,'scale',false,9600+n,case when n <= $3 then $1::uuid else $2::uuid end,'${P}-ch-'||n
       from generate_series(1, $3 + 1) n`, [organization, other, CHAPTERS]);
+    // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+    await db.query(OPEN_STEWARD_READING_SQL, [[organization, other]]);
     // Member n is in chapter ((n - 1) mod 6) + 1; the other organization's
     // members are in chapter 7.
     const home = `case when n > ${MEMBERS} then ${CHAPTERS + 1} else ((n - 1) % ${CHAPTERS}) + 1 end`;

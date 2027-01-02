@@ -15,7 +15,7 @@ export const lifecycleFallback = {
   chapter: { id: "demo", name: "Fictional Demo Chapter" },
   methodology: {
     label: "Fictional demonstration data",
-    detail: "Counts show how the workspace behaves. They are not claims about a real employer, campaign, chapter, or worker.",
+    detail: "Counts show how the workspace behaves. They are not claims about a real employer, campaign, or worker.",
     suppressionMinimum: 5,
   },
   campaigns: [

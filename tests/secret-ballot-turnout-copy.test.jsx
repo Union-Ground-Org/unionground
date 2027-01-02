@@ -30,7 +30,9 @@ function votedText(lang, quorum) {
   const view = render(<LanguageProvider lang={lang}>
     <VotingView data={{ planItems: [ballot(quorum, "SG-AAAA-BBBB")] }} onPlanAction={vi.fn()} />
   </LanguageProvider>);
-  const text = view.container.querySelector(".voting-voted__meta")?.textContent;
+  // Record 12758 area 4: both looks show the Fern ballots. A voted ballot says
+  // when results publish, with the quorum turnout.
+  const text = view.container.querySelector(".fern-ballot__receipt .fern-ballot__label")?.textContent;
   view.unmount();
   return text;
 }

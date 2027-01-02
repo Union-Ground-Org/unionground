@@ -1,0 +1,23 @@
+/* area 3: the website's App feedback line on Member voice and its form. */
+.app-feedback-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 16px; }
+.app-feedback-entry .sg-button,
+.app-feedback-form .sg-button,
+.app-feedback-mine .sg-button { min-height: 48px; min-width: 48px; }
+.app-feedback-who { font-weight: 700; }
+.app-feedback-form, .app-feedback-form > * { min-width: 0; }
+.app-feedback-form textarea { box-sizing: border-box; width: 100%; min-height: 144px; }
+.app-feedback-limit { margin: 0; }
+.app-feedback-details { display: grid; gap: 4px; margin: 0; overflow-wrap: anywhere; }
+.app-feedback-details div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.app-feedback-details dt { font-weight: 700; }
+.app-feedback-details dd { margin: 0; }
+.stack-form .app-feedback-reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.stack-form .app-feedback-reply .sg-switch { min-width: 52px; min-height: 48px; flex-shrink: 0; }
+.stack-form .app-feedback-reply > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app-feedback-mine { display: grid; gap: 12px; margin-block-start: 24px; }
+.app-feedback-mine__list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.app-feedback-mine__list li { border-top: 1px solid var(--sg-light-line); padding-block-start: 8px; }
+.app-feedback-mine__words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-feedback-mine__meta { margin: 4px 0 0; }
+.app-feedback-count { white-space: nowrap; }
+.app-feedback-demo { font-weight: 700; }

@@ -1,10 +1,13 @@
 import { prepareBusyWrite } from "../../lib/busyWrite.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Mail, Megaphone } from "lucide-react";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { localeFor } from "../../lib/i18n.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../../lib/groupTimeZones.js";
 import { isFeatureEnabled } from "../../lib/featureSwitches.js";
+import { noticeSenderLabel } from "../messaging/systemLabels.js";
+import { messageWords } from "../messaging/sharedChart.js";
 import {
   HOME_TAKEOVER_RPC,
   HOME_TAKEOVER_SWITCH,
@@ -33,47 +36,84 @@ export function HomeTakeover({
   onOpenBroadcast,
   onMarkConversationRead,
   onMarkBroadcastRead,
+  onShownBroadcastChange = null,
 }) {
+  const { t } = useLang();
   const switchOn = isFeatureEnabled(data?.organizationConfiguration, HOME_TAKEOVER_SWITCH, true);
   const preview = transport?.preview === true;
   const accessToken = typeof transport?.session?.access_token === "string" ? transport.session.access_token : null;
   const createSessionClient = typeof transport?.createSessionClient === "function" ? transport.createSessionClient : null;
   const signature = homeTakeoverSignature(data);
-  const [live, setLive] = useState(EMPTY);
+  const [read, setRead] = useState(null);
   const [dismissed, setDismissed] = useState(() => new Set());
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (preview || !switchOn || !accessToken || !createSessionClient) {
-      setLive(EMPTY);
+      setRead(null);
       return undefined;
     }
     let active = true;
-    let client;
-    try { client = createSessionClient({ access_token: accessToken }); } catch { client = null; }
-    if (!client || typeof client.rpc !== "function") return undefined;
-    Promise.resolve(client.rpc(HOME_TAKEOVER_RPC))
+    const settle = (value, failed) => {
+      if (active) setRead({ accessToken, createSessionClient, reloadKey, value, failed });
+    };
+    void Promise.resolve()
+      .then(() => createSessionClient({ access_token: accessToken }).rpc(HOME_TAKEOVER_RPC))
       .then((result) => {
-        if (!active) return;
-        // A refused or failed read renders nothing: Home stays usable and the
-        // feed still lists every broadcast.
-        setLive(result?.error ? EMPTY : normalizeHomeTakeover(result?.data));
+        if (result?.error) {
+          // An authoritative refusal leaves the slot empty; other failures
+          // offer another read without blocking Home.
+          settle(EMPTY, result.error.code !== "42501");
+        } else {
+          settle(normalizeHomeTakeover(result?.data), false);
+        }
       })
-      .catch(() => { if (active) setLive(EMPTY); });
+      .catch(() => settle(EMPTY, true));
     return () => { active = false; };
   }, [preview, switchOn, accessToken, createSessionClient, signature, reloadKey]);
 
+  const current = !preview && switchOn && accessToken && read?.accessToken === accessToken
+    && read.createSessionClient === createSessionClient ? read : null;
+  const live = current?.value ?? EMPTY;
+  // While the live read is pending, the lead draws the
+  // announcement the member snapshot predicts it will show (the same newest
+  // unread rule), so the Announcement card can start on the right one and the
+  // predicted announcement is on screen, never shown nowhere, even if the
+  // read stalls. The steward message still waits for the read.
+  const pendingLive = switchOn && !preview && Boolean(accessToken) && Boolean(createSessionClient) && !current;
   const takeover = useMemo(() => {
     if (!switchOn) return EMPTY;
-    const source = preview ? homeTakeoverFromSnapshot(data) : live;
+    const source = preview ? homeTakeoverFromSnapshot(data)
+      : pendingLive ? { enabled: true, message: null, broadcast: homeTakeoverFromSnapshot(data).broadcast } : live;
     const visible = hideReadTakeoverItems(source, data);
     return {
       enabled: visible.enabled,
       message: visible.message && !dismissed.has(`m:${visible.message.id}`) ? visible.message : null,
       broadcast: visible.broadcast && !dismissed.has(`b:${visible.broadcast.id}`) ? visible.broadcast : null,
     };
-  }, [switchOn, preview, data, live, dismissed]);
+  }, [switchOn, preview, pendingLive, data, live, dismissed]);
 
+  // Home's Announcement card shows the newest
+  // announcement this lead is not showing, so the lead says which one it
+  // shows: none while switched off, while its read has failed, or when every
+  // announcement is read or dismissed. It reports in a layout effect, so the
+  // card changes in the same commit as the lead, never a frame later.
+  const shownBroadcastId = current?.failed ? null : takeover.broadcast?.id ?? null;
+  useLayoutEffect(() => {
+    if (!onShownBroadcastChange) return undefined;
+    onShownBroadcastChange(shownBroadcastId);
+    return () => onShownBroadcastChange(null);
+  }, [onShownBroadcastChange, shownBroadcastId]);
+
+  if (current?.failed) {
+    const pending = current.reloadKey !== reloadKey;
+    return <section className="home-takeover" aria-label={t("homeTakeover.region")}>
+      <p role="alert">{t("homeTakeover.loadFailed")}</p>
+      <BusyButton type="button" className="dialog-secondary" pending={pending} onClick={() => setReloadKey((value) => value + 1)}>
+        {t(pending ? "app.tryingAgain" : "app.tryAgain")}
+      </BusyButton>
+    </section>;
+  }
   if (!takeover.message && !takeover.broadcast) return null;
 
   const markedRead = (key) => {
@@ -94,7 +134,7 @@ export function HomeTakeover({
 }
 
 function HomeTakeoverRegion({ takeover, onOpenConversation, onOpenBroadcast, onMarkConversationRead, onMarkBroadcastRead, onMarkedRead }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   return (
     <section className="home-takeover" aria-label={t("homeTakeover.region")}>
       {takeover.message ? (
@@ -105,7 +145,7 @@ function HomeTakeoverRegion({ takeover, onOpenConversation, onOpenBroadcast, onM
           title={takeover.message.senderName
             ? t("homeTakeover.messageFrom", { name: takeover.message.senderName })
             : t("homeTakeover.messageFromSteward")}
-          body={takeover.message.body}
+          body={messageWords(takeover.message.body, t)}
           truncated={takeover.message.truncated}
           at={takeover.message.createdAt}
           openLabel={t("homeTakeover.openConversation")}
@@ -120,7 +160,7 @@ function HomeTakeoverRegion({ takeover, onOpenConversation, onOpenBroadcast, onM
           key={`b:${takeover.broadcast.id}`}
           eyebrow={takeover.broadcast.audience === "chapter" ? t("homeTakeover.broadcastEyebrowChapter") : t("homeTakeover.broadcastEyebrow")}
           title={takeover.broadcast.title}
-          byline={takeover.broadcast.sender}
+          byline={lang === "en" ? takeover.broadcast.sender : noticeSenderLabel(takeover.broadcast.sender, t)}
           body={takeover.broadcast.body}
           truncated={takeover.broadcast.truncated}
           at={takeover.broadcast.publishedAt}
@@ -137,11 +177,12 @@ function HomeTakeoverRegion({ takeover, onOpenConversation, onOpenBroadcast, onM
 function TakeoverCard({ kind, eyebrow, title, byline = null, body, truncated, at, openLabel, onOpen, onMarkRead, onMarkedRead }) {
   const busyWriteRef = useRef(new Set());
   const { t, lang } = useLang();
+  const viewerZone = useViewerTimeZone();
   const titleId = useId();
   const [state, setState] = useState("idle");
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
-  const when = new Date(at).toLocaleDateString(localeFor(lang), { month: "short", day: "numeric" });
+  const when = formatGroupMoment(at, lang, viewerZone);
   const Icon = kind === "message" ? Mail : Megaphone;
 
   async function markRead() {

@@ -1,0 +1,281 @@
+/* The About this page
+   panel, from the app tokens (src/sg-tokens.css through the shell aliases, so
+   a chosen theme recolours it like every other card). Light only. */
+.page-explainer {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--page-explainer-max, 1120px);
+  margin: 0 auto 20px;
+  /* The brand accent is an inset bar drawn inside the
+     rounded corner, not a 4px border that curls into a crescent there; the
+     left padding grows by the 3px the border gave up, so text stays put. */
+  padding: 14px 20px 14px 23px;
+  border: 1px solid var(--line, var(--sg-light-line));
+  border-radius: var(--sg-radius-lg);
+  background: var(--card, var(--sg-light-card));
+  color: var(--ink, var(--sg-light-ink));
+  box-shadow: inset 4px 0 0 var(--sg-light-brand), var(--sg-shadow-tonal);
+}
+.page-explainer__kicker {
+  margin: 0 0 4px;
+  color: var(--sg-light-brand-text);
+  font-family: var(--sg-font-family-mono);
+  font-size: 12px;
+  font-weight: var(--sg-font-weight-semibold);
+  letter-spacing: var(--sg-font-tracking-label);
+  line-height: 16px;
+  text-transform: uppercase;
+}
+.page-explainer__purpose {
+  max-width: 72ch;
+  margin: 0;
+  font-size: var(--sg-font-size-lead);
+  line-height: 22px;
+  font-weight: var(--sg-font-weight-medium);
+}
+/* A tab's sentence and its sibling tabs' sentences share
+   one grid cell; only the current one shows, so the card keeps the longest
+   one's height and a tab switch moves nothing below it. */
+.page-explainer__purpose-stack { display: grid; }
+.page-explainer__purpose-stack > .page-explainer__purpose { grid-area: 1 / 1; }
+.page-explainer__purpose--reserve { visibility: hidden; }
+.page-explainer__needs {
+  max-width: 72ch;
+  margin: 4px 0 0;
+  font-size: var(--sg-font-size-body);
+  line-height: 20px;
+  color: var(--sg-light-ink-2);
+}
+/* The page id for support: quiet, but body contrast, never below 12px. */
+.page-explainer__page-id {
+  margin: 6px 0 0;
+  font-family: var(--sg-font-family-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sg-light-ink-2);
+  overflow-wrap: anywhere;
+}
+.page-explainer__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.page-explainer__copy { flex: 1 1 320px; min-width: 0; }
+.page-explainer__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font: inherit;
+  font-size: var(--sg-font-size-body);
+  font-weight: var(--sg-font-weight-bold);
+  cursor: pointer;
+}
+.page-explainer__toggle:hover { background: var(--sg-light-brand-tint-2); }
+/* Button system B's secondary (2.17; record area 3), in every look, including the workspace layout: white with a 1.5px green edge, never a tinted rest fill. */
+.page-explainer__toggle { border: var(--sg-button-edge) solid var(--sg-button-secondary-edge); border-radius: var(--sg-corner-control); background: var(--sg-button-secondary-fill); color: var(--sg-button-secondary-label); font-weight: 600; }
+.page-explainer__toggle:hover { background: var(--sg-button-secondary-hover); }
+.page-explainer__toggle:active { background: var(--sg-button-secondary-pressed); }
+.page-explainer__toggle::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.page-explainer__toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(-135deg); }
+.page-explainer__toggle:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 7px var(--sg-light-focus-halo);
+}
+.page-explainer__tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* The
+   tools list eases open instead of snapping the page down in one frame;
+   with reduced motion it simply appears. */
+@media (prefers-reduced-motion: no-preference) {
+  .page-explainer__tools { animation: page-explainer-tools-open 180ms ease-out both; }
+}
+@keyframes page-explainer-tools-open {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.page-explainer__tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.page-explainer__tool-name {
+  font-size: var(--sg-font-size-body);
+  font-weight: var(--sg-font-weight-bold);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.page-explainer__tool-what {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--sg-light-ink);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .page-explainer { padding: 14px 16px 14px 19px; margin-bottom: 16px; }
+  .page-explainer__toggle { width: 100%; justify-content: space-between; }
+  /* Folded: the sentence, then its buttons, each as wide as its words. They
+     share a row where both fit and wrap whole where they do not. */
+  .page-explainer--folded .page-explainer__copy { flex-basis: 100%; }
+  .page-explainer--folded .page-explainer__toggle { width: auto; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
+}
+/* The new view (.ugalt): a page already inside the design's content column
+   (.ug-wrap, below the page hero) keeps the column's width; a page the shell
+   mounts edge to edge takes the same column and gutters here. */
+.ugalt .page-explainer { max-width: none; margin-top: 16px; }
+.ugalt .page-explainer:not(.ug-wrap .page-explainer) {
+  width: calc(min(var(--ug-wrap), 100%) - 2 * var(--ug-gutter));
+  margin-inline: auto;
+}
+/* In the desk panel the
+   card sat on the panel's rounded top edge with no margin (a margin would
+   collapse through the page's wrapper, so the wrapper keeps the 20px as
+   padding; desk pages and the shared pages a desk links to use different
+   wrappers, both direct children of the panel), as a centred 1120px box whose left edge missed the hero's and the
+   body's 28px gutter by 37px; and 56px of blank (its own 20px, the screen's
+   8px and the hero's 28px) stood between it and a desk screen's hero. It now
+   takes the page's 28px gutters (16px at 720px and narrower), and a desk
+   screen's hero keeps 20px below it. */
+.app-column:not(.ugalt *) > :has(> .page-explainer) { padding-top: 20px; }
+.app-column:not(.ugalt *) > * > .page-explainer { width: auto; max-width: none; margin: 0 28px 20px; }
+.app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen.xus-plane) { margin-bottom: 0; }
+.workspace-pages > .page-explainer + .screen.xus-plane { padding-top: 0; }
+.workspace-pages > .page-explainer + .screen.xus-plane > .phead { margin-top: 20px; }
+/* A card a page mounts deeper (Settings
+   security, Learn's editor, the Campaigns studio, a held Integrations tab)
+   spans its container like the blocks beside it, not a centred 1120px box.
+   Every other card takes its own page's edge and keeps 20px above the page's
+   first block. The workspace layout pads a shared page by --fern-shell-gap (14px), and a
+   screen's 8px top padding plus 12px makes the 20px. Pages that draw another
+   edge are named below, measured on every desk at 1675, 1440 and 1280 wide:
+   flush with the column (Tasks, Organize, Coordination, Civic, Campaigns,
+   Voting, Know your rights, Events); the gutter the workspace layout's staff homes, Steward,
+   Coordinator, Advisor and President tools and the Events desk share
+   (clamp(12px, 2.5vw, 28px)); the workspace layout's operations gap (Integrations); 24px
+   (Home, Messages' split inbox); 28px (Rewards, Analytics, a member empty
+   page). Settings sits in the desk's page wrapper but pads by the shell gap.
+   Clauses' hero sits 8px into a section with 8px of top padding.
+   The new view (.ugalt) keeps its own column and 16px. */
+.app-column:not(.ugalt *) * * .page-explainer { width: auto; max-width: none; margin-inline: 0; }
+.app-column:not(.ugalt *) > :where(:not(.workspace-pages)) > .page-explainer { margin-inline: var(--fern-shell-gap, 28px); }
+/* These page edges are desktop measurements. At 720px and
+   narrower every page pads 16px or less, and the card keeps the 16px below.
+   The 12px assumes the 8px top padding the workspace layout gives a screen. */
+@media (min-width: 721px) {
+  :where(.sg-app[data-fern-layout]) .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen) { margin-bottom: 12px; }
+  .app-column:not(.ugalt *) > .workspace-pages > .page-explainer:has(~ .screen.fern-settings) { margin-inline: var(--fern-shell-gap, 28px); }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ :is(.screen.tasks-screen, .screen.hub2, .screen.civic-host, .screen[data-mi1-surface="organization-coordination"], .campaigns-screen, .screen.voting-screen, .screen.fern-rights, .screen.mevents)) { margin-inline: 0; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen.fern-operations-tool) { margin: 0 clamp(12px, 2vw, 24px); }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen.fern-operations-tool { padding-top: 20px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen.inbox-screen--split) { margin: 0 24px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen.inbox-screen--split { padding-top: 20px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen:is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool], [data-fern-steward-tool], [data-fern-vp-tool])) { margin: 0 clamp(12px, 2.5vw, 28px); }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen:is([data-fern-staff-home], [data-fern-coordinator-tool], [data-fern-advisor-tool], [data-fern-steward-tool], [data-fern-vp-tool]) > .phead { margin-top: 12px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen[data-fern-steward-home]) { margin: 0 clamp(12px, 2.5vw, 28px); }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen[data-fern-steward-home] > .phead { margin-top: 12px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen[data-fern-events-desk]) { margin: 0 clamp(12px, 2.5vw, 28px); }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen[data-fern-events-desk] { padding-top: 20px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen.home--desktop) { margin: 0 24px 20px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen.rewards--fern) { margin-inline: 28px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .screen > .member-empty-page) { margin: 0 28px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen > .member-empty-page { padding-top: 12px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(~ .fern-clause-reference) { margin-bottom: 4px; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .qsg-content .screen.mi1-ana) { margin: 0 28px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .qsg-content .screen.mi1-ana { padding-top: 20px; }
+  /* Item 14 (walk of Dec 8, 2026, every desk at 1675, 1440 and
+     1280): five pages still left more than 20px between the card and their
+     first block. Support, the site guide and the organization map pad 8px
+     like a screen but are not .screen, so they take the same 12px (28px
+     before). Collective actions' workspace pads 48px (68px before); it pads
+     8px under the card. Automations' plane card adds 24px under the
+     operations screen's 20px (44px before). My reports stacks the screen's
+     8px, its body's 8px and its lead's 8px margin under the card's 20px
+     (44px before); the card keeps 12px and the lead's 8px makes the 20. */
+  :where(.sg-app[data-fern-layout]) .app-column:not(.ugalt *) > * > .page-explainer:has(+ :is(.member-support-desk, .site-guide, .oi-shell)) { margin-bottom: 12px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .oi-shell[data-fern-campaign-workspace] { padding-top: 8px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .screen.fern-operations-tool > .automation-pages { padding-top: 0; }
+  .app-column:not(.ugalt *) > * > .page-explainer:has(+ .qsg-content > .screen.fern-numbers) { margin-bottom: 12px; }
+  .app-column:not(.ugalt *) > * > .page-explainer + .qsg-content > .screen.fern-numbers,
+  .app-column:not(.ugalt *) > * > .page-explainer + .qsg-content > .screen.fern-numbers > .reports-body { padding-top: 0; }
+}
+@media (max-width: 720px) {
+  .app-column:not(.ugalt *) > * > .page-explainer { margin-inline: 16px; }
+  /* On a phone the card also sits deeper, beside blocks that
+     span the screen and pad their text 16px (Home inside the card
+     navigation, Learn's editor, the Campaigns studio). Settings security's
+     screen pads its own 14px, so its card stays on that edge. */
+  .app-column:not(.ugalt *) :is(.workspace-pages, .screen.fern-settings:not(.morehub), .campaigns-screen) > .page-explainer { margin-inline: 16px; }
+}
+
+/* At phone width the panel closes the page (PageWithHelp): the page's own
+   first block starts at the top, and the panel keeps its distance below. */
+@media (max-width: 767px) {
+  .app-column:not(.ugalt *) > :has(> .page-explainer--last) { padding-top: 0; }
+  .app-column:not(.ugalt *) .page-explainer.page-explainer--last { margin-top: 24px; margin-bottom: 16px; }
+  .app-column:not(.ugalt *) .home-page-help > .page-explainer--last { margin-top: 0; }
+}
+
+/* The member's Optional guide card inside the
+   panel, under a light rule, as part of the one help surface rather than a
+   second outlined box. */
+.page-explainer__guide {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line, var(--sg-light-line));
+}
+/* Got it, or a finished guide, leaves the slot empty: no stray rule. */
+.page-explainer__guide:empty { display: none; }
+.page-explainer__guide :is(.onboarding-hud, .member-guide-card) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Report a problem: only while troubleshooting capture is on. */
+.page-explainer__report-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.page-explainer__report-text:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+}
+.page-explainer__report { display: grid; gap: 8px; margin-top: 12px; max-width: 72ch; }
+.page-explainer__report-choices { display: grid; min-width: 0; gap: 4px; margin: 0; padding: 0; border: 0; }
+.page-explainer__report-choices legend { margin-bottom: 4px; font-weight: var(--sg-font-weight-semibold); }
+.page-explainer__report-choice { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--sg-font-size-body); }
+.page-explainer__report-field { font-weight: var(--sg-font-weight-semibold); }
+.page-explainer__report-text {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line, var(--sg-light-line));
+  border-radius: var(--sg-radius-sm);
+  font: inherit;
+  font-size: var(--sg-font-size-body);
+  color: var(--ink, var(--sg-light-ink));
+  background: var(--card, var(--sg-light-card));
+}
+.page-explainer__report-note { margin: 0; font-size: 13px; line-height: 18px; color: var(--sg-light-ink-2); }
+.page-explainer__report-error { margin: 0; font-size: var(--sg-font-size-body); color: var(--sg-light-danger); }
+.page-explainer__report-actions { display: flex; flex-wrap: wrap; gap: 8px; }

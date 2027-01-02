@@ -6,23 +6,34 @@
 }
 
 .oi-hero { max-width: 760px; margin-bottom: 28px; }
-.oi-hero > p { margin: 0 0 8px; color: var(--sg-color-green-text); font-size: var(--sg-font-size-label); font-weight: var(--sg-font-weight-bold); letter-spacing: var(--sg-font-tracking-label); text-transform: uppercase; }
+.oi-hero > p { margin: 0 0 8px; color: var(--sg-color-green-text); font-size: var(--sg-font-size-compact); font-weight: var(--sg-font-weight-bold); letter-spacing: var(--sg-font-tracking-label); text-transform: uppercase; }
 .oi-hero h1 { margin: 0; color: var(--ink, var(--sg-light-ink)); font-family: var(--sg-font-family-display); font-weight: var(--sg-font-weight-extrabold); font-size: clamp(2.25rem, 6vw, 4.75rem); line-height: .94; letter-spacing: var(--sg-font-tracking-tight); }
+.oi-shell[data-mi1-surface="organization-intelligence"] .oi-hero { max-width: none; }
+.oi-shell[data-mi1-surface="organization-intelligence"] .oi-hero h1 { font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1.05; overflow-wrap: anywhere; }
 .oi-hero > span { display: block; max-width: 680px; margin-top: 16px; color: var(--sg-color-sec); font-size: var(--sg-font-size-lead); line-height: 1.55; }
-.oi-hero--action h1 { color: var(--sg-color-compass); }
 
 .oi-tabs { display: flex; gap: 6px; width: fit-content; max-width: 100%; margin-bottom: 24px; padding: 5px; overflow-x: auto; border: 1px solid var(--sg-color-border); border-radius: var(--sg-radius-pill); background: var(--sg-color-card-2); }
 .oi-tabs button { min-height: 48px; padding: 0 18px; border: 0; border-radius: var(--sg-radius-pill); background: transparent; color: var(--sg-color-sec); font: inherit; font-weight: var(--sg-font-weight-semibold); white-space: nowrap; cursor: pointer; }
 .oi-tabs button[aria-pressed="true"] { background: var(--sg-color-forest); color: var(--sg-color-card); box-shadow: var(--sg-shadow-sm); }
 
-.oi-state, .oi-callout { padding: 28px; border: 1px dashed var(--sg-color-border-strong); border-radius: var(--sg-radius-card); background: var(--sg-color-card-2); color: var(--sg-color-sec); text-align: center; }
+/* An empty,
+   loading or unavailable line is a quiet solid panel, read left to right,
+   not a dashed box that looks like a file drop target. */
+.oi-state { padding: 16px 20px; border: 1px solid var(--sg-color-border); border-radius: var(--sg-radius-card); background: var(--sg-color-card-2); color: var(--sg-color-sec); text-align: left; }
+/* A read-only note is a quiet inline line with a lock, not a
+   dashed, tinted box that looks like a file drop target. */
+.oi-callout { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; border-radius: var(--sg-radius-md); background: var(--sg-color-card-2); color: var(--sg-color-sec); text-align: left; }
+.oi-callout svg { flex: none; }
 .oi-notice { padding: 12px 16px; border-radius: var(--sg-radius-md); background: var(--sg-color-green-soft); color: var(--sg-color-green-text); font-weight: var(--sg-font-weight-semibold); }
 .oi-split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, .8fr); gap: 20px; align-items: start; }
+/* A read-only timeline is one column, the note above it. */
+.oi-stack { display: grid; gap: 20px; }
 .oi-chart-grid, .oi-editor-stack { display: grid; gap: 16px; }
 .oi-chart-grid { grid-template-columns: minmax(0, 1fr); }
 .oi-card, .oi-action-card { padding: 20px; border: 1px solid var(--sg-color-border); border-radius: var(--sg-radius-card); background: var(--sg-color-card); box-shadow: var(--sg-shadow-card); }
 .oi-card__heading, .oi-action-card__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .oi-card h2, .oi-card h3, .oi-action-card h2 { margin: 0; color: var(--sg-color-forest); }
+.oi-card__heading h2, .oi-timeline h2 { font-size: 1.17em; }
 .oi-card__heading > span { display: grid; min-width: 32px; min-height: 32px; padding: 4px 9px; place-items: center; border-radius: var(--sg-radius-pill); background: var(--sg-color-green-soft); color: var(--sg-color-green-text); font-size: var(--sg-font-size-small); font-weight: var(--sg-font-weight-bold); white-space: nowrap; }
 .oi-empty, .oi-muted { color: var(--sg-color-muted); }
 
@@ -34,13 +45,46 @@
 .oi-map__lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .oi-map__lines line { stroke: var(--sg-color-green); stroke-width: 1.1; vector-effect: non-scaling-stroke; opacity: .65; }
 .oi-map__node, .oi-map__person { position: absolute; z-index: 1; display: grid; width: min(150px, 34%); min-height: 62px; padding: 9px 11px; transform: translate(-50%, -50%); border: 1px solid var(--sg-color-border-strong); border-radius: var(--sg-radius-md); background: var(--sg-color-card); color: var(--sg-color-ink); box-shadow: var(--sg-shadow-sm); text-align: left; }
-.oi-map__node { cursor: pointer; }
+button.oi-map__node { cursor: pointer; }
 .oi-map__node span { color: var(--sg-color-green-text); font-size: var(--sg-font-size-label); font-weight: var(--sg-font-weight-bold); text-transform: capitalize; }
 .oi-map__node .orgstructure-marker { text-transform: none; }
 /* Leave room for the full Spanish hint, including the native search control. */
 .orgstructure__search.orgstructure__search--name { min-width: min(270px, 100%); }
 .orgstructure__search.orgstructure__search--name input { width: 100%; min-width: 0; }
 .oi-map__node small { color: var(--sg-color-sec); font-size: var(--sg-font-size-small); white-space: normal; }
+.oi-chart-layout { min-width: 0; margin-block: 12px; }
+.oi-chart-layout > .oi-button { min-height: 44px; margin-bottom: 8px; }
+.oi-chart-layout > .oi-button[aria-pressed="true"] { background: var(--sg-color-green-soft); color: var(--sg-color-green-text); }
+.oi-chart-fit { display: grid; align-content: start; gap: 12px; max-block-size: min(34rem, 65vh); padding: 14px; overflow: auto; scrollbar-gutter: stable both-edges; border: 1px solid var(--sg-color-border); border-radius: var(--sg-radius-lg); background: var(--sg-color-canvas); }
+/* A chart taller than its box fades out at the bottom
+   edge while more cards are below, so the cut reads as "scroll for more"
+   instead of a broken card; the fade is gone once the last row is in view. A
+   box with nothing to scroll has an inactive timeline and no fade. */
+@property --oi-chart-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes oi-chart-fade-end { from { --oi-chart-fade: 56px; } 94% { --oi-chart-fade: 56px; } to { --oi-chart-fade: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .oi-chart-fit {
+    animation: oi-chart-fade-end linear both;
+    animation-timeline: scroll(self block);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--oi-chart-fade)), transparent);
+  }
+}
+.oi-chart-fit:focus-visible { outline: 3px solid var(--sg-color-green-text); outline-offset: 2px; }
+.oi-chart-outline > summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--sg-color-green-text); cursor: pointer; }
+.oi-chart-outline > summary:focus-visible { outline: 3px solid var(--sg-color-green-text); outline-offset: 2px; }
+.oi-chart-fit__root { display: grid; justify-items: center; }
+.oi-chart-fit__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: 12px; }
+.oi-chart-fit .oi-map__node { position: relative; width: 100%; min-width: 0; transform: none; overflow-wrap: anywhere; }
+/* A card stretched to its row's
+   height kept a button's centred content, so the names of one row sat at
+   different heights. The kind, name and title start at the top of every card;
+   the "Reports to" line closes each card at its foot. The selectors name the
+   root and card rows so they outrank (and never tie with) the org structure
+   tree's node rules, which keeps those in the lazy orgstructure sheet. */
+.oi-chart-fit :is(.oi-chart-fit__root, .oi-chart-fit__cards) > .oi-map__node { display: flex; flex-direction: column; justify-content: flex-start; }
+.oi-chart-fit :is(.oi-chart-fit__root, .oi-chart-fit__cards) > .oi-map__node > .oi-chart-fit__reporting { margin-top: auto; padding-top: 4px; }
+.oi-chart-fit__root .oi-map__node { width: min(100%, 22rem); }
+.oi-map__node .oi-chart-fit__reporting { margin-top: 4px; color: var(--sg-color-sec); text-transform: none; }
 .oi-map__person small { overflow: hidden; color: var(--sg-color-sec); font-size: var(--sg-font-size-micro); text-overflow: ellipsis; white-space: nowrap; }
 .oi-map--relationships { min-height: 440px; }
 .oi-map__person { width: min(132px, 30%); min-height: 54px; border-radius: var(--sg-radius-pill); text-align: center; overflow-wrap: anywhere; }
@@ -55,13 +99,13 @@
 .oi-map__person--focus { border: 2px solid var(--sg-color-green); box-shadow: 0 0 0 3px var(--sg-color-green-soft); }
 .oi-map-search { display: grid; gap: 8px; margin-top: 18px; }
 .oi-map-search .oi-field { max-width: 420px; }
-.oi-map-search p { margin: 0; color: var(--sg-color-sec); font-size: var(--sg-font-size-small); }
+.oi-map-search :is(p, div:where([data-spoken])) { margin: 0; color: var(--sg-color-sec); font-size: var(--sg-font-size-small); }
 .oi-map-matches { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .oi-map-matches li { max-width: 100%; }
 .oi-map-matches .oi-button { max-width: 100%; padding: 10px 18px; text-align: left; overflow-wrap: anywhere; }
 /* Names can be long and unbroken: the legend, the no-match line and each
    match stay inside the card instead of widening the page. */
-.oi-map-search p, .oi-map-hint { overflow-wrap: anywhere; }
+.oi-map-search :is(p, div:where([data-spoken])), .oi-map-hint { overflow-wrap: anywhere; }
 
 .oi-tree, .oi-tree ul { margin: 14px 0 0; padding: 0; list-style: none; }
 .oi-tree[data-depth]:not([data-depth="0"]) { margin-left: 16px; padding-left: 16px; border-left: 1px solid var(--sg-color-border); }
@@ -69,15 +113,19 @@
 .oi-tree__node > strong, .oi-tree__node small { grid-column: 1; overflow-wrap: anywhere; }
 .oi-tree__node .oi-link { grid-column: 2; grid-row: 1 / span 3; }
 .oi-tree__node small { color: var(--sg-color-sec); }
-.oi-badge, .oi-status { width: fit-content; padding: 4px 8px; border-radius: var(--sg-radius-pill); background: var(--sg-color-green-soft); color: var(--sg-color-green-text); font-size: var(--sg-font-size-micro); font-weight: var(--sg-font-weight-bold); text-transform: capitalize; }
-.oi-tree__node .oi-badge, .oi-action-card :is(.oi-badge, .oi-status) { font-size: var(--sg-font-size-label); }
+/* Chips at 12 px in the label text as written (sentence case), as in the workspace layout. */
+.oi-badge, .oi-status { width: fit-content; padding: 4px 8px; border-radius: var(--sg-radius-pill); background: var(--sg-color-green-soft); color: var(--sg-color-green-text); font-size: var(--sg-font-size-compact); font-weight: var(--sg-font-weight-bold); }
 .oi-timeline .oi-badge { display: block; margin-bottom: 6px; }
 
 .oi-form h2, .oi-form h3 { margin-bottom: 18px; }
 .oi-form__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
-.oi-field { display: grid; gap: 6px; color: var(--sg-color-sec); font-size: var(--sg-font-size-small); font-weight: var(--sg-font-weight-semibold); }
+/* A field in a row with a taller neighbour keeps
+   its label and control at the top instead of stretching both, and a field
+   (with its control) fits its column: two date inputs side by side in a
+   narrow form no longer push past each other. */
+.oi-field { display: grid; align-content: start; min-width: 0; gap: 6px; color: var(--sg-color-sec); font-size: var(--sg-font-size-small); font-weight: var(--sg-font-weight-semibold); }
 .oi-field--wide { grid-column: 1 / -1; }
-.oi-field input, .oi-field select, .oi-field textarea { width: 100%; min-height: 48px; padding: 11px 12px; border: 1px solid var(--sg-color-border-strong); border-radius: var(--sg-radius-sm); background: var(--sg-color-canvas); color: var(--sg-color-ink); font: inherit; }
+.oi-field input, .oi-field select, .oi-field textarea { width: 100%; min-width: 0; min-height: 48px; padding: 11px 12px; border: 1px solid var(--sg-color-border-strong); border-radius: var(--sg-radius-sm); background: var(--sg-color-canvas); color: var(--sg-color-ink); font: inherit; }
 .oi-field textarea { min-height: 88px; resize: vertical; }
 /* REQ-UG-TENANT-ORG-CHART-BASELINE-20261030: the vacant-seat checkbox and the seat status hint. */
 .oi-field--check { display: flex; align-items: center; gap: 10px; min-height: 48px; color: var(--sg-color-ink); cursor: pointer; }
@@ -124,6 +172,21 @@
 .oi-joined { color: var(--sg-color-green-text); font-weight: var(--sg-font-weight-semibold); }
 .oi-export { padding-top: 12px; border-top: 1px solid var(--sg-color-border); }
 .oi-export summary { min-height: 48px; color: var(--sg-color-green-text); font-weight: var(--sg-font-weight-bold); cursor: pointer; }
+/* The cards of one row share subgrid rows, so
+   kind and status, title, summary, meter, joined line, buttons, breakdown and
+   export start at the same height across the row whatever a title's length;
+   a part a card lacks leaves its row empty. A subgrid takes its parent's row
+   gap, so the space between rows of cards is the card's bottom margin. */
+.oi-action-grid { row-gap: 0; }
+.oi-action-grid > .oi-action-card { grid-row: span 8; grid-template-rows: subgrid; row-gap: 0; align-content: start; margin-bottom: 18px; }
+.oi-action-grid > .oi-action-card > .oi-action-card__top { grid-row: 1; }
+.oi-action-grid > .oi-action-card > h2 { grid-row: 2; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > p:not(.oi-joined, .oi-muted) { grid-row: 3; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > .oi-meter { grid-row: 4; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > .oi-joined { grid-row: 5; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > .oi-actions { grid-row: 6; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > .oi-breakdown { grid-row: 7; margin-top: 14px; }
+.oi-action-grid > .oi-action-card > :is(.oi-export, .oi-muted) { grid-row: 8; margin-top: 14px; }
 .oi-action-form { margin-top: 24px; }
 .oi-load-more { display: grid; justify-items: center; margin-top: 20px; text-align: center; }
 
@@ -155,6 +218,22 @@
 /* REQ-UG-ADMIN-OVERVIEW-GOALS-AND-ACTIVITY-LOG-20261030 */
 .oi-breakdown { margin-top: 8px; }
 .oi-breakdown summary { cursor: pointer; font-weight: 700; }
+/* A label that wraps keeps the disclosure chevron at the
+   right of its first line instead of dropping it onto a line of its own. */
+.oi-breakdown > summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: 44px; padding-block: 10px; }
+@media (max-width: 767px) {
+  .oi-chart-layout > .oi-button, .oi-chart-outline > summary { min-height: var(--target); }
+  .oi-field.oi-field--check input { flex-basis: var(--target); width: var(--target); height: var(--target); min-height: var(--target); }
+}
+.oi-breakdown > summary::after { margin-top: 6px; }
 .oi-breakdown__group h3 { margin: 8px 0 4px; font-size: 13px; }
 .oi-breakdown__group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .oi-breakdown__group li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+
+/* An action card answers the pointer and keyboard
+   focus with a deeper shadow and a brand edge, as the clause cards do. Colour and shadow only, so nothing moves under Reduce Motion. */
+.oi-action-card { transition: box-shadow var(--sg-motion-duration-default) var(--sg-motion-ease-standard), border-color var(--sg-motion-duration-default) var(--sg-motion-ease-standard); }
+.sg-app .oi-action-card:is(:hover, :has(:focus-visible)) { border-color: var(--sg-light-brand); box-shadow: var(--sg-shadow-pop); }
+/* On a phone the map's circles and the relationship rows are narrow: the names
+   take the small size, so no name breaks inside a word. */
+@media (max-width: 480px) { :is(.oi-map__person strong, .oi-edge-list li > span) { font-size: 13px; } }

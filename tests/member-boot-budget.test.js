@@ -5,13 +5,17 @@ import {
   MEMBER_BOOT_THROUGH_SUBSCRIBED_REQUEST_CEILING,
   MEMBER_COLD_HOME_REQUEST_CEILING,
   MEMBER_REQUEST_CONCURRENCY,
+  MEMBER_SEARCH_PROJECTION_KEYS,
   createMemberSessionLoader,
   memberResourcesForRoute,
 } from "../src/lib/memberSessionLoader.js";
 import { buildSearchIndex } from "../src/lib/searchIndex.js";
+import { notificationBody, notificationPresentation } from "../src/lib/notificationBody.js";
 import { loadMemberApp } from "../src/lib/memberApi.js";
-import { MEMBER_HOME_BOOTSTRAP_RESOURCE, memberHomeBootstrapRequested } from "../src/lib/memberHomeBootstrap.js";
+import { MEMBER_HOME_BOOTSTRAP_RESOURCE, memberHomeBootstrapRequested, memberHomeBootstrapRows } from "../src/lib/memberHomeBootstrap.js";
 import { composeMemberHomeBootstrap } from "./helpers/member-home-bootstrap-fixture.js";
+
+const NOW_MS = Date.UTC(2026, 8, 6, 18);
 
 // The retired points economy. Union Ground acknowledges
 // contributions through safe recognition instead, so none of these reads may
@@ -34,41 +38,55 @@ const PROFILE = {
   first_name: "Darnell",
   full_name: "Darnell Foster",
   initials: "DF",
-  role_line: "Member",
+  role_line: "Worker",
   member_since: 2023,
   language: "en",
   chapter_id: "chapter-1",
 };
 
-function deterministicClient({ fail = null, latency = 1, responses = {} } = {}) {
+function deterministicClient({ fail = null, failAfter = {}, latency = 1, responses = {}, userId = "member-1", hold = null, reject = null } = {}) {
   const operations = [];
+  const rpcArguments = [];
+  const held = [];
   let active = 0;
   let maximumActive = 0;
 
   const responseFor = (resource, args) => {
     if (resource === fail) return { data: null, error: { message: `${resource} unavailable` } };
-    // The merged loader batches the plain cold Home reads into one
-    // get_member_home_bootstrap call; it answers like the SQL function.
-    if (resource === MEMBER_HOME_BOOTSTRAP_RESOURCE) return composeMemberHomeBootstrap(responseFor, "member-1", memberHomeBootstrapRequested(args));
+    // failAfter[resource] = n: the first n calls succeed, later ones fail with a code.
+    if (Object.hasOwn(failAfter, resource) && operations.filter((operation) => operation === resource).length > failAfter[resource]) {
+      return { data: null, error: { message: `${resource} unavailable`, code: "PGRST000", name: "PostgrestError" } };
+    }
     if (Object.hasOwn(responses, resource)) {
       const value = typeof responses[resource] === "function" ? responses[resource]() : responses[resource];
       return { data: structuredClone(value), error: null };
     }
+    // The bootstrap call answers like the SQL function: every covered read's
+    // rows in one object, or one failure when any of them would fail.
+    if (resource === MEMBER_HOME_BOOTSTRAP_RESOURCE) return composeMemberHomeBootstrap(responseFor, userId, memberHomeBootstrapRequested(args));
     if (resource === "table:member_profiles") return { data: PROFILE, error: null };
     if (resource === "rpc:get_member_rewards_summary") return { data: {}, error: null };
     if (resource === "rpc:get_staff_mfa_standing") return { data: null, error: null };
-    if (resource === "rpc:get_member_organization_configuration") return { data: null, error: null };
+    if (resource === "rpc:get_member_organization_configuration") return { data: { regionalFormats: { country: "US" } }, error: null };
     return { data: [], error: null };
   };
 
-  const execute = (resource, args) => new Promise((resolveRequest) => {
+  const execute = (resource, args) => new Promise((resolveRequest, rejectRequest) => {
     operations.push(resource);
+    if (args !== undefined) rpcArguments.push({ resource, args });
     active += 1;
     maximumActive = Math.max(maximumActive, active);
-    setTimeout(() => {
+    // A backend reads at request time: the response is fixed when the
+    // request starts, not when it is released.
+    const response = responseFor(resource, args);
+    const finish = () => {
       active -= 1;
-      resolveRequest(responseFor(resource, args));
-    }, latency);
+      // A rejecting transport (network failure) rather than a PostgREST error.
+      if (reject?.has(resource)) rejectRequest(new Error(`${resource} network failure`));
+      else resolveRequest(response);
+    };
+    if (hold?.has(resource)) held.push(finish);
+    else setTimeout(finish, latency);
   });
 
   const chain = (resource) => {
@@ -87,13 +105,37 @@ function deterministicClient({ fail = null, latency = 1, responses = {} } = {}) 
 
   return {
     operations,
+    rpcArguments,
+    release() { for (const finish of held.splice(0)) finish(); },
     get maximumActive() { return maximumActive; },
     from(table) { return chain(`table:${table}`); },
     rpc(name, args) { return execute(`rpc:${name}`, args); },
   };
 }
 
+const BOOT_IDENTITY = { id: "member-1", email: "member@example.test" };
+
+const bootstrapCalls = (client) => client.operations.filter((resource) => resource === MEMBER_HOME_BOOTSTRAP_RESOURCE);
+
 describe("member cold Home request budget", () => {
+it("retries the failed report-card resource without confusing failure with no score", async () => {
+  const resource = "rpc:get_my_analytics_report_card";
+  const reject = new Set([resource]);
+  const failAfter = {};
+  const client = deterministicClient({ reject, failAfter, responses: { [resource]: { overall: 70, participation: 60 } } });
+  const loader = createMemberSessionLoader(client, BOOT_IDENTITY, { nowMs: NOW_MS });
+  expect(await loader.loadRoute("numbers")).toMatchObject({ reportCard: null, reportCardUnavailable: true });
+  const profileReads = client.operations.filter((r) => r === "table:member_profiles").length;
+  reject.clear();
+  loader.invalidateResources([resource]);
+  expect(await loader.loadRoute("numbers")).toMatchObject({ reportCard: { overall: 70 }, reportCardUnavailable: false });
+  expect(client.operations.filter((r) => r === "table:member_profiles")).toHaveLength(profileReads);
+  failAfter[resource] = 2;
+  loader.invalidateResources([resource]);
+  expect(await loader.loadRoute("numbers")).toMatchObject({ reportCard: null, reportCardUnavailable: true });
+  loader.dispose();
+});
+
   it("PERF-UG-MEMBER-BOOT-FANOUT-20260831 coalesces concurrent shell and Home reads within the cold budget", async () => {
     const user = { id: "member-1", email: "member@example.test" };
     const sequentialClient = deterministicClient({ latency: 2 });
@@ -154,30 +196,95 @@ describe("member cold Home request budget", () => {
     ]);
   });
 
+  // #9496: the organization's case types load with the routes that open or
+  // name cases, never on the cold Home plan, and stay for later routes.
+  it("reads the organization's case types on case routes, not on cold Home", async () => {
+    const rows = [{ type_key: "Evaluation", label_en: "Evaluation", label_es: "Evaluación", active: true }];
+    const client = deterministicClient({ responses: { "table:organization_case_types": rows } });
+    const loader = createMemberSessionLoader(client, { id: PROFILE.id }, { nowMs: NOW_MS });
+    try {
+      const home = await loader.loadRoute("today");
+      expect(client.operations).not.toContain("table:organization_case_types");
+      expect(home.organizationCaseTypes).toBeNull();
+      // Ledger 1172/1181: a route that never read the catalog is not a failure.
+      expect(home.organizationCaseTypesUnavailable).toBe(false);
+      const cases = await loader.loadRoute("cases");
+      expect(client.operations.filter((resource) => resource === "table:organization_case_types")).toHaveLength(1);
+      expect(cases.organizationCaseTypes).toEqual([{ key: "Evaluation", labelEn: "Evaluation", labelEs: "Evaluación", active: true }]);
+      expect(cases.organizationCaseTypesUnavailable).toBe(false);
+      const later = await loader.loadRoute("today");
+      expect(later.organizationCaseTypes?.map((row) => row.key)).toEqual(["Evaluation"]);
+      // #12672: every loader pass must hand back the same
+      // catalog, or the translator and each effect keyed on it change too.
+      expect(later.organizationCaseTypes).toBe(cases.organizationCaseTypes);
+      expect((await loader.loadRoute("cases")).organizationCaseTypes).toBe(cases.organizationCaseTypes);
+    } finally {
+      loader.dispose();
+    }
+    for (const route of ["cases", "steward", "coordinator", "admin", "advisor", "vp", "numbers", "search"]) {
+      expect(memberResourcesForRoute(route, { staff: true }), route).toContain("table:organization_case_types");
+    }
+    expect(memberResourcesForRoute("today")).not.toContain("table:organization_case_types");
+    // The palette's search load commits only these keys (#12672).
+    expect(MEMBER_SEARCH_PROJECTION_KEYS).toContain("organizationCaseTypes");
+    expect(MEMBER_SEARCH_PROJECTION_KEYS).toContain("organizationCaseTypesUnavailable");
+  });
+
+  it("keeps the starter case types when the catalog read fails", async () => {
+    const client = deterministicClient({ fail: "table:organization_case_types" });
+    const loader = createMemberSessionLoader(client, { id: PROFILE.id }, { nowMs: NOW_MS });
+    try {
+      const cases = await loader.loadRoute("cases");
+      expect(cases.organizationCaseTypes).toBeNull();
+      // Ledger 1172/1181: the failed read is told apart from an empty catalog.
+      expect(cases.organizationCaseTypesUnavailable).toBe(true);
+      expect(cases.member.id).toBe(PROFILE.id);
+    } finally {
+      loader.dispose();
+    }
+  });
+
+  it.each(["rights", "voting", "cases", "messages", "rewards", "voice", "settings", "appointments"])(
+    "reads an empty steward roster on direct entry to %s",
+    async (route) => {
+      const client = deterministicClient();
+      const loader = createMemberSessionLoader(client, { id: PROFILE.id });
+      try {
+        const data = await loader.loadRoute(route);
+        expect(client.operations).toContain("rpc:get_member_chapter_stewards");
+        expect(data.chapterStewardsLoaded).toBe(true);
+        expect(data.chapterStewards).toEqual([]);
+      } finally {
+        loader.dispose();
+      }
+    },
+  );
+
   it("keeps the route plans aligned with the data properties their actual view consumers read", () => {
     const contracts = {
       today: {
         file: "TodayView.jsx",
-        properties: ["cases", "chapterStewards", "metrics", "organizationSurveys", "roles", "staffMfa", "tasks", "voted"],
+        properties: ["ballotReceiptsUnavailable", "cases", "chapterStewards", "closed", "eventsUnavailable", "member", "organizationSurveys", "organizationSurveysUnavailable", "roles", "staffMfa", "tasks", "voted"],
         resources: ["table:member_cases", "table:member_participation_events", "table:chapter_tasks", "rpc:list_chapter_task_assignees", "rpc:get_member_rewards_summary", "rpc:get_member_chapter_stewards"],
       },
       messages: {
         file: "MessagesView.jsx",
         staff: true,
-        properties: ["broadcasts", "channelReminders", "conversations", "member", "messageReminders", "peerContact", "product", "savedMessages", "taskMessages", "tasks"],
+        properties: ["broadcasts", "channelReminders", "conversations", "member", "messageReminders", "peerContact", "product", "roles", "savedMessages", "startConversation", "taskMessages", "tasks"],
         resources: ["table:member_conversations", "table:member_broadcasts", "table:member_message_reminders", "table:member_saved_messages", "table:chapter_task_messages", "table:chapter_tasks", "table:chapter_documents", "rpc:list_reward_peer_contact", "rpc:list_channel_here_reminders"],
       },
       numbers: {
         file: "NumbersView.jsx",
-        properties: ["member", "metrics", "organizationConfiguration", "planItems", "reportCard", "reportPreferences", "reportPreferencesUnavailable", "rewards", "rights", "weekDays", "weekly", "workload"],
+        properties: ["member", "metrics", "planItems", "reportCard", "reportCardUnavailable", "reportPreferences", "reportPreferencesUnavailable", "rewards", "rights", "weekDays", "weekly", "workload"],
         // `rewards` carries only the actions-this-year count My Reports shows.
         resources: ["table:member_ballots", "table:member_rights_lessons", "table:member_rights_progress", "table:member_participation_events", "rpc:get_member_rewards_summary", "table:member_workload_logs", "rpc:get_my_analytics_report_card"],
       },
       voting: {
         file: "VotingView.jsx",
-        // The member row says whether there is a campaign; it is shell data.
-        properties: ["member", "planItems"],
-        resources: ["table:member_profiles", "table:member_ballots", "table:member_surveys", "table:member_survey_responses", "table:member_ballot_receipts", "rpc:get_ballot_tally"],
+        // #9595 (D2-2): the member row says whether there is a chapter; it is shell data.
+        // #11126: Voting lists the organization surveys (the quarterly check-in).
+        properties: ["ballotReceiptsUnavailable", "member", "organizationSurveys", "organizationSurveysUnavailable", "planItems"],
+        resources: ["table:member_profiles", "table:member_ballots", "table:member_surveys", "table:member_survey_responses", "table:member_ballot_receipts", "rpc:get_ballot_tally", "rpc:get_member_engagement_snapshot"],
       },
       voice: {
         file: "VoiceView.jsx",
@@ -186,8 +293,9 @@ describe("member cold Home request budget", () => {
       },
       cases: {
         file: "CasesView.jsx",
-        properties: ["cases", "member"],
-        resources: ["table:member_cases", "table:member_case_updates", "table:member_case_files", "table:member_profiles", "rpc:get_my_chapter_memberships"],
+        // roles (shell data) words a refused case link for an Advisor (#14655).
+        properties: ["cases", "member", "roles", "stepDeadlinesUnavailable"],
+        resources: ["table:member_cases", "table:member_case_updates", "table:member_case_files", "table:casework_deadlines", "table:member_profiles", "rpc:get_my_chapter_memberships"],
       },
       rights: {
         file: "RightsView.jsx",
@@ -197,17 +305,18 @@ describe("member cold Home request budget", () => {
       },
       events: {
         file: "EventsView.jsx",
-        properties: ["events"],
+        properties: ["events", "eventsUnavailable", "member"],
         resources: ["table:member_events", "table:member_event_rsvps", "table:member_event_checkins"],
       },
       appointments: {
         file: "AppointmentsView.jsx",
-        properties: ["appointments"],
-        resources: ["rpc:get_my_appointments"],
+        // The initial booking picker takes its chapter clock from shell identity.
+        properties: ["appointments", "member"],
+        resources: ["rpc:get_my_appointments", "table:member_profiles", "rpc:get_my_chapter_memberships"],
       },
       settings: {
         file: "SettingsView.jsx",
-        properties: ["events", "forms", "member", "organizationConfiguration", "rewards", "roles", "staffMfa"],
+        properties: ["events", "forms", "member", "organizationConfiguration", "rewards", "roles", "staffMfa", "user"],
         resources: ["table:member_events", "table:member_forms", "table:form_template_registry", "rpc:get_workload_reminder_preferences"],
       },
       workload: {
@@ -245,7 +354,7 @@ describe("member cold Home request budget", () => {
       },
       tasks: {
         file: "TasksView.jsx",
-        properties: ["member", "product", "roles", "taskActivity", "taskAssignees", "taskAttachments", "taskComments", "taskCommentsTruncated", "taskCommentsUnavailable", "taskDependencies", "taskFiles", "taskMessages", "taskSubtasks", "taskTemplateDetails", "taskTemplateReviewers", "taskTemplates", "taskWatches", "tasks", "workstreams"],
+        properties: ["member", "product", "roles", "taskActivity", "taskAssignees", "taskAttachments", "taskComments", "taskCommentsTruncated", "taskCommentsUnavailable", "taskDependencies", "taskFiles", "taskMessages", "taskSubtasks", "taskTemplateDetails", "taskTemplateReviewers", "taskTemplateReviewersUnavailable", "taskTemplates", "taskTemplatesUnavailable", "taskWatches", "tasks", "workstreams"],
         resources: ["table:chapter_tasks", "table:chapter_task_messages", "table:chapter_task_subtasks", "table:chapter_task_watchers", "table:chapter_task_comments", "table:chapter_task_attachments", "table:chapter_task_activity", "table:chapter_task_files", "table:chapter_task_template_details", "table:chapter_workstreams", "rpc:list_chapter_task_assignees", "rpc:list_chapter_task_dependencies", "rpc:list_chapter_task_templates", "rpc:list_chapter_task_template_reviewers"],
       },
       steward: {
@@ -255,7 +364,7 @@ describe("member cold Home request budget", () => {
       },
       admin: {
         file: "AdminView.jsx",
-        properties: ["member"],
+        properties: ["member", "organizationConfiguration"],
         resources: ["rpc:get_steward_badge_counts"],
       },
       coordinator: {
@@ -265,12 +374,12 @@ describe("member cold Home request budget", () => {
       },
       advisor: {
         file: "AdvisorView.jsx",
-        properties: ["member", "workload"],
+        properties: ["member", "roles", "workload"],
         resources: ["table:member_profiles"],
       },
       vp: {
         file: "VpView.jsx",
-        properties: ["member", "organizationSurveys"],
+        properties: ["member", "organizationConfiguration", "organizationSurveys", "organizationSurveysUnavailable", "roles"],
         resources: ["table:member_profiles"],
       },
     };
@@ -348,7 +457,7 @@ describe("member cold Home request budget", () => {
     expect(steward.stewardBadges).toEqual(populated["rpc:get_steward_badge_counts"]);
 
     const admin = await createMemberSessionLoader(deterministicClient({ responses: populated }), user, { now: () => Date.UTC(2026, 8, 6, 18) }).loadRoute("admin");
-    expect(admin).not.toHaveProperty("rewardItems");
+    expect(admin).not.toHaveProperty("item-1");
     expect(admin.stewardBadges).toEqual(populated["rpc:get_steward_badge_counts"]);
 
     const home = await createMemberSessionLoader(deterministicClient({ responses: populated }), user, { now: () => Date.UTC(2026, 8, 6, 18) }).loadRoute("today");
@@ -370,13 +479,14 @@ describe("member cold Home request budget", () => {
     const nowMs = Date.UTC(2026, 8, 6, 18);
     const user = { id: "member-1", email: "member@example.test" };
     const populated = {
-      "rpc:get_member_organization_configuration": { switches: { "features.guidance_onboarding.site_guide": guideEnabled } },
+      "rpc:get_member_organization_configuration": { regionalFormats: { country: "US" }, switches: { "features.guidance_onboarding.site_guide": guideEnabled } },
       "table:member_notifications": [{ id: "notice-1", title: "Notice title", body: "Notice body", created_at: "2026-09-06T17:00:00Z", read_at: null }],
+      "table:member_conversation_summaries": [{ conversation_id: "conversation-1", unread_count: 0 }],
       "table:member_conversations": [{ id: "conversation-1", user_id: user.id, sender_kind: "steward", sender_name: "Search Steward", updated_at: "2026-09-06T16:00:00Z" }],
       "table:member_messages": [{ id: "message-1", conversation_id: "conversation-1", user_id: user.id, sender_kind: "steward", sender_name: "Search Steward", body: "Conversation body", created_at: "2026-09-06T16:00:00Z" }],
       "table:member_broadcasts": [{ id: "broadcast-1", sender: "Chapter", title: "Broadcast title", body: "Broadcast body", published_at: "2026-09-06T15:00:00Z" }],
       "table:member_cases": [{ id: "case-1", user_id: user.id, reference: "GR-1", title: "Case title", case_type: "Scheduling", articles: [], step: "Filed", status: "active", updated_at: "2026-09-06T12:00:00Z" }],
-      "table:member_events": [{ id: "event-1", title: "Event title", starts_at: "2026-09-07T12:00:00Z", location: "Hall", summary: "Event summary", chapter_id: "chapter-1" }],
+      "table:member_events": [{ id: "event-1", title: "Meeting title", starts_at: "2026-09-07T12:00:00Z", location: "Hall", summary: "Event summary", chapter_id: "chapter-1" }],
       "rpc:get_my_appointments": [{ id: "appointment-1", type: "meeting", startsAt: "2026-09-07T13:00:00Z", endsAt: "2026-09-07T13:30:00Z", stewardName: "Appointment Steward", status: "booked" }],
       "table:member_ballots": [{ id: "ballot-1", title: "Ballot title", body: "Ballot body", closes_at: "2026-09-08T12:00:00Z", active: true, order_index: 1, member_ballot_options: [] }],
       "table:member_surveys": [{ id: "survey-1", title: "Pulse title", body: "Pulse body", closes_at: "2026-09-08T12:00:00Z", active: true, order_index: 1, member_survey_options: [] }],
@@ -385,7 +495,7 @@ describe("member cold Home request budget", () => {
       "table:form_template_registry": [{ key: "search_form", version: 1, label_en: "Database template", label_es: "Plantilla", blurb_en: "Template body", blurb_es: "Cuerpo", icon: "file", points: 1, active: true, sort: 1, field_schema: [] }],
       "table:member_kb_articles": [{ id: "kb-1", slug: "search-kb", chapter_id: "chapter-1", kind: "contract", title: "Knowledge title", article_ref: "A1", body: "Knowledge body", keywords: ["knowledge"], status: "published", verified_by: "reviewer", verified_at: "2026-09-05T12:00:00Z" }],
       "table:member_guide_threads": [{ id: "guide-1", title: "Saved Compass question", created_at: "2026-09-05T12:00:00Z", updated_at: "2026-09-06T12:00:00Z" }],
-      "table:member_guide_messages": [{ id: "guide-message-1", thread_id: "guide-1", role: "assistant", body: "Saved Compass answer", created_at: "2026-09-06T12:00:00Z" }],
+      "table:member_guide_messages": [{ id: "guide-message-1", thread_id: "guide-1", role: "assistant", body: "Saved Guide answer", created_at: "2026-09-06T12:00:00Z" }],
       "table:member_recognition_rules": [{ recognition_kind: "orientation_complete", label_en: "Completed orientation", label_es: "Orientación completada", description_en: "Verified orientation", description_es: "Orientación verificada", weekly_cap: 1 }],
       "rpc:get_member_rewards_summary": { actionsYtd: 5 },
     };
@@ -394,8 +504,10 @@ describe("member cold Home request budget", () => {
     const coldClient = deterministicClient({ responses: populated });
     const loader = createMemberSessionLoader(coldClient, user, { nowMs });
     const cold = await loader.loadRoute("search");
-    const eagerIndex = buildSearchIndex(eager);
-    const coldIndex = buildSearchIndex(cold);
+    // The Search page passes the notice presenters (#14628).
+    const notices = { notificationBody, notificationPresentation };
+    const eagerIndex = buildSearchIndex(eager, undefined, { notices });
+    const coldIndex = buildSearchIndex(cold, undefined, { notices });
     expect(coldIndex).toEqual(eagerIndex);
     expect(new Set(coldIndex.map((entry) => entry.type))).toEqual(new Set([
       "case", "conversation", "broadcast", "event", "appointment", "ballot", "pulse",
@@ -483,6 +595,21 @@ describe("member cold Home request budget", () => {
     expect((await loader.loadRoute("voting", { force: true })).planItems.find((item) => item.id === "ballot-clock").closed).toBe(true);
   });
 
+  it("dates a vote staff closed early by its real end, not the date it was planned for", async () => {
+    const nowMs = Date.UTC(2026, 11, 24, 12);
+    const row = (id, extra) => ({ id, title: id, active: false, campaign_state: "closed", order_index: 1, member_ballot_options: [], ...extra });
+    const client = deterministicClient({ responses: { "table:member_ballots": [
+      row("early", { closes_at: "2026-12-30T17:00:00Z", closed_at: "2026-12-23T17:00:00Z" }),
+      row("late-close", { closes_at: "2026-12-20T17:00:00Z", closed_at: "2026-12-21T17:00:00Z" }),
+    ] } });
+    const items = (await createMemberSessionLoader(client, { id: "member-1", email: "member@example.test" }, { now: () => nowMs }).loadRoute("voting")).planItems;
+    const early = items.find((item) => item.id === "early");
+    expect(early.endedAt).toBe("2026-12-23T17:00:00Z");
+    expect(early.meta).toContain("Dec 23, 2026");
+    expect(early.meta).not.toContain("Dec 30");
+    expect(items.find((item) => item.id === "late-close").endedAt).toBe("2026-12-20T17:00:00Z");
+  });
+
   it("keeps an unrelated feature failure outside Home and exposes it only when that route loads", async () => {
     const client = deterministicClient({ fail: "table:member_conversations" });
     const loader = createMemberSessionLoader(client, { id: "member-1", email: "member@example.test" }, {
@@ -505,6 +632,116 @@ describe("member cold Home request budget", () => {
     expect(app).toContain('memberLoaderRef.current?.stateForRoute(view)');
     expect(app).toContain('routeLoad.status === "error"');
     expect(app).toContain('<div className="view-error" role="alert">');
+  });
+
+  const coldHome = async (client) => {
+    const loader = createMemberSessionLoader(client, BOOT_IDENTITY, { nowMs: NOW_MS });
+    await loader.loadShell();
+    return { loader, home: await loader.loadRoute("today") };
+  };
+
+  it.each([["the bootstrap", false], ["the direct read", true]])("keeps case updates chronological through %s without Array.toReversed", async (_source, fallback) => {
+    const memberCase = { id: "case-1", user_id: BOOT_IDENTITY.id, title: "My issue", status: "active" };
+    const older = { id: "note-1", case_id: memberCase.id, created_at: "2026-09-05T12:00:00Z" };
+    const newer = { id: "note-2", case_id: memberCase.id, created_at: "2026-09-06T12:00:00Z" };
+    const responses = { "table:member_cases": [memberCase], "table:member_case_updates": [newer, older] };
+    const bootstrap = composeMemberHomeBootstrap(resource => ({ data: responses[resource] ?? [] }), BOOT_IDENTITY.id);
+    const client = deterministicClient({
+      fail: fallback ? MEMBER_HOME_BOOTSTRAP_RESOURCE : null,
+      responses: { ...responses, [MEMBER_HOME_BOOTSTRAP_RESOURCE]: bootstrap.data },
+    });
+    const original = Object.getOwnPropertyDescriptor(Array.prototype, "toReversed");
+    Reflect.deleteProperty(Array.prototype, "toReversed");
+    try {
+      const { home } = await coldHome(client);
+      expect(home.cases[0].updates.map(update => update.id)).toEqual([older.id, newer.id]);
+      expect(client.operations.includes("table:member_case_updates")).toBe(fallback);
+    } finally {
+      if (original) Object.defineProperty(Array.prototype, "toReversed", original);
+    }
+  });
+
+  it("does nothing after dispose, and a queued or in-flight call completing after dispose touches nothing", async () => {
+    const disposed = deterministicClient();
+    const gone = createMemberSessionLoader(disposed, BOOT_IDENTITY, { nowMs: NOW_MS });
+    gone.dispose();
+    expect(await gone.loadRoute("today")).toBeNull();
+    expect(disposed.operations).toHaveLength(0);
+
+    const client = deterministicClient({ hold: new Set([MEMBER_HOME_BOOTSTRAP_RESOURCE, "table:member_profiles", "table:member_forms", "rpc:get_staff_mfa_standing"]) });
+    // Four held reads fill a four-wide window, so the second call queues.
+    const loader = createMemberSessionLoader(client, BOOT_IDENTITY, { nowMs: NOW_MS, concurrency: 4 });
+    const first = loader.loadRoute("today");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    expect(client.maximumActive).toBe(4);
+    loader.invalidateResources(["table:member_roles", "table:chapters"]);
+    const second = loader.loadRoute("today");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    loader.dispose();
+    client.release();
+    expect(await first).toBeNull();
+    expect(await second).toBeNull();
+    // The second call was queued behind the full concurrency window and never
+    // reached the backend; the first completed into a disposed loader.
+    expect(bootstrapCalls(client)).toHaveLength(1);
+    expect(loader.inspect().size).toBe(0);
+  });
+
+  it("treats a rejected call like a failed one and a rejected table read like a failed read", async () => {
+    const served = deterministicClient();
+    const { home: expected } = await coldHome(served);
+    const client = deterministicClient({ reject: new Set([MEMBER_HOME_BOOTSTRAP_RESOURCE, "table:member_forms"]) });
+    const { loader, home } = await coldHome(client);
+    for (const key of ["cases", "planItems", "recognitionCatalog", "rights", "notifications", "roles", "chapterStanding"]) {
+      expect(home[key], key).toEqual(expected[key]);
+    }
+    expect(home.resourceRefreshFailures.map((failure) => failure.resource)).toEqual(["table:member_forms"]);
+    expect(bootstrapCalls(client)).toHaveLength(1);
+    expect(client.operations.filter((operation) => operation === "table:member_roles")).toHaveLength(1);
+    expect(loader.inspect().get("table:member_forms").status).toBe("error");
+    expect(loader.stateForRoute("today").status).toBe("loaded");
+  });
+
+  it("reads the requested resources back from the call arguments and refuses a payload that is not an object", () => {
+    expect(memberHomeBootstrapRequested(undefined)).toEqual([]);
+    expect(memberHomeBootstrapRequested({ p_resources: ["member_roles"] })).toEqual(["table:member_roles"]);
+    expect(memberHomeBootstrapRows("member-1", "table:member_roles", "member-1")).toBeNull();
+    expect(memberHomeBootstrapRows({ user_id: "member-1", member_roles: [{ role: "member" }] }, "table:member_roles", "member-1")).toEqual([{ role: "member" }]);
+  });
+
+  it("does not serve a resource invalidated while the call is in flight", async () => {
+    let progress = [];
+    const client = deterministicClient({
+      hold: new Set([MEMBER_HOME_BOOTSTRAP_RESOURCE]),
+      responses: {
+        "table:member_rights_lessons": [{ id: "weingarten", label: "Weingarten", title: "Your rights", description: "Description", steps: ["One", "Two"], script: "Script", order_index: 1 }],
+        "table:member_rights_progress": () => progress,
+      },
+    });
+    const loader = createMemberSessionLoader(client, BOOT_IDENTITY, { nowMs: NOW_MS });
+    const route = loader.loadRoute("today");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    expect(bootstrapCalls(client)).toHaveLength(1);
+    expect(loader.inspect().get("table:member_rights_progress").status).toBe("loading");
+    progress = [{ lesson_id: "weingarten", completed_steps: [0, 1] }];
+    loader.invalidateResources(["table:member_rights_progress"]);
+    client.release();
+    const home = await route;
+    expect(home.rights.lessonRecords.find((lesson) => lesson.id === "weingarten").completedSteps).toEqual([0, 1]);
+    expect(client.operations.filter((operation) => operation === "table:member_rights_progress")).toHaveLength(1);
+    expect(client.operations).not.toContain("table:member_rights_lessons");
+  });
+
+  it("withdraws a prefetched request that nobody read when the call fails, without reading it", async () => {
+    const client = deterministicClient({ fail: MEMBER_HOME_BOOTSTRAP_RESOURCE });
+    const loader = createMemberSessionLoader(client, BOOT_IDENTITY, { nowMs: NOW_MS });
+    await loader.loadRoute("voice");
+    // Voice needs the shell's covered reads only; the Home-only ones were
+    // registered by the call, withdrawn with it, and never read.
+    expect(client.operations).toContain("table:member_notifications");
+    expect(client.operations).not.toContain("table:member_ballots");
+    expect(loader.inspect().get("table:member_ballots").status).toBe("idle");
+    expect(loader.inspect().get("table:member_ballots").snapshot.size).toBe(0);
   });
 });
 

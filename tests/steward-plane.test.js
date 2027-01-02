@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { memberHomeBootstrapQueries } from "../src/lib/memberHomeBootstrap.js";
 import { fnBody, loadMigrationSql } from "./helpers/migration.js";
 
 // Text pins are a tripwire, not a proof: they assert what THIS MIGRATION SAYS,
@@ -113,14 +114,22 @@ describe("steward migration security invariants", () => {
 describe("member surface stays self-scoped despite steward policies", () => {
   it("filters every widened table explicitly in loadMemberApp", () => {
     expect(memberApi).toContain('client.from("member_profiles").select("*").eq("id", user.id).single()');
-    expect(memberApi).toContain('client.from("member_conversations").select("*").eq("user_id", user.id)');
+    expect(memberApi).toContain('client.from("member_conversations").select("*").eq("user_id", userId)');
     expect(memberApi).toContain('client.from("member_messages").select("*").eq("user_id", user.id)');
-    expect(memberApi).toContain('client.from("member_steward_requests").select("id,lesson_id,status,created_at").eq("user_id", user.id)');
+    // #13794: through readStewardRequests, which keeps the same own-row filter.
+    expect(memberApi).toContain('readStewardRequests(client, user.id),');
+    expect(memberApi).toContain('client.from("member_steward_requests").select(columns).eq("user_id", userId)');
     expect(memberApi).toContain('client.from("member_broadcast_receipts").select("broadcast_id,read_at").eq("user_id", user.id)');
   });
 
   it("bounds the member broadcast feed and hides retracted rows", () => {
-    expect(memberApi).toContain('.is("retracted_at", null).order("published_at", { ascending: false }).limit(50)');
+    expect(memberApi).toContain('client.from("member_broadcasts").select("id,sender,title,body,published_at,locale,audience_scope").is("retracted_at", null).order("published_at", { ascending: false }).limit(MEMBER_ANNOUNCEMENT_LIMIT)');
+    const broadcastQuery = memberHomeBootstrapQueries("reader", 0)["table:member_broadcasts"];
+    expect(broadcastQuery.slice(1)).toEqual([
+      ["is", ["retracted_at", null]],
+      ["order", ["published_at", { ascending: false }]],
+      ["limit", [50]],
+    ]);
   });
 
   it("keeps the steward desk off presence and identity columns", () => {

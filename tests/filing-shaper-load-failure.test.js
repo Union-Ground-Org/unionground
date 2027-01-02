@@ -17,7 +17,7 @@ describe("text shaper that cannot load", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     expect(await filingShaper()).toBeNull();
     expect(error).toHaveBeenCalledWith("[form-filing] text shaper unavailable", { error: expect.stringContaining("wasm unavailable") });
-    // #8737 re-review P3-2: copies within the minute go unshaped with no new load.
+    // #8737: copies within the minute go unshaped with no new load.
     now.mockReturnValue(1_059_999);
     expect(await filingShaper()).toBeNull();
     expect(error).toHaveBeenCalledTimes(1);

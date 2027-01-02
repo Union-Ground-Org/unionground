@@ -3,10 +3,10 @@
   "targets": {
     "function:add_chapter_health_coaching(p_chapter_id text, p_summary text, p_next_action text, p_attention_level text)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].add_chapter_health_coaching.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_health_coaching. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -14,17 +14,18 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
-        }
-      }
-    },
-    "function:alert_member_emergency_steward(p_scenario text, p_completed_steps integer[], p_notes text, p_idempotency_key uuid)": {
-      "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
+        },
+        "$[].add_field_note_evidence.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].add_field_note_evidence.sourceId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -32,35 +33,62 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
+        }
+      }
+    },
+    "function:begin_mfa_reset(p_user_id uuid)": {
+      "paths": {
+        "$[].begin_mfa_reset.resetAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "#15190: begin_mfa_reset returns the invalid_before instant written to private.member_mfa_reset_boundaries. Only a timestamp inside this call's database clock window is fresh. An earlier boundary and all other fields are compared unchanged.",
+          "fresh": "writeTime"
         }
       }
     },
     "function:casework_create_alert(p_case_id uuid, p_kind text, p_severity text, p_message text, p_escalation_due_at timestamp with time zone)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_create_alert(p_case_id uuid, p_kind text, p_severity text, p_message text, p_escalation_due_at timestamp with time zone, p_operation_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:casework_create_bargaining_workspace(p_chapter_id text, p_title text, p_starts_at timestamp with time zone)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:casework_create_deadline(p_case_id uuid, p_kind text, p_label text, p_due_at timestamp with time zone, p_reminder_at timestamp with time zone)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_create_deadline(p_case_id uuid, p_kind text, p_label text, p_due_at timestamp with time zone, p_reminder_at timestamp with time zone, p_operation_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -68,44 +96,53 @@
       "paths": {
         "$[].casework_flag_retaliation_incident.id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.casework_retaliation_flags. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.casework_retaliation_flags. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:casework_link_cases(p_source_case_id uuid, p_target_case_id uuid, p_relationship text, p_note text)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_link_cases(p_source_case_id uuid, p_target_case_id uuid, p_relationship text, p_note text, p_operation_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:create_contract_clause(p_expected_organization_id uuid, p_article text, p_section text, p_category text, p_title text, p_summary text, p_full_text text, p_keywords text[], p_sort_order integer)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].create_contract_clause.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.contract_clauses. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:create_my_case_reminder(p_case_id uuid, p_title text, p_remind_at timestamp with time zone, p_recurrence text)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
-    "function:create_organization_coordination_record(p_kind text, p_title text, p_summary text, p_visibility text, p_partner_organization_id uuid, p_parent_id uuid, p_chapter_id text, p_config jsonb, p_idempotency_key uuid)": {
+    "function:create_my_case_reminder(p_case_id uuid, p_title text, p_remind_at timestamp with time zone, p_recurrence text, p_operation_id uuid)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*, ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), [^,]+, [^,]+\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt and whose third-from-last is the idempotency key the function makes when none is passed. No row is created, so the proof cannot show these ids are fresh: it masks them so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -121,8 +158,8 @@
       "paths": {
         "$[].get_organization_analytics_snapshot.snapshotId": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.organization_audit_events. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.organization_audit_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -130,18 +167,18 @@
       "paths": {
         "$[].load_casework_starter_procedure.id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.casework_procedures. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.casework_procedures. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         },
         "$[].load_casework_starter_procedure.steps[].id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.casework_procedure_steps. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.casework_procedure_steps. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         },
         "$[].load_casework_starter_procedure.steps[].procedure_id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.casework_procedures. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.casework_procedures. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -149,8 +186,13 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
+        },
+        "$[].propose_compass_workspace_action.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.compass_workspace_actions. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -158,8 +200,8 @@
       "paths": {
         "$[].record_chapter_health_snapshot.id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.chapter_health_snapshots. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.chapter_health_snapshots. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -167,8 +209,13 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
+        },
+        "$[].request_filtered_organization_export.receiptId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_data_export_runs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -180,12 +227,26 @@
         }
       }
     },
+    "function:request_member_steward(p_lesson_id text)": {
+      "paths": {
+        "$[].request_member_steward.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_steward_requests. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
     "function:save_member_emergency_checklist(p_scenario text, p_completed_steps integer[], p_notes text, p_idempotency_key uuid)": {
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
+        },
+        "$[].save_member_emergency_checklist.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_emergency_checklists. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
@@ -193,8 +254,8 @@
       "paths": {
         "$[].submit_workload_log.id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the row this call returns from public.member_workload_logs. The proof cannot show the call generated it (a call can return, or copy into a new row, an id that already existed), so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in public.member_workload_logs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         },
         "$[].submit_workload_log.receiptCode": {
           "pattern": "^[0-9a-f]{8}$",
@@ -206,8 +267,8 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
         }
       }
     },
@@ -215,8 +276,8 @@
       "paths": {
         "$.error.detail": {
           "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row a refusal names when the call's insert breaks a constraint. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only that id (#8359 fresh values), so the rest of the detail, and any other value, is compared as it is.",
+          "fresh": "failingRowId"
         }
       }
     },
@@ -224,44 +285,1461 @@
       "paths": {
         "$[].submit_organization_survey_session.id": {
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "reason": "The id of the survey session this call saves in public.organization_survey_sessions; a member's first save creates it. The proof cannot show the call generated it, so it is masked only so the rest of the answer is compared, and the function is reported NOT PROVEN (on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
-        }
-      }
-    },
-    "function:reply_member_qa_official(p_question_id uuid, p_body text, p_idempotency_key uuid)": {
-      "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
-        }
-      }
-    },
-    "function:reply_member_qa_follow_up(p_question_id uuid, p_body text, p_idempotency_key uuid)": {
-      "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:casework_add_bargaining_event(p_workspace_id uuid, p_event_type text, p_body text, p_pulse text)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     },
     "function:casework_add_bargaining_proposal(p_workspace_id uuid, p_side text, p_title text, p_body text, p_response_due_at timestamp with time zone)": {
       "paths": {
-        "$.error.detail": {
-          "pattern": "^Failing row contains \\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}), .*\\)\\.$",
-          "reason": "A not-null refusal: PostgreSQL lists the failing row, whose first column is the id the table's default makes for each attempt. No row is created, so the proof cannot show that id is fresh: it masks it so the rest of the row is still compared, and the function is reported NOT PROVEN (it is on the #8359 list; the run fails if it is not).",
-          "notProven": 8359
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_add_case_note(p_case_id uuid, p_body text, p_mention_ids uuid[])": {
+      "paths": {
+        "$[].casework_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_add_case_note(p_case_id uuid, p_body text, p_mention_ids uuid[], p_operation_id uuid)": {
+      "paths": {
+        "$[].casework_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_advance_step(p_case_id uuid, p_expected_step text, p_next_step text, p_outcome text, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_take_back_step(p_case_id uuid, p_transition_id uuid, p_reason text)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_create_checklist_template(p_chapter_id text, p_case_type text, p_step text, p_title text, p_items jsonb)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_log_management_behavior(p_case_id uuid, p_display_name text, p_title text, p_workplace text, p_occurred_at timestamp with time zone, p_category text, p_summary text)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].management_person_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_log_management_behavior(p_case_id uuid, p_display_name text, p_title text, p_workplace text, p_occurred_at timestamp with time zone, p_category text, p_summary text, p_operation_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].management_person_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:mark_vp_case_reviewed(p_case_id uuid)": {
+      "paths": {
+        "$[].mark_vp_case_reviewed.reviewedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "#16420 (20261221067266): the time of the review this call writes in public.member_vp_case_reviews, read from the clock under the case lock. It falls inside the call's own clock window; the proof checks that for every value and replaces only such a value (#8359 fresh values). When an earlier review still counts, the call returns that review's time, which is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:casework_record_case_export(p_case_ids uuid[], p_scope text, p_filter_keys text[])": {
+      "paths": {
+        "$[].casework_record_case_export.exportId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:coordinator_add_case_note(p_case_id uuid, p_body text)": {
+      "paths": {
+        "$[].coordinator_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:coordinator_add_case_note(p_case_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].coordinator_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:coordinator_log_case_contact(p_case_id uuid, p_contact_type text, p_direction text, p_summary text, p_contacted_at timestamp with time zone)": {
+      "paths": {
+        "$[].coordinator_log_case_contact.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:prepare_steward_library_upload(p_file_name text, p_byte_size bigint, p_content_sha256 text, p_title text, p_summary text, p_category text, p_idempotency_key uuid, p_chapter_id text)": {
+      "paths": {
+        "$[].prepare_steward_library_upload.fileId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].prepare_steward_library_upload.storageHandle": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].prepare_steward_library_upload.uploadId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_member_steward_conversation(p_steward_user_id uuid, p_body text)": {
+      "paths": {
+        "$[].start_member_steward_conversation.conversationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].start_member_steward_conversation.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:steward_save_private_reminder(p_title text, p_remind_on date, p_case_id uuid)": {
+      "paths": {
+        "$[].steward_save_private_reminder[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_my_case_update(p_case_id uuid, p_body text, p_occurred_on date)": {
+      "paths": {
+        "$[].add_my_case_update.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:steward_add_case_note(p_case_id uuid, p_body text, p_occurred_on date)": {
+      "paths": {
+        "$[].steward_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:steward_add_case_note(p_case_id uuid, p_body text, p_occurred_on date, p_operation_id uuid)": {
+      "paths": {
+        "$[].steward_add_case_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_member_case(p_title text, p_deadline date, p_case_type text, p_articles text)": {
+      "paths": {
+        "$[].create_member_case.caseId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:open_member_case(p_member_id uuid, p_title text, p_case_type text, p_articles text, p_deadline date, p_description text, p_incident_date date, p_remedy_sought text, p_filing_status text, p_assign_self boolean, p_expected_chapter_id text, p_acting_role text)": {
+      "paths": {
+        "$[].open_member_case.caseId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_save_procedure(p_procedure_id uuid, p_chapter_id text, p_case_type text, p_name text, p_steps jsonb, p_expected_version integer)": {
+      "paths": {
+        "$[].casework_save_procedure.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].casework_save_procedure.steps[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].casework_save_procedure.steps[].procedure_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:initiate_member_handoff(p_member_user_id uuid, p_to_steward_id uuid, p_note text, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].initiate_member_handoff.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_chart_node(p_selected_hat text, p_id uuid, p_chart_kind text, p_node_kind text, p_parent_id uuid, p_chapter_id text, p_label text, p_subtitle text, p_position_x integer, p_position_y integer, p_sort_order integer)": {
+      "paths": {
+        "$[].save_organization_chart_node.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_chart_nodes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:set_organization_setting(p_key text, p_value jsonb, p_expected_updated_at timestamp with time zone)": {
+      "paths": {
+        "$[].set_organization_setting.updatedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in the table it writes. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:submit_member_request(p_kind text, p_invitee_name text, p_invitee_email text, p_requested_role text, p_note text)": {
+      "paths": {
+        "$[].submit_member_request.request.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_requests. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_member_contact_note(p_conversation_id uuid, p_note text, p_source_message_id uuid)": {
+      "paths": {
+        "$[].create_member_contact_note.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_contact_notes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_relationship(p_selected_hat text, p_id uuid, p_source_user_id uuid, p_target_user_id uuid, p_relationship_kind text, p_strength integer)": {
+      "paths": {
+        "$[].save_organization_relationship.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_relationships. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:stage_member_operations_import(p_kind text, p_filename text, p_mapping jsonb, p_rows jsonb, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].stage_member_operations_import.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_import_batches. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:submit_chapter_financial_request(p_org uuid, p_chapter text, p_subject uuid, p_kind text, p_title text, p_description text, p_amount numeric, p_currency text)": {
+      "paths": {
+        "$[].submit_chapter_financial_request.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.chapter_financial_requests. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:begin_member_password_reissue(p_target_user uuid)": {
+      "paths": {
+        "$[].begin_member_password_reissue.operationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.member_password_reissues. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:execute_organization_merge_plan(p_plan_id uuid, p_expected_source_organization_id uuid, p_expected_target_organization_id uuid, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].execute_organization_merge_plan.jobId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_merge_jobs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:issue_dues_assessment_batch(p_title text, p_description text, p_scope_kind text, p_chapter_id text, p_amount_cents integer, p_due_on date, p_preview_fingerprint text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "paths": {
+        "$[].issue_dues_assessment_batch.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.dues_assessment_batches. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:preview_organization_retention_run(p_data_class text)": {
+      "paths": {
+        "$[].preview_organization_retention_run.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_retention_runs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:request_chapter_connection_handshake(p_selected_hat text, p_chapter_id text, p_target_chapter_id text, p_title text, p_purpose text, p_data_scope text, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].request_chapter_connection_handshake.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_handshakes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].request_chapter_connection_handshake.requested_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in the table it writes. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:request_organization_analytics_export(p_format text, p_snapshot_id uuid)": {
+      "paths": {
+        "$[].request_organization_analytics_export.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_analytics_exports. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:resend_member_invitation(p_invitation_id uuid, p_token_hash text)": {
+      "paths": {
+        "$[].resend_member_invitation.invitationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_invitations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].resend_member_invitation.expiresAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The expiry of the resent invitation in public.member_invitations: the call's own clock_timestamp() plus 15 minutes. The proof replaces it only when it less 15 minutes falls inside the call's own clock window, as a write time must (#13047 expiries); any other value is compared as it is.",
+          "fresh": "expiryTime",
+          "after": "15 minutes"
+        }
+      }
+    },
+    "function:save_chapter_budget(p_expected_org uuid, p_expected_chapter text, p_id uuid, p_revision integer, p_title text, p_period_start date, p_period_end date, p_notes text, p_items jsonb, p_currency text)": {
+      "paths": {
+        "$[].save_chapter_budget.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.chapter_budgets. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_member_resource(p_conversation_id uuid, p_document_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_member_resource.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_chapter_task_attachment(p_task_id uuid, p_label text, p_record_url text)": {
+      "paths": {
+        "$[].add_chapter_task_attachment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_attachments. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_chapter_task_comment(p_task_id uuid, p_body text, p_mention_ids uuid[])": {
+      "paths": {
+        "$[].add_chapter_task_comment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_comments. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_chapter_task_dependency(p_task_id uuid, p_depends_on_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_dependencies. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_chapter_task_subtask(p_parent_task_id uuid, p_subtask_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_subtasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_chapter_task(p_fields jsonb)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_chapter_task_from_source(p_source_kind text, p_source_id text)": {
+      "paths": {
+        "$[].create_chapter_task_from_source.attachment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_attachments. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].create_chapter_task_from_source.attachment.task_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].create_chapter_task_from_source.task.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_chapter_task_from_template(p_template_key text, p_title text, p_workstream text, p_fields jsonb)": {
+      "paths": {
+        "$[].create_chapter_task_from_template.details.task_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].create_chapter_task_from_template.task.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_unit_task_from_template(p_template_key text, p_title text, p_workstream text, p_fields jsonb, p_unit uuid, p_actor uuid, p_chapter text, p_organization uuid)": {
+      "paths": {
+        "$[].create_unit_task_from_template.details.task_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].create_unit_task_from_template.task.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_tasks. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_workload_categories(p_categories jsonb)": {
+      "paths": {
+        "$[].save_organization_workload_categories.updatedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in private.organization_workload_categories. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:create_task_checkoff_list(p_task_id uuid, p_mode text, p_member_ids uuid[], p_steward_ids uuid[], p_manual jsonb)": {
+      "paths": {
+        "$[].create_task_checkoff_list.list.entries[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.task_checkoff_entries. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_workload_configuration(p_definition jsonb, p_expected_version integer, p_expected_organization_id uuid)": {
+      "paths": {
+        "$[].save_organization_workload_configuration.history[].createdAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in private.organization_workload_configuration_versions. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:send_chapter_task_message(p_task_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_chapter_task_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_chapter_task_message(p_task_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_chapter_task_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_task_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_channel_here_reminder(p_space_id uuid, p_remind_at timestamp with time zone, p_note text)": {
+      "paths": {
+        "$[].create_channel_here_reminder.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_message_reminders. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:edit_member_message(p_message_id uuid, p_body text)": {
+      "paths": {
+        "$[].edit_member_message.edited_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in public.member_messages. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:persist_compass_message_briefing(p_source_kind text, p_target_id uuid, p_summary text, p_action_items jsonb, p_source_revision text)": {
+      "paths": {
+        "$[].persist_compass_message_briefing.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.compass_message_briefings. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:queue_dues_reminder(p_obligation_id uuid, p_channel text, p_idempotency_key text, p_selected_hat text)": {
+      "paths": {
+        "$[].queue_dues_reminder.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.dues_reminder_attempts. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:reply_to_member_message(p_source_kind text, p_message_id uuid, p_body text)": {
+      "paths": {
+        "$[].reply_to_member_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].reply_to_member_message.created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in public.member_messages. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:reply_to_member_message(p_source_kind text, p_message_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].reply_to_member_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].reply_to_member_message.created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in public.member_messages. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:save_connected_workflow_reminder(p_kind text, p_id text, p_remind_at timestamp with time zone, p_note text, p_chapter_id text, p_organization_id uuid)": {
+      "paths": {
+        "$[].save_connected_workflow_reminder.reminder.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_message_reminders. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:schedule_member_message(p_conversation_id uuid, p_body text, p_scheduled_for timestamp with time zone)": {
+      "paths": {
+        "$[].schedule_member_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_scheduled_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_member_message(p_conversation_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_member_message.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_reward_peer_message(p_conversation_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_reward_peer_message.message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_member_conversation(p_body text)": {
+      "paths": {
+        "$[].start_member_conversation.conversationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].start_member_conversation.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_officer_conversation(p_officer_user_id uuid, p_body text)": {
+      "paths": {
+        "$[].start_officer_conversation.conversation.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].start_officer_conversation.message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:evaluate_contextual_pulse_in_context(p_context_key text, p_session_key uuid, p_dwell_seconds integer, p_scroll_percent integer)": {
+      "paths": {
+        "$[].evaluate_contextual_pulse_in_context.eventId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_pulse_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:execute_administrative_object_action(p_target_kind text, p_target_id uuid, p_action_key text, p_note text)": {
+      "paths": {
+        "$[].execute_administrative_object_action.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_object_action_runs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:grant_reward(p_user_id uuid, p_item_key text, p_reason text)": {
+      "paths": {
+        "$[].grant_reward.grantId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_reward_grants. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:nominate_for_ballot(p_ballot_id text, p_nominee_name text, p_statement text)": {
+      "paths": {
+        "$[].nominate_for_ballot.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.ballot_nominations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:publish_organization_survey_with_operations(p_draft jsonb, p_operations jsonb)": {
+      "paths": {
+        "$[].publish_organization_survey_with_operations.questions[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_survey_questions. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:publish_weekly_poll_question(p_question_id uuid, p_privacy_min_responses integer)": {
+      "paths": {
+        "$[].publish_weekly_poll_question.surveyId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_surveys. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:request_digital_action_participant_export(p_selected_hat text, p_action_id uuid, p_participation_kind text)": {
+      "paths": {
+        "$[].request_digital_action_participant_export.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.digital_action_exports. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_survey_draft(p_draft jsonb)": {
+      "paths": {
+        "$[].save_organization_survey_draft.questions[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_survey_questions. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:accept_organization_form_document(p_title text, p_form_key text, p_document_html text, p_source_sha256 text, p_cleared_field_count integer, p_attested boolean)": {
+      "paths": {
+        "$[].accept_organization_form_document.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.organization_form_documents. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_appointment_blackout(p_start_date date, p_end_date date)": {
+      "paths": {
+        "$[].add_appointment_blackout.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_appointment_blackouts. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:apply_dues_credit_event(p_obligation_id uuid, p_event_kind text, p_amount_cents integer, p_reason text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "paths": {
+        "$[].apply_dues_credit_event.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.dues_ledger_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:book_appointment(p_type text, p_duration integer, p_starts_at timestamp with time zone, p_place text, p_steward uuid, p_reason text)": {
+      "paths": {
+        "$[].book_appointment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_appointments. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_chapter_office_document(p_chapter text, p_title text, p_body text, p_summary text, p_unit uuid, p_committee uuid, p_published boolean)": {
+      "paths": {
+        "$[].create_chapter_office_document.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_documents. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_member_intake_report(p_category text, p_title text, p_details text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_member_intake_report.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_intake_reports. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:add_chapter_document(p_title text, p_document_type text, p_summary text, p_body text, p_visibility text, p_status text, p_operation_id uuid)": {
+      "paths": {
+        "$[].add_chapter_document.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_documents. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:submit_chapter_governance_request(p_request_type text, p_details text, p_operation_id uuid)": {
+      "paths": {
+        "$[].submit_chapter_governance_request.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_governance_requests. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_chapter_office_document(p_chapter text, p_title text, p_body text, p_summary text, p_unit uuid, p_committee uuid, p_published boolean, p_operation_id uuid)": {
+      "paths": {
+        "$[].create_chapter_office_document.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_documents. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:record_dues_manual_payment(p_obligation_id uuid, p_amount_cents integer, p_paid_on date, p_payment_method text, p_reason text, p_external_reference text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "paths": {
+        "$[].record_dues_manual_payment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.dues_ledger_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:record_member_access_event(p_expected_organization_id uuid, p_subject_user_id uuid, p_action text, p_entity_type text, p_entity_id text)": {
+      "paths": {
+        "$[].record_member_access_event.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_access_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:record_member_file_opening(p_kind text, p_id uuid)": {
+      "paths": {
+        "$[].record_member_file_opening.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_access_events (#15959). No uuid column of any table holds it once the call is rolled back; the proof checks that and replaces only such a value.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:reschedule_appointment(p_id uuid, p_starts_at timestamp with time zone)": {
+      "paths": {
+        "$[].reschedule_appointment.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_appointments. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_chapter_financial_document(p_org uuid, p_chapter text, p_id uuid, p_revision integer, p_kind text, p_title text, p_body text, p_status text, p_budget uuid)": {
+      "paths": {
+        "$[].save_chapter_financial_document.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.chapter_financial_documents. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_chapter_minutes(p_record_id uuid, p_title text, p_body text, p_occurred_at timestamp with time zone, p_location text, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb)": {
+      "paths": {
+        "$[].save_chapter_minutes.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_records. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_chapter_minutes(p_record_id uuid, p_title text, p_body text, p_occurred_at timestamp with time zone, p_location text, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_operation_id uuid)": {
+      "paths": {
+        "$[].save_chapter_minutes.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_records. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb)": {
+      "paths": {
+        "$[].save_institutional_record.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_records. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_knowledge_collection(p_collection_id uuid, p_title text, p_description text, p_visibility text, p_scope text, p_chapter_id text)": {
+      "paths": {
+        "$[].save_knowledge_collection[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.knowledge_collections. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_organization_timeline_event(p_selected_hat text, p_id uuid, p_chapter_id text, p_event_kind text, p_title text, p_detail text, p_effective_on date, p_ended_on date, p_amount_cents bigint, p_amount_basis text, p_source_label text, p_source_as_of date, p_currency text)": {
+      "paths": {
+        "$[].save_organization_timeline_event.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_timeline_events. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_scoped_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_access_unit_id uuid, p_access_committee_id uuid, p_expected_chapter text, p_expected_organization uuid)": {
+      "paths": {
+        "$[].save_scoped_institutional_record.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_records. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:save_scoped_institutional_record(p_record_id uuid, p_record_type text, p_title text, p_body text, p_occurred_at timestamp with time zone, p_visibility text, p_action text, p_pinned boolean, p_gap_note text, p_expected_version integer, p_attendance jsonb, p_access_unit_id uuid, p_access_committee_id uuid, p_expected_chapter text, p_expected_organization uuid, p_operation_id uuid)": {
+      "paths": {
+        "$[].save_scoped_institutional_record.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_records. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_organization_learning_period(p_length_days integer)": {
+      "paths": {
+        "$[].start_organization_learning_period.periodId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in private.organization_learning_periods. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:create_integration_api_key(p_name text, p_key_hash text, p_key_prefix text)": {
+      "paths": {
+        "$[].create_integration_api_key[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.integration_api_keys. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:draft_field_note_packet(p_issue_key text, p_title text)": {
+      "paths": {
+        "$[].draft_field_note_packet.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_field_note_packets. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:enqueue_constant_contact_sync(p_limit_count integer)": {
+      "paths": {
+        "$[].enqueue_constant_contact_sync.jobId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.integration_jobs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:enqueue_integration_job(p_provider text, p_job_kind text, p_idempotency_key text)": {
+      "paths": {
+        "$[].enqueue_integration_job[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.integration_jobs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:enqueue_integration_webhook_test(p_webhook_id uuid, p_event_name text, p_event_id text)": {
+      "paths": {
+        "$[].enqueue_integration_webhook_test.deliveryId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.integration_webhook_deliveries. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:issue_scim_token(p_label text, p_token_hash text, p_token_prefix text, p_expires_in_days integer)": {
+      "paths": {
+        "$[].issue_scim_token.tokens[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.scim_tokens. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].issue_scim_token.tokens[].expiresAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The expiry of a token in public.scim_tokens. The new token's is the call's own clock_timestamp() plus p_expires_in_days, which the probe sets to 30. The proof replaces it only when it less 30 days falls inside the call's own clock window, as a write time must (#13047 expiries); an existing token's expiry, or any other value, is compared as it is.",
+          "fresh": "expiryTime",
+          "after": "30 days"
+        }
+      }
+    },
+    "function:prepare_twilio_sms_send(p_member_id uuid, p_purpose text, p_body_digest text, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].prepare_twilio_sms_send.jobId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.integration_jobs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:revoke_scim_token(p_token_id uuid)": {
+      "paths": {
+        "$[].revoke_scim_token.tokens[].revokedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in public.scim_tokens. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:claim_mfa_recovery_code(p_code text)": {
+      "paths": {
+        "$[].claim_mfa_recovery_code.claimToken": {
+          "pattern": "^[0-9a-f]{64}$",
+          "reason": "The recovery claim token, 32 random bytes (gen_random_bytes(32))."
+        }
+      }
+    },
+    "function:create_integration_webhook(p_url text, p_events text[])": {
+      "paths": {
+        "$[].create_integration_webhook.signingSecret": {
+          "pattern": "^whsec_[0-9a-f]{48}$",
+          "reason": "The new webhook signing secret, 24 random bytes (gen_random_bytes(24))."
+        }
+      }
+    },
+    "function:download_resource_catalog_item(p_file_id uuid)": {
+      "paths": {
+        "$[].download_resource_catalog_item.href": {
+          "pattern": "^knowledge:b8359066-0000-4000-8000-000000000901:[0-9a-f]{32}$",
+          "reason": "The one-time download handle, a new random uuid without its dashes, after the fixed storage handle of the caller organization's catalog file (the fixture's)."
+        }
+      }
+    },
+    "function:rotate_integration_webhook_secret(p_webhook_id uuid)": {
+      "paths": {
+        "$[].rotate_integration_webhook_secret.signingSecret": {
+          "pattern": "^whsec_[0-9a-f]{48}$",
+          "reason": "The rotated webhook signing secret, 24 random bytes (gen_random_bytes(24))."
+        }
+      }
+    },
+    "function:add_sso_domain(p_domain text)": {
+      "paths": {
+        "$[].add_sso_domain.domains[].recordValue": {
+          "pattern": "^union-ground-sso=[0-9a-f]{32}$",
+          "reason": "The DNS record value carrying the new domain's verification token, 16 random bytes (gen_random_bytes(16))."
+        },
+        "$[].add_sso_domain.domains[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_sso_domains. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:request_event_checkin_token(p_event_id text)": {
+      "paths": {
+        "$[].request_event_checkin_token.token": {
+          "pattern": "^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{7}$",
+          "reason": "The new check-in code, 7 characters drawn from 7 random bytes (gen_random_bytes(7))."
+        }
+      }
+    },
+    "function:submit_ballot_choices(p_ballot_id text, p_option_ids text[])": {
+      "paths": {
+        "$[].submit_ballot_choices.receiptCode": {
+          "pattern": "^SG-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}$",
+          "reason": "The new ballot receipt code, 8 characters drawn from 8 random bytes (private.member_receipt_code)."
+        }
+      }
+    },
+    "function:submit_ballot_vote(p_ballot_id text, p_option_id text)": {
+      "paths": {
+        "$[].submit_ballot_vote.receiptCode": {
+          "pattern": "^SG-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}$",
+          "reason": "The new ballot receipt code, 8 characters drawn from 8 random bytes (private.member_receipt_code)."
+        }
+      }
+    },
+    "function:approve_and_open_case(p_form_id uuid, p_note text, p_expected jsonb)": {
+      "paths": {
+        "$[].approve_and_open_case": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_cases. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:open_form_as_case(p_form_id uuid)": {
+      "paths": {
+        "$[].open_form_as_case": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_cases. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:convert_member_intake_report(p_report_id uuid, p_target text, p_space_id uuid)": {
+      "paths": {
+        "$[].convert_member_intake_report.targetId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_cases. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].convert_member_intake_report.report.case_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_cases. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:convert_steward_intake_report(p_report_id uuid, p_target text, p_expected_chapter_id text, p_space_id uuid)": {
+      "paths": {
+        "$[].convert_steward_intake_report.targetId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_cases. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:download_steward_library_file(p_file_id uuid)": {
+      "paths": {
+        "$[].download_steward_library_file.href": {
+          "pattern": "^knowledge:b8359066-0000-4000-8000-000000000902:[0-9a-f]{32}$",
+          "reason": "The one-time download handle, a new random uuid without its dashes, after the fixed storage handle of the caller organization's steward-library file (the fixture's)."
+        }
+      }
+    },
+    "function:complete_steward_library_upload(p_upload_id uuid, p_idempotency_key uuid)": {
+      "paths": {
+        "$[].complete_steward_library_upload.sourceId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.organization_knowledge_sources. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_steward_resource(p_conversation_id uuid, p_document_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_steward_resource.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:register_member_form_file(p_form_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint)": {
+      "paths": {
+        "$[].register_member_form_file.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_form_files. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].register_member_form_file.objectName": {
+          "pattern": "^(?:[^/]+/)+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/[^/]+$",
+          "reason": "The storage path of the new file, whose last folder is the new row's id in public.member_form_files. That id is checked like any new id (no uuid column of any table holds it once the call is rolled back) and only it is replaced (#8359 fresh values); the rest of the path is compared as it is.",
+          "fresh": "objectPathId"
+        }
+      }
+    },
+    "function:send_cross_chapter_peer_message(p_recipient_ids uuid[], p_body text)": {
+      "paths": {
+        "$[].send_cross_chapter_peer_message.conversations[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].send_cross_chapter_peer_message.conversations[].message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_cross_chapter_peer_message(p_recipient_ids uuid[], p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_cross_chapter_peer_message.conversations[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].send_cross_chapter_peer_message.conversations[].message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_peer_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:attest_compass_ai_provider(p_evidence_ref text, p_expires_at timestamp with time zone, p_confirm_zero_data_retention boolean, p_confirm_disallow_prompt_training boolean, p_status text)": {
+      "paths": {
+        "$[].attest_compass_ai_provider.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.compass_ai_provider_attestations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_add_management_addendum(p_entry_id uuid, p_body text)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.casework_management_addenda. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_add_management_addendum(p_entry_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.casework_management_addenda. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:claim_chapter_leadership(p_chapter_id text)": {
+      "paths": {
+        "$[].claim_chapter_leadership.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.chapter_leadership_claims. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:end_organization_learning_period_early()": {
+      "paths": {
+        "$[].end_organization_learning_period_early.endedEarlyAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in private.organization_learning_periods (clock_timestamp inside the call). It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        },
+        "$[].end_organization_learning_period_early.closedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in private.organization_learning_periods (clock_timestamp inside the call). It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:mi1_preview_automation_definition(p_definition_id uuid)": {
+      "paths": {
+        "$[].mi1_preview_automation_definition.confirmationPhrase": {
+          "pattern": "^RUN ([0-9A-F]{8})$",
+          "reason": "The phrase the caller types to run this preview: RUN and the first 8 hex digits, upper case, of the new preview run's id in public.organization_automation_runs. It is replaced only when the same answer carries that new run's id and the proof showed that id is new (#13047 run phrases); a phrase naming any other run is compared as it is.",
+          "fresh": "runPhraseId"
+        },
+        "$[].mi1_preview_automation_definition.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new preview run this call writes in public.organization_automation_runs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:preview_organization_automation_run(p_definition_id uuid)": {
+      "paths": {
+        "$[].preview_organization_automation_run.confirmationPhrase": {
+          "pattern": "^RUN ([0-9A-F]{8})$",
+          "reason": "The phrase the caller types to run this preview: RUN and the first 8 hex digits, upper case, of the new preview run's id in public.organization_automation_runs. It is replaced only when the same answer carries that new run's id and the proof showed that id is new (#13047 run phrases); a phrase naming any other run is compared as it is.",
+          "fresh": "runPhraseId"
+        },
+        "$[].preview_organization_automation_run.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new preview run this call writes in public.organization_automation_runs. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:request_archived_member_form_file_deletion(p_file_id uuid)": {
+      "paths": {
+        "$[].request_archived_member_form_file_deletion.deletionRequestedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the deletion request this call writes in public.member_form_files (its clock_timestamp()). It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:send_conversation_named_item(p_source_kind text, p_conversation_id uuid, p_body text, p_item_kind text, p_item_id uuid, p_operation_id uuid, p_selected_hat text)": {
+      "paths": {
+        "$[].send_conversation_named_item.message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "#13649: canonical private or peer sender creates a message. No UUID column holds its id after probe rollback; the fresh-id check proves this for every value, so an existing id remains compared.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:begin_member_message_draft(p_place_kind text, p_place_id uuid, p_expected_org uuid)": {
+      "paths": {
+        "$[].begin_member_message_draft.empty_revision": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "fresh": "id",
+          "reason": "The one-use empty revision this call writes in private.member_message_draft_starts. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is."
+        }
+      }
+    },
+    "function:save_member_message_draft(p_place_kind text, p_place_id uuid, p_body text, p_expected_revision uuid)": {
+      "paths": {
+        "$[].save_member_message_draft.revision": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "fresh": "id",
+          "reason": "The new revision of the draft row this call writes in private.member_message_drafts, never the consumed empty revision. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is."
+        },
+        "$[].save_member_message_draft.updated_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "fresh": "writeTime",
+          "reason": "The write time of the draft row this call writes in private.member_message_drafts, the call's one post-lock clock sample. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is."
+        }
+      }
+    },
+    "function:get_workload_stats()": {
+      "paths": {
+        "$[].get_workload_stats.generatedAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The quarterly report's generation time is the clock sample private.workload_calendar takes after locking the chapter (#9446). Check it falls inside this call's own clock window (#8359 fresh values). Compare all report boundaries and figures, and any timestamp outside that window, as returned.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:claim_reward_for_organization(p_expected_organization_id uuid, p_item_key text, p_expected_price integer, p_shipping_address text, p_note text)": {
+      "paths": {
+        "$[].claim_reward_for_organization.grantId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_reward_grants. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:casework_log_information_request(p_case_id uuid, p_asked text, p_sent_on date, p_due_on date)": {
+      "paths": {
+        "$[].casework_log_information_request.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.casework_information_requests. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].casework_log_information_request.createdAt": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2}|Z)$",
+          "reason": "The write time of the row this call writes in public.casework_information_requests. It falls inside the call's own clock window, so it is the call's own time; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "writeTime"
+        }
+      }
+    },
+    "function:send_steward_message(p_purpose text, p_case_id uuid, p_recipient_user_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_steward_message.conversationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].send_steward_message.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_member_message(p_conversation_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_member_message.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_member_conversation(p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].start_member_conversation.conversationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].start_member_conversation.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:start_member_steward_conversation(p_steward_user_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].start_member_steward_conversation.conversationId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_conversations. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        },
+        "$[].start_member_steward_conversation.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_member_resource(p_conversation_id uuid, p_document_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_member_resource.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_steward_reply(p_conversation_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_steward_reply.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_steward_resource(p_conversation_id uuid, p_document_id uuid, p_body text, p_operation_id uuid)": {
+      "paths": {
+        "$[].send_steward_resource.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:schedule_member_message(p_conversation_id uuid, p_body text, p_scheduled_for timestamp with time zone, p_operation_id uuid)": {
+      "paths": {
+        "$[].schedule_member_message.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_scheduled_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:send_steward_reply(p_conversation_id uuid, p_body text)": {
+      "paths": {
+        "$[].send_steward_reply.messageId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in public.member_messages. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
+        }
+      }
+    },
+    "function:coordinator_log_case_contact_with(p_case_id uuid, p_contact_with text, p_contact_type text, p_direction text, p_summary text, p_contacted_at timestamp with time zone, p_operation_id uuid)": {
+      "paths": {
+        "$[].coordinator_log_case_contact_with.id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "reason": "The id of the new row this call writes in the table it writes. No uuid column of any table holds it once the call is rolled back, so it names nothing that existed before the call; the proof checks that for every value and replaces only such a value (#8359 fresh values), so any other value is compared as it is.",
+          "fresh": "id"
         }
       }
     }

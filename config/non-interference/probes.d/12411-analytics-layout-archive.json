@@ -1,0 +1,12 @@
+{
+  "note": "#12411: analytics staff list the archived analytics layouts they may restore in their selected organization, newest archived first.",
+  "functions": {
+    "list_archived_organization_analytics_layouts(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "Reading the first page of archived analytics layouts as organization staff must stay invariant to foreign organizations, chapters, and units.",
+      "arguments": {
+        "p_before": null,
+        "p_before_id": null
+      }
+    }
+  }
+}

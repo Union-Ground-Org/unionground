@@ -57,6 +57,11 @@ describe('REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001 native takeover',
 
   it('fails closed on a refused read', async () => {
     const rpc = vi.fn(async () => ({ data: null, error: { code: '42501', message: 'membership required' } }));
+    expect(await loadMemberHomeTakeover(session('t'), { rpc })).toEqual({ enabled: false, message: null, broadcast: null });
+  });
+
+  it('reports a temporary read failure', async () => {
+    const rpc = vi.fn(async () => ({ data: null, error: { code: '503', message: 'offline' } }));
     await expect(loadMemberHomeTakeover(session('t'), { rpc })).rejects.toThrow('The Home updates could not be loaded.');
   });
 
@@ -83,7 +88,7 @@ describe('REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001 native takeover',
     expect(memberUpdates).toBeGreaterThan(0);
     expect(memberUpdates).toBeLessThan(live.indexOf('styles.metrics'));
     const cards = readFileSync(join(__dirname, '../features/home/HomeTakeoverCards.tsx'), 'utf8');
-    for (const label of ['Open conversation', 'Mark read']) expect(cards).toContain(`label="${label}"`);
+    for (const label of ['Open conversation', 'Mark read']) expect(cards).toContain(`label={t('${label}')}`);
     expect(cards).toContain("router.push(`/conversation/${message.conversationId}`)");
     expect(cards).toContain('markConversationRead(captureSessionWriter(session), userID, message.conversationId)');
     expect(cards).toContain('markMemberBroadcastRead(userID, broadcast.id)');

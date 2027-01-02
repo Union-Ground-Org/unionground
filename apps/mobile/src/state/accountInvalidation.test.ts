@@ -93,7 +93,7 @@ describe('provider automatic account-local teardown', () => {
   });
   it.each([true, false])('raises the signed-out global warning on Auth session loss only while the latch is set (%s)', async (latched) => {
     // SEC-UG-FAILED-SIGN-OUT-EVERYWHERE-END-SIGN-SCREEN-WARNING-20261013,
-    // Sol r2s2 on #4763: a SIGNED_OUT that lands while a global attempt is
+    // #4763: a SIGNED_OUT that lands while a global attempt is
     // pending reaches this branch with the latch already up.
     const f = environment();
     f.env.globalSignOutIncompleteRef.current = latched;

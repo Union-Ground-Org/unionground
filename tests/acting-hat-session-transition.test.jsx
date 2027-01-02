@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { readActingHat, writeActingHat } from "../src/lib/actingHat.js";
 
-// REQ-UG-TYPED-ADDRESS-ROLE-DESK-BOUNCE-20261030 (Codex P1 on #6594):
+// REQ-UG-TYPED-ADDRESS-ROLE-DESK-BOUNCE-20261030 (#6594):
 // a real reload starts signed out and authenticates cold, and the identity
 // change from no account to the member used to reset the worn hat to Member
 // before the live roles arrived. The same account's chosen hat now survives

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
-import { MemberApiError } from "../src/lib/memberApi.js";
+import { MemberApiError, updateChapterTask } from "../src/lib/memberApi.js";
 import { TasksView } from "../src/views/TasksView.jsx";
 import { TaskModal } from "../src/views/TaskModal.jsx";
 
@@ -57,6 +57,62 @@ function editContent(field, value, blur = true) {
 const editorAlert = () => within(screen.getByRole("dialog")).getByRole("alert");
 
 describe("task write failure feedback", () => {
+  describe.each(["en", "es"])("status saves in %s", (lang) => {
+    const copy = {
+      en: {
+        inProgress: "In progress", done: "Done",
+        unconfirmed: "We couldn't confirm the status change. Reload the page to check the task before trying again.",
+        signIn: "The status change wasn't saved. Verify your sign-in, then try again.",
+        staff: "You need a staff role to change this task's status. The status change wasn't saved.",
+        unavailable: "This task is unavailable for editing. The status change wasn't saved.",
+        conflict: "Somebody changed this first. Reload the list and try again.",
+        invalid: "The change did not save. The task was restored.",
+      },
+      es: {
+        inProgress: "En progreso", done: "Terminada",
+        unconfirmed: "No pudimos confirmar el cambio de estado. Vuelve a cargar la página para revisar la tarea antes de volver a intentarlo.",
+        signIn: "No se guardó el cambio de estado. Verifica tu inicio de sesión y vuelve a intentarlo.",
+        staff: "Necesitas un rol de personal para cambiar el estado de esta tarea. No se guardó el cambio de estado.",
+        unavailable: "No se puede editar esta tarea. No se guardó el cambio de estado.",
+        conflict: "Alguien lo cambió antes. Vuelve a cargar la lista e inténtalo de nuevo.",
+        invalid: "El cambio no se guardó. La tarea fue restaurada.",
+      },
+    }[lang];
+
+    it.each([
+      ["a lost reply after commit", 0, "", "TypeError: Failed to fetch", "unconfirmed"],
+      ["a request timeout", null, "", "Request timed out", "unconfirmed"],
+      ["a rate limit", 429, "", "Too many requests", "unconfirmed"],
+      ["a gateway fault", 503, "", "Upstream unavailable", "unconfirmed"],
+      ["an unfinished sign-in", 403, "42501", "authentication required", "signIn"],
+      ["a missing staff role", 403, "42501", "staff role required", "staff"],
+      ["an unavailable task", 400, "22023", "task unavailable", "unavailable"],
+      ["a stale task version", 409, "PT409", "task changed; reload before saving", "conflict"],
+      ["invalid task fields", 400, "22023", "invalid task fields", "invalid"],
+    ])("reports %s on the editor and board", async (_scenario, status, code, message, kind) => {
+      let savedStatus = sourceTask.status;
+      const rpc = vi.fn(async (_name, fields) => {
+        if (status === null) throw new Error(message);
+        if (status === 0) savedStatus = fields.p_fields.status;
+        return { status, data: null, error: { code, message } };
+      });
+      const props = renderTasks({ onUpdateTask: (id, patch) => updateChapterTask({ rpc }, id, patch) }, lang);
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.click(dialog.getByRole("button", { name: copy.inProgress }));
+      fireEvent.click(dialog.getByRole("option", { name: new RegExp(`^${copy.done}`) }));
+      expect((await dialog.findByRole("alert")).textContent).toBe(copy[kind]);
+      expect(screen.getAllByText(copy[kind])).toHaveLength(2);
+      expect(dialog.getByRole("button", { name: copy.inProgress })).toBeInTheDocument();
+      expect(rpc).toHaveBeenCalledWith("update_chapter_task_fields", {
+        p_task_id: sourceTask.id, p_fields: { status: "done" }, p_expected_updated_at: null,
+      });
+      if (status === 0) {
+        props.remoteTask({ status: savedStatus });
+        expect(dialog.getByRole("button", { name: copy.done })).toBeInTheDocument();
+      }
+    });
+  });
+
   it.each(["title", "description"])("keeps unsent %s typing without overwriting an intervening teammate edit", async field => {
     const props = renderTasks();
     editContent(field, "Still typing", false);
@@ -216,8 +272,8 @@ describe("task write failure feedback", () => {
       fireEvent.click(openAssignees());
       await waitFor(() => expect(editorAlert()).toHaveTextContent(busy.en));
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-      fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove it" }));
+      fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive" }));
       await waitFor(() => expect(editorAlert()).toHaveTextContent("Your role does not allow this change"));
     }
     expect(onDeleteTask).toHaveBeenCalledTimes(2);

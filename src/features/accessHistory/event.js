@@ -3,14 +3,21 @@ export const ACCESS_ACTIONS = Object.freeze([
   "viewed_case",
   "updated_profile",
   "updated_case",
+  "viewed_form",
+  "opened_case_file",
+  "opened_form_file",
+  "opened_pay_proof_file",
   "granted_role",
   "revoked_role",
+  "granted_region",
+  "revoked_region",
 ]);
 
-export const ACCESS_ENTITY_TYPES = Object.freeze(["member", "case", "role_grant"]);
+export const ACCESS_ENTITY_TYPES = Object.freeze(["member", "case", "role_grant", "form", "case_file", "form_file", "pay_proof_file"]);
 
 // record_member_access_event accepts only this narrower write vocabulary; the
-// role-grant values above are synthesised by list_my_access_history for reads.
+// role-grant values above are synthesised by list_my_access_history for reads,
+// and record_member_file_opening writes the form and file entries.
 export const RECORDABLE_ACCESS_ACTIONS = Object.freeze([
   "viewed_profile",
   "viewed_case",
@@ -71,5 +78,13 @@ export function normalizeAccessEvent(record) {
     // 20261008061000: the feed says when the caller made a role change
     // themselves, without ever returning another user's id.
     actorIsSelf: record.actorIsSelf === true,
+    // They could open the case, but held no role in its union. False
+    // from a database that does not say it yet.
+    byCaseAccess: record.byCaseAccess === true,
+    // What a role change was about. Null for every other event, and
+    // from a database that does not say it yet.
+    role: boundedText(record.role, 32),
+    place: boundedText(record.place, 200),
+    region: boundedText(record.region, 200),
   };
 }

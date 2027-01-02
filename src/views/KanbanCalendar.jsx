@@ -1,16 +1,15 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronsDown,
-  ChevronsUp,
   Diamond,
-  Minus,
   Plus,
   Settings2,
 } from "lucide-react";
-import { localeFor } from "../lib/i18n.js";
+import { regionalDateTimeFormat, regionalLocaleFor } from "../lib/regionalFormats.js";
+import { useLang } from "../lib/LanguageContext.jsx";
 import { taskKey } from "../lib/kanban.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
 import {
   addLocalDays as addDays,
   calendarMonthGrid,
@@ -25,9 +24,21 @@ import {
 import { useTransitionPresence } from "../lib/useTransitionPresence.js";
 import { DRAG_LIFT_PX, TOUCH_HOLD_MS } from "./KanbanBoard.jsx";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { useNewTaskDraft } from "../features/tasks/useNewTaskDraft.js";
 import { BusyButton, BusyInput } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
-import { limitTaskTitle } from "../lib/taskTitle.js";
+import { limitTaskTitle, TASK_TITLE_MAX, taskTitleLength } from "../lib/taskTitle.js";
+import { taskQuickAddText } from "../lib/i18n/taskQuickAdd.js";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { taskPriorityIcon, taskPriorityLabel } from "../components/taskPriority.js";
+import "./kanbanQuickAdd.css";
+// Loads with TasksView's chunk (it imports this view statically): the task
+// card hover and the calendar's period fade.
+import "./taskMotion.css";
+import "./taskStatusKey.css";
+
+// The task statuses a calendar chip is filled by, in board order.
+export const TASK_KEY_STATUSES = Object.freeze(["backlog", "to_do", "in_progress", "needs_review", "done"]);
 
 // The t0ggles calendar, on the kanban design language: Monday-first grid,
 // week rows that lay their tasks out in LANES so a multi-day span renders as
@@ -53,28 +64,28 @@ function safeCalendarAnchor(value, fallback) {
   }
 }
 
-// Monday of the week containing `value` — shared with calendarMonthGrid /
+// First day of the week containing `value` — shared with calendarMonthGrid /
 // calendarWeekGrid so phone and desktop keep the same weekday columns.
-export function weekStart(value) {
-  return weekStartOnOrBefore(value);
+export function weekStart(value, weekStartDay) {
+  return weekStartOnOrBefore(value, weekStartDay);
 }
 
-export function weekDates(value) {
-  const monday = weekStart(value);
-  return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
+export function weekDates(value, weekStartDay) {
+  const first = weekStart(value, weekStartDay);
+  return Array.from({ length: 7 }, (_, index) => addDays(first, index));
 }
 
 // Every full week the month touches, as week-arrays of iso dates. Dynamic
 // height: a four-week February and a six-week August each get exactly their
 // own rows, no 42-cell padding.
-export function monthWeeks(year, month) {
+export function monthWeeks(year, month, weekStartDay) {
   const first = new Date(year, month, 1);
   const last = new Date(year, month + 1, 0);
   const weeks = [];
-  let cursor = weekStart(isoDate(first));
+  let cursor = weekStart(isoDate(first), weekStartDay);
   const end = isoDate(last);
   while (cursor <= end) {
-    weeks.push(weekDates(cursor));
+    weeks.push(weekDates(cursor, weekStartDay));
     cursor = addDays(cursor, 7);
   }
   return weeks;
@@ -148,8 +159,6 @@ export function calendarPopoverPosition(anchor, panel, boundary, viewport) {
   };
 }
 
-const PRIORITY_ICONS = { high: ChevronsUp, medium: Minus, low: ChevronsDown };
-
 function CalendarPopover({ open, anchorRef, label, onClose, autoFocus = false, children }) {
   const panelRef = useRef(null);
   const [position, setPosition] = useState(null);
@@ -205,8 +214,12 @@ function CalendarPopover({ open, anchorRef, label, onClose, autoFocus = false, c
   }, [onClose, open, presence.mounted]);
 
   useEffect(() => {
+    if (!open || presence.phase !== "open") return;
+    panelRef.current?.querySelector(autoFocus ? "input" : "button")?.focus?.({ preventScroll: true });
+  }, [autoFocus, open, presence.phase]);
+
+  useEffect(() => {
     if (!open || presence.phase !== "open") return undefined;
-    if (autoFocus) panelRef.current?.querySelector("input")?.focus?.();
     function onPointerDown(event) {
       if (!panelRef.current?.contains(event.target) && !anchorRef.current?.contains(event.target)) onClose();
     }
@@ -222,7 +235,7 @@ function CalendarPopover({ open, anchorRef, label, onClose, autoFocus = false, c
       window.removeEventListener("scroll", onViewportChange, true);
       window.removeEventListener("resize", onViewportChange);
     };
-  }, [anchorRef, autoFocus, onClose, open, presence.phase]);
+  }, [anchorRef, onClose, open, presence.phase]);
 
   if (!presence.mounted) return null;
   return (
@@ -260,6 +273,10 @@ export function KanbanCalendar({
   liveAnnounce,
   desktopWork = false,
 }) {
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const { regionalFormats } = useLang();
+  const weekStartDay = (regionalFormats?.weekStart ?? 1) % 7;
+  const calendarLocale = regionalLocaleFor(lang, regionalFormats);
   const rootRef = useRef(null);
   const sessionRef = useRef(null);
   const pendingFocusRef = useRef(null);
@@ -268,18 +285,40 @@ export function KanbanCalendar({
   const createInputRef = useRef(null);
   const settingsAnchorRef = useRef(null);
   const [scale, setScale] = useDeviceParityState("tasks.calendar.scale", "month");
-  const [anchor, setAnchor] = useDeviceParityState("tasks.calendar.anchor", () => isoDate(new Date()));
+  const today = useGroupCalendarDay({ chapterId });
+  const [anchor, setAnchor] = useDeviceParityState("tasks.calendar.anchor", () => today);
   const [dropDate, setDropDate] = useState(null);
   const [createDate, setCreateDate] = useState(null);
   const [createTitle, setCreateTitle] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [createTitleShortened, setCreateTitleShortened] = useState(false);
+  const createTitleLimitId = useId();
+  const createTitleShortenedId = useId();
+  const createTitleLength = taskTitleLength(createTitle);
+  const [running, setCreating] = useState(false);
+  // The box closes on a scroll or a press beside it: the title stays, for the
+  // next day that is opened, and only Cancel throws it away, after asking.
+  const draft = useNewTaskDraft("task-new:calendar", { title: createTitle, show: (kept) => setCreateTitle(kept), reset: () => { setCreateDate(null); setCreateTitle(""); }, t });
+  const creating = running || draft.saving;
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
   const [draftFocusRequest, setDraftFocusRequest] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [itemScope, setItemScope] = useState("all");
   const [showDetails, setShowDetails] = useState(true);
-  const today = isoDate(new Date());
+  // At phone width (the styles.css 700px block) a compact chip still draws its
+  // key, which a wider compact chip hides; the chip's name follows what is drawn.
+  const [phoneWidth, setPhoneWidth] = useState(() => {
+    try { return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches; } catch { return false; } // swallow-ok: no media query means the wider layout, whose name order is the default
+  });
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    let mq;
+    try { mq = window.matchMedia("(max-width: 700px)"); } catch { return undefined; } // swallow-ok: no media query to follow; the first read stands
+    const onChange = (event) => setPhoneWidth(event.matches);
+    if (typeof mq.addEventListener === "function") { mq.addEventListener("change", onChange); return () => mq.removeEventListener("change", onChange); }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
   const calendarAnchor = safeCalendarAnchor(anchor, today);
 
   useEffect(() => () => sessionRef.current?.cleanup?.(), []);
@@ -291,32 +330,39 @@ export function KanbanCalendar({
   const weeks = useMemo(
     () => {
       if (desktopWork) {
-        const dates = scale === "week" ? calendarWeekGrid(calendarAnchor) : calendarMonthGrid(calendarAnchor);
+        const dates = scale === "week" ? calendarWeekGrid(calendarAnchor, weekStartDay) : calendarMonthGrid(calendarAnchor, weekStartDay);
         const groups = [];
         for (let index = 0; index < dates.length; index += 7) groups.push(dates.slice(index, index + 7));
         return groups;
       }
       return scale === "week"
-        ? [weekDates(calendarAnchor)]
-        : monthWeeks(anchorDate.getFullYear(), anchorDate.getMonth());
+        ? [weekDates(calendarAnchor, weekStartDay)]
+        : monthWeeks(anchorDate.getFullYear(), anchorDate.getMonth(), weekStartDay);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- anchorDate is derived from calendarAnchor every render
-    [calendarAnchor, desktopWork, scale],
+    [calendarAnchor, desktopWork, scale, weekStartDay],
   );
 
-  const monthLabel = new Intl.DateTimeFormat(localeFor(lang), { month: "long", year: "numeric" }).format(anchorDate);
-  const shortDate = new Intl.DateTimeFormat(localeFor(lang), { month: "short", day: "numeric" });
-  const longDate = new Intl.DateTimeFormat(localeFor(lang), { month: "long", day: "numeric", year: "numeric" });
+  const monthLabel = new Intl.DateTimeFormat(calendarLocale, { month: "long", year: "numeric" }).format(anchorDate);
+  const shortDate = new Intl.DateTimeFormat(calendarLocale, { month: "short", day: "numeric" });
+  const longDate = regionalDateTimeFormat(lang, { month: "long", day: "numeric", year: "numeric" }, regionalFormats);
   const label = scale === "week"
     ? `${shortDate.format(localDate(weeks[0][0]))} – ${shortDate.format(localDate(weeks[0][6]))}`
     : monthLabel;
+  // A new
+  // month or week fades in as one grid instead of a hard cut. Week rows that
+  // two months share keep their node, so the a/b flip on the shown period
+  // (not a remount) restarts the fade in taskMotion.css; first draw is still.
+  const period = `${scale}:${weeks[0]?.[0] ?? ""}`;
+  const [periodSwap, setPeriodSwap] = useState({ period, parity: "" });
+  if (periodSwap.period !== period) setPeriodSwap({ period, parity: periodSwap.parity === "a" ? "b" : "a" });
 
   const dowLabels = useMemo(() => {
-    const format = new Intl.DateTimeFormat(localeFor(lang), { weekday: "short" });
+    const format = new Intl.DateTimeFormat(calendarLocale, { weekday: "short" });
     const start = weeks[0]?.[0];
     if (!start) return [];
     return Array.from({ length: 7 }, (_, index) => format.format(localDate(addDays(start, index))));
-  }, [lang, weeks]);
+  }, [calendarLocale, weeks]);
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     if (itemScope === "open") return task.status !== "done";
@@ -343,7 +389,7 @@ export function KanbanCalendar({
     if (settingsOpen) setSettingsOpen(false);
     dateAnchorRef.current = trigger;
     setCreateDate(date);
-    setCreateTitle("");
+    setCreateTitleShortened(false);
   }
 
   function submitDateComposer(event) {
@@ -358,13 +404,14 @@ export function KanbanCalendar({
     let restoreDraftFocus = false;
     setCreating(true);
     try {
-      const created = await onCreateDate(createDate, title);
+      const created = await draft.save(() => onCreateDate(createDate, title));
       // Nothing was created: keep the title, with focus back on it on every
       // shell; the parent says why (#9469).
       if (!created) {
         restoreDraftFocus = true;
         return;
       }
+      draft.created();
       if (desktopWork) {
         liveAnnounce(t("kanban.calendarAdded", { date: shortDate.format(localDate(submittedDate)) }));
         setCreateDate(null);
@@ -561,13 +608,14 @@ export function KanbanCalendar({
       <header className="kan-cal__bar">
         <strong className="kan-cal__label">{label}</strong>
         <span className="kan-cal__spacer" />
-        <button type="button" className="kan-pill" onClick={() => setAnchor(isoDate(new Date()))}>
+        <button type="button" className="kan-pill" onClick={() => setAnchor(today)}>
           {t("kanban.today")}
         </button>
         <button
           type="button"
           className="kan-pill kan-pill--icon"
           aria-label={scale === "week" ? t("tasks.earlier") : t("tasks.previousMonth")}
+          title={scale === "week" ? t("tasks.earlier") : t("tasks.previousMonth")}
           onClick={() => move(-1)}
         >
           <ChevronLeft size={16} aria-hidden="true" />
@@ -576,6 +624,7 @@ export function KanbanCalendar({
           type="button"
           className="kan-pill kan-pill--icon"
           aria-label={scale === "week" ? t("tasks.later") : t("tasks.nextMonth")}
+          title={scale === "week" ? t("tasks.later") : t("tasks.nextMonth")}
           onClick={() => move(1)}
         >
           <ChevronRight size={16} aria-hidden="true" />
@@ -593,7 +642,7 @@ export function KanbanCalendar({
               setScale("week");
               setAnchor((current) => {
                 const monthOf = localDate(safeCalendarAnchor(current, today));
-                const now = new Date();
+                const now = localDate(today);
                 return monthOf.getFullYear() === now.getFullYear() && monthOf.getMonth() === now.getMonth()
                   ? isoDate(now)
                   : isoDate(new Date(monthOf.getFullYear(), monthOf.getMonth(), 1));
@@ -609,6 +658,7 @@ export function KanbanCalendar({
             type="button"
             className="kan-pill kan-pill--icon"
             aria-label={t("kanban.calendarSettings")}
+            title={t("kanban.calendarSettings")}
             aria-expanded={settingsOpen}
             onClick={() => {
               if (desktopWork && creating) return;
@@ -635,19 +685,27 @@ export function KanbanCalendar({
             ref={createInputRef}
             type="text"
             value={createTitle}
-            onChange={(event) => setCreateTitle(limitTaskTitle(event.target.value, createTitle))}
+            onChange={(event) => {
+              const next = limitTaskTitle(event.target.value, createTitle);
+              setCreateTitleShortened(next !== event.target.value);
+              setCreateTitle(next);
+            }}
             aria-label={t("kanban.calendarAddTitle")}
+            aria-describedby={createTitleShortened ? `${createTitleLimitId} ${createTitleShortenedId}` : createTitleLimitId}
             placeholder={t("kanban.calendarAddTitle")}
-            // The task title limit (chapter_tasks_title_bounded), as on the
-            // board and list composers; a longer title is refused (#8526).
-            // limitTaskTitle counts trimmed code points as the check does (#9042).
             pending={desktopWork && creating}
           />
+          <p className="mfa-caution">
+            <span id={createTitleLimitId}>{createTitleLength >= TASK_TITLE_MAX - 20
+              ? t("kanban.composerTitleCount", { count: createTitleLength, max: TASK_TITLE_MAX })
+              : t("kanban.composerTitleLimit", { max: TASK_TITLE_MAX })}</span>
+            {" "}<span id={createTitleShortenedId} aria-live="polite">{createTitleShortened ? t("kanban.composerTitleShortened") : ""}</span>
+          </p>
           <div className="kan-cal-add__actions">
-            <BusyButton type="button" className="kan-pill task-owned" pending={creating} onClick={() => setCreateDate(null)}>
+            <BusyButton type="button" className="kan-pill task-owned" pending={creating} onClick={() => draft.leave(() => { setCreateDate(null); setCreateTitle(""); setCreateTitleShortened(false); })}>
               {t("kanban.calendarCancel")}
             </BusyButton>
-            <BusyButton type="submit" className="kan-pill kan-cal-add__submit task-owned" pending={creating} disabled={!createTitle.trim()}>
+            <BusyButton type="submit" className="kan-pill kan-cal-add__submit task-owned" pending={creating} disabled={!createTitle.trim()} disabledReason={taskQuickAddText(lang, "calendarTitleMissing")}>
               {t("kanban.calendarAdd")}
             </BusyButton>
           </div>
@@ -690,11 +748,20 @@ export function KanbanCalendar({
         </button>
       </CalendarPopover>
 
+      {/* The
+          chips' fills are the task statuses, so a key names each colour and
+          every chip also says its status in words. */}
+      <ul className="task-status-key" aria-label={t("kanban.statusKey")}>
+        {TASK_KEY_STATUSES.map((status) => (
+          <li key={status}><span className="task-status-key__swatch" data-status={status} aria-hidden="true" />{t(`tasks.status.${status}`)}</li>
+        ))}
+      </ul>
+
       <div className="kan-cal__dow" aria-hidden="true">
         {dowLabels.map((name) => <span className="task-owned" key={name}>{name}</span>)}
       </div>
 
-      <div className="kan-cal__weeks">
+      <div className="kan-cal__weeks" data-period-swap={periodSwap.parity || undefined}>
         {weeks.map((week) => {
           const { segments, laneCount } = assignCalendarLanes(geometryTasks, week);
           return (
@@ -747,6 +814,10 @@ export function KanbanCalendar({
                     </div>
                   </Fragment>
                 );
+                // A day that shows a short date ("Aug 1", "1 ago") is
+                // named by it first, then the add action with the full date; a
+                // day that shows only its number already has it in its name.
+                const dayButtonLabel = typeof dayText === "string" ? `${dayText}, ${dateLabel}` : dateLabel;
                 return (
                   <Fragment key={date}>
                     {fill}
@@ -754,7 +825,7 @@ export function KanbanCalendar({
                       type="button"
                       className={`kan-cal__day kan-cal__daybtn${outside ? " kan-cal__day--out" : ""}`}
                       style={{ gridColumn: column + 1, gridRow: 1 }}
-                      aria-label={dateLabel}
+                      aria-label={dayButtonLabel}
                       onClick={(event) => openDateComposer(date, event.currentTarget)}
                     >
                       <span aria-hidden="true" className={isToday ? "kan-cal__num kan-cal__num--today" : "kan-cal__num"}>
@@ -767,17 +838,26 @@ export function KanbanCalendar({
               {segments.map((segment) => {
                 const task = segment.task;
                 const key = taskKey(task, chapterId);
-                const PriIcon = PRIORITY_ICONS[task.priority] || Minus;
+                const shortSegment = segment.end - segment.start < 2;
+                const PriIcon = taskPriorityIcon(task.priority, fern);
                 const initials = String(task.assigneeName || "")
                   .split(/\s+/).slice(0, 2).map((word) => word[0] || "").join("").toUpperCase();
+                // The name starts with the words the chip draws, in
+                // their order (title, key when drawn, status, unit), and keeps
+                // the dates, an undrawn key and the priority after them.
+                const keyDrawn = Boolean(key) && (desktopWork ? !shortSegment && showDetails : showDetails || phoneWidth);
+                const statusWord = t(`tasks.status.${task.status}`);
+                const dates = `${shortDate.format(localDate(task.startDate || task.dueDate))} – ${shortDate.format(localDate(task.dueDate || task.startDate))}`;
+                const chipName = [task.title, keyDrawn && key, statusWord, task.unitName, dates, !keyDrawn && key, fern && t(taskPriorityLabel(task.priority))]
+                  .filter(Boolean).join(", ");
                 return (
                   <button
                     key={`${task.id}:${week[0]}`}
                     type="button"
                     data-task-id={task.id}
-                    className={`kan-chip kan-chip--${task.status}${showDetails ? "" : " kan-chip--compact"}${segment.end - segment.start < 2 ? " kan-chip--short-segment" : ""}${segment.clipStart ? " kan-chip--clip-l" : ""}${segment.clipEnd ? " kan-chip--clip-r" : ""}`}
+                    className={`kan-chip kan-chip--${task.status}${showDetails ? "" : " kan-chip--compact"}${shortSegment ? " kan-chip--short-segment" : ""}${segment.clipStart ? " kan-chip--clip-l" : ""}${segment.clipEnd ? " kan-chip--clip-r" : ""}`}
                     style={{ gridColumn: `${segment.start + 1} / ${segment.end + 2}`, gridRow: segment.lane + 2 }}
-                    aria-label={`${task.title}${key ? `, ${key}` : ""}${task.unitName ? `, ${task.unitName}` : ""}, ${shortDate.format(localDate(task.startDate || task.dueDate))} – ${shortDate.format(localDate(task.dueDate || task.startDate))}`}
+                    aria-label={chipName}
                     onClick={() => onChipClick(task)}
                     onPointerDown={(event) => startChipDrag(event, task)}
                     onKeyDown={(event) => onChipKeyDown(event, task)}
@@ -790,10 +870,13 @@ export function KanbanCalendar({
                     <span className="kan-chip__body" aria-hidden="true">
                       <span className="kan-chip__title">{task.title}</span>{" "}
                       <span className="kan-chip__meta">
-                        <PriIcon size={11} />
-                        {key && <span className="kan-card__key">{key}</span>}
+                        <PriIcon size={11} data-fern-priority={fern ? task.priority : undefined} />
+                        {keyDrawn && <span className="kan-card__key">{key}</span>}
+                        {/* Spaces keep the words apart for voice control; a
+                            flex or grid parent does not draw them. */}
+                        {" "}<span className="task-status-word">{statusWord}</span>
                       </span>
-                      {task.unitName && <span>{task.unitName}</span>}
+                      {task.unitName && <>{" "}<span>{task.unitName}</span></>}
                     </span>
                   </button>
                 );

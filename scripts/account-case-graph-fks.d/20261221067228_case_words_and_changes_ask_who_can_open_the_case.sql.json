@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "migration": "20261221067228_case_words_and_changes_ask_who_can_open_the_case.sql",
+  "migration_sha256": "5437f118f3f6caac64ac81bdbd15f587465128867dbd92aae874f95e9fc62517",
+  "add": [],
+  "remove": []
+}

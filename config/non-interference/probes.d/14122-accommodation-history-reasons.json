@@ -1,0 +1,11 @@
+{
+  "note": "#14122: the sealed reasons under one accommodation request, for /api/sensitive-content to open. The read takes the request id and derives the caller and the selected organization, so a neighbour's requests or history must never change the caller's answer.",
+  "functions": {
+    "list_member_accommodation_history_reasons(p_request_id uuid)": {
+      "reason": "#14122: the reasons of batch 38's seeded accommodation request (seeded through the maintenance channel, so it has no recorded step and no reason). The owner and the stewards who cover that member read an empty list; every other caller, and a restricted PIN session, is refused as not found, whatever other organizations', chapters' or units' requests and histories hold.",
+      "arguments": {
+        "p_request_id": "@b38__accommodation"
+      }
+    }
+  }
+}

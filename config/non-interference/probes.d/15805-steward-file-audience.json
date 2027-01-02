@@ -1,0 +1,12 @@
+{
+  "note": "#15805: the choice of which Stewards may read an approved Steward library file, with the approved, inspected file of 8359-forms-intake.json.",
+  "functions": {
+    "set_steward_file_audience(p_file_id uuid, p_audience text)": {
+      "reason": "Organization staff share an approved, inspected steward-library file of their organization with every Steward of it. Generic arguments pass no audience, so every call was refused at the argument. Another organization's live file must be refused as a missing one is.",
+      "arguments": {
+        "p_file_id": "@b8359s__file",
+        "p_audience": "organization"
+      }
+    }
+  }
+}

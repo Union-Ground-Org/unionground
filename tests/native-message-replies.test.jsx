@@ -15,7 +15,7 @@ vi.mock('react-native', () => ({
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../apps/mobile/src/lib/reduceMotion', () => ({ useReduceMotion: () => false }));
 vi.mock('../apps/mobile/src/components/ui', () => ({ Body: ({ children }) => <p>{children}</p>, Button: ({ label, onPress, disabled }) => <button onClick={onPress} disabled={disabled}>{label}</button> }));
-vi.mock('../apps/mobile/src/components/NativeMessageActions', () => ({ NativeMessageActions: ({ children, onCompose, accessibilityLabel }) => <div aria-label={accessibilityLabel}>{children}<button onClick={() => onCompose('reply')}>Reply action</button></div> }));
+vi.mock('../apps/mobile/src/components/WorkflowActions', () => ({ WorkflowMessageActions: ({ children, onCompose, accessibilityLabel }) => <div aria-label={accessibilityLabel}>{children}<button onClick={() => onCompose('reply')}>Reply action</button></div> }));
 vi.mock('../apps/mobile/src/services/supabase', () => ({ getSupabaseClient: () => ({ rpc: mock.rpc }) }));
 vi.mock('../apps/mobile/src/state/AppProvider', () => ({ useApp: () => ({ memberLanguage: 'en' }) }));
 vi.mock('../apps/mobile/src/theme/ThemeProvider', () => ({ useTheme: () => ({ foreground: 'ink', mutedForeground: 'muted', destructive: 'error' }) }));
@@ -23,7 +23,7 @@ vi.mock('../apps/mobile/src/theme/ThemeProvider', () => ({ useTheme: () => ({ fo
 // exercising the reply renderer and its existing message actions here.
 vi.mock('../apps/mobile/src/features/SavedPulseCharts', () => ({ LiveChartMessage: () => <button>Open shared chart</button> }));
 import { MessageReplies } from '../apps/mobile/src/components/MessageReplies';
-import { deviceDateTime } from '../apps/mobile/src/lib/evidenceTimestamp';
+import { formatZoneInstant, UNSET_GROUP_TIME_ZONE } from '../src/lib/zoneTime.js';
 const parent = { id: 'old-parent', body: 'Outside the loaded window', author_name: 'Parent author', created_at: '2026-01-01T00:00:00Z' };
 const reply = (id) => ({ id, body: id, author_name: 'Reply author', created_at: '2026-09-07T00:00:00Z', parent_id: parent.id });
 const first = { parent, replies: [reply('reply-a')], count: 2, hasMore: true };
@@ -120,7 +120,8 @@ it('names each reply control as sender then body and says the sender once', asyn
   // name does not already say.
   const metaLabels = mock.texts.map((props) => props.accessibilityLabel).filter(Boolean);
   expect(metaLabels.some((label) => label.includes(parent.author_name))).toBe(false);
-  expect(metaLabels).toContain(deviceDateTime(parent.created_at, 'en-US'));
+  // #9530: the time is on the reader's group clock (the starting zone until one is delivered), with its zone named.
+  expect(metaLabels).toContain(formatZoneInstant(parent.created_at, 'en', UNSET_GROUP_TIME_ZONE));
 });
 
 it('names a removed reply by its sender and the tombstone rather than the stored body', async () => {

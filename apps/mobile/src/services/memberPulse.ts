@@ -55,7 +55,8 @@ export async function loadMemberPulse(session: Session, dashboard: MemberDashboa
     const count = quorumRows.find((row) => row.eventId === event.id);
     const checkedIn = pulseCount(count?.checkedIn), target = pulseCount(count?.quorum);
     if (checkedIn !== null && target !== null) {
-      meetingRows.push({ label: t('{meeting} · checked in', { meeting: pulseText(event.title) }), value: checkedIn }, { label: t('{meeting} · quorum', { meeting: pulseText(event.title) }), value: target });
+      const subject = pulseText(event.title);
+      meetingRows.push({ label: t('{meeting} · checked in', { meeting: subject }), value: checkedIn, subject, measure: 'checked in' }, { label: t('{meeting} · quorum', { meeting: subject }), value: target, subject, measure: 'quorum' });
     }
   }
   const reward = pulseObject(rewards.data);
@@ -65,13 +66,14 @@ export async function loadMemberPulse(session: Session, dashboard: MemberDashboa
     if (value !== null) weekRows.push({ label: t(label), value });
   }
   const cards: PulseCard[] = [statsCards[0]!, {
-    id: 'meetings', number: '02', title: t('Meeting turnout'), category: 'meetings', period: t('Latest four meetings that have started'),
-    countedFrom: t('recorded meeting check-ins and the meeting’s configured quorum.'),
-    notCounted: t('Cancelled and future meetings, meetings with no configured quorum, and unrecorded attendance are excluded. Worker reads do not expose campaign RSVP totals.'),
+    id: 'meetings', title: t('Meeting turnout'), category: 'meetings', goals: true, period: t('Latest four meetings that have started'),
+    countedFrom: t('recorded meeting check-ins and the quorum set for the meeting.'),
+    notCounted: t('Cancelled and future meetings, meetings with no quorum set, and anyone who did not check in. Workers do not see how many people said they were going.'),
     rows: quorum.error ? [] : meetingRows, unavailable: Boolean(quorum.error),
     message: !quorum.error && !meetingRows.length ? t('No recent meeting has published quorum figures.') : undefined,
   }, {
-    id: 'week', number: '03', title: t('Your week'), category: 'chapter', period: t('This week; streak, points and year totals as labelled'),
+    // Record #12818, android-member-033, ios-member-027: a count, a streak and points are listed, never charted on one scale.
+    id: 'week', title: t('Your week'), category: 'chapter', separateMeasures: true, period: t('This week; streak, points and year totals as labelled'),
     countedFrom: t('your own action log and rewards summary.'), notCounted: t('Other workers, page views and product analytics are excluded. Points are confirmed rewards, never money.'),
     rows: weekRows, message: rewards.error ? t('Your rewards could not be verified; only your loaded weekly actions are shown.') : undefined,
   }, statsCards[1]!];

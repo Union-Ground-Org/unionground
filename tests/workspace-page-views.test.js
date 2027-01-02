@@ -1,9 +1,71 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createClient } from "@supabase/supabase-js";
+import { isDemoAnalyticsEnabled, productAnalyticsSignal } from "../src/lib/analyticsPreference.js";
 import { abortableRpcClient, createWorkspacePageViewRecorder, workspacePageKey } from "../src/lib/workspacePageViews.js";
 import { recordWorkspacePageView } from "../src/lib/memberApi.js";
 import { guardedFetch } from "../src/lib/transportGuard.js";
+
+describe.each([
+  ["Do Not Track", { doNotTrack: "1" }],
+  ["Global Privacy Control", { globalPrivacyControl: true }],
+])("workspace page views with %s", (_name, signal) => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("skips selection and rechecks before the RPC without changing the saved choice", async () => {
+    const storage = { getItem: () => null };
+    const enabled = () => isDemoAnalyticsEnabled({ storage });
+    const record = vi.fn();
+    const recorder = createWorkspacePageViewRecorder({ record, enabled });
+    vi.stubGlobal("navigator", signal);
+    expect(recorder.view("/m/events")).toBe(false);
+    expect(enabled()).toBe(true);
+
+    vi.stubGlobal("navigator", {});
+    expect(recorder.view("/m/events")).toBe(true);
+    vi.stubGlobal("navigator", signal);
+    await Promise.resolve();
+    expect(record).not.toHaveBeenCalled();
+
+    vi.stubGlobal("navigator", { doNotTrack: "0", globalPrivacyControl: false });
+    expect(recorder.view("/m/tasks")).toBe(true);
+    await Promise.resolve();
+    expect(record).toHaveBeenCalledExactlyOnceWith("/m/tasks", {});
+  });
+
+  it("blocks a count waiting for authentication but still sends member requests", async () => {
+    const waiting = Promise.withResolvers();
+    const auth = Promise.withResolvers();
+    const sent = [];
+    const client = createClient("https://project.supabase.co", "public-test-key", {
+      accessToken: () => {
+        waiting.resolve();
+        return auth.promise;
+      },
+      global: {
+        fetch: guardedFetch(async (url) => {
+          sent.push(new URL(url).pathname);
+          return Response.json({ recorded: true });
+        }),
+      },
+    });
+    vi.stubGlobal("navigator", {});
+    const gated = abortableRpcClient(client, productAnalyticsSignal, () => true);
+    const queued = recordWorkspacePageView(gated, "/m/events");
+    await waiting.promise;
+    expect(sent).toEqual([]);
+    vi.stubGlobal("navigator", signal);
+    auth.resolve("test-token");
+    await expect(queued).rejects.toThrow();
+    await client.rpc("member_snapshot");
+    expect(sent).toEqual(["/rest/v1/rpc/member_snapshot"]);
+
+    vi.stubGlobal("navigator", {});
+    await recordWorkspacePageView(gated, "/m/tasks");
+    expect(sent).toEqual(["/rest/v1/rpc/member_snapshot", "/rest/v1/rpc/record_workspace_page_view"]);
+  });
+});
 
 // OPS-UG-ANALYTICS-READ-SIDE-SHIPPED-BUT-NOTHING-IN-PRODUCTION-WRITES-ORGANIZATION-ENGAGEMENT-EVENTS-20260921
 // ( AUTHENTICATED PAGE-VIEW PRODUCER): the web client
@@ -76,7 +138,7 @@ describe("workspace page-view producer (web)", () => {
   });
 
   it.each([
-    ["live member", false, false, false, true, "active", true],
+    ["live worker", false, false, false, true, "active", true],
     ["authenticated SAMPLE member", true, true, false, true, "active", true],
     ["static demo", true, false, true, true, "active", false],
     ["test preview", false, false, true, true, "active", false],

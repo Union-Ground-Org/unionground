@@ -15,14 +15,14 @@ import { MessagesView } from "../src/views/MessagesView.jsx";
 
 const EZRA = { id: "u-ezra", name: "Ezra Lindqvist" };
 const ME = { id: "u-me", name: "Grad Worker" };
-const UPFRONT_EN = "No committee member in your campaign can receive messages right now, so a message here would not be sent. To reach someone now, contact your campaign's officers, such as the campaign lead or Admin.";
-const UPFRONT_ES = "Ningún miembro del comité de tu campaña puede recibir mensajes ahora, así que un mensaje aquí no se enviaría. Para comunicarte con alguien ahora, contacta a los dirigentes de tu campaña, como el líder de la campaña o la administración de la campaña.";
-const NAMED_EN = "No committee member in your campaign can receive messages right now, so a message here would wait unread until one can. To reach someone now, contact your campaign's officers, such as the campaign lead or Admin.";
-const NAMED_ES = "Ningún miembro del comité de tu campaña puede recibir mensajes ahora, así que un mensaje aquí esperaría sin leerse hasta que alguno pueda. Para comunicarte con alguien ahora, contacta a los dirigentes de tu campaña, como el líder de la campaña o la administración de la campaña.";
+const UPFRONT_EN = "No committee member in your campaign can receive messages right now, so a message here would not be sent. To reach someone now, contact your campaign's officers, such as the campaign chair or Admin.";
+const UPFRONT_ES = "Ahora no hay miembros del comité de tu campaña que puedan recibir mensajes, así que un mensaje aquí no se enviaría. Para comunicarte con alguien ahora, contacta a los dirigentes de tu campaña, como la Presidencia de campaña o su Administrador/a.";
+const NAMED_EN = "No committee member in your campaign can receive messages right now, so a message here would wait unread until one can. To reach someone now, contact your campaign's officers, such as the campaign chair or Admin.";
+const NAMED_ES = "Ahora no hay miembros del comité de tu campaña que puedan recibir mensajes, así que un mensaje aquí esperaría sin leerse hasta que alguien pueda. Para comunicarte con alguien ahora, contacta a los dirigentes de tu campaña, como la Presidencia de campaña o su Administrador/a.";
 const LEADERSHIP = {
   chapterId: "ash-local",
   chapterName: "Ashgrove Local",
-  people: [{ id: "u-pres", name: "Priya Halvorsen", title: "President", president: true, administrator: false, organizationAdministrator: false, canMessage: true, contact: { email: null, phone: null } }],
+  people: [{ id: "u-pres", name: "Priya Halvorsen", title: "Campaign chair", president: true, administrator: false, organizationAdministrator: false, canMessage: true, contact: { email: null, phone: null } }],
 };
 
 describe("the steward the guide may name", () => {
@@ -40,7 +40,7 @@ describe("the steward the guide may name", () => {
     expect(guideSteward(null, null, true)).toBeNull();
   });
 
-  it("leaves the member guide with no 'your steward' line when no steward is named", () => {
+  it("leaves the worker guide with no 'your steward' line when no steward is named", () => {
     const named = memberFeatureGuides({ on: true, memberHat: true, memberOnly: true, stewardName: guideSteward([EZRA], ME.id, true)?.name ?? null }).view.items;
     expect(named.some((item) => item.askWho !== null && JSON.stringify(item.askWho).includes("Ezra Lindqvist"))).toBe(true);
     const paused = memberFeatureGuides({ on: true, memberHat: true, memberOnly: true, stewardName: guideSteward([EZRA], ME.id, false)?.name ?? null }).view.items;
@@ -91,7 +91,7 @@ beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe("the steward message box when no steward can receive messages", () => {
-  it("says so before the member writes and offers the chapter's officers", async () => {
+  it("says so before the worker writes and offers the chapter's officers", async () => {
     messages({ available: false });
     const form = document.querySelector(".inbox-first");
     const notice = form.querySelector(".inbox-first__unavailable");
@@ -100,10 +100,12 @@ describe("the steward message box when no steward can receive messages", () => {
     // The warning comes before the box, not after Start conversation.
     const box = within(form).getByLabelText("First message to your committee contact");
     expect(notice.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The box is described by the warning as well as the visibility line.
+    // The box describes the warning, who can read the message, and the limit.
     const describedBy = box.getAttribute("aria-describedby").split(" ");
-    expect(describedBy).toHaveLength(2);
+    expect(describedBy).toHaveLength(3);
     expect(document.getElementById(describedBy[0])).toHaveTextContent(UPFRONT_EN);
+    expect(document.getElementById(describedBy[1])).toHaveClass("inbox-visibility");
+    expect(document.getElementById(describedBy[2])).toHaveTextContent("Up to 4,000 characters.");
     expect(await within(notice).findByText("Priya Halvorsen")).toBeInTheDocument();
     // Nothing has been sent yet, so none of the refusal's wording.
     expect(notice).not.toHaveTextContent("was not sent");

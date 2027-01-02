@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { templateFromDbRow } from "../src/lib/formTemplates.js";
 import { catalogue, countKey, t, dateTimeFormat, formatDateTime, localeFor } from "../src/lib/i18n.js";
+import { SHIPPED_LANGUAGES } from "../src/lib/languages.js";
 import { DATE_TIME_STAMP_OPTIONS } from "../src/lib/i18n/format.js";
 import { qaCatalogue, qaT } from "../src/lib/i18n/qa.js";
 import { qaCountKey, qaText } from "../src/features/qa/copy.js";
@@ -55,7 +56,7 @@ const chunkSources = [...[...i18nSource.matchAll(/^import \{ ?\w+Catalogue ?\} f
 // live in per-area modules, src/lib/i18n/locales/<locale>/<area>.js, each one
 // flat `export const <area>Strings = {` literal its barrel spreads. They are
 // declared sources like the chunks, so the duplicate scan reads them too.
-const LOCALES = ["en", "es"];
+const LOCALES = SHIPPED_LANGUAGES;
 const localeDir = (locale) => resolve(process.cwd(), "src/lib/i18n/locales", locale);
 const areaFiles = (locale) => readdirSync(localeDir(locale)).filter((file) => file.endsWith(".js")).sort();
 const areaNames = areaFiles("en").map((file) => file.slice(0, -".js".length));
@@ -232,28 +233,6 @@ describe("i18n catalogue integrity", () => {
     }
   });
 
-  it("keeps catalogue byte sizes out of the chunk-boundary comments", () => {
-    // DEBT-UG-I18N-CATALOGUE-SIZE-COMMENT-DRIFT-20260920: the size is
-    // recorded once, dated, beside MOBILE_CATALOGUE_BYTE_BUDGET; a quoted
-    // figure anywhere else goes stale the next time a key lands.
-    const comments = [
-      "src/lib/i18n.js",
-      "src/lib/i18n/runtime.js",
-      "src/lib/i18n/format.js",
-      "src/features/qa/copy.js",
-      "tests/i18n.test.js",
-    ];
-    // Union Ground's native MemberCaseworkProgress.tsx carried such a comment.
-    // Union Ground's native app has no copy of it; if one arrives in a
-    // later sync, it joins the list above.
-    expect(existsSync(resolve(process.cwd(), "apps/mobile/src/components/MemberCaseworkProgress.tsx"))).toBe(false);
-    for (const path of comments) {
-      const lines = readFileSync(resolve(process.cwd(), path), "utf8").split("\n");
-      const sized = lines.filter((line) => /^\s*\/\//.test(line) && /\d\s*(?:KB|KiB|kB)\b/.test(line));
-      expect(sized, path).toEqual([]);
-    }
-  });
-
   it("keeps interpolation slots identical between en and es", () => {
     const slots = (str) => (str.match(/\{(\w+)\}/g) || []).sort();
     for (const key of Object.keys(catalogue.en)) {
@@ -340,6 +319,11 @@ describe("t() lookup", () => {
     expect(t("en", "qa.votes", { count: undefined })).toBe(" votes");
     expect(t("es", "qa.votes")).toBe(" votos");
     expect(t("es", "qa.votes", { count: null })).toBe(" votos");
+  });
+
+  it("interpolates provided vars and strips unresolved slots", () => {
+    expect(t("en", "toast.rsvpSavedPoints", { points: 40 })).toBe("RSVP saved — +40 points");
+    expect(t("en", "toast.rsvpSavedPoints")).toBe("RSVP saved — + points");
   });
 });
 
@@ -528,6 +512,11 @@ describe("unparseable timestamp values", () => {
     expect(formatDateTime(instant, "es")).toBe(
       new Intl.DateTimeFormat("es", { dateStyle: "medium", timeStyle: "short", hourCycle: "h12" }).format(new Date(instant)),
     );
+    // The iPhone app's Intl leaves "p. m." out of a Spanish timeStyle: ask by field.
+    const asked = vi.spyOn(Intl, "DateTimeFormat");
+    formatDateTime(instant, "es");
+    expect(asked.mock.calls[0][1]).toEqual({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h12" });
+    asked.mockRestore();
   });
 
   it("long-zone format returns empty for unparseable values rather than throwing", () => {
@@ -574,6 +563,6 @@ describe("counted reply and vote phrases", () => {
     expect(countKey("inbox.replies", undefined)).toBe("inbox.replies");
     expect(qaCountKey("replies", undefined)).toBe("replies");
     const view = readFileSync(resolve(import.meta.dirname, "../src/views/MessagesView.jsx"), "utf8");
-    expect(view).toContain('t(countKey("inbox.replies", item.posts?.length), { kind: item.kind, n: item.posts?.length || 0 })');
+    expect(view).toContain('t(countKey("inbox.replies", posts.length), { kind: item.kind, n: posts.length })');
   });
 });

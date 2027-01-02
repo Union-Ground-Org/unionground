@@ -8,19 +8,11 @@
 // deleted mid-walk cannot break the walk, exactly like the SQL row
 // comparison.
 
-function normalized(value) {
-  return String(value ?? "").toLocaleLowerCase();
-}
-
-function matchesSearch(fields, search) {
-  const needle = normalized(search).trim();
-  if (!needle) return true;
-  return fields.some((field) => normalized(field).includes(needle));
-}
+import { searchFinds } from "./nameSearch.js";
 
 // (timestamp, id) tuple order in OUTPUT order — the demo twin of the SQL
 // "order by ts <dir> nulls last, id <dir>". Null timestamps sort LAST in
-// both directions (sol F2: a bare string coalesce put them FIRST ascending,
+// both directions (a bare string coalesce put them FIRST ascending,
 // diverging from the SQL's NULLS LAST page boundaries); inside the null
 // region ties break on id in the direction's own order, exactly like SQL.
 function compareInOrder(a, b, descending) {
@@ -53,7 +45,7 @@ export function pageStewardRequests(rows, { status = "all", search = "", sort = 
     matches: (row) => (
       status === "all"
       || (status === "open" ? row.status !== "closed" : row.status === status)
-    ) && matchesSearch([row.memberName], search),
+    ) && searchFinds(search, row.memberName),
     keyOf: (row) => ({ ts: row.createdAt, id: row.id }),
     descending: sort === "newest",
     cursorKey: cursor ? { ts: cursor.createdAt, id: cursor.id } : null,
@@ -69,7 +61,7 @@ export function pageStewardRequests(rows, { status = "all", search = "", sort = 
 export function pageStewardThreads(rows, { filter = "all", search = "", cursor = null, limit = 50 } = {}) {
   const page = pageRows(rows, {
     matches: (row) => (filter === "all" || row.awaitingReply)
-      && matchesSearch([row.memberName, row.title], search),
+      && searchFinds(search, row.memberName, row.title),
     keyOf: (row) => ({ ts: row.updatedAt, id: row.id }),
     descending: true,
     cursorKey: cursor ? { ts: cursor.updatedAt, id: cursor.id } : null,
@@ -85,7 +77,7 @@ export function pageStewardThreads(rows, { filter = "all", search = "", cursor =
 export function pageStewardForms(rows, { status = "all", search = "", sort = "oldest", cursor = null, limit = 50 } = {}) {
   const page = pageRows(rows, {
     matches: (row) => (status === "all" || row.status === status)
-      && matchesSearch([row.memberName], search),
+      && searchFinds(search, row.memberName),
     keyOf: (row) => ({ ts: row.submittedAt, id: row.id }),
     descending: sort === "newest",
     cursorKey: cursor ? { ts: cursor.submittedAt, id: cursor.id } : null,
@@ -100,10 +92,8 @@ export function pageStewardForms(rows, { status = "all", search = "", sort = "ol
 
 export function pageStewardBroadcasts(rows, { filter = "all", search = "", cursor = null, limit = 20 } = {}) {
   const page = pageRows(rows, {
-    matches: (row) => (
-      filter === "all"
-      || (filter === "active" ? !row.retracted : row.retracted)
-    ) && matchesSearch([row.title, row.body], search),
+    matches: (row) => (filter === "retracted") === Boolean(row.retracted)
+      && searchFinds(search, row.title, row.body),
     keyOf: (row) => ({ ts: row.publishedAt, id: row.id }),
     descending: true,
     cursorKey: cursor ? { ts: cursor.publishedAt, id: cursor.id } : null,
@@ -146,7 +136,7 @@ export function pageStewardThreadMessages(messages, { cursor = null, limit = 50 
     limit,
   });
   // A window that already covers the thread's true size never advertises an
-  // earlier page (the exact-boundary phantom, sol F5).
+  // earlier page (the exact-boundary phantom).
   const covered = !cursor && page.rows.length >= page.total;
   return {
     messages: [...page.rows].reverse(),

@@ -1,5 +1,5 @@
 import { stewardMatchCatalogueSpanish } from "./locales/es/namespaces/stewardMatch.js";
-// Recommended and nearest steward (REQ-UG-RECOMMENDED-AND-NEAREST-STEWARD-20261001),
+// Recommended and nearest steward,
 // split out of the src/lib/i18n.js barrel like ./caseworkUlp.js. This file is
 // the ONLY declaration of every `stewardMatch.` key and of the matching
 // setting labels; the barrel spreads it back into `catalogue`. Spanish follows
@@ -7,7 +7,7 @@ import { stewardMatchCatalogueSpanish } from "./locales/es/namespaces/stewardMat
 export const stewardMatchCatalogue = {
   en: {
     "stewardMatch.recommended": "Recommended committee contact: {name}",
-    "stewardMatch.nearest": "No committee contact is scheduled right now. The nearest committee contact for you is {name}.",
+    "stewardMatch.nearest": "No committee member is scheduled right now. The nearest committee member for you is {name}.",
     "stewardMatch.level.work_location": "Same work location",
     "stewardMatch.level.department": "Same department",
     "stewardMatch.level.chapter": "Your campaign",

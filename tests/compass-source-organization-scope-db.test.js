@@ -15,6 +15,7 @@ import { stripComments } from "./helpers/migration.js";
 
 const MIGRATION = "20261013040000_compass_source_organization_scope.sql";
 const CONFLICT_MIGRATION = "20261106220000_conflict_refusals_not_retried.sql";
+const LEVEL_MIGRATION = "20261218182000_civic_campaign_targets_match_level.sql";
 const migration = readFileSync(new URL(`../supabase/migrations/${MIGRATION}`, import.meta.url), "utf8");
 
 describe("source organization scope migration (static)", () => {
@@ -28,9 +29,15 @@ describe("source organization scope migration (static)", () => {
     const original = readMigrationFunctions("supabase/migrations").historical
       .find((fn) => fn.name === "public.persist_compass_message_briefing" && fn.file === MIGRATION);
     expect(persist.source).toBe(original.source.replace("errcode = '40001'", "errcode = 'PT409'"));
-    for (const name of ["public.get_compass_ai_context", "private.compass_source_in_organization"]) {
-      expect(latest.get(name)?.file, name).toBe(MIGRATION);
-    }
+    expect(latest.get("private.compass_source_in_organization")?.file).toBe(MIGRATION);
+    // #14547 (20261218182000) re-declares the context wrapper verbatim, with
+    // the civic kind's official also carrying its district_level.
+    const context = latest.get("public.get_compass_ai_context");
+    expect(context?.file).toBe(LEVEL_MIGRATION);
+    const contextOriginal = readMigrationFunctions("supabase/migrations").historical
+      .find((fn) => fn.name === "public.get_compass_ai_context" && fn.file === MIGRATION);
+    expect(context.source).toBe(contextOriginal.source.replace("'office', o.office) into official",
+      "'office', o.office, 'district_level', o.district_level) into official"));
   });
 
   it("checks the source organization before reading or saving, and keeps the existing guards", () => {

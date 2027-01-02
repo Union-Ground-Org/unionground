@@ -10,7 +10,7 @@ import { vi } from "vitest";
 // passkeys off unless a test turns them on, as a project does until passkeys
 // are turned on in its own dashboard (#8525).
 export function routeSignInOptions(other, providers = {}, released = { apple: true, google: true, sso: true }, passkeys = false) {
-  return vi.fn((url, init) => (String(url) === "/api/auth-signin-options"
+  return vi.fn((url, init) => (String(url) === "/api/auth-signin-options?client=web"
     ? Promise.resolve(new Response(JSON.stringify({ providers, released, passkeys })))
     : other(url, init)));
 }

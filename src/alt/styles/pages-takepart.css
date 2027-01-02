@@ -26,7 +26,7 @@
 .ugalt .ug-ta-form { display: grid; gap: 12px; }
 .ugalt .ug-ta-opts { display: grid; gap: 10px; }
 .ugalt .ug-ta-err { color: var(--ug-danger); font-weight: 600; font-size: 14.5px; }
-.ugalt .ug-ta-h4 { font: 600 15px/1.3 var(--ug-body); margin: 20px 0 6px; }
+.ugalt .ug-ta-h4 { font: 600 15px/1.3 var(--ug-body); letter-spacing: normal; margin: 20px 0 6px; }
 .ugalt .ug-ta-li-1 { grid-template-columns: 1fr; }
 .ugalt .ug-ta-empty { padding: 32px 20px; background: var(--ug-surface); }
 .ugalt .ug-ta-on-panel { background: var(--ug-surface); }
@@ -63,9 +63,19 @@
 .ugalt .ug-ta-report-head { margin-bottom: 16px; }
 .ugalt .ug-ta-report-head h2 { margin: 0; }
 .ugalt .ug-ta-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; margin: 2px 0 4px; }
-.ugalt .ug-ta-big b { font: 500 42px/1.05 var(--ug-display); letter-spacing: -.035em; }
+.ugalt .ug-ta-big b { font: 500 42px/1.05 var(--ug-display); letter-spacing: var(--ug-fern-tight-tracking, -.035em); }
 .ugalt .ug-ta-big span { font-size: 15px; font-weight: 700; color: var(--ug-green-text); }
 .ugalt .ug-ta-report .ug-chart { margin-top: 12px; }
+.ugalt .ug-ta-comparison summary {
+  cursor: pointer;
+  padding-block: 14px;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ug-ink);
+}
+.ugalt .ug-ta-comparison summary:focus-visible { outline: 3px solid var(--ug-hero); outline-offset: 2px; }
+.ugalt .ug-ta-comparison .ug-ta-table { margin-top: 0; }
 .ugalt .ug-chart .ug-ta-chart-now { fill: var(--ug-ink); font-weight: 600; }
 .ugalt .ug-ta-hbars { display: grid; gap: 12px; margin-top: 14px; }
 .ugalt .ug-ta-hbar { display: grid; grid-template-columns: minmax(120px, 190px) 1fr 54px; gap: 14px; align-items: center; }
@@ -95,7 +105,7 @@
 .ugalt .ug-ta-campaign .ug-d30 b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 0; }
 .ugalt .ug-ta-actions { display: grid; gap: 12px; }
 .ugalt .ug-ta-action { background: var(--ug-surface); border-radius: var(--ug-r-md); padding: 20px 22px; }
-.ugalt .ug-ta-action h3 { font-size: 20px; letter-spacing: -.02em; margin-bottom: 6px; }
+.ugalt .ug-ta-action h3 { font-size: 20px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); margin-bottom: 6px; }
 .ugalt .ug-ta-action .ug-progress { margin-top: 2px; }
 .ugalt .ug-ta-join { margin-top: 16px; }
 .ugalt .ug-ta-export { margin-top: 12px; font-size: 15px; }

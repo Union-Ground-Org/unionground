@@ -1,10 +1,11 @@
 export const automationAvailabilityCatalogue = {
   en: {
     "automationAvailability.inactiveWorkspace": "Your organization workspace is inactive. Drafting is paused until workspace access is restored.",
-    "automationAvailability.staffRequired": "An active staff role in this organization is required to draft automations. Request staff access from an administrator.",
+    "automationAvailability.staffRequired": "An active staff role in this organization is required to draft automations. Request staff access from an Admin.",
     "automationAvailability.restoreWorkspace": "Contact support to restore workspace",
     "automationAvailability.requestStaff": "Request staff access",
     "automationAvailability.verifyMfa": "Verify two-step sign-in",
+    "automationAvailability.draftSaveAccessDenied": "You don't have permission to save this draft. Ask an Admin to check your access.",
     "automationAvailability.setupStorage": "Contact support to set up automations",
     "automationAvailability.learningOpen": "How it works and recipes remain available while drafting is paused.",
     "automationAvailability.draftingPaused": "Drafting, previewing and submitting are paused here. You can still learn how automations work and browse recipes.",
@@ -14,10 +15,11 @@ export const automationAvailabilityCatalogue = {
   },
   es: {
     "automationAvailability.inactiveWorkspace": "El espacio de tu organización está inactivo. La creación de borradores está en pausa hasta que se restablezca el acceso al espacio.",
-    "automationAvailability.staffRequired": "Se requiere un rol de personal activo en esta organización para crear borradores de automatizaciones. Solicita acceso de personal a Administración.",
+    "automationAvailability.staffRequired": "Se requiere un rol de personal activo en esta organización para crear borradores de automatizaciones. Solicita acceso de personal a cualquier Administrador/a.",
     "automationAvailability.restoreWorkspace": "Contactar con soporte para restaurar el espacio",
     "automationAvailability.requestStaff": "Solicitar acceso de personal",
     "automationAvailability.verifyMfa": "Verificar el inicio en dos pasos",
+    "automationAvailability.draftSaveAccessDenied": "No tienes permiso para guardar este borrador. Pide a cualquier Administrador/a que compruebe tu acceso.",
     "automationAvailability.setupStorage": "Contactar con soporte para configurar automatizaciones",
     "automationAvailability.learningOpen": "Cómo funciona y las recetas siguen disponibles mientras la creación de borradores está en pausa.",
     "automationAvailability.draftingPaused": "La creación, previsualización y envío de borradores están en pausa aquí. Aún puedes aprender cómo funcionan las automatizaciones y explorar recetas.",

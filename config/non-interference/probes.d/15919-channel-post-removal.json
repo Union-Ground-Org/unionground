@@ -1,0 +1,48 @@
+{
+  "note": "#15919 and #15863: removing and reporting a channel post, and the rule of a channel. Arguments name the post and the topic of tests/non-interference-db.test.js channelAndTaskMessagesFor, written by the chapter's Steward and reported once by its member.",
+  "functions": {
+    "get_chapter_post_rights(p_post_ids uuid[])": {
+      "reason": "What the caller may do with the post. A post of another world is left out, as a missing one is.",
+      "arguments": {
+        "p_post_ids": "@chapter_thread_posts__channel"
+      }
+    },
+    "get_chapter_space_posting_rules(p_space_ids uuid[])": {
+      "reason": "The rule of the channel. A channel the caller cannot read is left out, as a missing one is.",
+      "arguments": {
+        "p_space_ids": "@chapter_spaces"
+      }
+    },
+    "keep_reported_chapter_post(p_post_id uuid)": {
+      "reason": "Staff of the chapter who did not write the reported post keep it. Another world's live post must be refused as a missing one is.",
+      "arguments": {
+        "p_post_id": "@chapter_thread_posts__channel"
+      }
+    },
+    "remove_chapter_post(p_post_id uuid, p_reason_code text, p_reason text, p_with_title boolean)": {
+      "reason": "Staff of the chapter remove the Steward's post with a written reason. Generic arguments give no valid reason. Another world's live post must be refused as a missing one is.",
+      "arguments": {
+        "p_post_id": "@chapter_thread_posts__channel",
+        "p_reason_code": "staff_removed",
+        "p_reason": "Duplicate post in the chapter board.",
+        "p_with_title": false
+      }
+    },
+    "remove_chapter_thread_title(p_thread_id uuid, p_reason_code text, p_reason text)": {
+      "reason": "Staff of the chapter remove the title of the Steward's topic with a written reason. Another world's live topic must be refused as a missing one is.",
+      "arguments": {
+        "p_thread_id": "@chapter_threads__channel",
+        "p_reason_code": "staff_removed",
+        "p_reason": "Duplicate post in the chapter board."
+      }
+    },
+    "report_chapter_post(p_post_id uuid, p_category text, p_note text)": {
+      "reason": "A reader of the channel reports the Steward's post. Another world's live post must be refused as a missing one is.",
+      "arguments": {
+        "p_post_id": "@chapter_thread_posts__channel",
+        "p_category": "something_else",
+        "p_note": null
+      }
+    }
+  }
+}

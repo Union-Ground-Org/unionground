@@ -5,26 +5,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaskDiscussion } from '../lib/taskDiscussions';
 
-// BUG-UG-NATIVE-CASE-ROWS-AND-TASK-TITLES-DO-NOT-OPEN-20261111, gate
-// finding G6-8264-1: the Messages task discussions were read once and then only
+// BUG-UG-NATIVE-CASE-ROWS-AND-TASK-TITLES-DO-NOT-OPEN-20261111:
+// the Messages task discussions were read once and then only
 // on a manual pull-to-refresh, so a first incoming discussion stayed absent.
 // The real hook and section are mounted here, with native drawing, the router
 // and the service boundary replaced.
 const fake = vi.hoisted(() => ({
   load: vi.fn<() => Promise<TaskDiscussion[]>>(),
+  language: 'en' as 'en' | 'es',
+  chapterMemberships: [
+    { chapterID: 'fleet-maintenance', name: 'Fleet Maintenance' },
+    { chapterID: 'harrow-bay', name: 'Harrow Bay' },
+  ],
   push: vi.fn(),
   appState: 'active' as string,
   listeners: [] as Array<(next: string) => void>,
 }));
 
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: fake.push }) }));
-vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: 'en' }) }));
+vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: fake.language, chapterMemberships: fake.chapterMemberships }) }));
 vi.mock('react-native', async () => {
   const { createElement } = await import('react');
   return {
     View: ({ children }: PropsWithChildren) => createElement('div', null, children),
-    Pressable: ({ children, onPress, accessibilityLabel }: PropsWithChildren<{ onPress: () => void; accessibilityLabel: string }>) =>
-      createElement('button', { onClick: onPress, 'aria-label': accessibilityLabel }, children),
+    Pressable: ({ children, onPress, accessibilityLabel, accessibilityHint }: PropsWithChildren<{ onPress: () => void; accessibilityLabel: string; accessibilityHint: string }>) =>
+      createElement('button', { onClick: onPress, 'aria-label': accessibilityLabel, 'aria-description': accessibilityHint }, children),
     StyleSheet: { create: <T,>(value: T) => value },
     AppState: {
       get currentState() { return fake.appState; },
@@ -47,10 +52,12 @@ import { filterTaskDiscussions, taskDiscussionScope } from '../lib/taskDiscussio
 import { useTaskDiscussions } from './useTaskDiscussions';
 
 const POLL_MS = 30_000;
-const discussion: TaskDiscussion = {
+const discussion = {
   taskID: '00000000-0000-4000-8000-000000000010',
   title: 'New first discussion',
   reference: 'FLEET-MAINTENANCE-6',
+  chapterID: 'fleet-maintenance',
+  taskNumber: 6,
   latestAt: '2026-11-11T17:00:00.000Z',
   latestPreview: 'A new task message',
   latestFromYou: false,
@@ -74,6 +81,7 @@ beforeEach(() => {
   fake.load.mockReset();
   fake.push.mockReset();
   fake.appState = 'active';
+  fake.language = 'en';
   fake.listeners.length = 0;
   container = document.createElement('div');
   document.body.append(container);
@@ -84,6 +92,43 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+});
+
+describe('readable task discussion references', () => {
+  it('mounts the Spanish section and row copy around the original message', async () => {
+    fake.language = 'es';
+    fake.load.mockResolvedValue([{ ...discussion, latestFromYou: true }]);
+    await render();
+
+    expect.soft(container.textContent).toContain('Conversaciones de tareas');
+    expect.soft(container.textContent).toContain('Tú: A new task message');
+    expect(container.querySelector('button')?.getAttribute('aria-description')).toBe('Abre esta conversación de tarea.');
+  });
+
+  it.each<[typeof fake.language]>([['en'], ['es']])('shows and speaks task titles and available campaign names in %s', async (language) => {
+    fake.language = language;
+    const other = { ...discussion, taskID: '00000000-0000-4000-8000-000000000020',
+      title: 'Other campaign discussion', chapterID: 'harrow-bay', reference: 'HARROW-BAY-6' };
+    const unknown = { ...discussion, taskID: '00000000-0000-4000-8000-000000000030',
+      title: 'Unknown campaign discussion', chapterID: 'unknown-chapter', reference: 'UNKNOWN-CHAPTER-6' };
+    const noNumber = { ...discussion, taskID: '00000000-0000-4000-8000-000000000040',
+      title: 'Unnumbered discussion', chapterID: null, taskNumber: null, reference: 'TASK' };
+    fake.load.mockResolvedValue([discussion, other, unknown, noNumber]);
+    await render();
+
+    const rows = Array.from(container.querySelectorAll('button'));
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
+      'New first discussion, Fleet Maintenance. A new task message',
+      'Other campaign discussion, Harrow Bay. A new task message',
+      'Unknown campaign discussion. A new task message',
+      'Unnumbered discussion. A new task message',
+    ]);
+    expect(rows[0]?.textContent).toContain('New first discussionFleet Maintenance');
+    expect(rows[1]?.textContent).toContain('Other campaign discussionHarrow Bay');
+    expect(rows[2]?.textContent).toBe('Unknown campaign discussionA new task message');
+    expect(rows[3]?.textContent).toBe('Unnumbered discussionA new task message');
+    expect(container.innerHTML).not.toMatch(/Task 6|Tarea 6|FLEET-MAINTENANCE-6|HARROW-BAY-6|UNKNOWN-CHAPTER-6/);
+  });
 });
 
 describe('Messages task discussions stay fresh while mounted', () => {
@@ -161,7 +206,7 @@ describe('Messages task discussions stay fresh while mounted', () => {
     root = createRoot(container);
   });
 
-  // Gate G6-8264 FINAL P1 (r3s1/r4s1): after a chapter switch the old chapter's
+  // After a chapter switch the old chapter's
   // titles and previews must not render, and a late old-chapter read must not
   // publish under the new chapter.
   it('shows nothing from the old campaign after a switch, before and while the new campaign loads', async () => {

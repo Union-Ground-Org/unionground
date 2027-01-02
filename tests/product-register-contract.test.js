@@ -10,7 +10,7 @@ const product = readFileSync(new URL("../PRODUCT.md", import.meta.url), "utf8");
 // Display names are the words product copy uses for those ids ("vp" is the
 // President hat), and they stay explicit here: a new hat id must be given a
 // display name and written into PRODUCT.md, not silently satisfied.
-const HAT_DISPLAY_NAME = { steward: "Committee", coordinator: "Campaign lead", advisor: "Advisor", admin: "Admin", vp: "Campaign chair" };
+const HAT_DISPLAY_NAME = { steward: "Committee", coordinator: "Campaign lead", regional_rep: "Regional rep", advisor: "Advisor", admin: "Admin", vp: "Campaign chair" };
 // Union Ground also ships the Organizer hat, which has no staff navigation table of its own.
 const HATS_SENTENCE = /Its hats are ([^.]+)\./;
 

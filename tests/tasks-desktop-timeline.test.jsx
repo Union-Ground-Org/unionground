@@ -59,6 +59,15 @@ describe("Green desktop task Timeline", () => {
     const controls = document.querySelectorAll(".kan-timeline__open, .kan-timeline__bar, .kan-timeline__shift button");
     expect(controls.length).toBeGreaterThan(0);
     expect(labelInNameMismatches(controls)).toEqual([]);
+
+    for (const task of [FIXTURE[0], FIXTURE[2]]) {
+      const taskRow = row(task.id);
+      const bar = taskRow.querySelector(".kan-timeline__bar");
+      const taskKey = taskRow.querySelector(".kan-timeline__key").textContent;
+      expect(bar.textContent).toBe(task.title);
+      expect(bar).toHaveAccessibleName(new RegExp(task.title));
+      expect(bar.getAttribute("aria-label")).not.toContain(taskKey);
+    }
   });
 
   it("renders a locale-aware real August grid with Today only in the current month", () => {
@@ -190,7 +199,7 @@ describe("Green desktop task Timeline", () => {
 
   it("gives empty, outside-month, and undated-only inputs honest actions", () => {
     const empty = renderTimeline({ tasks: [] });
-    expect(screen.getByText("No tasks to show. Adjust filters or create a task.")).toBeInTheDocument();
+    expect(screen.getByText("There are no campaign tasks to show yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(empty.props.onCreateDefault).toHaveBeenCalledTimes(1);
     empty.view.unmount();

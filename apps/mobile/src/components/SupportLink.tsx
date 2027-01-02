@@ -21,12 +21,18 @@ import { typeface } from '../theme/typeface';
  */
 // `footer`: the sign-in footer's quiet link, plain text in the footer links'
 // size and weight with no envelope, so it pairs with public downloads on one
-// centred row.
-export function SupportLink({ language = 'en', description, maxFontSizeMultiplier, variant = 'standalone' }: { language?: SupportLanguage; description?: string; maxFontSizeMultiplier?: number; variant?: 'standalone' | 'footer' }) {
+// centred row (lane L204, Nov 7, 2026).
+// `onFailure`: a caller that places the link in a row (the sign-in footer)
+// shows the mail failure itself, at the full width of its column. Drawn here,
+// inside the row item, the notice shrank to the link's width and its sentence
+// was cut to "Union Ground could not" (audit g6-029, record #12767).
+export function SupportLink({ language = 'en', description, maxFontSizeMultiplier, variant = 'standalone', onFailure }: { language?: SupportLanguage; description?: string; maxFontSizeMultiplier?: number; variant?: 'standalone' | 'footer'; onFailure?: (message: string | null) => void }) {
   const theme = useTheme();
   const copy = supportLinkCopy[language];
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [ownFailure, setOwnFailure] = useState<string | null>(null);
+  const setFailure = onFailure ?? setOwnFailure;
+  const failure = onFailure ? null : ownFailure;
 
   async function open() {
     setBusy(true);

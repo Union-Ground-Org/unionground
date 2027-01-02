@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "mi1_preview_automation_definition(p_definition_id uuid)": {
+      "reason": "#13047: an automation author previews the submitted organization-wide automation definition of their organization (area C fixture). Staff, steward, coordinator, stalePresident and unitSteward pass the author and visibility checks; the preview writes a new run, rolled back with the call. In the organization pair the neighbour's own definition is in another organization and is refused like a missing id.",
+      "arguments": {
+        "p_definition_id": "@b8359c__submitted"
+      }
+    },
+    "preview_organization_automation_run(p_definition_id uuid)": {
+      "reason": "#13047: an organization automation operator (staff, an admin) previews the submitted automation definition of their organization (area C fixture); the preview run is rolled back with the call. The neighbour organization's own definition is refused with the same refusal as a missing id.",
+      "arguments": {
+        "p_definition_id": "@b8359c__submitted"
+      }
+    }
+  }
+}

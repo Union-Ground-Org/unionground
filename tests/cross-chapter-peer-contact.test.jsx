@@ -14,8 +14,10 @@ import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyW
 import { t } from "../src/lib/i18n.js";
 import { crossChapterPeersCatalogue } from "../src/lib/i18n/crossChapterPeers.js";
 import { listCrossChapterPeers, normalizeCrossChapterPeers, sendCrossChapterPeerMessage, setCrossChapterPeerMute } from "../src/lib/memberApi.js";
-import { rpcErrorText } from "../src/lib/rpcErrorText.js";
+import { formatSettingValue } from "../src/lib/organizationSettingsAdmin.js";
+import { rpcRefusalKey } from "../src/lib/rpcErrorText.js";
 import { MessagesView } from "../src/views/MessagesView.jsx";
+import { AdminSecurityConfiguration } from "../src/components/AdminSecurityConfiguration.jsx";
 
 const tEn = (key, vars) => t("en", key, vars);
 
@@ -68,22 +70,24 @@ describe("the server read and write", () => {
     const client = { rpc: vi.fn(async () => ({ data: PEERS, error: null })) };
     expect((await listCrossChapterPeers(client)).peers).toHaveLength(2);
     await listCrossChapterPeers(client, { query: "  east ", offset: 50 });
-    await sendCrossChapterPeerMessage(client, ["u-east"], "Hello");
+    const operationId = "00000000-0000-4000-8000-000000000001";
+    await expect(sendCrossChapterPeerMessage(client, ["u-east"], "Hello")).rejects.toThrow("requires an operation key");
+    await sendCrossChapterPeerMessage(client, ["u-east"], "Hello", operationId);
     await setCrossChapterPeerMute(client, true);
     expect(client.rpc.mock.calls).toEqual([
       ["list_cross_chapter_peers", { p_query: null, p_offset: 0, p_limit: 50 }],
       ["list_cross_chapter_peers", { p_query: "east", p_offset: 50, p_limit: 50 }],
-      ["send_cross_chapter_peer_message", { p_recipient_ids: ["u-east"], p_body: "Hello" }],
+      ["send_cross_chapter_peer_message", { p_recipient_ids: ["u-east"], p_body: "Hello", p_operation_id: operationId }],
       ["set_my_cross_chapter_peer_mute", { p_muted: true }],
     ]);
   });
 
   it("names a campaign lead through the shared leadership line, and says each refusal plainly", () => {
-    expect(crossChapterPeerRole({ title: null, levels: ["vp"] }, tEn)).toBe("Chapter lead");
+    expect(crossChapterPeerRole({ title: null, levels: ["vp"] }, tEn)).toBe("Campaign chair");
     expect(crossChapterPeerRole({ title: "Chair", levels: ["vp"] }, tEn)).toBe("Chair");
     expect(crossChapterPeerRole({ title: null, levels: ["steward"] }, tEn)).toBe("Committee member");
-    for (const token of ["cross_chapter_peer_unavailable", "cross_chapter_recipients", "cross_chapter_contact_limit"]) {
-      expect(rpcErrorText(tEn, { details: token, message: "raw" }, "crossChapter.sendFailed")).toBe(crossChapterPeersCatalogue.en[`rpcError.${token}`]);
+    for (const token of ["cross_chapter_peer_unavailable", "cross_chapter_recipients", "cross_chapter_contact_limit", "cross_chapter_operation_mismatch"]) {
+      expect(tEn(rpcRefusalKey({ details: token, message: "raw" }, "crossChapter.sendFailed"))).toBe(crossChapterPeersCatalogue.en[`rpcError.${token}`]);
     }
     expect(Object.keys(crossChapterPeersCatalogue.es).sort()).toEqual(Object.keys(crossChapterPeersCatalogue.en).sort());
   });
@@ -97,17 +101,55 @@ describe("the server read and write", () => {
 });
 
 describe("the Other campaigns dialog", () => {
+  it.each([
+    ["en", "The message was not sent.", "Close and reopen Other campaigns to check your setting."],
+    ["es", "El mensaje no se envió.", "Cierra y vuelve a abrir Otras campañas para revisar si los mensajes están silenciados."],
+  ])("distinguishes a rejected send from an unconfirmed mute (%s)", async (lang, notSent, reopen) => {
+    const send = vi.fn().mockRejectedValue({ code: "23505", message: "raw database constraint" });
+    const setMute = vi.fn().mockRejectedValue(new Error("No structured reply"));
+    section({ lang, peersApi: api({ send, setMute }) });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Dana East/ }));
+    const message = screen.getByRole("textbox", { name: t(lang, "crossChapter.message") });
+    fireEvent.change(message, { target: { value: "Meeting on Thursday?" } });
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "crossChapter.sendOne", { name: "Dana East" }) }));
+    expect(await within(message.closest("form")).findByRole("alert")).toHaveTextContent(notSent);
+    expect(message).toHaveValue("Meeting on Thursday?");
+    const mute = screen.getByRole("checkbox", { name: t(lang, "crossChapter.mute") });
+    fireEvent.click(mute);
+    await waitFor(() => expect(mute.closest("label").nextElementSibling).toHaveTextContent(reopen));
+  });
+
+  it.each(["en", "es"])("explains refused send and unconfirmed mute beside their controls (%s)", async (lang) => {
+    const send = vi.fn().mockRejectedValue({ code: "42501", message: "raw policy detail" });
+    const setMute = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    section({ lang, peersApi: api({ send, setMute }) });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Dana East/ }));
+    const message = screen.getByRole("textbox", { name: t(lang, "crossChapter.message") });
+    fireEvent.change(message, { target: { value: "Meeting on Thursday?" } });
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "crossChapter.sendOne", { name: "Dana East" }) }));
+    const sendAlert = await within(message.closest("form")).findByRole("alert");
+    expect(sendAlert).toHaveTextContent(t(lang, "rpcError.notPermitted"));
+    expect(message).toHaveValue("Meeting on Thursday?");
+
+    const mute = screen.getByRole("checkbox", { name: t(lang, "crossChapter.mute") });
+    fireEvent.click(mute);
+    await waitFor(() => expect(mute.closest("label").nextElementSibling).toHaveAttribute("role", "alert"));
+    expect(mute.closest("label").nextElementSibling).toHaveTextContent(t(lang, "offline.unconfirmed"));
+    expect(mute).not.toBeChecked();
+  });
+
   it("sends one message to everyone chosen and says each got their own conversation", async () => {
     const { peersApi, onSent } = section();
     expect(await screen.findByText("Dana East")).toBeInTheDocument();
-    expect(screen.getByText("Chapter lead · East")).toBeInTheDocument();
+    expect(screen.getByText("Campaign chair · East")).toBeInTheDocument();
     expect(screen.getByText("Chair · West")).toBeInTheDocument();
     const send = screen.getByRole("button", { name: /^Send/ });
-    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Choose at least one person to write to.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Everyone shown (2)" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "  Joint meeting Thursday?  " } });
     fireEvent.click(screen.getByRole("button", { name: "Send to 2 people" }));
-    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-east", "u-west"], "Joint meeting Thursday?"));
+    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-east", "u-west"], "Joint meeting Thursday?", expect.any(String)));
     expect(await screen.findByText("Sent to 2 people, each in their own conversation in your messages.")).toBeInTheDocument();
     expect(onSent).toHaveBeenCalledWith(sent(["u-east", "u-west"], "Joint meeting Thursday?"));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
@@ -118,13 +160,13 @@ describe("the Other campaigns dialog", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /Rio West/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Rio West" }));
-    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-west"], "Hello"));
+    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-west"], "Hello", expect.any(String)));
     fireEvent.click(await screen.findByRole("button", { name: "Open the conversation" }));
     expect(onOpen).toHaveBeenCalledWith("peer-u-west");
   });
 
   it("caps a send at twenty people", async () => {
-    const many = { ...PEERS, peers: Array.from({ length: 25 }, (_, index) => ({ id: `u-${index}`, name: `Lead ${String(index).padStart(2, "0")}`, title: null, chapters: [`Chapter ${index}`], levels: ["vp"] })) };
+    const many = { ...PEERS, peers: Array.from({ length: 25 }, (_, index) => ({ id: `u-${index}`, name: `Lead ${String(index).padStart(2, "0")}`, title: null, chapters: [`Campaign ${index}`], levels: ["vp"] })) };
     section({ peersApi: api({ load: vi.fn(async () => many) }) });
     fireEvent.click(await screen.findByRole("checkbox", { name: "The first 20" }));
     expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(20);
@@ -133,7 +175,7 @@ describe("the Other campaigns dialog", () => {
   });
 
   it("reaches everyone through more pages and search, keeping who was chosen", async () => {
-    const people = Array.from({ length: 3 }, (_, index) => ({ id: `u-${index}`, name: `Lead ${index}`, title: null, chapters: [`Chapter ${index}`], levels: ["vp"] }));
+    const people = Array.from({ length: 3 }, (_, index) => ({ id: `u-${index}`, name: `Lead ${index}`, title: null, chapters: [`Campaign ${index}`], levels: ["vp"] }));
     const load = vi.fn(async ({ query = "", offset = 0 } = {}) => {
       const matched = people.filter((peer) => !query || peer.name.toLowerCase().includes(query.toLowerCase()) || peer.chapters[0].toLowerCase().includes(query.toLowerCase()));
       return { ...PEERS, peers: matched.slice(offset, offset + 2), nextOffset: offset + 2 < matched.length ? offset + 2 : null };
@@ -146,20 +188,20 @@ describe("the Other campaigns dialog", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(load).toHaveBeenLastCalledWith({ query: "", offset: 2 });
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Find by name or campaign" }), { target: { value: "chapter 1" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find by name or campaign" }), { target: { value: "campaign 1" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByRole("checkbox", { name: /Lead 1/ })).not.toBeChecked();
-    expect(load).toHaveBeenLastCalledWith({ query: "chapter 1" });
+    expect(load).toHaveBeenLastCalledWith({ query: "campaign 1" });
     expect(screen.getByText("Chosen: Lead 0, Lead 2")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Find by name or campaign" }), { target: { value: "nobody" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Nobody matches “nobody”.")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to 2 people" }));
-    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-0", "u-2"], "Hello"));
+    await waitFor(() => expect(peersApi.send).toHaveBeenCalledWith(["u-0", "u-2"], "Hello", expect.any(String)));
   });
 
-  // Sol final G6-8095-2: a Show more page that answers after a newer search
+  // A Show more page that answers after a newer search
   // is dropped, so it never lands under the search's results.
   it("drops a Show more page that arrives after a newer search", async () => {
     let releaseMore;
@@ -184,7 +226,7 @@ describe("the Other campaigns dialog", () => {
     expect(screen.queryByRole("checkbox", { name: /Rio West/ })).toBeNull();
   });
 
-  // Grok delta P3 on #8095: replacing the api while Show more is in flight
+  // #8095: replacing the api while Show more is in flight
   // leaves Show more usable for the new list.
   it("enables Show more again when the api changes during a Show more", async () => {
     const stuck = new Promise(() => {});
@@ -192,13 +234,13 @@ describe("the Other campaigns dialog", () => {
     const second = api({ load: vi.fn(async () => ({ ...PEERS, nextOffset: 2 })) });
     const view = render(<LanguageProvider lang="en"><CrossChapterPeersSection api={first} onSent={vi.fn()} onOpen={vi.fn()} /></LanguageProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
-    expect(await screen.findByRole("button", { name: "Loading more…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Loading more…" })).toHaveAttribute("aria-disabled", "true");
     view.rerender(<LanguageProvider lang="en"><CrossChapterPeersSection api={second} onSent={vi.fn()} onOpen={vi.fn()} /></LanguageProvider>);
     expect(await screen.findByRole("button", { name: "Show more" })).toBeEnabled();
     expect(second.load).toHaveBeenCalledWith({ query: "" });
   });
 
-  // Grok delta P2 on #8095: after the api changes, the old search's rows and
+  // #8095: after the api changes, the old search's rows and
   // next page are gone, so Show more can only fetch the new list's next page.
   it("starts the list over when the api changes, so Show more never reaches the old search", async () => {
     const person = (id, name) => ({ id, name, title: null, chapters: ["East"], levels: ["vp"] });
@@ -247,7 +289,7 @@ describe("the Other campaigns dialog", () => {
     expect(peersApi.setMute).toHaveBeenCalledTimes(1);
   });
 
-  it("mutes and unmutes new messages from other chapters", async () => {
+  it("mutes and unmutes new messages from other campaigns", async () => {
     const { peersApi } = section();
     const mute = await screen.findByRole("checkbox", { name: "Mute new messages from other campaigns" });
     expect(mute).not.toBeChecked();
@@ -261,8 +303,8 @@ describe("the Other campaigns dialog", () => {
 
   it("reads in Spanish and has no axe violations in either language", async () => {
     section({ lang: "es" });
-    expect(await screen.findByText("Líder de la campaña · East")).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Silenciar mensajes nuevos de otros campañas" })).toBeInTheDocument();
+    expect(await screen.findByText("Presidencia de campaña · East")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Silenciar mensajes nuevos de otras campañas" })).toBeInTheDocument();
     cleanup();
     for (const lang of ["en", "es"]) {
       const view = section({ lang });
@@ -339,15 +381,17 @@ describe("Messages", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Message" }), { target: { value: "Joint meeting?" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send to Dana East" }));
     expect(peersApi.send).toHaveBeenCalledTimes(1);
-    // The viewer closes the dialog while the send is still running, then blocks.
+    // The viewer tries to close the dialog while the send is still running.
     fireEvent.click(within(dialog).getByRole("button", { name: /close/i }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Other campaigns/ })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Block Dana East" }));
-    fireEvent.click(screen.getByRole("button", { name: "Block" }));
+    // What is being sent can no longer be discarded, so the window holds
+    // (#15727). The block below lands as one made on another device would.
+    expect(await within(dialog).findByText(/^Still being sent or saved\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Block Dana East", hidden: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Block", hidden: true }));
     expect(await screen.findByText("You blocked Dana East. Neither of you can send messages here.")).toBeInTheDocument();
     await act(async () => { land(); });
     expect(screen.getByText("You blocked Dana East. Neither of you can send messages here.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unblock" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unblock", hidden: true })).toBeInTheDocument();
     expect(screen.queryByLabelText("Write a private message to a coworker…")).toBeNull();
     // The accepted message itself is still kept in the thread.
     expect(screen.getByText("Joint meeting?", { selector: ".inbox-msg p" })).toBeInTheDocument();
@@ -385,7 +429,43 @@ describe("Messages", () => {
   });
 });
 
-// Sending keeps its button focused under pending and
+describe("the organization setting", () => {
+  const row = {
+    key: "features.messaging.cross_chapter_peer_roles", kind: "text_list", label: "Cross-campaign contact",
+    description: "Which access levels can write privately.", value: ["vp"], defaultValue: ["vp"], minimum: 0, maximum: 2,
+    allowedValues: ["vp", "steward"], category: "messaging",
+  };
+
+  it("is ticked by access level, not typed, and saves the chosen levels", async () => {
+    const updateOrganizationSetting = vi.fn().mockResolvedValue({ updated: true });
+    render(
+      <LanguageProvider lang="en">
+        <AdminSecurityConfiguration
+          configuration={{ settings: [row], labelKeys: [], labelOverrides: {} }}
+          failedLoginInbox={{ openLast24Hours: 0, attentionThreshold: 5, items: [] }}
+          api={{ updateOrganizationSetting, updateOrganizationLabel: vi.fn(), loadFailedLoginInbox: vi.fn().mockResolvedValue({ items: [] }), dispositionFailedLoginAttempt: vi.fn() }}
+          reload={vi.fn()}
+          onNotice={vi.fn()}
+        />
+      </LanguageProvider>,
+    );
+    const settingRow = screen.getByText("Cross-campaign contact", { selector: ".xus-config-row *:not(option)", exact: true, ignore: "legend, .sr-only" }).closest(".xus-config-row");
+    expect(within(settingRow).queryByRole("textbox")).toBeNull();
+    expect(within(settingRow).getByRole("checkbox", { name: "Campaign chair" })).toBeChecked();
+    expect(within(settingRow).getByRole("checkbox", { name: "Committee member" })).not.toBeChecked();
+    fireEvent.click(within(settingRow).getByRole("checkbox", { name: "Committee member" }));
+    fireEvent.click(within(settingRow).getByRole("button", { name: /^Save Cross-campaign contact/ }));
+    await waitFor(() => expect(updateOrganizationSetting).toHaveBeenCalledWith("features.messaging.cross_chapter_peer_roles", ["vp", "steward"]));
+  });
+
+  it("shows stored levels by name", () => {
+    expect(formatSettingValue(tEn, row, ["vp", "steward"])).toBe("Campaign chair, Committee member");
+    expect(formatSettingValue(tEn, row, [])).toBe("—");
+    expect(formatSettingValue(tEn, { kind: "text_list" }, ["a", "b"])).toBe("a, b");
+  });
+});
+
+// Record 8435, slice 7: sending keeps its button focused under pending and
 // sends one message from one tick.
 describe("cross-chapter send while it runs (record 8435)", () => {
   async function ready() {

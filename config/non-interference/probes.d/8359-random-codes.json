@@ -1,0 +1,41 @@
+{
+  "note": "#8359 random codes and clock-bound starts: functions whose answer carries a code random by design (a receipt, a check-in code, a domain verification token) or that need a wall-clock window. Each probe gives the arguments a permitted persona needs to reach the body.",
+  "functions": {
+    "add_sso_domain(p_domain text)": {
+      "reason": "An organization administrator adds an unverified sign-in domain for their own organization.",
+      "arguments": {
+        "p_domain": "area-g.example.org"
+      },
+      "release": "features.security.sso"
+    },
+    "begin_organization_calendar_oauth(p_state_hash text, p_code_verifier text, p_redirect_uri text, p_expires_at timestamp with time zone)": {
+      "reason": "An organization administrator starts a calendar connection whose state expires ten minutes after the call (the proof's transaction start).",
+      "arguments": {
+        "p_state_hash": "8359835983598359835983598359835983598359835983598359835983598359",
+        "p_code_verifier": "fictional-random-codes-code-verifier-00000000000",
+        "p_redirect_uri": "https://unionground.org/api/calendar-oauth",
+        "p_expires_at": "@b8359g__oauthExpiry"
+      }
+    },
+    "request_event_checkin_token(p_event_id text)": {
+      "reason": "A member asks for a check-in code for a meeting of their own chapter that starts an hour after the proof's transaction starts.",
+      "arguments": {
+        "p_event_id": "@member_events"
+      }
+    },
+    "submit_ballot_choices(p_ballot_id text, p_option_ids text[])": {
+      "reason": "A member picks one option on an open ballot of their own chapter.",
+      "arguments": {
+        "p_ballot_id": "@b29__ballot_open",
+        "p_option_ids": "@b8359r__ballotOptions"
+      }
+    },
+    "submit_ballot_vote(p_ballot_id text, p_option_id text)": {
+      "reason": "A member votes for one option on an open single-choice ballot of their own chapter.",
+      "arguments": {
+        "p_ballot_id": "@b29__ballot_open",
+        "p_option_id": "@b8359r__ballotOption"
+      }
+    }
+  }
+}

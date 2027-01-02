@@ -88,9 +88,8 @@ describe("account deletion finalization reconciliation migration", () => {
     );
     // #8605 re-emitted the reconciler (inside the same case-graph gate) so its
     // two parking updates pick their rows once; the live definition moved.
-    // This edition's copy words one body comment without the private runbook
-    // path, so its replayed body hash differs from upstream's.
-    expect(reconcilerContract?.bodyMd5).toBe("7ec658729bddb181c51a4528ba3b64b2");
+    // #12677 moved its service-role check ahead of that gate; the live definition moved again.
+    expect(reconcilerContract?.bodyMd5).toBe("c0ff109f8e1abbb9fedff8593578b030");
     expect(body).toContain("private.member_account_lifecycle_secret");
     expect(body).toContain("pg_catalog.md5(p.prosrc)");
     expect(body).toContain("pg_catalog.to_regprocedure('private.member_lifecycle_subject_hash(uuid)')");

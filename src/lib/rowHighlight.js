@@ -1,6 +1,7 @@
 // One decorative, list-local highlight follows fine pointers. The pseudo-element
 // leaves list semantics and React's children untouched and clips with its normal
 // scroll ancestors instead of floating over dialogs or sticky application chrome.
+import { reducedMotionMedia } from "./reducedMotion.js";
 const HOVER_LIST_SELECTOR = [
   ".coord-list", ".thread-list", ".morehub-list", ".member-support-list",
   ".member-operations-list", ".home-rows", ".bevoice-weekly__list",
@@ -41,7 +42,7 @@ function listenMedia(media, listener) {
 export function initRowHighlight(doc = document, win = window) {
   if (typeof win.matchMedia !== "function") return () => {};
   const hover = win.matchMedia("(hover: hover) and (pointer: fine)");
-  const motion = win.matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = reducedMotionMedia(win);
   let activeList = null;
   let activeRow = null;
 

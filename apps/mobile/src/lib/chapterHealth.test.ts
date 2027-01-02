@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import type { MobileHealthChapter, MobileHealthDrivers } from '../services/supabase';
-import { HEALTH_DRIVER_FIELDS, healthDriverRows, mergePreviewHealthSnapshot, utcHealthDate, validHealthDate } from './chapterHealth';
+import { chapterHealthReadMessage, HEALTH_DRIVER_FIELDS, healthDriverRows, mergePreviewHealthSnapshot, utcHealthDate, validHealthDate } from './chapterHealth';
 
 function healthDriverPanelSource(): string {
   const source = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
@@ -18,6 +18,16 @@ const drivers: MobileHealthDrivers = {
   communicationReach: 50,
   governanceReadiness: 40,
 };
+
+describe('campaign health dates', () => {
+  it('validates against the server date instead of the handset calendar', () => {
+    expect(validHealthDate('2026-09-02', '2026-09-02')).toBe(true);
+    expect(validHealthDate('2026-09-03', '2026-09-02')).toBe(false);
+    expect(validHealthDate('2026-02-30', '2026-09-02')).toBe(false);
+    expect(utcHealthDate(new Date('2026-09-02T23:59:59Z'))).toBe('2026-09-02');
+  });
+
+});
 
 function chapter(): MobileHealthChapter {
   return {
@@ -99,5 +109,22 @@ describe('campaign health driver labels', () => {
     expect(panel).toContain('healthDriverRows(chapter.drivers)');
     expect(panel).not.toContain("replace(/([A-Z])/g, ' $1')");
     expect(panel).not.toContain('Object.entries(chapter.drivers)');
+  });
+});
+
+// #13635: Expo's fetch (the apps' fetch) throws a plain Error with the
+// device's words (seen on Dec 9, 2026), with no HTTP status.
+describe('campaign health reads that got no answer', () => {
+  const LOST = 'The connection was lost while refreshing campaign health. Try again.';
+  it.each([
+    'fetch failed: java.net.ConnectException: Failed to connect to /10.0.2.2:1',
+    'fetch failed: java.net.UnknownHostException: Unable to resolve host "portal.example": No address associated with hostname',
+    'fetch failed: UnexpectedException: Could not connect to the server. (at ExpoModulesCore/Promise.swift:56)',
+  ])('reads %s as a lost connection', (words) => {
+    expect(chapterHealthReadMessage(new Error(words))).toBe(LOST);
+  });
+  it('keeps a refused redirect and a server code off the lost connection', () => {
+    expect(chapterHealthReadMessage(new Error("fetch failed: Redirect is not allowed when redirect mode is 'error'"))).not.toBe(LOST);
+    expect(chapterHealthReadMessage(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))).not.toBe(LOST);
   });
 });

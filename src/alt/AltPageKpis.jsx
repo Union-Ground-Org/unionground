@@ -4,7 +4,9 @@
 // counted from the member's own snapshot; a page whose prototype figures have
 // no backing data (live bargaining, the campaign's day count) gets no row
 // rather than an invented number.
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { isUpcomingMemberEvent } from "../lib/eventModel.js";
 import { formatNumber } from "./format.js";
 
 function ballots(data) {
@@ -19,7 +21,7 @@ function lessonDone(lesson) {
 
 // [{ key, value, sub }] for a view, or null when the prototype page has no
 // figures this snapshot can back.
-export function pageKpis(view, data, now = new Date()) {
+export function pageKpis(view, data, now = new Date(), upcomingEvents = null) {
   const year = now.getFullYear();
   const events = (data?.events ?? []).filter((event) => !event.cancelledAt);
   switch (view) {
@@ -27,13 +29,15 @@ export function pageKpis(view, data, now = new Date()) {
       const rows = ballots(data);
       return [
         { key: "open", value: rows.filter((item) => !item.closed && !item.receiptCode).length },
-        { key: "voted", value: rows.filter((item) => item.receiptCode).length },
+        // The three ballot tiles are a partition of the list. A closed ballot
+        // belongs to Closed even when the member voted before it closed.
+        { key: "voted", value: rows.filter((item) => !item.closed && item.receiptCode).length },
         { key: "closed", value: rows.filter((item) => item.closed).length },
-        { key: "surveys", value: (data?.planItems ?? []).filter((item) => item.kind === "pulse" && !item.closed).length },
+        { key: "surveys", value: (data?.planItems ?? []).filter((item) => item.kind === "pulse" && !item.closed && !item.participated && !item.selectedOption).length },
       ];
     }
     case "events": {
-      const upcoming = events.filter((event) => event.isPast !== true);
+      const upcoming = upcomingEvents ?? events.filter((event) => isUpcomingMemberEvent(event, now.getTime()));
       return [
         { key: "upcoming", value: upcoming.length },
         { key: "going", value: upcoming.filter((event) => event.rsvpStatus === "going").length },
@@ -56,7 +60,7 @@ export function pageKpis(view, data, now = new Date()) {
       return [
         { key: "chapters", value: Array.isArray(memberships) && memberships.length ? memberships.length : data?.member?.chapterId ? 1 : 0 },
         { key: "stewards", value: Array.isArray(data?.chapterStewards) ? data.chapterStewards.length : 0 },
-        { key: "meetings", value: events.filter((event) => event.isPast !== true && (event.eventKind ?? "meeting") === "meeting").length },
+        { key: "meetings", value: (upcomingEvents ?? events.filter((event) => isUpcomingMemberEvent(event, now.getTime()) && (event.eventKind ?? "meeting") === "meeting")).length },
         { key: "since", value: data?.member?.sinceYear ?? null },
       ];
     }
@@ -84,20 +88,21 @@ export function pageKpis(view, data, now = new Date()) {
   }
 }
 
-export default function AltPageKpis({ view, data, now }) {
+export default function AltPageKpis({ view, data, now, upcomingEvents, fern = false, availableKeys = null }) {
   const { t, lang } = useLang();
-  const kpis = pageKpis(view, data, now ?? new Date());
-  if (!kpis) return null;
+  const kpis = pageKpis(view, data, now ?? new Date(), upcomingEvents);
+  const visible = availableKeys ? kpis?.filter(({ key }) => availableKeys.includes(key)) : kpis;
+  if (!visible?.length) return null;
   return (
-    <section className="ug-wrap ug-alt-page-kpis" aria-label={t("altShell.kpisLabel")}>
+    <ChartArrival as="section" name={fern ? `fern-kpis-${view}` : null} className="ug-wrap ug-alt-page-kpis" aria-label={t("altShell.kpisLabel")}>
       <dl className="ug-kpis">
-        {kpis.map(({ key, value }) => (
+        {visible.map(({ key, value }, index) => (
           <div className="ug-kpi" key={key}>
             <dt><small>{t(`altShell.kpi_${key}`)}</small></dt>
-            <dd><b className="ug-tnum">{value == null ? "—" : key === "since" ? value : formatNumber(value, lang)}</b></dd>
+            <dd><b className="ug-tnum">{value == null ? "—" : key === "since" ? value : fern ? <ArrivalCount value={value} index={index} /> : formatNumber(value, lang)}</b></dd>
           </div>
         ))}
       </dl>
-    </section>
+    </ChartArrival>
   );
 }

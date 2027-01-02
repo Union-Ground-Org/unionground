@@ -3,25 +3,10 @@
 // the typewriter headline and the reduced-motion signal every effect reads.
 // The keyframes, transitions and the global prefers-reduced-motion rule are
 // the prototype's own CSS in styles/design.css; the script half lives here.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-
-const REDUCE_QUERY = "(prefers-reduced-motion: reduce)";
-
-function reduceMedia() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(REDUCE_QUERY) : null;
-}
-
-function subscribeReduce(listener) {
-  const media = reduceMedia();
-  media?.addEventListener?.("change", listener);
-  return () => media?.removeEventListener?.("change", listener);
-}
-
-// True while the visitor asks for reduced motion; every script-driven effect
-// (typewriter, marquee, pointer rings) checks it, as the prototype does.
-function usePrefersReducedMotion() {
-  return useSyncExternalStore(subscribeReduce, () => Boolean(reduceMedia()?.matches), () => false);
-}
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// Every script-driven effect here (typewriter, marquee, pointer rings) reads
+// the website's one Reduce Motion signal, as the prototype does.
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion.js";
 
 // The prototype's typewriter: hold each word 4.5 s, erase at 80 ms a letter,
 // rest 600 ms, type at 140 ms a letter. With reduced motion the word swaps

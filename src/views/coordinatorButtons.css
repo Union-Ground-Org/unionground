@@ -1,0 +1,71 @@
+/* System B on the coordinator website controls. Uses the existing role
+   tokens in every signed-in look, including the workspace layout. The view imports this lazy sheet; no eager rules
+   are added. Chips, view toggles, sorting, row controls and header icons keep their existing looks.
+   Specificity also preserves the result when layout sheets load last. */
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn, .outline-pill, .case-list__btn, .cs-button, .gq-action):where(:not([aria-pressed], [aria-hidden="true"])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn, .outline-pill, .case-list__btn, .cs-button, .gq-action):where(:not([aria-pressed], [aria-hidden="true"])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn, .outline-pill, .case-list__btn, .cs-button, .gq-action):where(:not([aria-pressed], [aria-hidden="true"])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], .cwk-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn.cwk-btn--destructive, .case-list__btn.case-list__btn--destructive) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn.cwk-btn--destructive, .case-list__btn.case-list__btn--destructive):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen :is(.cwk-btn, .outline-pill, .case-list__btn, .cs-button, .gq-action):where(:not([aria-pressed], [aria-hidden="true"])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts button:where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts :is(.chapter-appts__reassign, .chapter-appts__more, .chapter-appts__actions button[type="submit"]):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .gq-screen .chapter-appts button:where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+
+/* Chapter duty sits on the pine header: the existing white primary kind. */
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen .gq-action:where(:not(:disabled, [aria-disabled="true"], [data-blocked-reason])) {
+  border-color: var(--sg-button-on-dark-edge);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand);
+}
+.sg-app.sg-app:not(.sg-app--public) .gq-screen.gq-screen .gq-action:not(:disabled, [aria-disabled="true"]):is(:hover, :active) {
+  border-color: var(--sg-light-card-2);
+  background: var(--sg-light-card-2);
+}

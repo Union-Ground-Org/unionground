@@ -3,7 +3,7 @@ import palette from './palette.json';
 export const defaultThemeKey = 'union-ground';
 
 // Union Ground ships one theme: its own cream, forest-green and gold
-// palette (owner direction 2026-09-06: preserve the existing theme and exact
+// palette (preserve the existing theme and exact
 // palette). The registry shape is kept so the Account picker, preference
 // storage and contrast tests work unchanged if a second palette is approved.
 export const themeKeys = [defaultThemeKey] as const;
@@ -15,9 +15,10 @@ export type ThemeAppearance = 'light' | 'dark';
 // The theme (promo package tokens.json) gives the light form six chart series
 // and an "other" colour but its dark form only three series (seriesDark), so
 // the dormant dark entry keeps three and the extra series are optional here
-// (UX-UG-NATIVE-PALETTE-INKS-AND-SIX-CHART-COLOURS-20261117).
-type LightOnlySeries = 'chartSeries4' | 'chartSeries5' | 'chartSeries6' | 'chartSeriesOther';
-type PaletteTokens = Omit<typeof palette[typeof defaultThemeKey], LightOnlySeries> & Partial<Pick<typeof palette[typeof defaultThemeKey], LightOnlySeries>>;
+// (UX-UNIONGROUND-NATIVE-PALETTE-INKS-AND-SIX-CHART-COLOURS-20261117).
+// `line` is the decorative hairline; the dormant dark entry has none.
+type LightOnlyTokens = 'chartSeries4' | 'chartSeries5' | 'chartSeries6' | 'chartSeriesOther' | 'line';
+type PaletteTokens = Omit<typeof palette[typeof defaultThemeKey], LightOnlyTokens> & Partial<Pick<typeof palette[typeof defaultThemeKey], LightOnlyTokens>>;
 export type ThemeTokens = PaletteTokens & { appearance: ThemeAppearance };
 
 export type ThemeOption = {
@@ -34,9 +35,9 @@ export function isThemeKey(value: unknown): value is ThemeKey {
   return typeof value === 'string' && (themeKeys as readonly string[]).includes(value);
 }
 
-// Retired selectable themes, each opening in Union Ground for a member who had
-// saved it: Aubergine Ledger (removed Oct 30, 2026), then Cobalt Signal, Union
-// Printroom, Night Shift and Collected (removed Nov 3, 2026). The
+// Retired selectable themes, each opening in Union green for a member who had
+// saved it: Aubergine Ledger (removed Oct 30, 2026), then Union Printroom,
+// Night Shift and Collected (removed Nov 3, 2026). The
 // aubergine-and-gold brand identity is not a selectable theme and is unaffected.
 export const RETIRED_THEME_KEYS: Readonly<Record<string, ThemeKey>> = {
   'aubergine-ledger': defaultThemeKey,
@@ -75,8 +76,9 @@ export function effectiveThemeKey(selectedTheme: ThemeKey, _previewHat: string |
 }
 
 export function resolveTheme(value?: ThemeKey | null, prefersDark = false): ThemeTokens {
-  // Every saved value opens in Union Ground. Only the palette audits ask for the
-  // dormant dark form; no screen, provider or boundary passes prefersDark.
+  // Every saved value opens in its own light palette, and anything unknown in
+  // Union green. Only the palette audits ask for the dormant dark form; no
+  // screen, provider or boundary passes prefersDark.
   const key = normalizeThemeKey(value);
   const renderedKey: PaletteKey = prefersDark ? darkPaletteKey : key;
   return { ...palette[renderedKey], appearance: themeAppearance(renderedKey) };
@@ -98,17 +100,27 @@ export const radii = {
   md: 16,
   lg: 24,
   pill: 999,
+  // A wrapped label's capped pill corner (#14315; ui.tsx styles.wrappedPill).
+  wrappedPill: 44,
   // Radius ladder tied to elevation (visual-language brief §A): radius alone
   // signals which layer a surface belongs to.
   rowRadius: 12,
   cardRadius: 16,
   controlRadius: 20,
   sheetRadius: 28,
+  // The moving Home card over its drawers matches the phone's own screen
+  // corner (about 55pt on current iPhones), so the screen itself appears to
+  // slide aside.
+  screenCornerRadius: 55,
 } as const;
 
 export const minimumTouchTarget = 48;
 
-// Typefaces (UX-UG-NATIVE-ARCHIVO-AND-PUBLIC-SANS-TYPEFACES-20261115).
+// Paired form fields (two to a row) take one row each above this font scale,
+// so a label and its value are never squeezed at large text (#13606, ledger 1463).
+export const pairedFieldsMaxFontScale = 1.3;
+
+// Typefaces (UX-UNIONGROUND-NATIVE-ARCHIVO-AND-PUBLIC-SANS-TYPEFACES-20261115).
 // The theme (promo package README-AI.md rule 8; kit/brand/theme/tokens.json
 // font.display and font.body; ug-theme.css) sets Archivo 800 for headings and
 // the name, and Public Sans for text (400), secondary lines and inputs (500),
@@ -129,8 +141,10 @@ export const minimumTouchTarget = 48;
 // any weight under 700 into NORMAL there, so Medium and SemiBold would draw as
 // Regular. Android therefore also gets one single-face family per in-between
 // weight, and resolveTypography names it on those versions.
+//
 export type Typeface = 'Archivo' | 'Public Sans';
-export type FontFamilyName = Typeface | 'Public Sans Medium' | 'Public Sans SemiBold';
+export type FontFamilyName = Typeface
+  | 'Public Sans Medium' | 'Public Sans SemiBold';
 export type EmbeddedWeight = '400' | '500' | '600' | '700' | '800';
 export type FontFile = {
   readonly typeface: Typeface;
@@ -154,7 +168,7 @@ export type TypographyStyle = { readonly fontFamily: FontFamilyName; readonly fo
 export const typography: Readonly<Record<TypographyRole, TypographyStyle>> = {
   // Page titles, section headings and card titles.
   heading: { fontFamily: 'Archivo', fontWeight: '800' },
-  // The app name, "Union Ground" (the Sign in wordmark keeps Georgia).
+  // The app name, "Union Ground", on Welcome and the Sign in wordmark (#12819).
   name: { fontFamily: 'Archivo', fontWeight: '800' },
   // Running text.
   body: { fontFamily: 'Public Sans', fontWeight: '400' },
@@ -171,6 +185,7 @@ export const androidSingleFaceFamilies: Readonly<Partial<Record<EmbeddedWeight, 
   '500': 'Public Sans Medium',
   '600': 'Public Sans SemiBold',
 };
+
 
 /** The roles as one platform draws them: `os` and `version` are Platform.OS and Platform.Version. */
 export function resolveTypography(os: string, version: number | string): Readonly<Record<TypographyRole, TypographyStyle>> {

@@ -9,20 +9,23 @@ export async function verifyHistoricalEventModelReplay(client, { insideTransacti
   const model = loadMigrationSql("20261009002000_event_model");
   const transactionalModel = model.replace(/^begin;\s*$/m, "").replace(/^commit;\s*$/m, "");
   const names = ["get_admin_events", "get_calendar_feed_events", "rsvp_to_event", "create_member_event_model", "update_member_event_model"];
-  const installed = async () => (await client.query(`
+  const installed = async (historical = false) => (await client.query(`
     select p.oid::regprocedure::text as name, pg_get_functiondef(p.oid) as definition
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname = any($1::text[])
-    order by 1`, [names])).rows;
+      and (not $2::boolean or p.proname <> 'create_member_event_model' or p.pronargs = 13)
+    order by 1`, [names, historical])).rows;
   const current = await installed();
   assert.equal(current.length, names.length);
   await client.query(insideTransaction ? "savepoint event_model_replay" : "begin");
   try {
     for (const name of names) await client.query(fnBody(model, `public.${name}(`));
-    const historical = await installed();
+    // The older monthly signature is replayed in isolation from the newer
+    // defaulted signature. Check the whole installed set again after rollback.
+    const historical = await installed(true);
     for (let application = 0; application < 2; application += 1) {
       await client.query(transactionalModel);
-      assert.deepEqual(await installed(), historical);
+      assert.deepEqual(await installed(true), historical);
       // The original COMMIT drops this reference table after each application.
       await client.query("drop table pg_temp.event_model_expected");
     }

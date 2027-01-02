@@ -9,8 +9,18 @@
 // organization switch; this module only builds and normalizes.
 
 import { FEATURE_GROUPS } from "./mobileNav.js";
+import { searchFindsWord } from "./nameSearch.js";
 import { STAFF_PLANES } from "./staffPlanes.js";
 import { STAFF_ROLE_NAVIGATION, visibleStaffNavigation } from "./staffNavigation.js";
+import { withoutDuesNav } from "./duesNavigation.js";
+import { visibleOrganizationWorkspaceLinks } from "./organizationWorkspaceAccess.js";
+
+// The guide for running event check-in from a tablet browser (Safari
+// on an iPad, Home Screen, Guided Access; screen pinning on Android). It shows
+// for the roles that can check people in, and its link is the events desk.
+export const CHECKIN_TABLET_SECTION_KEY = "checkin_tablet";
+const CHECKIN_TABLET_ROLES = ["steward", "advisor", "admin"];
+const CHECKIN_TABLET_STEPS = 5;
 
 export const SITE_GUIDE_SWITCH_KEY = "features.guidance_onboarding.site_guide";
 export const SITE_GUIDE_PATH = "/m/guide";
@@ -66,13 +76,13 @@ function destination(item) {
 // staffMfa.suspendedRoles) still gets its section, so an officer can read what
 // the desk holds, but with no links: the desk fails closed until two-step
 // sign-in is on, and the view says so.
-export function siteGuideSectionSkeletons(roles = [], pausedRoles = [], demoNavigation = false) {
+export function siteGuideSectionSkeletons(roles = [], pausedRoles = [], demoNavigation = false, { dues = true, workspaceScope = null } = {}) {
   const held = new Set(Array.isArray(roles) ? roles : []);
   const paused = new Set((Array.isArray(pausedRoles) ? pausedRoles : []).filter((role) => !held.has(role)));
   const member = FEATURE_GROUPS.map((group) => ({
     key: group.key,
     labelKey: group.labelKey,
-    destinations: group.items.map(destination).filter(Boolean),
+    destinations: withoutDuesNav(group.items, dues).map(destination).filter(Boolean),
   }));
   const staff = STAFF_PLANES
     .filter((plane) => held.has(plane.key) && Array.isArray(STAFF_ROLE_NAVIGATION[plane.key]))
@@ -80,12 +90,21 @@ export function siteGuideSectionSkeletons(roles = [], pausedRoles = [], demoNavi
       key: plane.key,
       labelKey: plane.labelKey,
       staff: true,
-      destinations: visibleStaffNavigation(STAFF_ROLE_NAVIGATION[plane.key], demoNavigation).map(destination).filter(Boolean),
+      destinations: visibleOrganizationWorkspaceLinks(withoutDuesNav(visibleStaffNavigation(STAFF_ROLE_NAVIGATION[plane.key], demoNavigation), dues), workspaceScope).map(destination).filter(Boolean),
     }));
   const pausedStaff = STAFF_PLANES
     .filter((plane) => paused.has(plane.key) && Array.isArray(STAFF_ROLE_NAVIGATION[plane.key]))
     .map((plane) => ({ key: plane.key, labelKey: plane.labelKey, staff: true, paused: true, destinations: [] }));
-  return [...member, ...staff, ...pausedStaff];
+  const checkinTablet = CHECKIN_TABLET_ROLES.some((role) => held.has(role)) ? [{
+    key: CHECKIN_TABLET_SECTION_KEY,
+    labelKey: `siteGuide.section.${CHECKIN_TABLET_SECTION_KEY}.label`,
+    // A how-to for three desks, not a desk of its own: it follows the desks
+    // and leaves the search hint's desk words as they are.
+    staff: false,
+    stepCount: CHECKIN_TABLET_STEPS,
+    destinations: [{ key: "events-desk", labelKey: "eventsDesk.navLabel", viewKey: "eventsDesk", path: "/m/events-desk", sectionId: "" }],
+  }] : [];
+  return [...member, ...staff, ...pausedStaff, ...checkinTablet];
 }
 
 function folded(value) {
@@ -95,14 +114,16 @@ function folded(value) {
 // The guide's search box. A section stays when any of its words match; inside
 // it, the page links narrow to the matching ones unless the section's own
 // title, description or tips matched (then every link stays, since the whole
-// section is the answer). `labelOf` turns a destination into its shown name.
-export function filterSiteGuideSections(sections, query, labelOf = (item) => item.labelKey) {
+// section is the answer). `labelOf` turns a destination into its shown name;
+// `wordRank` (searchWordRank) also keeps a link found by a plain word.
+/** @param {any[]} sections @param {string} query @param {(item: any) => string} [labelOf] @param {((key: string, query: string) => number) | null} [wordRank] */
+export function filterSiteGuideSections(sections, query, labelOf = (item) => item.labelKey, wordRank = null) {
   const needle = folded(query).trim();
   if (!needle) return sections;
-  const hit = (value) => folded(value).includes(needle);
+  const hit = (value) => searchFindsWord(needle, value);
   return sections.flatMap((section) => {
     const own = hit(section.label) || hit(section.body) || (section.steps ?? []).some(hit);
-    const links = (section.destinations ?? []).filter((item) => hit(labelOf(item)));
+    const links = (section.destinations ?? []).filter((item) => hit(labelOf(item)) || Boolean(wordRank?.(item.key, query)));
     if (!own && links.length === 0) return [];
     return [own ? section : { ...section, destinations: links }];
   });
@@ -124,19 +145,19 @@ export function siteGuideSearchWords(sections, t, labelOf = (item) => item.label
 // A search that finds nothing in this reader's guide but would find a staff
 // desk the account does not hold returns those desks' names, so the page can
 // say the topic belongs to a staff role instead of only "nothing matches".
-export function siteGuideStaffOnlyDesks({ t, copy = null, roles = [], pausedRoles = [], demoNavigation = false, query, labelOf = (item) => item.labelKey }) {
-  const shown = new Set(siteGuideSectionSkeletons(roles, pausedRoles, demoNavigation).map((section) => section.key));
-  const others = buildSiteGuide({ t, copy, demoNavigation, roles: STAFF_PLANES.map((plane) => plane.key) }).sections
+export function siteGuideStaffOnlyDesks({ t, copy = null, roles = [], pausedRoles = [], demoNavigation = false, dues = true, workspaceScope = null, query, labelOf = (item) => item.labelKey }) {
+  const shown = new Set(siteGuideSectionSkeletons(roles, pausedRoles, demoNavigation, { dues, workspaceScope }).map((section) => section.key));
+  const others = buildSiteGuide({ t, copy, demoNavigation, dues, workspaceScope, roles: STAFF_PLANES.map((plane) => plane.key) }).sections
     .filter((section) => section.staff && !shown.has(section.key));
   return filterSiteGuideSections(others, query, labelOf).map((section) => section.label);
 }
 
 // The rendered guide: organization copy where an admin saved it, product
 // defaults (translated) everywhere else.
-export function buildSiteGuide({ t, copy = null, roles = [], pausedRoles = [], demoNavigation = false }) {
-  const sections = siteGuideSectionSkeletons(roles, pausedRoles, demoNavigation).map((section) => {
+export function buildSiteGuide({ t, copy = null, roles = [], pausedRoles = [], demoNavigation = false, dues = true, workspaceScope = null }) {
+  const sections = siteGuideSectionSkeletons(roles, pausedRoles, demoNavigation, { dues, workspaceScope }).map((section) => {
     const custom = copy?.sections?.[section.key] ?? {};
-    const defaultSteps = [1, 2].map((n) => t(`siteGuide.section.${section.key}.step${n}`));
+    const defaultSteps = Array.from({ length: section.stepCount ?? 2 }, (_, index) => t(`siteGuide.section.${section.key}.step${index + 1}`));
     return {
       ...section,
       label: t(section.labelKey),
@@ -149,7 +170,7 @@ export function buildSiteGuide({ t, copy = null, roles = [], pausedRoles = [], d
     title: copy?.title ?? t("siteGuide.title"),
     intro: copy?.intro ?? t("siteGuide.intro"),
     helpTitle: copy?.helpTitle ?? t("siteGuide.helpTitle"),
-    helpBody: copy?.helpBody ?? t("siteGuide.helpBody"),
+    helpBody: copy?.helpBody ?? t("siteGuide.helpBody", { rightsGuide: t("nav.knowRights") }),
     sections,
   };
 }

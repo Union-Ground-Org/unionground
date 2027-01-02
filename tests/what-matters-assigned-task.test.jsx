@@ -2,9 +2,10 @@
 // "What matters for you now" ranks an open chapter task assigned to the
 // person when it is overdue or due within the seven-day lookahead, instead of
 // saying caught up; a person with nothing still reads caught up.
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { WhatMattersNowCard, whatMattersInputs } from "../src/features/memberHome/WhatMattersNowCard.jsx";
 import { TASK_LOOKAHEAD_DAYS, assignedTasksOf, rankWhatMattersNow } from "../src/features/memberHome/whatMattersNow.js";
 
@@ -97,6 +98,29 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW)
 afterEach(() => { vi.useRealTimers(); });
 
 describe("web Home card with an assigned task", () => {
+  // Ledger 135: task days belong to the task's group, including a unit whose
+  // clock differs from its chapter. The browser's clock never chooses a zone.
+  const zones = {
+    released: true,
+    organization: { timeZone: "America/New_York" },
+    chapters: [{ chapterId: "ch-1", timeZone: "America/Los_Angeles" }],
+    units: [{ unitId: "unit-1", chapterId: "ch-1", timeZone: "Asia/Tokyo" }],
+  };
+  function zonedCard(task, lang = "en") {
+    return render(<GroupTimeZonesProvider value={{ zones }}><LanguageProvider lang={lang}>
+      <WhatMattersNowCard data={data({ tasks: [{ ...overdue, ...task }] })} />
+    </LanguageProvider></GroupTimeZonesProvider>);
+  }
+
+  it("updates a task's day at its chapter midnight while Home stays open", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-13T07:59:59Z"));
+    zonedCard({ dueDate: "2026-11-13", chapterId: "ch-1" });
+    expect(screen.getByText("Order the flyers is due today.")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1001); });
+    expect(screen.getByText("Order the flyers is due today.")).toBeTruthy();
+  });
+
   it("reads the person's own open tasks from the snapshot", () => {
     expect(whatMattersInputs(data({ tasks: [overdue, { ...overdue, id: "t9", assigneeId: OTHER, assigneeIds: [OTHER] }] }), NOW).tasks).toEqual([
       { id: "t1", title: "Order the flyers", dueDate: "2026-11-10" },
@@ -115,6 +139,13 @@ describe("web Home card with an assigned task", () => {
     expect(screen.getByRole("region", { name: "What matters for you now" }).getAttribute("data-kind")).toBe("assigned_task");
     fireEvent.click(screen.getByRole("button", { name: "See your tasks" }));
     expect(onOpenTasks).toHaveBeenCalledWith("t1");
+  });
+
+  it("speaks Spanish and offers no dead control without a handler", () => {
+    card({ data: data({ tasks: [overdue] }) }, "es");
+    expect(screen.getByText("Una tarea asignada a ti está atrasada")).toBeTruthy();
+    expect(screen.getByText("Order the flyers lleva 2 días vencido.")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
 

@@ -55,3 +55,15 @@ describe('textFace', () => {
     expect(flattenTextStyle(undefined)).toEqual({});
   });
 });
+
+// #12755: while the Fern reward theme is painted, the theme's own faces draw in
+// Plus Jakarta Sans at the same weight, headings at 700 (no ExtraBold);
+// Georgia and other families stay.
+describe('textFace under Fern', () => {
+
+  it('never names Plus Jakarta Sans for any other theme', () => {
+    for (const style of [{}, { fontWeight: '800' }, { fontFamily: 'Archivo', fontWeight: '800' }, { fontFamily: 'Public Sans', fontWeight: '500' }]) {
+      expect(JSON.stringify(textFace(style, null, true))).not.toContain('Jakarta');
+    }
+  });
+});

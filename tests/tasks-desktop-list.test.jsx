@@ -131,7 +131,7 @@ function taskRowName(title) {
 function renderDesktopList(overrides = {}, lang = "en") {
   const props = {
     tasks: structuredClone(fallbackData.tasks),
-    workstreamNames: ["Bargaining", "Chapter", "Communications", "Grievances", "Organizing", "Safety"],
+    workstreamNames: ["Bargaining", "Campaign", "Communications", "Grievances", "Organizing", "Safety"],
     chapterId: "wor",
     doneVisible: true,
     onOpenTask: vi.fn(),
@@ -166,8 +166,8 @@ describe("groupListTasks status extension", () => {
   });
 
   it("keeps deterministic ids for workstream and assignee groups", () => {
-    const workstreamGroups = groupListTasks(fallbackData.tasks, "workstream", ["Chapter"], "Unassigned");
-    expect(workstreamGroups.find((group) => group.name === "Chapter").id).toBe("workstream:Chapter");
+    const workstreamGroups = groupListTasks(fallbackData.tasks, "workstream", ["Campaign"], "Unassigned");
+    expect(workstreamGroups.find((group) => group.name === "Campaign").id).toBe("workstream:Campaign");
     const rows = [...fallbackData.tasks, { ...fallbackData.tasks[0], id: "loose", assigneeName: "" }];
     const assigneeGroups = groupListTasks(rows, "assignee", [], "Sin asignar");
     expect(assigneeGroups.find((group) => group.name === "Sin asignar").id).toBe("assignee:unassigned");
@@ -196,6 +196,20 @@ describe("desktop List anatomy", () => {
     expect(regionOrder).toEqual(headings);
   });
 
+  // #12804 (U07-R2-23): an empty status group showed "Done 0" opened over
+  // nothing. It keeps its header and count but starts folded, and still opens.
+  it("starts an empty group folded and lets it open", () => {
+    renderDesktopList({ tasks: structuredClone(fallbackData.tasks).filter((task) => task.status !== "done") });
+    const done = screen.getByRole("button", { name: "Done, 0" });
+    expect(done).toHaveAttribute("aria-expanded", "false");
+    const filled = document.querySelector(".kan-list__collapse[aria-expanded='true']");
+    expect(filled).not.toBeNull();
+    fireEvent.click(done);
+    expect(done).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(done);
+    expect(done).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("supports all three group modes without duplicating tasks", () => {
     renderDesktopList();
     const selector = screen.getByRole("combobox", { name: "Group by" });
@@ -205,7 +219,7 @@ describe("desktop List anatomy", () => {
       expect(titles).toHaveLength(1);
     }
     fireEvent.change(selector, { target: { value: "workstream" } });
-    expect(screen.getByRole("region", { name: "Chapter" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Campaign" })).toBeInTheDocument();
     fireEvent.change(selector, { target: { value: "assignee" } });
     expect(screen.getByRole("region", { name: "Jordan Lee" })).toBeInTheDocument();
   });
@@ -255,7 +269,9 @@ describe("desktop List anatomy", () => {
     const openButton = screen.getByRole("button", { name: taskRowName("Prepare August campaign meeting") });
     const row = openButton.closest(".kan-listrow");
     const priority = row.querySelector(".kan-pri");
-    expect(within(priority).getByText("High")).toBeInTheDocument();
+    // #12758 area 2: both looks draw Fern's priority, an image named in words.
+    expect(priority).toHaveAttribute("role", "img");
+    expect(priority).toHaveAccessibleName("High");
     expect(priority.querySelector("[aria-hidden='true']")).toBeTruthy();
     expect(openButton).toHaveAccessibleName(
       "Prepare August campaign meeting, 40% (Milestone progress), 2 dependencies, 0/2 subtasks",
@@ -268,13 +284,13 @@ describe("desktop List anatomy", () => {
     const onCreateInline = vi.fn(async () => ({ id: "new" }));
     renderDesktopList({ onCreateInline });
     fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "workstream" } });
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     const input = within(chapter).getByPlaceholderText("Task title");
     fireEvent.change(input, { target: { value: "Focus stays put" } });
     fireEvent.submit(input.closest("form"));
     await waitFor(() => {
-      expect(onCreateInline).toHaveBeenCalledWith("Chapter", "to_do", "Focus stays put");
+      expect(onCreateInline).toHaveBeenCalledWith("Campaign", "to_do", "Focus stays put");
     });
     await waitFor(() => {
       expect(within(chapter).getByRole("button", { name: "New task" })).toHaveFocus();
@@ -284,7 +300,7 @@ describe("desktop List anatomy", () => {
   it("returns keyboard focus to the add control after cancelling the composer", async () => {
     renderDesktopList();
     fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "workstream" } });
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     fireEvent.click(within(chapter).getByRole("button", { name: "Cancel" }));
     await waitFor(() => {
@@ -292,12 +308,49 @@ describe("desktop List anatomy", () => {
     });
   });
 
+  it.each([
+    ["en", "Group by", "New task", "Task title", "Cancel", "Up to 160 characters.", "Some text did not fit."],
+    ["es", "Agrupar por", "Nueva tarea", "Título de la tarea", "Cancelar", "Hasta 160 caracteres.", "Parte del texto no cabía."],
+  ])("explains the inline List title limit and reports a shortened edit (%s)", (lang, grouping, add, title, cancel, limit, shortened) => {
+    const { props } = renderDesktopList({}, lang);
+    fireEvent.change(screen.getByRole("combobox", { name: grouping }), { target: { value: "workstream" } });
+    const group = within(screen.getByRole("region", { name: "Campaign" }));
+    const open = () => {
+      fireEvent.click(group.getByRole("button", { name: add }));
+      return group.getByRole("textbox", { name: title });
+    };
+    const field = open();
+    expect(group.getByText(limit)).toBeVisible();
+    expect(field).toHaveAccessibleDescription(limit);
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(139)}  ` } });
+    expect(field).toHaveAccessibleDescription(limit);
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(140)}  ` } });
+    expect(field).toHaveAccessibleDescription("140 / 160");
+
+    const fits = "🌱".repeat(160);
+    fireEvent.change(field, { target: { value: `${fits}x` } });
+    expect(field).toHaveValue(fits);
+    expect(field).toHaveAccessibleDescription(`160 / 160 ${shortened}`);
+    expect(group.getByText(shortened)).toHaveAttribute("aria-live", "polite");
+    fireEvent.change(field, { target: { value: "🌱".repeat(159) } });
+    expect(field).toHaveAccessibleDescription("159 / 160");
+    expect(group.queryByText(shortened)).toBeNull();
+
+    fireEvent.change(field, { target: { value: `${fits}x` } });
+    fireEvent.click(group.getByRole("button", { name: cancel }));
+    const reopened = open();
+    expect(reopened).toHaveValue("");
+    expect(reopened).toHaveAccessibleDescription(limit);
+    expect(group.queryByText(shortened)).toBeNull();
+    expect(props.onCreateInline).not.toHaveBeenCalled();
+  });
+
   it("keeps the workstream composer's Enter submit, visible Cancel, and busy behavior — with no Escape handler", () => {
     let releaseCreate;
     const onCreateInline = vi.fn(() => new Promise((resolve) => { releaseCreate = resolve; }));
     renderDesktopList({ onCreateInline });
     fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "workstream" } });
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     expect(document.querySelector(".kan-list__toolbar .kan-list__add")).not.toBeInTheDocument();
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     const input = within(chapter).getByPlaceholderText("Task title");
@@ -306,7 +359,7 @@ describe("desktop List anatomy", () => {
     expect(within(chapter).getByPlaceholderText("Task title")).toBeInTheDocument();
     expect(within(chapter).getByRole("button", { name: "Cancel" })).toBeVisible();
     fireEvent.submit(input.closest("form"));
-    expect(onCreateInline).toHaveBeenCalledWith("Chapter", "to_do", "Escape does nothing");
+    expect(onCreateInline).toHaveBeenCalledWith("Campaign", "to_do", "Escape does nothing");
     expect(within(chapter).getByRole("button", { name: "Add" })).toHaveAttribute("aria-disabled", "true");
     releaseCreate({ id: "new" });
   });
@@ -320,15 +373,15 @@ describe("desktop List anatomy", () => {
     expect(screen.getByRole("button", { name: "New task" })).toBeVisible();
   });
 
-  it("renders honest, actionable empty and filtered-empty states", () => {
+  it("says the chapter has no tasks and keeps creation available across groups", () => {
     const { props } = renderDesktopList({ tasks: [] });
-    const empty = screen.getByText("No tasks to show. Adjust filters or create a task.");
+    const empty = screen.getByText("There are no campaign tasks to show yet.");
     expect(empty).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(props.onCreateDefault).toHaveBeenCalledTimes(1);
 
     fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "workstream" } });
-    expect(screen.getByText("No tasks to show. Adjust filters or create a task.")).toBeInTheDocument();
+    expect(screen.getByText("There are no campaign tasks to show yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(props.onCreateDefault).toHaveBeenCalledTimes(2);
   });
@@ -343,7 +396,7 @@ describe("desktop List anatomy", () => {
       vi.setSystemTime(new Date(2026, 6, 27, 23, 30));
       renderDesktopList();
       const review = screen.getByRole("region", { name: "Review" });
-      const dueToday = within(review).getByRole("button", { name: taskRowName("Review chapter newsletter") })
+      const dueToday = within(review).getByRole("button", { name: taskRowName("Review campaign newsletter") })
         .closest(".kan-listrow");
       const dueCell = dueToday.querySelector(".kan-listrow__due");
       expect(dueCell.dataset.urgency).toBe("today");
@@ -464,7 +517,7 @@ describe("inline task creation keeps focus while it saves (#8435)", () => {
     const onCreateInline = vi.fn(async () => ({ id: "new" }));
     renderDesktopList({ onCreateInline });
     fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "workstream" } });
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     fireEvent.change(within(chapter).getByPlaceholderText("Task title"), { target: { value: "Book the room" } });
     await expectHeldWriteFocus(onCreateInline, within(chapter).getByRole("button", { name: "Add" }));

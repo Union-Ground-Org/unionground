@@ -29,7 +29,7 @@ describe("only one form editor is on screen at a time", () => {
     await flush();
     expect(editors()).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Start$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Committee help request/ }));
     await flush();
     expect(editors()).toBe(1);
     // The editor and the sharing panel no longer share a React key.

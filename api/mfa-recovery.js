@@ -1,6 +1,6 @@
 import { recordAccountMailFailure } from "./_lib/accountMailAlerts.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
 import { deliverAccountNotices } from "./_lib/recoveryCodeNotice.js";
 import { emailFromAccessToken } from "../src/lib/exactSessionStorage.js";
 import { isSamplePersonaEmail } from "../src/lib/sampleBackend.js";
@@ -22,7 +22,7 @@ export default async function handler(request, response) {
   if (!token) return json(response, 401, { error: "unauthenticated" });
   // A shared SAMPLE demo persona is every visitor's account: its factors are
   // never recovered away, and the refusal comes before the claim, so no
-  // recovery lock is ever prepared for it (gate r3s1/r4s1 on #7375). The
+  // recovery lock is ever prepared for it. The
   // database refuses its recovery codes too.
   if (isSamplePersonaEmail(emailFromAccessToken(token))) return json(response, 403, { error: "not-permitted" });
   const body = typeof request.body === "string" ? safeParse(request.body) : request.body;
@@ -32,7 +32,14 @@ export default async function handler(request, response) {
   let claim;
   try {
     claim = await supabaseRpc(url, publishableKey, token, "claim_mfa_recovery_code", { p_code: code });
-  } catch {
+  } catch (error) {
+    // Only an answered refusal is a wrong code. An error with no code is a lost
+    // answer whose claim may have committed, so the member is asked to wait out
+    // its lease, as api/password-reset.js does.
+    if (withoutVerdict(error)) {
+      if (!error?.code) response.setHeader("Retry-After", String(RECOVERY_LEASE_SECONDS));
+      return json(response, 503, { error: "recovery-unavailable" });
+    }
     return json(response, 400, { error: "code-not-accepted" });
   }
   // A correct code still under an earlier attempt's claim lease is busy, not

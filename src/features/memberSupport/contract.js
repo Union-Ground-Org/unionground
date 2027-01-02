@@ -27,7 +27,10 @@ export const MEMBER_SUPPORT_RPCS = Object.freeze({
   snapshot: "get_member_support_workspace",
   saveEmergencyChecklist: "save_member_emergency_checklist",
   alertEmergencySteward: "alert_member_emergency_steward",
-  resolveEmergencyChecklist: "resolve_member_emergency_checklist",
+  resolveEmergencyChecklist: "resolve_member_emergency_alert_attempt",
+  // Only for an alert that came without an attempt, from a database
+  // that names none yet. One that does lets it close a checklist's first alert only.
+  resolveUnnamedEmergencyChecklist: "resolve_member_emergency_checklist",
   createAccommodation: "create_member_accommodation_request",
   transitionAccommodation: "transition_member_accommodation_request",
   recordHrContact: "record_member_hr_contact",
@@ -47,6 +50,13 @@ export const MEMBER_SUPPORT_RPCS = Object.freeze({
   declineHandoff: "decline_member_handoff",
   cancelHandoff: "cancel_member_handoff",
 });
+
+// The history of one accommodation request, kept apart from the
+// workspace functions above (the member support migration defines those).
+export const MEMBER_ACCOMMODATION_HISTORY_RPC = "list_member_accommodation_history";
+// Each change's reason in words. The browser never calls this read
+// itself: /api/sensitive-content runs it and opens the sealed reasons.
+export const MEMBER_ACCOMMODATION_HISTORY_REASONS_RPC = "list_member_accommodation_history_reasons";
 
 export const MEMBER_SUPPORT_STAFF_HATS = Object.freeze([
   "steward",
@@ -158,11 +168,13 @@ export const EMPTY_MEMBER_SUPPORT_WORKSPACE = Object.freeze({
   accommodations: Object.freeze([]),
   accommodationSummary: Object.freeze({ total: 0, open: 0, approved: 0, denied: 0, withdrawn: 0 }),
   hrDirectory: null,
+  hrDirectoryHidden: false,
   hrContacts: Object.freeze([]),
   onboardingProgram: Object.freeze([]),
   onboardingPlan: null,
   onboardingRoster: Object.freeze([]),
   mentorshipPairs: Object.freeze([]),
+  hrTargets: Object.freeze([]),
   mentorshipDirectory: Object.freeze([]),
   handoffs: Object.freeze({ items: Object.freeze([]), nextCursor: null }),
 });

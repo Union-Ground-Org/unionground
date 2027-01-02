@@ -53,6 +53,18 @@ beforeEach(()=>{
   global.fetch=vi.fn().mockRejectedValue(new Error('offline test'));
 });
 afterEach(()=>{cleanup();vi.unstubAllEnvs();});
+// Tooling ledger 1369: the app loads each page, the Compass panel and the
+// interactive Home board lazily. Under a loaded worker Vitest was still
+// compiling them when a lookup's default wait ran out. Loading the lazy modules
+// this file reaches (/m, /m/rights, /m/messages, Compass, the Home board) before
+// any render makes each lazy import resolve from the module cache.
+await Promise.all([
+  import('../src/views/TodayView.jsx'),
+  import('../src/views/RightsView.jsx'),
+  import('../src/views/MessagesView.jsx'),
+  import('../src/components/FloatingControls.jsx'),
+  import('../src/features/memberHome/HomeBoardInteractive.jsx'),
+]);
 async function navigate(path){await act(async()=>{window.history.pushState({},'',path);window.dispatchEvent(new PopStateEvent('popstate'));});}
 
 
@@ -77,7 +89,11 @@ it('REPRO R2: the advertised zero-request warm Home load refetches with a moving
 it('REPRO R2 DOM: Home loaded marker lets wiped tasks stay absent on return',async()=>{
   harness.state.rows['table:chapter_tasks']=[{id:'task-clock',title:'Keep this task',status:'in_progress',assignee_id:'member-1',created_at:new Date().toISOString()}];
   render(<App/>);await screen.findByRole('heading',{name:/Darnell/});
-  expect(await screen.findByText('Keep this task')).toBeInTheDocument();
+  // Ledger 1369: the Home board is drawn in stages (HomeBoard.jsx: a still
+  // board, then the interactive one), each replacing the board's elements, so
+  // a row found a moment earlier can be detached by the check. Look the row up
+  // again at the check, until the board has settled with it.
+  await waitFor(()=>expect(screen.getByText('Keep this task')).toBeInTheDocument());
   await navigate('/m/rights');await waitFor(()=>expect(document.querySelector('.view-loading')).toBeNull());
   const count=harness.state.operations.length;
   await navigate('/m');await screen.findByRole('heading',{name:/Darnell/});
@@ -85,12 +101,13 @@ it('REPRO R2 DOM: Home loaded marker lets wiped tasks stay absent on return',asy
 });
 
 it('REPRO R2: returning to an in-flight Messages route before an older request finishes strands it idle',async()=>{
-  harness.state.rows['table:member_conversations']=[{id:'pending-thread',title:'Pending conversation',initials:'PC'}];
+  harness.state.rows['table:member_conversation_summaries']=[{conversation_id:'pending-thread',unread_count:0}];
+  harness.state.rows['table:member_conversations']=[{id:'pending-thread',user_id:'member-1',updated_at:'2026-09-06T00:00:00Z',title:'Pending conversation',initials:'PC'}];
   render(<App/>);await screen.findByRole('heading',{name:/Darnell/});
   harness.state.delay='table:member_conversations';await navigate('/m/messages');
   await waitFor(()=>expect(harness.state.pending.length).toBeGreaterThan(0));
   await navigate('/m/rights');
-  await screen.findByRole('heading',{name:/^(Learn|Know your rights)$/,level:1});
+  await screen.findByRole('heading',{name:'Organizing rights',level:1});
   // Return while the original read is still held: Rights has its own data,
   // and Messages must join the pending read instead of getting stranded.
   await navigate('/m/messages');
@@ -119,7 +136,7 @@ it('REPRO R2: reconnect refresh wipes loaded Compass history without reloading o
  expect(screen.queryByRole('button',{name:'Prior saved question'})).toBeInTheDocument();
  expect(harness.state.operations.filter(x=>x==='table:member_guide_threads')).toHaveLength(count);
 });
-it('real cold App settles at 20 reads and first SUBSCRIBED at 22',async()=>{
+it('real cold App settles at 19 reads and first SUBSCRIBED at 21',async()=>{
  render(<App/>);await screen.findByRole('heading',{name:/Darnell/});
  await waitFor(()=>expect(document.querySelector('.view-loading')).toBeNull());
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,100));});
@@ -140,7 +157,8 @@ it('real cold App settles at 20 reads and first SUBSCRIBED at 22',async()=>{
  // 31 -> 19: the plain cold-Home table reads arrive in one
  // get_member_home_bootstrap call (the merged session loader). 19 -> 20: Home
  // counts open organization surveys from get_member_engagement_snapshot.
- expect(bootCount).toBe(20);
+ // 20 -> 19: the retired reward reads left with the reward economy.
+ expect(bootCount).toBe(19);
  expect(harness.state.operations.filter(resource=>resource==='rpc:get_member_home_bootstrap')).toHaveLength(1);
  for(const retired of ['table:member_point_rules','table:member_reward_tiers','rpc:get_member_reward_effects','rpc:get_reward_cross_chapter_cards','table:member_point_events','table:member_action_log']) expect(harness.state.operations).not.toContain(retired);
  expect(harness.state.operations.filter(resource=>resource==='rpc:get_my_legal_acceptance_state')).toHaveLength(1);
@@ -150,7 +168,7 @@ it('real cold App settles at 20 reads and first SUBSCRIBED at 22',async()=>{
  expect(harness.state.maximumActive).toBeLessThanOrEqual(MEMBER_REQUEST_CONCURRENCY+1);
  expect(harness.state.operations.filter(resource=>resource==='table:member_profiles')).toHaveLength(1);
  await act(async()=>{harness.state.subscriptions[0]('SUBSCRIBED');await new Promise(resolve=>setTimeout(resolve,100));});
- expect(harness.state.operations.length).toBe(22);
+ expect(harness.state.operations.length).toBe(21);
  process.stdout.write(JSON.stringify({bootCount,afterSubscribed:harness.state.operations.length,maximumActive:harness.state.maximumActive})+'\n');
 });
 it('REPRO R2: delayed mutation refresh for old Home route strands the current Rights route',async()=>{

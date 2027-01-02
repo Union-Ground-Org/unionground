@@ -9,7 +9,7 @@ import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 // Every answer that is not a fresh read (a missing backend, a failed read)
 // names none, so a held section can never show by mistake. Publishable key
 // only: no account, no organization and no service role.
-export const PUBLIC_SECTIONS = Object.freeze(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d"]);
+export const PUBLIC_SECTIONS = Object.freeze(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d", "catalog_fillable_forms_public"]);
 
 const NONE = Object.freeze({ released: [] });
 

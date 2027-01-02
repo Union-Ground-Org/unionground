@@ -6,7 +6,6 @@
 // and decides what a line, a banner and a badge say. The server stays the
 // authority: a line offered Undo here can still be refused, and the refusal's
 // reason is shown on that line.
-import { dateTimeFormatCore } from "../../lib/i18n/format.js";
 
 /**
  * @typedef {object} LearningPeriod
@@ -89,31 +88,6 @@ export function periodPhase(period, now = Date.now()) {
   const end = time(period.endAt);
   if (period.running && end !== null && now < end) return "running";
   return "ended";
-}
-
-// "Tuesday, November 17 at 9:14 AM ET". The end is an Eastern instant
-// (#7649, #7654, #7661), not the device zone. Intl applies New York's
-// standard or daylight offset for that date. The label is the literal ET.
-// src/lib/easternTimestamp.js is still on open PR #7652, so the zone and
-// the label are inlined here with the same America/New_York option and the
-// same trailing ET. An explicit non-Eastern zone stays unlabeled.
-const EASTERN_TIME_ZONE = "America/New_York";
-
-/**
- * @param {string | null | undefined} value
- * @param {string} lang
- * @param {(key: string, vars?: Record<string, string | number>) => string} t
- * @param {string} [timeZone]
- * @returns {string}
- */
-export function formatPeriodWhen(value, lang, t, timeZone = EASTERN_TIME_ZONE) {
-  const at = time(value);
-  if (at === null) return "";
-  const date = new Date(at);
-  const day = dateTimeFormatCore(lang, { weekday: "long", month: "long", day: "numeric", timeZone }).format(date);
-  const clock = dateTimeFormatCore(lang, { hour: "numeric", minute: "2-digit", timeZone }).format(date);
-  const labeled = timeZone === EASTERN_TIME_ZONE ? `${clock} ET` : clock;
-  return t("learningPeriod.when", { day, time: labeled });
 }
 
 /**
@@ -211,6 +185,7 @@ export const PERMANENT_STATUS = Object.freeze({
   retaliation_report_withdraw: "kept",
   retaliation_pattern_note: "kept",
   digital_action_leave: "kept",
+  scheduled_message_update: "kept",
 });
 
 function permanentStatus(kind) {
@@ -306,6 +281,9 @@ export function undoRefusalReason(error) {
   if (message.includes("changed since your practice action")) return "learningPeriod.reason.changed";
   if (message.includes("learning entry changed")) return "learningPeriod.reason.stale";
   if (message.includes("learning period has ended")) return "learningPeriod.reason.ended";
+  // Undoing a practice
+  // Admin grant can hit the chapter last-Admin guard.
+  if (message.includes("cannot remove the last chapter admin")) return "learningPeriod.reason.lastChapterAdmin";
   if (message.includes("no longer be undone") || message.includes("handler unavailable")) return "learningPeriod.reason.noLonger";
   if (message.includes("not found") || code === "P0002") return "learningPeriod.reason.noLonger";
   if (code === "42501" || message.includes("legal hold") || message.includes("permission")) return "learningPeriod.reason.notAllowed";

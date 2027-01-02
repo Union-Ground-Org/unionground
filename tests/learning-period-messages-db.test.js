@@ -118,7 +118,10 @@ describe("learning period messages migration (offline)", () => {
     // Otherwise the body 20261104111500 installed.
     const strip = (text) => stripComments(text).replace(/^create (or replace )?function/, "").replace(/\s+/g, " ");
     // 20261106220000 moved its refusals from 40001 to PT409 (PostgREST 14 retries 40001).
-    expect(strip(latest).replace(strip(guard), "and u.created_at >= invitation_row.created_at").replaceAll("errcode = 'PT409'", "errcode = '40001'"))
+    // #14661 (20261218286000) adds only the Advisor clause to the 'check' step.
+    const advisor = " or (invitation_row.kind = 'provision' and (invitation_row.initial_role is null or invitation_row.initial_role in ('steward','coordinator','advisor')) and private.advisor_reaches_chapter(invitation_row.chapter_id))";
+    expect(strip(latest)).toContain(advisor);
+    expect(strip(latest).replace(advisor, "").replace(strip(guard), "and u.created_at >= invitation_row.created_at").replaceAll("errcode = 'PT409'", "errcode = '40001'"))
       .toBe(strip(source(name)));
   });
 
@@ -197,8 +200,7 @@ live("learning period messages on a disposable database", () => {
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [org.id, org.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98317)", [org.chapter, org.id]);
     world = { org, admin: await person(org, "admin"), steward: await person(org, "steward"), member: await person(org, "member") };
-    // 20261112-0032, an owner decision:
-    // retain the old broad-grant positive controls through the real backfill.
+    // Retain the old broad-grant positive controls through the real backfill.
     await migrateLegacyStewardFixtures(c);
     world.conversation = (await q(`insert into public.member_conversations(user_id, title, steward_user_id, organization_id)
       values ($1, 'Proof conversation', $2, $3) returning id`, [world.member.id, world.steward.id, org.id]))[0].id;
@@ -332,17 +334,18 @@ live("learning period messages on a disposable database", () => {
     if (left.length) expect(left[0].redaction_reason).toBe("account_closed");
   });
 
-  it("removes a message outside a period, and staff removal during it, at once", async () => {
+  it("removes a message outside a period at once, and refuses staff removal during it (#12620)", async () => {
     await send(world.member, "No period marker-g77");
     const id = await sentId("No period marker-g77");
     expect(await one("select public.redact_member_message($1) as r", [id], world.member)).toMatchObject({ redacted: true });
     await start();
     await send(world.member, "Staff removes marker-h88");
     const staffTarget = await sentId("Staff removes marker-h88");
-    expect(await one("select public.redact_member_message($1) as r", [staffTarget], world.steward)).toMatchObject({ redacted: true, reasonCode: "staff_removed" });
-    expect((await q("select body, learning_removal_held_at from public.member_messages where id = $1", [staffTarget]))[0]).toEqual({ body: "", learning_removal_held_at: null });
-    const [entry] = await entries("public.member_messages", staffTarget).then((rows) => rows.filter((e) => e.action_kind === "message_remove"));
-    expect(entry).toMatchObject({ state: "kept", actor_user_id: world.steward.id, before_image: null });
+    // Only members remove messages, and only their own: staff no longer remove
+    // a member's message, held or not, and nothing is journalled.
+    expect(await call("select public.redact_member_message($1) as r", [staffTarget], world.steward)).toMatchObject({ ok: false, code: "42501", message: "not permitted" });
+    expect((await q("select body, learning_removal_held_at from public.member_messages where id = $1", [staffTarget]))[0]).toEqual({ body: "Staff removes marker-h88", learning_removal_held_at: null });
+    expect((await entries("public.member_messages", staffTarget)).filter((e) => e.action_kind === "message_remove")).toEqual([]);
   });
 
   it("never alters a delivery row: notices of a sent message stay as sent through removal and undo", async () => {
@@ -373,6 +376,161 @@ live("learning period messages on a disposable database", () => {
     expect(await bodyCopies("marker-k11")).toMatchObject({ journal: 0, ledger: 0 });
   });
 
+  // #15782: a send under a key marks its own row afterwards. That is no second
+  // practice action, and it must not look like a later change to Undo.
+  it("journals a send and a scheduled message under a key once, and undoes the scheduled one", async () => {
+    await start();
+    const key = randomUUID();
+    const sent = await one("select public.send_member_message($1, 'Keyed marker-m13', $2::uuid) as r", [world.conversation, key], world.member);
+    expect(await entries("public.member_messages", sent.messageId)).toHaveLength(1);
+    const plan = [world.conversation, randomUUID()];
+    const scheduled = await one("select public.schedule_member_message($1, 'Keyed marker-n14', date_trunc('day', now()) + interval '3 days', $2::uuid) as r", plan, world.member);
+    const again = await one("select public.schedule_member_message($1, 'Keyed marker-n14', date_trunc('day', now()) + interval '3 days', $2::uuid) as r", plan, world.member);
+    expect(again.id).toBe(scheduled.id);
+    const [create, ...more] = await entries("public.member_scheduled_messages", scheduled.id);
+    expect(more).toEqual([]);
+    expect(create).toMatchObject({ action_kind: "scheduled_message_create", state: "active" });
+    expect(await undo(world.member, create.id)).toMatchObject({ ok: true });
+    expect((await q("select status from public.member_scheduled_messages where id = $1", [scheduled.id]))[0].status).toBe("cancelled");
+  });
+
+  const table = "public.member_scheduled_messages";
+  const schedule = (actor) => one("select public.schedule_member_message($1,'first-1813',now()+interval '1 day')", [world.conversation], actor);
+  const change = (actor, id, days) => call("select public.update_scheduled_member_message($1,'edited-1813',now()+make_interval(days=>$2))", [id, days], actor);
+  const current = async (id) => (await q(`select status,body,scheduled_for=now()+interval '3 days' as latest
+    from public.member_scheduled_messages where id=$1`, [id]))[0];
+
+  it("scheduling again after Undo creates a new target, never a second create on the cancelled row", async () => {
+    await start();
+    const { member } = world;
+    const first = await schedule(member);
+    expect(await change(member, first.id, 3)).toMatchObject({ ok: true });
+    const [create] = await entries(table, first.id);
+    expect(await undo(member, create.id)).toMatchObject({ ok: true });
+    expect(await change(member, first.id, 2)).toMatchObject({ ok: false, code: "22023" });
+    const second = await schedule(member);
+    expect(second.id).not.toBe(first.id);
+    expect(await current(first.id)).toMatchObject({ status: "cancelled", latest: true });
+    expect(await q(`select target_id, state from private.learning_action_journal
+      where target_table=$1 and target_id=any($2::text[]) and action_kind='scheduled_message_create'
+      order by created_at,id`, [table, [first.id, second.id]])).toEqual([
+      { target_id: first.id, state: "undone" }, { target_id: second.id, state: "active" },
+    ]);
+    const [again] = await entries(table, second.id);
+    expect(await undo(member, again.id)).toMatchObject({ ok: true });
+  });
+
+  it("checks a forced duplicate create as an Undo chain, without partially undoing it", async () => {
+    await start();
+    const { member } = world;
+    const { id } = await schedule(member);
+    const [original] = await entries(table, id);
+    // Only the fixture can duplicate a create. Keep the same target, actor,
+    // period and fingerprint, and give the copy an unambiguous later order.
+    const [copy] = await q(`insert into private.learning_action_journal
+      (organization_id, period_id, actor_user_id, action_kind, target_table, target_id,
+       after_fingerprint, before_image, created_at)
+      select organization_id, period_id, actor_user_id, action_kind, target_table, target_id,
+        after_fingerprint, before_image, created_at + interval '1 microsecond'
+      from private.learning_action_journal where id=$1 returning id`, [original.id]);
+    expect(await change(member, id, 3)).toMatchObject({ ok: true });
+    const active = await q(`select id from private.learning_action_journal
+      where target_table=$1 and target_id=$2 and action_kind='scheduled_message_create'
+        and state='active' and schedule_expected_at=now()+interval '3 days' order by created_at`, [table, id]);
+    expect(active).toEqual([{ id: original.id }, copy]);
+    await one("select public.cancel_scheduled_member_message($1)", [id], member);
+    const cancel = (await entries(table, id)).find((e) => e.action_kind === "scheduled_message_cancel");
+    expect(await undo(member, cancel.id)).toMatchObject({ ok: true });
+    const before = await entries(table, id);
+    // The later create projects a missing row for the earlier one. This
+    // conflicts with the earlier pending fingerprint, not SQL cardinality.
+    expect(await undo(member, original.id)).toMatchObject({ ok: false, code: "PT409", message: "this has changed since your practice action" });
+    expect(await entries(table, id)).toEqual(before);
+    expect(await current(id)).toMatchObject({ status: "pending", latest: true });
+    expect(await undo(member, copy.id)).toMatchObject({ ok: true });
+    expect(await current(id)).toMatchObject({ status: "cancelled", latest: true });
+  });
+
+  it.each(["early", "scheduled"])("clears both reschedule timestamps on %s period close", async (mode) => {
+    const { periodId } = await start();
+    const { id } = await schedule(world.member);
+    expect(await change(world.member, id, 3)).toMatchObject({ ok: true });
+    const continuity = () => q(`select state, schedule_original_at is not null as original,
+      schedule_expected_at is not null as expected from private.learning_action_journal
+      where period_id=$1 and target_id=$2 and action_kind='scheduled_message_create'`, [periodId, id]);
+    expect(await continuity()).toEqual([{ state: "active", original: true, expected: true }]);
+    if (mode === "early") {
+      await endEarly();
+    } else {
+      // Move only the disposable period's clock, then use the real scheduler.
+      await q("alter table private.organization_learning_periods disable trigger b10_learning_period_guard");
+      await q(`update private.organization_learning_periods set starts_at=starts_at-interval '360 hours',
+        ends_at=ends_at-interval '360 hours' where id=$1`, [periodId]);
+      await q("alter table private.organization_learning_periods enable trigger b10_learning_period_guard");
+      await asService("select public.run_learning_period_end_job()");
+    }
+    expect(await continuity()).toEqual([{ state: "kept", original: false, expected: false }]);
+    expect(await current(id)).toMatchObject({ status: "pending", latest: true });
+  });
+
+  it.each(["member", "steward"])("cancels the current %s schedule after repeated kept edits (1813)", async (role) => {
+    await start();
+    const actor = world[role];
+    const { id } = await schedule(actor);
+    const [initial] = await entries(table, id);
+    for (const days of [1, 2, 3]) expect(await change(actor, id, days)).toMatchObject({ ok: true });
+    const history = await one("select public.list_my_learning_history()", [], actor);
+    const mine = history.entries.filter((e) => e.targetId === id);
+    const create = mine.find((e) => e.actionKind === "scheduled_message_create");
+    expect(create).toMatchObject({ id: initial.id, undoable: true });
+    expect(mine.filter((e) => e.actionKind === "scheduled_message_update" && e.state === "kept" && !e.undoable)).toHaveLength(3);
+    expect(await undo(actor, create.id, create.version)).toMatchObject({ ok: true });
+    expect(await current(id)).toEqual({ status: "cancelled", body: "edited-1813", latest: true });
+    expect((await entries(table, id))[0]).toMatchObject({ state: "undone", after_fingerprint: initial.after_fingerprint });
+    expect(await one("select public.undo_my_learning_action($1,2)", [create.id], actor)).toMatchObject({ status: "already_undone" });
+    for (const marker of ["first-1813", "edited-1813"]) expect(await bodyCopies(marker)).toMatchObject({ journal: 0, ledger: 0, events: 0 });
+  });
+
+  it("keeps cancellation reversible separately or in the create chain after rescheduling", async () => {
+    await start();
+    for (const separate of [true, false]) {
+      const { member } = world;
+      const { id } = await schedule(member);
+      expect(await change(member, id, 3)).toMatchObject({ ok: true });
+      await one("select public.cancel_scheduled_member_message($1)", [id], member);
+      const [create, , cancel] = await entries(table, id);
+      if (separate) {
+        expect(await undo(member, cancel.id)).toMatchObject({ ok: true });
+        expect(await current(id)).toMatchObject({ status: "pending", latest: true });
+      }
+      expect(await undo(member, create.id)).toMatchObject({ ok: true });
+      expect(await current(id)).toMatchObject({ status: "cancelled", latest: true });
+    }
+  });
+
+  it("does not adopt earlier schedules, other actors' edits or unverified time changes", async () => {
+    const { member, steward } = world;
+    const old = await schedule(member);
+    await start();
+    expect(await change(member, old.id, 3)).toMatchObject({ ok: true });
+    expect((await entries(table, old.id)).map((e) => e.state)).toEqual(["kept"]);
+    const { id } = await schedule(member);
+    const [entry] = await entries(table, id);
+    expect(await change(steward, id, 3)).toMatchObject({ ok: false, code: "22023" });
+    expect(await entries(table, id)).toEqual([entry]);
+    await q("update public.member_scheduled_messages set scheduled_for=now()+interval '2 days' where id=$1", [id]);
+    expect(await change(member, id, 3)).toMatchObject({ ok: true });
+    expect(await undo(member, entry.id)).toMatchObject({ ok: false, code: "PT409" });
+    expect(await current(id)).toMatchObject({ status: "pending", latest: true });
+    expect((await entries(table, id))[0]).toEqual(entry);
+    const valid = await schedule(member);
+    expect(await change(member, valid.id, 3)).toMatchObject({ ok: true });
+    await endEarly();
+    expect(await undo(member, (await entries(table, valid.id))[0].id)).toMatchObject({ ok: false });
+    expect(await current(valid.id)).toMatchObject({ status: "pending", latest: true });
+    expect(await q("select 1 from private.learning_action_journal where organization_id=$1 and schedule_expected_at is not null", [world.org.id])).toEqual([]);
+  });
+
   it("undoes reactions and saves, both ways", async () => {
     await start();
     await send(world.member, "React to me");
@@ -386,6 +544,39 @@ live("learning period messages on a disposable database", () => {
     const unsave = (await entries("public.member_saved_messages", saved.id)).find((e) => e.action_kind === "message_unsave");
     expect(await undo(world.member, unsave.id)).toMatchObject({ ok: true });
     expect((await q("select owner_id from public.member_saved_messages where id = $1", [saved.id]))[0].owner_id).toBe(world.member.id);
+  });
+
+  it("replays a personal create after restart without a second reminder or learning action", async () => {
+    await start();
+    const { member, steward } = world;
+    const when = new Date(Date.now() + 86_400_000).toISOString();
+    const create = (user, title = "Check", note = "", repeat = "none", at = when, zone = "America/New_York") =>
+      one("select public.save_personal_reminder(null,$1,$2,$3,$4,$5)", [title, note, at, repeat, zone], user);
+    const original = await create(member);
+    // Lost response: another session has no local key, no id and an empty preflight.
+    const restarted = { ...member, session: randomUUID() };
+    await q("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [restarted.session, member.id]);
+    expect(await create(restarted, " Check ")).toEqual(original);
+    expect(await entries("public.member_message_reminders", original.id)).toMatchObject([{ action_kind: "message_reminder_set" }]);
+    expect(await q("select id from public.member_message_reminders where owner_id=$1", [member.id])).toEqual([{ id: original.id }]);
+    expect((await create(steward)).id).not.toBe(original.id);
+    expect((await create(member, "Check", "different note")).id).not.toBe(original.id);
+    expect((await create(member, "Check", "", "weekly")).id).not.toBe(original.id);
+    expect((await create(member, "Check", "", "none", when, "Europe/London")).id).not.toBe(original.id);
+    expect((await create(member, "Check", "", "none", new Date(Date.parse(when) + 1))).id).not.toBe(original.id);
+    await one("select public.cancel_personal_reminder($1)", [original.id], member);
+    expect((await create(member)).id).not.toBe(original.id);
+  });
+
+  it("returns the original operation at the personal reminder limit but refuses a new one", async () => {
+    const save = "select public.save_personal_reminder(null,$1,'',now()+interval '1 day','none','UTC')";
+    const original = await one(save, ["Check"], world.member);
+    await q(`insert into public.member_message_reminders
+      (owner_id, source_kind, title, note, remind_at, status, repeat_rule, audience, time_zone)
+      select $1, 'personal', 'Other ' || i, '', now()+interval '1 day', 'scheduled', 'none', 'me', 'UTC'
+      from generate_series(1,199) i`, [world.member.id]);
+    expect(await one(save, ["Check"], world.member)).toEqual(original);
+    expect(await call(save, ["Other"], world.member)).toMatchObject({ ok: false, code: "54000" });
   });
 
   it("undoes a reminder you set, and a reminder change", async () => {

@@ -22,6 +22,8 @@ export const csvExportsCatalogue = {
     "csvExports.sourceAsOf": "Source as of",
     "csvExports.active": "active",
     "csvExports.resolved": "resolved",
+    "csvExports.dateUnread": "The date could not be read",
+    "csvExports.stepDatesUnread": "{date} (an earlier step date may exist; the step dates could not be read)",
   },
   es: {
     "csvExports.key": "clave",
@@ -45,5 +47,7 @@ export const csvExportsCatalogue = {
     "csvExports.sourceAsOf": "Fuente al",
     "csvExports.active": "Activo",
     "csvExports.resolved": "Resuelto",
+    "csvExports.dateUnread": "No se pudo leer la fecha",
+    "csvExports.stepDatesUnread": "{date} (puede haber una fecha de paso anterior; no se pudieron leer las fechas de los pasos)",
   },
 };

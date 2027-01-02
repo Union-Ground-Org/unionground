@@ -34,6 +34,15 @@ describe('Statistics issue figures follow the website rule (#9533)', () => {
     expect(analyticsCaseFigures({ caseGroups: 3, openCases: null, resolvedCases: null, casesSuppressed: true, publishedChapterTotalsIncomplete: true }).missing).toBe(CASES_INCOMPLETE);
   });
 
+  // #15801: the shared overview now hides a total that would count a chapter's
+  // hidden figure as zero; the phone says why, as the website does.
+  it('says why when a campaign figure the server held back hides a total', () => {
+    expect(analyticsCaseFigures({ caseGroups: 2, openCases: null, resolvedCases: null, resolutionRate: null, casesSuppressed: false }))
+      .toEqual({ openCases: null, resolvedCases: null, resolutionRate: null, scope: null, missing: CASES_INCOMPLETE });
+    expect(analyticsCaseFigures({ caseGroups: 2, openCases: 40, resolvedCases: null, resolutionRate: null, casesSuppressed: false }))
+      .toEqual({ openCases: 40, resolvedCases: null, resolutionRate: null, scope: null, missing: CASES_INCOMPLETE });
+  });
+
   it('answers no figures for a missing overview', () => {
     expect(analyticsCaseFigures(null)).toEqual({ openCases: null, resolvedCases: null, resolutionRate: null, scope: null, missing: null });
   });

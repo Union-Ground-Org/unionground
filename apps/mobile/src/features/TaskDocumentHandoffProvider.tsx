@@ -3,33 +3,39 @@ import { useIsFocused } from 'expo-router';
 
 import { canOpenFeature } from '../lib/featureCatalog';
 import { sessionIDFromAccessToken } from '../lib/sessionLineage';
-import { registerTaskAttachmentOwner, TaskCameraPermissionError, TaskDocumentHandoff, type TaskDocumentPhase } from '../lib/taskDocumentHandoff';
+import { registerTaskAttachmentOwner, taskAttachmentIdentity, TaskCameraPermissionError, TaskDocumentHandoff, type TaskDocumentPhase } from '../lib/taskDocumentHandoff';
 import { captureAuthorizedScan, cleanupAttachmentCandidate, pickAuthorizedDocument, type AttachmentCandidate } from '../services/attachments';
+import type { HeldStagedSelection } from '../components/AttachmentPanel';
 import { recordLifecycleEvent } from '../services/lifecycleDiagnostics';
 import { useApp } from '../state/AppProvider';
 
+type Store = TaskDocumentHandoff<AttachmentCandidate, HeldStagedSelection>;
 const TaskDocumentContext = createContext<{
-  store: TaskDocumentHandoff<AttachmentCandidate>;
+  store: Store;
   active: boolean;
 } | null>(null);
 
 /** Remains mounted above FeatureScreen's fail-closed bootstrap/role branches. */
 export function TaskDocumentHandoffProvider({ children }: PropsWithChildren) {
-  const { session, mode, privacyCovered, locked, dashboard, chapterMemberships, chapterRoles, organizationRoles } = useApp();
+  const { session, mode, privacyCovered, locked, dashboard, chapterMemberships, chapterRoles, organizationRoles, organizationID } = useApp();
   const focused = useIsFocused();
-  const [store] = useState(() => new TaskDocumentHandoff<AttachmentCandidate>(cleanupAttachmentCandidate, recordLifecycleEvent));
+  const [store] = useState<Store>(() => new TaskDocumentHandoff<AttachmentCandidate, HeldStagedSelection>(cleanupAttachmentCandidate, recordLifecycleEvent));
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const sessionID = session ? sessionIDFromAccessToken(session.access_token) : null;
-  const identity = session && sessionID ? `${session.user.id}:${sessionID}` : null;
-  const chapterID = chapterMemberships.find((entry) => entry.selected)?.chapterID
+  const identity = session && sessionID ? taskAttachmentIdentity(session.user.id, sessionID) : null;
+  const selectedChapter = chapterMemberships.find((entry) => entry.selected)?.chapterID
     ?? dashboard?.member.chapterID ?? null;
+  // The scope a held file belongs to: the organization and the chapter
+  // together, and the role set. A confirmed change of either releases it.
+  const chapterID = selectedChapter ? `${organizationID ?? ''}:${selectedChapter}` : null;
+  const roles = JSON.stringify([[...(chapterRoles ?? [])].sort(), [...(organizationRoles ?? [])].sort()]);
   const phase: TaskDocumentPhase = !focused || !identity || mode === 'signedOut' || mode === 'mfaRequired' || mode === 'preview'
     ? 'denied'
     : mode === 'booting' || privacyCovered || locked
       ? 'checking'
-      : canOpenFeature(mode, 'tasks', null, chapterRoles, organizationRoles) ? 'authorized' : 'denied';
+      : canOpenFeature(mode, 'tasks', chapterRoles, organizationRoles) ? 'authorized' : 'denied';
 
-  useEffect(() => { store.observe(identity, chapterID, phase); }, [store, identity, chapterID, phase]);
+  useEffect(() => { store.observe(identity, chapterID, phase, roles); }, [store, identity, chapterID, phase, roles]);
   useEffect(() => {
     const unregister = registerTaskAttachmentOwner(store);
     return () => { store.dispose(); unregister(); };
@@ -44,7 +50,7 @@ export function TaskDocumentHandoffProvider({ children }: PropsWithChildren) {
 export function useTaskDocumentHandoff() {
   const context = useContext(TaskDocumentContext);
   // A fallback is used only when a feature is embedded outside its routed host.
-  const [fallback] = useState(() => new TaskDocumentHandoff<AttachmentCandidate>(cleanupAttachmentCandidate, recordLifecycleEvent));
+  const [fallback] = useState<Store>(() => new TaskDocumentHandoff<AttachmentCandidate, HeldStagedSelection>(cleanupAttachmentCandidate, recordLifecycleEvent));
   const store = context?.store ?? fallback;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const active = context?.active === true;
@@ -56,6 +62,7 @@ export function useTaskDocumentHandoff() {
     failed: active && snapshot.failed,
     failure: active ? snapshot.failure : null,
     discardedKind: active ? snapshot.discardedKind : null,
+    heldTaskIDs: active ? snapshot.heldTaskIDs : [],
     store,
     scan: (taskID: string) => {
       if (!active) return;

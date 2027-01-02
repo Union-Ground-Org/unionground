@@ -5,13 +5,17 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { loadLanguage } from "../src/lib/i18n.js";
 import { MemberActionExample } from "./fixtures/member-actions-browser.jsx";
 import { StaffFeatureGuide } from "../src/features/onboardingGuideEngine/StaffGuides.jsx";
 import { OrgStartGuide } from "../src/features/onboardingGuideEngine/OrgStartGuide.jsx";
 import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 
+// Record #13528 area 3 moved the guide card's buttons and the dialog buttons
+// to button system B (one 10px shape); the page actions below keep the pill
+// until their own areas.
 const actions = [
-  ".member-guide-card__primary", ".member-guide-card__quiet", ".home-steward__org", ".home-steward__contact", ".home-steward__channel",
+  ".home-steward__org", ".home-steward__contact", ".home-steward__channel",
   ".home-takeover__open", ".home-takeover__read", ".what-matters__action",
   ".home-vote-hero__cta", ".home-vote-hero__later", ".home-vote__cta", ".home-vote__alt",
   ".home-action-row__cta", ".home-allevents", ".voting-btn", ".voting-hero__approve",
@@ -39,13 +43,13 @@ afterAll(async () => {
   if (process.env.MEMBER_ACTION_EVIDENCE) await writeFile(join(process.env.MEMBER_ACTION_EVIDENCE, "measurements.json"), JSON.stringify(receipts, null, 2));
 });
 
-async function open(page, view, width) {
+async function open(page, view, width, lang = "en") {
   // Measure the real rendered views with runtime CSS and the shipped fonts.
   // Static rendering isolates this CSS regression from Vite's module startup;
   // the browser fixture and mounted callback test cover the interactive path.
-  const html = renderToString(<LanguageProvider lang="en"><MemberActionExample view={view} desktop={width >= 1000}/></LanguageProvider>);
+  const html = renderToString(<LanguageProvider lang={lang}><MemberActionExample view={view} desktop={width >= 1000}/></LanguageProvider>);
   await page.route("**/*", (route) => route.abort());
-  await page.setContent(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${html}</body></html>`);
+  await page.setContent(`<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${html}</body></html>`);
   await page.addStyleTag({ content: css });
   await page.evaluate(() => document.fonts.ready);
 }
@@ -67,7 +71,7 @@ async function compareBeforeMemberRules(page, html, selector, properties) {
     for (const sheet of document.styleSheets) {
       for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
         const selector = sheet.cssRules[i].selectorText || "";
-        if (selector.includes(".member-guide-card__primary") && selector.includes(".inbox-screen .dialog-primary")) {
+        if (selector.includes(".onboarding-hud__cta") && selector.includes(".inbox-send")) {
           sheet.deleteRule(i);
           count++;
         }
@@ -75,7 +79,9 @@ async function compareBeforeMemberRules(page, html, selector, properties) {
     }
     return count;
   });
-  expect(removed).toBe(2);
+  // #7967's two shared rules, plus record #13528 area 4's seven, which name
+  // the same member actions for button system B.
+  expect(removed).toBe(9);
   return { current, before: await measure() };
 }
 
@@ -123,8 +129,8 @@ it("preserves the static SAMPLE receipt and disabled or busy cursors", async () 
       const style = getComputedStyle(node);
       return { minHeight: style.minHeight, radius: style.borderRadius, background: style.backgroundColor };
     });
-    expect(receipt).toEqual({ minHeight: "42px", radius: "99px", background: "rgb(255, 255, 255)" });
-    expect(await page.locator("a.voting-voted__verify").evaluate((node) => getComputedStyle(node).borderRadius)).toBe("999px");
+    expect(receipt).toEqual({ minHeight: "44px", radius: "99px", background: "rgb(255, 255, 255)" });
+    expect(await page.locator("a.voting-voted__verify").evaluate((node) => getComputedStyle(node).borderRadius)).toBe("10px");
   } finally { await page.close(); }
 }, 60_000);
 
@@ -147,10 +153,11 @@ describe.each(["home", "voting", "cases", "messages"])("%s member actions", (vie
           });
         });
         receipts.push({ view, width, colorScheme, measured });
-        expect(measured.length).toBeGreaterThan(2);
+        expect(measured.length).toBeGreaterThan(0);
         for (const button of measured) {
           expect(button.name).not.toBe("");
-          expect(button, button.className).toMatchObject({ radius: "999px", size: "14px" });
+          // Record #13528 area 4: button system B's one 10px shape.
+          expect(button, button.className).toMatchObject({ radius: "10px", size: "14px" });
           expect(button.height, button.name).toBeGreaterThanOrEqual(48);
           expect(button.contrast, button.name).toBeGreaterThanOrEqual(4.5);
         }
@@ -178,11 +185,15 @@ it("keeps the shared ranks usable with keyboard focus, hover, active and disable
       expect(await button.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe("solid");
       await button.hover();
       await page.mouse.down();
-      expect(await button.evaluate((node) => getComputedStyle(node).borderRadius)).toBe("999px");
+      // Button system B's one 10px shape (record #13528 area 3).
+      expect(await button.evaluate((node) => getComputedStyle(node).borderRadius)).toBe("10px");
       await page.mouse.up();
       await button.evaluate((node) => { node.disabled = true; });
       expect(await button.isDisabled()).toBe(true);
       expect(await button.isVisible()).toBe(true);
+      // The shared press rule scales a button to 0.978 with a 100 ms transition;
+      // measure the rest size, not the release still easing back (47.99 under load).
+      await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
       expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(48);
     }
   } finally { await page.close(); }

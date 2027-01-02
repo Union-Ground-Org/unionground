@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 const PREFIX = "f7361000";
@@ -105,6 +106,7 @@ live("list_case_latest_updates evaluates case readability once per requested cas
     await db.query(`insert into public.chapters(id,name,region,is_default,order_index,organization_id,slug)
       select '${PREFIX}-ch-'||n,'Setwise chapter '||n,'scale',false,9700+n,case when n <= 5 then $1::uuid else $2::uuid end,'${PREFIX}-ch-'||n
       from generate_series(1, 6) n`, [orgId, otherOrg]);
+    await openStewardReadingLikeBefore(db, [orgId, otherOrg]);
     const members = `select n from generate_series(1, 46) n union all select n from generate_series(101, ${100 + BULK_MEMBERS}) n`;
     const userSql = `('${PREFIX}-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid`;
     const chapterSql = "case when n between 41 and 46 then 6 else ((n - 1) % 5) + 1 end";
@@ -176,7 +178,7 @@ live("list_case_latest_updates evaluates case readability once per requested cas
         fields.steward ? user(fields.steward) : null, fields.coordinator ? user(fields.coordinator) : null]);
       if (fields.marked) await db.query("insert into private.case_identity_privacy(case_id) values ($1)", [caseId]);
     }
-    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ($1,false)", [chapter(4)]);
+    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [chapter(4)]);
     await db.query(`insert into public.casework_access_grants(id,case_id,organization_id,chapter_id,grantee_user_id,reason,granted_at)
       values (gen_random_uuid(),$1,$2,$3,$4,'Setwise grant',now())`, [id("f7361ca5", 5), orgId, chapter(3), callers.grantedSteward.id]);
 
@@ -220,7 +222,7 @@ live("list_case_latest_updates evaluates case readability once per requested cas
     await db.query("insert into private.member_pin_sessions(session_id,user_id) values ($1,$2)", [callers.pinOwner.session, callers.pinOwner.id]);
     await db.query("analyze public.member_cases, public.member_case_updates, public.member_profiles");
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

@@ -89,14 +89,13 @@ const CHAPTER = "ulp-deadline-proof";
 const CASE_REFERENCE = "ULP-DEADLINE-PROOF";
 const CASE_TITLE = "ULP deadline proof case";
 const COPY = {
-  memberWarning: "A legal filing deadline on your case is approaching",
-  memberUrgent: "A legal filing deadline on your case is days away",
+  // #16888: both member notices carry the same words; copy_key tells them apart.
+  member: "Check your filing date now",
   staffWarning: "An unfair labor practice filing window is closing",
   staffUrgent: "An unfair labor practice filing deadline is days away",
 };
 const COPY_ES = [
-  "Se acerca un plazo legal de presentación en tu caso",
-  "Faltan pocos días para un plazo legal en tu caso",
+  "Revisa ahora tu fecha de presentación",
   "Se está cerrando un plazo para presentar un cargo por práctica laboral injusta",
   "Faltan pocos días para presentar un cargo por práctica laboral injusta",
 ];
@@ -136,7 +135,7 @@ live("ULP filing deadline on a disposable database", () => {
   // Every notice in this proof shares one transaction timestamp, so "new since"
   // is a set difference on ids, never a slice of an ordered list.
   const notices = async (userId) => (await db.query(
-    "select id, title, body, kind from public.member_notifications where user_id = $1 and title = any($2::text[])",
+    "select id, title, body, kind, copy_key from public.member_notifications where user_id = $1 and title = any($2::text[])",
     [userId, [...Object.values(COPY), ...COPY_ES]],
   )).rows;
   const since = async (userId, before) => {
@@ -190,7 +189,7 @@ live("ULP filing deadline on a disposable database", () => {
       [CHAPTER, ID.org],
     );
     // These access-refusal controls exercise the optional assigned-only mode.
-    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false)", [CHAPTER]);
+    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [CHAPTER]);
     for (const [id] of users) {
       await db.query("insert into public.organization_memberships(organization_id, user_id, status) values ($1, $2, 'active')", [ID.org, id]);
       await db.query("insert into public.member_chapter_memberships(user_id, chapter_id, status) values ($1, $2, 'active')", [id, CHAPTER]);
@@ -211,7 +210,7 @@ live("ULP filing deadline on a disposable database", () => {
       );
     }
 
-    //  re-final: committed data gives every steward grant its migration
+    // Committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -343,6 +342,42 @@ live("ULP filing deadline on a disposable database", () => {
     expect(outsiderRows.filter((row) => row.reference.startsWith(CASE_REFERENCE))).toEqual([]);
   });
 
+  it("skips expired resolved cases before limiting staff results but keeps their flag history", async () => {
+    await db.query("savepoint resolved_ulp_dashboard");
+    try {
+      await db.query(
+        "update public.casework_retaliation_flags set status = 'dismissed', note = 'isolated fixture' where organization_id = $1",
+        [ID.org],
+      );
+      await db.query("update public.member_cases set status = 'resolved', step = 'Closed' where id = any($1::uuid[])",
+        [[ID.case, ID.secondCase]]);
+      await db.query(`
+        insert into public.casework_retaliation_flags
+          (case_id, organization_id, chapter_id, source, incident_on, ulp_window_days)
+        values ($1, $4, $5, 'staff', private.eastern_day() - 200, 180),
+               ($2, $4, $5, 'staff', private.eastern_day() - 180, 180),
+               ($3, $4, $5, 'staff', private.eastern_day() - 190, 180)
+      `, [ID.case, ID.secondCase, ID.otherCase, ID.org, CHAPTER]);
+
+      const [{ rows }] = await rpc(ID.steward, "select public.casework_list_ulp_deadlines(2) rows");
+      expect(rows.map((row) => [row.caseId, row.daysLeft])).toEqual([
+        [ID.otherCase, -10],
+        [ID.secondCase, 0],
+      ]);
+      await setSetting("limits.casework.employer_sector", "private");
+      await rpc(ID.steward, "select public.casework_flag_retaliation_incident($1, $2::date, null, 'safety_health')", [ID.secondCase, await daysFromToday(-29)]);
+      const [{ rows: includingSafety }] = await rpc(ID.steward, "select public.casework_list_ulp_deadlines(3) rows");
+      expect(includingSafety[2]).toMatchObject({
+        caseId: ID.secondCase,
+        safetyDeadline: await daysFromToday(1),
+      });
+      const [{ flags }] = await rpc(ID.steward, "select public.casework_list_case_retaliation_flags($1) flags", [ID.case]);
+      expect(flags.flags).toContainEqual(expect.objectContaining({ status: "open", daysLeft: -20 }));
+    } finally {
+      await db.query("rollback to savepoint resolved_ulp_dashboard");
+    }
+  });
+
   it("lists only the selected organization for a staff member with two organization roles", async () => {
     await db.query("savepoint second_ulp_org");
     try {
@@ -444,8 +479,10 @@ live("ULP filing deadline on a disposable database", () => {
     const stewardBefore = await notices(ID.steward);
     await sweep();
     const memberNotices = await since(ID.member, memberBefore);
-    expect(memberNotices).toContainEqual(expect.objectContaining({ title: COPY.memberWarning, kind: "deadlines" }));
-    expect(memberNotices.map((row) => row.title)).not.toContain(COPY.memberUrgent);
+    expect(memberNotices).toContainEqual(expect.objectContaining({
+      title: COPY.member, body: "The date in the case is an estimate and the actual deadline may be earlier.", kind: "deadlines", copy_key: "casework.ulp.member_warning",
+    }));
+    expect(memberNotices.map((row) => row.copy_key)).not.toContain("casework.ulp.member_urgent");
     const stewardNotices = await since(ID.steward, stewardBefore);
     expect(stewardNotices).toContainEqual(expect.objectContaining({ title: COPY.staffWarning, kind: "deadlines" }));
     for (const row of [...memberNotices, ...stewardNotices]) {
@@ -464,7 +501,7 @@ live("ULP filing deadline on a disposable database", () => {
       [ID.case],
     );
     await sweep();
-    expect((await since(ID.member, afterFirst)).map((row) => row.title)).toEqual([COPY.memberUrgent]);
+    expect((await since(ID.member, afterFirst)).map((row) => [row.copy_key, row.title])).toEqual([["casework.ulp.member_urgent", COPY.member]]);
     const afterUrgent = await notices(ID.member);
     await sweep();
     expect(await since(ID.member, afterUrgent)).toEqual([]);
@@ -489,7 +526,8 @@ live("ULP filing deadline on a disposable database", () => {
     // 90-day window, incident 70 days ago -> 20 days left: the member's warning
     // arrives in their language (Spanish), the outsider who lost access gets nothing.
     const spanish = (await db.query(
-      "select title from public.member_notifications where user_id = $1 and title = 'Se acerca un plazo legal de presentación en tu caso'",
+      `select title from public.member_notifications where user_id = $1 and copy_key = 'casework.ulp.member_warning'
+         and title = 'Revisa ahora tu fecha de presentación' and body = 'La fecha en el caso es una estimación y el plazo real puede vencer antes.'`,
       [ID.other],
     )).rows;
     expect(spanish).toHaveLength(1);

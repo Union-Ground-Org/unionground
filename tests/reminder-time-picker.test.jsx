@@ -14,16 +14,18 @@ import {
 } from "../src/features/messaging/actions.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 
 // REQ-UG-CONNECTED-WORKFLOW-SHORTCUTS-20260928. "Remind me…" used to write a
 // reminder 24 hours out on one press. It now opens a chooser: the member picks a
 // future date and time (zone shown), and nothing is written until Set reminder.
-// Vitest pins TZ to UTC, so a datetime-local value and its ISO instant differ
-// only by the trailing ":00.000Z".
+// A reminder is typed on the person's own group clock (#9446), here the one
+// every group starts on: New York, four hours behind UTC on these days, while
+// Vitest pins the browser's zone to UTC.
 
 const NOW = new Date("2026-09-28T12:00:00.000Z");
 const PICK = "2026-09-29T09:30";
-const PICK_ISO = "2026-09-29T09:30:00.000Z";
+const PICK_ISO = "2026-09-29T13:30:00.000Z";
 
 beforeEach(() => {
   // Only Date is faked: timers, microtasks and testing-library polling stay real.
@@ -74,7 +76,7 @@ describe("ReminderTimePicker", () => {
     expect(screen.getByRole("group", { name: "Set a reminder for this message" })).toBeInTheDocument();
     expect(input).toHaveValue("");
     expect(input).toHaveFocus();
-    expect(screen.getByText("Time zone: UTC")).toBeInTheDocument();
+    expect(screen.getByText("Time zone: New York — Eastern Time")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(onConfirm).not.toHaveBeenCalled();
   });
@@ -82,7 +84,7 @@ describe("ReminderTimePicker", () => {
   it("echoes the exact chosen instant with its zone, then confirms it once", () => {
     const { onConfirm, input } = renderPicker();
     fireEvent.change(input, { target: { value: PICK } });
-    expect(screen.getByText(/Reminder for Tuesday, September 29, 2026 at 9:30\sAM UTC/)).toBeInTheDocument();
+    expect(screen.getByText(/Reminder for Tuesday, September 29, 2026 at 9:30\sAM EDT/)).toBeInTheDocument();
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -118,9 +120,9 @@ describe("ReminderTimePicker", () => {
   });
 
   it.each([
-    ["a time that has already passed", "2026-09-28T11:00", "Choose a time at least a minute from now."],
-    ["the current minute", "2026-09-28T12:00", "Choose a time at least a minute from now."],
-    ["a date more than a year away", "2027-09-28T12:00", "Choose a date within the next year."],
+    ["a time that has already passed", "2026-09-28T07:00", "Choose a time at least a minute from now."],
+    ["the current minute", "2026-09-28T08:00", "Choose a time at least a minute from now."],
+    ["a date more than a year away", "2027-09-28T08:00", "Choose a date within the next year."],
   ])("refuses %s as soon as it is entered, and Set reminder cannot send it", (_label, value, message) => {
     const { onConfirm, input } = renderPicker();
     fireEvent.change(input, { target: { value } });
@@ -133,17 +135,17 @@ describe("ReminderTimePicker", () => {
 
   it("accepts the first minute a reminder may fire and the last day it may be set", () => {
     const { onConfirm, input } = renderPicker();
-    fireEvent.change(input, { target: { value: "2026-09-28T12:01" } });
+    fireEvent.change(input, { target: { value: "2026-09-28T08:01" } });
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     expect(onConfirm).toHaveBeenLastCalledWith("2026-09-28T12:01:00.000Z");
-    fireEvent.change(input, { target: { value: "2027-09-27T12:00" } });
+    fireEvent.change(input, { target: { value: "2027-09-27T08:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     expect(onConfirm).toHaveBeenLastCalledWith("2027-09-27T12:00:00.000Z");
   });
 
   it("clears the error once the time is corrected", () => {
     const { onConfirm, input } = renderPicker();
-    fireEvent.change(input, { target: { value: "2026-09-28T11:00" } });
+    fireEvent.change(input, { target: { value: "2026-09-28T07:00" } });
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.change(input, { target: { value: PICK } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -154,7 +156,7 @@ describe("ReminderTimePicker", () => {
 
   it("re-reads the clock at confirm: a chosen time that has since gone by is refused", () => {
     const { onConfirm, input } = renderPicker();
-    fireEvent.change(input, { target: { value: "2026-09-28T12:05" } });
+    fireEvent.change(input, { target: { value: "2026-09-28T08:05" } });
     vi.setSystemTime(new Date("2026-09-28T12:30:00.000Z"));
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     expect(onConfirm).not.toHaveBeenCalled();
@@ -164,12 +166,33 @@ describe("ReminderTimePicker", () => {
   it("offers tomorrow as an optional shortcut that only fills the field", () => {
     const { onConfirm, input } = renderPicker();
     fireEvent.click(screen.getByRole("button", { name: "Tomorrow, same time" }));
-    expect(input).toHaveValue("2026-09-29T12:00");
+    expect(input).toHaveValue("2026-09-29T08:00");
     expect(onConfirm).not.toHaveBeenCalled();
     // The shortcut is a starting point: the member can still edit it.
     fireEvent.change(input, { target: { value: "2026-09-30T08:15" } });
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
-    expect(onConfirm).toHaveBeenCalledWith("2026-09-30T08:15:00.000Z");
+    expect(onConfirm).toHaveBeenCalledWith("2026-09-30T12:15:00.000Z");
+  });
+
+  it("reads the typed time on the person's group clock, and waits while that clock is unknown", () => {
+    const zones = { released: true, organization: { timeZone: "America/New_York" }, chapters: [], units: [], personTimeZone: "Asia/Tokyo" };
+    const onConfirm = vi.fn();
+    const picker = (clock) => <GroupTimeZonesProvider value={{ zones, ...clock }}><ReminderTimePicker onConfirm={onConfirm} onCancel={vi.fn()} /></GroupTimeZonesProvider>;
+    const view = render(picker({ ready: false }));
+    const input = screen.getByLabelText("Reminder date and time");
+    fireEvent.change(input, { target: { value: PICK } });
+    fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByText(/time zone is not available yet/)).toBeInTheDocument();
+    view.rerender(picker({ ready: true }));
+    expect(screen.getByText(/^Time zone: Tokyo — /)).toBeInTheDocument();
+    // Typed before the clock was known: it is looked at again, never taken as is.
+    fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Check the time zone and enter the time again.");
+    fireEvent.change(input, { target: { value: "2026-09-29T09:31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith("2026-09-29T00:31:00.000Z");
   });
 
   it("keeps the confirm control focusable while a request is in flight (record 8435)", async () => {
@@ -216,13 +239,13 @@ describe("ReminderTimePicker", () => {
     const es = catalogue.es;
     render(<LanguageProvider lang="es"><ReminderTimePicker onConfirm={vi.fn()} onCancel={vi.fn()} /></LanguageProvider>);
     expect(screen.getByRole("group", { name: es["inbox.remindPicker.title"] })).toBeInTheDocument();
-    expect(screen.getByText("Zona horaria: UTC")).toBeInTheDocument();
+    expect(screen.getByText(/^Zona horaria: New York — /)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(es["inbox.remindPicker.when"]), { target: { value: PICK } });
     expect(screen.getByText(/Recordatorio para martes, 29 de septiembre de 2026/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: es["inbox.remindPicker.confirm"] })).toBeEnabled();
     expect(screen.getByRole("button", { name: es["inbox.remindPicker.tomorrow"] })).toBeEnabled();
     expect(document.body.textContent ?? "").not.toContain("Set reminder");
-    fireEvent.change(screen.getByLabelText(es["inbox.remindPicker.when"]), { target: { value: "2026-09-28T11:00" } });
+    fireEvent.change(screen.getByLabelText(es["inbox.remindPicker.when"]), { target: { value: "2026-09-28T07:00" } });
     expect(screen.getByRole("alert")).toHaveTextContent(es["inbox.remindPicker.errorPast"]);
   });
 });
@@ -314,7 +337,9 @@ describe("Remind me… on the shared message row", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remind me…" }));
     pickTime(document.body, PICK);
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
-    await waitFor(() => expect(props.onNotice).toHaveBeenCalledWith("Action not confirmed. Try again."));
+    // Tooling ledger 710: the row's own alert says it; the page notice does not repeat it.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Action not confirmed. Try again.");
+    expect(props.onNotice).not.toHaveBeenCalledWith("Action not confirmed. Try again.");
     expect(screen.getByLabelText("Reminder date and time")).toHaveValue(PICK);
     expect(screen.getByRole("button", { name: "Set reminder" })).toBeEnabled();
     expect(props.onMessageChange).not.toHaveBeenCalled();
@@ -332,7 +357,9 @@ describe("Remind me… on the shared message row", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remind me…" }));
     pickTime(document.body, PICK);
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
-    await waitFor(() => expect(props.onNotice).toHaveBeenCalledWith("Action not confirmed. Try again."));
+    // Tooling ledger 710: the row's own alert says it; the page notice does not repeat it.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Action not confirmed. Try again.");
+    expect(props.onNotice).not.toHaveBeenCalledWith("Action not confirmed. Try again.");
     expect(screen.queryByRole("group", { name: "Set a reminder for this message" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remind me…" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load message actions" })).toBeEnabled();

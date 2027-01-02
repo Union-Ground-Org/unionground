@@ -69,7 +69,7 @@ export function ChapterLeadershipRecoveryCard({ api, onOpenSettings = null }) {
       <h3 className="leadership-card__title">{t("leadership.pendingTitle")}</h3>
       <p>{t("leadership.pendingBody", { date: formatDateTimeWithZone(claim.effectiveAt, lang) })}</p>
       <div className="leadership-card__actions">
-        <BusyButton type="button" className="hub2-btn" pending={busy} onClick={() => run(() => api.withdraw(claim.id))}>
+        <BusyButton type="button" className="hub2-btn hub2-btn--destructive" pending={busy} onClick={() => run(() => api.withdraw(claim.id))}>
           {busy ? t("leadership.withdrawing") : t("leadership.withdraw")}
         </BusyButton>
       </div>

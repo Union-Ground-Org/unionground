@@ -8,8 +8,8 @@ const migration = read("supabase/migrations/20260808033000_vp_staff_publishing.s
 const readMigration = read("supabase/migrations/20260808040000_vp_draft_documents_read.sql");
 const contract = JSON.parse(read("scripts/db-contract.json"));
 
-// REQ-UNION-BASE-PRESIDENT-STAFF-PUBLISHING-RLS-20260807: the owner chose to
-// GRANT vp publishing rather than hide the controls, so the contract this
+// REQ-UNION-BASE-PRESIDENT-STAFF-PUBLISHING-RLS-20260807: vp publishing is GRANTED rather than its
+// controls hidden, so the contract this
 // suite pins is "the UI role gate and the database role gate name the same
 // five roles". A migration that drops vp from any of the six policies — or a
 // staffPlanes edit that changes the plane list — must land here first.

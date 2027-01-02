@@ -1,0 +1,15 @@
+{
+  "note": "#15382: the public resources and forms search reads the active published catalog independently of tenant state.",
+  "functions": {
+    "search_union_catalog_documents(p_query text, p_kind text, p_country text, p_state text, p_page integer)": {
+      "reason": "#15382: a first page of U.S. forms. Its published document listings must not change with the caller's organization, chapter, unit, or other tenants' records.",
+      "arguments": {
+        "p_query": null,
+        "p_kind": "form",
+        "p_country": "US",
+        "p_state": null,
+        "p_page": 1
+      }
+    }
+  }
+}

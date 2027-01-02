@@ -10,6 +10,9 @@
 // them into this same shape. This static array is the offline/demo/empty-fetch
 // FALLBACK only, and its data must stay byte-for-byte as seeded (the registry
 // seed and its tests were generated from it).
+import { textInLanguage } from "./bilingualContent.js";
+import { DEFAULT_LANGUAGE } from "./languages.js";
+import { registryTemplateScope } from "./formTemplateScope.js";
 
 // The two FMLA templates ask the identical "continuous or intermittent"
 // question and carry the identical dates step — they were byte-identical
@@ -271,8 +274,8 @@ const pickLang = (pair, lang) => {
   if (pair == null) return "";
   if (typeof pair === "string") return pair;
   if (typeof pair !== "object") return String(pair);
-  const primary = lang === "es" ? pair.es : pair.en;
-  const value = typeof primary === "string" && primary !== "" ? primary : pair.en;
+  // The reader's version from the shared language list, else the default's.
+  const value = textInLanguage(lang, pair[DEFAULT_LANGUAGE], pair);
   return typeof value === "string" ? value : "";
 };
 
@@ -281,12 +284,20 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 const AUTOFILL_HINTS = ["employer", "worksite", "unit", "jobTitle", "shift", "classification", "chapter"];
 
 export function templateFromDbRow(row, lang = "en") {
+  const blurb = pickLang({ en: row.blurb_en, es: row.blurb_es }, lang);
+  // This platform seed duplicates catalogue copy. Keep organization-owned and
+  // other registry descriptions verbatim, even if they mention a chapter.
+  const stockServiceBlurb = row.key === "service_request" && row.is_platform_seed === true
+    && row.organization_id == null && DEFAULT_SERVICE_REQUEST_BLURBS.has(blurb);
+  const scope = registryTemplateScope(row);
   return {
     key: row.key,
     version: row.version,
+    // The row's scope, so a form naming its scope finds this exact row.
+    ...(scope ? { scope } : {}),
     icon: row.icon || "📄",
     titleKey: pickLang({ en: row.label_en, es: row.label_es }, lang),
-    blurbKey: pickLang({ en: row.blurb_en, es: row.blurb_es }, lang),
+    blurbKey: stockServiceBlurb ? "forms.blurb.service_request" : blurb,
     source: "db",
     steps: asArray(row.field_schema?.steps).map((step) => ({
       titleKey: pickLang(step?.title, lang),

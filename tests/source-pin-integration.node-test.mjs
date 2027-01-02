@@ -84,6 +84,8 @@ for (const order of [["a","b"],["b","a"]]) test(`three pin families merge and va
       r.put("src/lib/i18n.js",`export const catalogue = {"legal.a":"${side==='a'?'A reviewed':'A'}","legal.b":"${side==='b'?'B reviewed':'B'}"};`);
       // Source lines are independent, as real catalogue edits would be.
       r.put("src/lib/i18n.js",readFileSync(join(r.root,"src/lib/i18n.js"),"utf8").replace('{"legal.a"','{\n"legal.a"').replace(',"legal.b"',',\n\n\n\n\n\n\n"legal.b"').replace('};','\n};'));
+      // A mobile file floor belongs only to the side that edits that file.
+      r.put(`apps/mobile/src/${side}.ts`, `export const ${side}: string = "${side} reviewed";`);
       r.node(`writeTelemetrySources(collectTelemetrySources());writePins(LEGAL_PINS,legalCataloguePins(catalogues));
         const previous=loadCoveragePins(baselinePath);const next=structuredClone(previous);next.files['src/${side}.ts']=100;next.minimum_coverage_percent=99;
         appendCoveragePin(baselinePath,previous,next);`);

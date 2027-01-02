@@ -87,7 +87,7 @@ describe("next actions panel", () => {
     const client = { rpc: vi.fn().mockResolvedValue({ data: NEXT, error: null }) };
     const onOpenCase = vi.fn();
     render(<NextActionsPanel caseSignals={{ client, scopeKey: "k" }} hat="steward" onOpenCase={onOpenCase} />);
-    expect(await screen.findByText("Issue GR-1: deadline in 2 days (Oct 3)")).toBeInTheDocument();
+    expect(await screen.findByText("Issue GR-1: deadline in 2 days (Oct 3, 2026)")).toBeInTheDocument();
     expect(client.rpc).toHaveBeenCalledWith("get_case_queue_next_actions", { p_selected_hat: "steward", p_limit: 25 });
     expect(screen.getByText("Ben Cho needs a contact update")).toBeInTheDocument();
     expect(screen.getByText("No contact recorded across 1 active issue. Log contact or plan the next outreach.")).toBeInTheDocument();
@@ -111,6 +111,13 @@ describe("next actions panel", () => {
     const [neverRow, previousRow] = await screen.findAllByRole("listitem");
     expect.soft(neverRow).toHaveTextContent(never);
     expect.soft(previousRow).toHaveTextContent(previous);
+  });
+
+  it("uses the organization's chapter term in the organization scope note", async () => {
+    const client = { rpc: vi.fn().mockResolvedValue({ data: { ...NEXT, items: [], summary: { total: 0, urgent: 0 } }, error: null }) };
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.chapter": "unit", "term.chapters": "units" }}><NextActionsPanel caseSignals={{ client, scopeKey: "organization-term" }} hat="coordinator" scope="organization" /></LanguageProvider>);
+
+    expect(await screen.findByTestId("next-actions-scope")).toHaveTextContent("from the units covered by your issue queue");
   });
 
   it.each([
@@ -143,7 +150,7 @@ describe("next actions panel", () => {
     render(<NextActionsPanel caseSignals={{ client: failing, scopeKey: "c" }} hat="steward" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Next actions could not be loaded.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Issue GR-1: deadline in 2 days (Oct 3)")).toBeInTheDocument();
+    expect(await screen.findByText("Issue GR-1: deadline in 2 days (Oct 3, 2026)")).toBeInTheDocument();
   });
 });
 

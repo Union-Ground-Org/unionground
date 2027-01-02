@@ -1,13 +1,18 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentLegalVersions } from "../src/lib/legalInstruments.js";
 import { PORTAL_ORIGIN } from "./helpers/fictional-provider.js";
+
+async function settle() {
+  await act(async () => { for (let pass = 0; pass < 20; pass += 1) await Promise.resolve(); });
+}
 
 // The official service's hosts are not in this edition; the fictional provider stands in.
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
 
 // BUG-UG-SIGN-IN-SCREEN-CARRIES-ANOTHER-PAGES-TAB-TITLE-20261122: a
-// signed-out /m link (unionground.net/m/admin) showed the sign-in screen under
+// signed-out /m link (unionground.org/m/admin) showed the sign-in screen under
 // the tab title "Union Ground | Member workspace", and / after signing out
 // showed it under the landing page's title, because the head followed the
 // address while the screen followed the session. The same live App harness as
@@ -117,8 +122,12 @@ const member = {
   membershipStatus: "active",
 };
 
-async function settle() {
-  await act(async () => { for (let pass = 0; pass < 20; pass += 1) await Promise.resolve(); });
+// Cold lazy routes can take longer to load during local proof runs. Keep the
+// same bound as CI's DOM waits while still requiring the real screen to render.
+const routeWait = { timeout: 5_000 };
+
+function findSignInHeading(name = "Sign in to Union Ground") {
+  return screen.findByRole("heading", { name, level: 1 }, routeWait);
 }
 
 beforeEach(() => {
@@ -137,7 +146,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
-  localStorage.removeItem("sg-lang");
+  localStorage.removeItem("unionground-lang");
   window.history.replaceState({}, "", "/");
 });
 
@@ -151,7 +160,8 @@ describe("the sign-in screen's tab title", () => {
     expect(document.head.querySelector('link[rel="canonical"]')).toBeNull();
     localStorage.setItem(authStorageKey, JSON.stringify(session));
     await act(async () => { stubs.authListener("SIGNED_IN", session); });
-    expect(await screen.findByRole("link", { name: "Skip to main content" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Skip to main content" }, routeWait)).toBeInTheDocument();
+    if (path === "/m/settings") expect(window.location.pathname).toBe(path);
     // The workspace's head: its page title once the heading renders, the
     // private fallback until then; never the sign-in screen's any more.
     await waitFor(() => expect(document.title).not.toMatch(/Sign in|Inicia sesión/));
@@ -159,8 +169,28 @@ describe("the sign-in screen's tab title", () => {
     expect(document.head.querySelector('link[rel="canonical"]')).toBeNull();
   });
 
+  it.each([
+    ["en", "/auth", "Sign in to Union Ground", "/m"],
+    ["es", "/login/?shell=classic&source=sign-in#form", "Inicia sesión en Union Ground", "/m?shell=classic"],
+  ])("replaces the sign-in address after opening the workspace (%s)", async (lang, from, heading, expected) => {
+    localStorage.setItem("unionground-lang", lang);
+    await loadLanguage(lang);
+    window.history.replaceState({ entry: "sign-in" }, "", from);
+    const entryCount = window.history.length;
+    render(<App />);
+    expect(await findSignInHeading(heading)).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(from);
+
+    localStorage.setItem(authStorageKey, JSON.stringify(session));
+    await act(async () => { stubs.authListener("SIGNED_IN", session); });
+    await waitFor(() => expect(window.location.pathname + window.location.search + window.location.hash).toBe(expected));
+    expect(document.querySelector("main#main-content")).toBeInTheDocument();
+    expect(window.history.length).toBe(entryCount);
+    expect(window.history.state).toEqual({ entry: "sign-in" });
+  });
+
   it("names the sign-in screen in Spanish on a signed-out /m link", async () => {
-    localStorage.setItem("sg-lang", "es");
+    localStorage.setItem("unionground-lang", "es");
     await loadLanguage("es");
     window.history.replaceState({}, "", "/m/admin");
     render(<App />);
@@ -170,6 +200,7 @@ describe("the sign-in screen's tab title", () => {
   });
 
   it("names the landing, the linked sign-in page, and the landing again on return", async () => {
+    localStorage.setItem("unionground-lang", "en");
     window.history.replaceState({}, "", "/");
     const landing = render(<App />);
     const link = (await screen.findAllByRole("link", { name: "Worker sign in" }, { timeout: 5000 }))[0];
@@ -188,5 +219,41 @@ describe("the sign-in screen's tab title", () => {
     window.history.replaceState({}, "", "/");
     render(<App />);
     await waitFor(() => expect(document.title).toBe(landingTitle));
+  });
+});
+
+describe("the alternate signed-out shell", () => {
+  it("switches the alternate sign-in page both ways with one control and keeps the draft", async () => {
+    window.history.replaceState({}, "", "/auth?shell=alt");
+    localStorage.setItem("unionground-lang", "en");
+    const shellCss = readFileSync("src/alt/styles/shell.css", "utf8");
+    // Vitest drops the imported stylesheet. Apply the production visibility rule.
+    const hideSiteHeader = shellCss.match(/\.ugalt \.ug-signin :is\(\.site-head, \.sgauth-site-header\) \{[^}]+\}/)?.[0];
+    expect(hideSiteHeader).toBeDefined();
+    render(<><style>{hideSiteHeader}</style><App /></>);
+    const header = await screen.findByRole("banner", {}, routeWait);
+    expect(header).toHaveClass("ug-hdr");
+    const email = screen.getByRole("textbox", { name: "Email" });
+    fireEvent.change(email, { target: { value: "visitor@example.invalid" } });
+
+    const toggle = (destination) => {
+      const buttons = screen.getAllByRole("button", { name: /^EN\s*ES\s*(English|Español)$/ });
+      expect(buttons).toHaveLength(1);
+      expect(header).toContainElement(buttons[0]);
+      expect(buttons[0]).toHaveTextContent(destination);
+      return buttons[0];
+    };
+
+    fireEvent.click(toggle("Español"));
+    expect(await screen.findByRole("heading", { name: "Inicia sesión en Union Ground" })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("es");
+    expect(screen.getByRole("textbox", { name: "Correo electrónico" })).toBe(email);
+    expect(email).toHaveValue("visitor@example.invalid");
+
+    fireEvent.click(toggle("English"));
+    expect(await screen.findByRole("heading", { name: "Sign in to Union Ground" })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("textbox", { name: "Email" })).toBe(email);
+    expect(email).toHaveValue("visitor@example.invalid");
   });
 });

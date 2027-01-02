@@ -37,7 +37,7 @@ function renderHome({ stewards = ROSTER, desktop = false, lang = "en", onContact
   );
 }
 
-const card = () => screen.getByRole("region", { name: /Find my committee contact|Encontrar mi contacto del comité/ });
+const card = () => screen.getByRole("region", { name: /^(Find my committee contact|Encontrar mi contacto del comité)$/u });
 const contactButtons = () => within(card()).queryAllByRole("button", { name: /^(Contact|Contactar a) Steward \d+$/ });
 
 describe("Home Find my committee contact card is capped", () => {
@@ -46,7 +46,7 @@ describe("Home Find my committee contact card is capped", () => {
     expect(contactButtons()).toHaveLength(3);
     expect(within(card()).getByText("Steward 01")).toBeInTheDocument();
     expect(within(card()).queryByText("Steward 04")).toBeNull();
-    const seeAll = within(card()).getByRole("button", { name: "See all 58 committee members" });
+    const seeAll = within(card()).getByRole("button", { name: "See all 58 Committee members" });
     expect(seeAll).toHaveAttribute("aria-expanded", "false");
     expect(document.getElementById(seeAll.getAttribute("aria-controls"))).toBe(
       within(card()).getByText("Steward 01").closest(".home-steward__list"),
@@ -56,7 +56,7 @@ describe("Home Find my committee contact card is capped", () => {
   it("opens the full roster, so every steward is reachable with its own Contact, and closes again", () => {
     const onContactSteward = vi.fn();
     renderHome({ onContactSteward });
-    const toggle = within(card()).getByRole("button", { name: "See all 58 committee members" });
+    const toggle = within(card()).getByRole("button", { name: "See all 58 Committee members" });
     toggle.focus();
     fireEvent.click(toggle);
 
@@ -85,7 +85,7 @@ describe("Home Find my committee contact card is capped", () => {
   it("names the toggle in Spanish", () => {
     renderHome({ lang: "es" });
     expect(contactButtons()).toHaveLength(3);
-    fireEvent.click(within(card()).getByRole("button", { name: "Ver los 58 miembros del comité" }));
+    fireEvent.click(within(card()).getByRole("button", { name: "Ver la lista completa (58 miembros del comité)" }));
     expect(within(card()).getByRole("button", { name: "Mostrar menos miembros del comité" })).toHaveAttribute("aria-expanded", "true");
   });
 

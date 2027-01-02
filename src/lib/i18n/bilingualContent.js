@@ -1,8 +1,7 @@
-// Spanish versions of chapter spaces and channel posts
-// (REQ-UG-SPANISH-SPACES-AND-POSTS-20261030), split out of the
+// Spanish versions of chapter spaces and channel posts, split out of the
 // src/lib/i18n.js barrel like welcomeBack.js. This file is the ONLY
 // declaration of every `bilingualContent.` key; the barrel spreads it back
-// into `catalogue`, so `t()` is unchanged.
+// into `catalogue`, so `t` is unchanged.
 export const bilingualContentCatalogue = {
   en: {
     "bilingualContent.spaceNameEs": "Name in Spanish (optional)",

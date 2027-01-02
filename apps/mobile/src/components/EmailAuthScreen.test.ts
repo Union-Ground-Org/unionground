@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { act, createElement as h, Fragment, StrictMode, type PropsWithChildren, type ReactNode } from 'react';
+import { act, createElement as h, Fragment, StrictMode, useImperativeHandle, type Ref, type PropsWithChildren, type ReactNode } from 'react';
+import type { TextInput as NativeTextInput } from 'react-native';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COPY, EmailAuthScreen, RECOVERY_CODE_MAX_LENGTH, RECOVERY_CODE_MIN_LENGTH } from './EmailAuthScreen';
+import { COPY, EmailAuthScreen, LINK_COPY, RECOVERY_CODE_MAX_LENGTH, RECOVERY_CODE_MIN_LENGTH } from './EmailAuthScreen';
 import type { acceptEmailInvitation, beginEmailPasswordReset, finishEmailPasswordReset, passwordResetRequestAvailable } from '../services/emailAuth';
-import { legalAcceptanceLinks, legalAcceptanceVersions } from '../lib/legalAcceptance';
+import { legalAcceptanceCopy, legalAcceptanceLinks, legalAcceptanceVersions } from '../lib/legalAcceptance';
 import { LEGAL_SITE_ORIGIN } from '../lib/legalDocuments';
 import type { EmailAuthLink } from '../lib/emailAuth';
-import { NEW_PASSWORD_MAX, NEW_PASSWORD_MIN, NEW_PASSWORD_TOO_LONG, NEW_PASSWORD_TOO_SHORT } from '../../../../src/lib/passwordPolicy.js';
+import { NEW_PASSWORD_MAX, NEW_PASSWORD_MIN, NEW_PASSWORD_RULE, NEW_PASSWORD_TOO_LONG, NEW_PASSWORD_TOO_SHORT } from '../../../../src/lib/passwordPolicy.js';
+import type { ReferralOutcome } from '../../../../src/lib/invitationReferral.js';
 import { resetEnrollmentFixture } from '../../../../tests/helpers/resetEnrollmentFixture.js';
+import { invitationReferralCopy } from '../../../../src/lib/i18n/invitationReferralCopy.js';
+import { setPlatform } from '../testing/reactNativeStandIn';
+import { focusField, keyboardActionDock, lastRevealedBlock, liftLeavesCovered, resetKeyboardReveal, RevealPage } from '../testing/keyboardRevealStandIn';
 
 // Mobile CI has no server telemetry packages; keep only these external sink fakes.
 vi.mock('../../../../api/_lib/observability.js', () => ({ captureServerFailure: () => false }));
@@ -74,35 +79,48 @@ vi.mock('../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: locale
 vi.mock('./SupportLink', () => ({ SupportLink: ({ language, description }: { language: string; description: string }) =>
   h('a', { role: 'link', 'data-testid': 'support-link', 'data-language': language, href: 'mailto:support@unionground.example' }, description) }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({ foreground: '#111', border: '#333', card: '#fff', primary: '#111' }) }));
-vi.mock('react-native', () => ({
+vi.mock('./ScreenKeyboardReveal', async () => (await import('../testing/keyboardRevealStandIn')).screenKeyboardRevealStandIn);
+vi.mock('react-native', async () => ({
   StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+  // While a reset is offered, the screen sets the signed-out column itself from the window's width (ledgers 1421 a, 1471).
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+  Platform: (await import('../testing/reactNativeStandIn')).Platform,
   Linking: { openURL },
   Pressable: ({ children, accessibilityRole, accessibilityLabel, accessibilityState, disabled, onPress }: PropsWithChildren<{
     accessibilityRole: string; accessibilityLabel: string; accessibilityState?: { checked?: boolean }; disabled?: boolean; onPress: () => void;
   }>) => h('button', { role: accessibilityRole, 'aria-label': accessibilityLabel,
     'aria-checked': accessibilityState?.checked, disabled, onClick: onPress }, children),
-  View: ({ children }: PropsWithChildren) => h('div', null, children),
+  View: (await import('../testing/keyboardRevealStandIn')).reactNativeWithRevealBlocks.View,
   Modal: ({ children, visible }: PropsWithChildren<{ visible: boolean }>) => (visible ? h('div', { role: 'dialog' }, children) : null),
   FlatList: ({ data, renderItem, keyExtractor }: {
     data: readonly { code: string }[]; renderItem: (info: { item: { code: string } }) => ReactNode; keyExtractor: (item: { code: string }) => string;
   }) => h('div', null, data.map((item) => h(Fragment, { key: keyExtractor(item) }, renderItem({ item })))),
   Text: ({ children }: PropsWithChildren) => h('p', null, children),
   ActivityIndicator: ({ accessibilityLabel }: { accessibilityLabel: string }) => h('span', { role: 'status' }, accessibilityLabel),
-  TextInput: ({ accessibilityLabel, accessibilityHint, value, onChangeText, secureTextEntry, editable }: {
-    accessibilityLabel: string; accessibilityHint?: string; value: string; onChangeText: (value: string) => void; secureTextEntry?: boolean; editable?: boolean;
-  }) => h('input', { 'aria-label': accessibilityLabel, 'aria-description': accessibilityHint, value, disabled: editable === false, type: secureTextEntry ? 'password' : 'text',
-    onInput: (event: { currentTarget: HTMLInputElement }) => onChangeText(event.currentTarget.value) }),
+  TextInput: ({ ref, accessibilityLabel, accessibilityHint, value, onChangeText, onBlur, onFocus, secureTextEntry, editable, maxLength }: {
+    ref?: Ref<Pick<NativeTextInput, 'measureInWindow'>>; accessibilityLabel: string; accessibilityHint?: string; value: string; onChangeText: (value: string) => void; onBlur?: () => void; onFocus?: () => void; secureTextEntry?: boolean; editable?: boolean; maxLength?: number;
+  }) => {
+    useImperativeHandle(ref, () => ({ measureInWindow: (measure) => measure(0, 0, 0, 0) }), []);
+    return h('input', { 'aria-label': accessibilityLabel, 'aria-description': accessibilityHint, value, maxLength,
+      disabled: editable === false, type: secureTextEntry ? 'password' : 'text', onBlur, onFocus,
+      onInput: (event: { currentTarget: HTMLInputElement }) => onChangeText(event.currentTarget.value) });
+  },
 }));
-vi.mock('./ui', () => ({
+vi.mock('./ui', async () => {
+  const { useSignedOutGutter, useSignedOutLayout } = await import('../theme/signedOutLayout');
+  return {
+  // The real Screen pads the page by the signed-out gutter when the context is set.
   Screen: ({ children, nativeHeaderHeight }: PropsWithChildren<{ nativeHeaderHeight?: number }>) =>
-    h('main', { 'data-native-header-height': nativeHeaderHeight }, children),
-  Body: ({ children }: PropsWithChildren) => h('p', null, children),
+    h('main', { 'data-native-header-height': nativeHeaderHeight, 'data-signed-out-gutter': useSignedOutGutter() ?? undefined }, h(RevealPage, null, children)),
+  Body: ({ children, accessibilityRole }: PropsWithChildren<{ accessibilityRole?: string }>) => h('p', { role: accessibilityRole }, children),
   Heading: ({ children }: PropsWithChildren) => h('h1', null, children),
   Button: ({ label, onPress, disabled, disabledReason, busy }: { label: string; onPress: () => void; disabled?: boolean; disabledReason?: string; busy?: boolean }) => {
     presses.set(label, onPress);
-    return h('button', { disabled: disabled || busy, 'data-disabled-reason': disabledReason || undefined, onClick: onPress }, label);
+    // The real Button draws button system B when the signed-out context is set.
+    return h('button', { disabled: disabled || busy, 'data-disabled-reason': disabledReason || undefined, 'data-system-b': useSignedOutLayout() || undefined, onClick: onPress }, label);
   },
-}));
+  };
+});
 
 let root: Root;
 let container: HTMLDivElement;
@@ -116,31 +134,100 @@ beforeEach(() => {
   store.request.mockReset();
   store.module = { requestAgeSignalAsync: store.request };
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); resetKeyboardReveal(); setPlatform('ios'); });
 const resume: EmailAuthLink = { kind: 'passwordResume', token: '' };
-const invite = { kind: 'invitation' as const, token: 'A'.repeat(43) };
-const reset = { kind: 'passwordReset' as const, token: `t1.${'A'.repeat(16)}.${'B'.repeat(64)}` };
+const invite = { kind: 'invitation', token: 'A'.repeat(43) } satisfies NonNullable<Parameters<typeof EmailAuthScreen>[0]['link']>;
+const reset = { kind: 'passwordReset', token: `t1.${'A'.repeat(16)}.${'B'.repeat(64)}` } satisfies NonNullable<Parameters<typeof EmailAuthScreen>[0]['link']>;
 async function render(link: EmailAuthLink | null, onRequestNewLink?: () => void) {
   await act(async () => root.render(h(StrictMode, null, h(EmailAuthScreen, { link, onSignIn: () => undefined, onRequestNewLink }))));
 }
 const buttonNamed = (label: string) => [...container.querySelectorAll('button')].find((button) => button.textContent === label);
-async function input(label: string, value: string) {
+
+describe.each<'ios' | 'android'>(['ios', 'android'])('email link actions on %s', (os) => {
+  it.each<'en' | 'es'>(['en', 'es'])('lifts the invitation action in %s', async (language) => {
+    setPlatform(os);
+    locale.language = language;
+    await render(invite);
+    const referral = container.querySelector<HTMLInputElement>(`input[aria-label="${invitationReferralCopy[language].label}"]`);
+    expect(referral).not.toBeNull();
+    await focusField(referral!);
+    const actionLabel = legalAcceptanceCopy(language).action;
+    expect(lastRevealedBlock().contains(buttonNamed(actionLabel) ?? null)).toBe(true);
+    await liftLeavesCovered();
+    expect(keyboardActionDock(container)?.textContent).toContain(actionLabel);
+  });
+
+  it.each<'en' | 'es'>(['en', 'es'])('lifts the password recovery action in %s', async (language) => {
+    setPlatform(os);
+    locale.language = language;
+    api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
+    await render(reset);
+    const copy = { ...COPY.en, ...(language === 'es' ? COPY.es : {}) };
+    for (const label of [copy.code, copy.password, copy.confirm]) {
+      const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      expect(field).not.toBeNull();
+      await focusField(field!);
+      expect(lastRevealedBlock().contains(buttonNamed(copy.finish) ?? null)).toBe(true);
+      await liftLeavesCovered();
+      expect(keyboardActionDock(container)?.textContent).toContain(copy.finish);
+    }
+  });
+  it.each<'en' | 'es'>(['en', 'es'])('keeps Finish docked while switching the focused code input in %s', async (language) => {
+    setPlatform(os);
+    locale.language = language;
+    api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
+    await render(reset);
+    const copy = { ...COPY.en, ...(language === 'es' ? COPY.es : {}) };
+    const code = container.querySelector<HTMLInputElement>(`input[aria-label="${copy.code}"]`)!;
+    await focusField(code);
+    await liftLeavesCovered();
+    expect(keyboardActionDock(container)?.textContent).toContain(copy.finish);
+
+    await act(async () => buttonNamed(copy.useRecovery)!.click());
+    expect(document.activeElement).toBe(code);
+    expect(code.getAttribute('aria-label')).toBe(copy.recoveryCode);
+    expect(keyboardActionDock(container)?.textContent).toContain(copy.finish);
+
+    await act(async () => buttonNamed(copy.useAuthenticator)!.click());
+    expect(document.activeElement).toBe(code);
+    expect(code.getAttribute('aria-label')).toBe(copy.code);
+    expect(keyboardActionDock(container)?.textContent).toContain(copy.finish);
+  });
+
+});
+async function input(label: string, value: string, { nativePaste = false } = {}) {
   const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
   if (!field) throw new Error(`Missing field ${label}`);
-  await act(async () => { field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); });
+  // React Native applies maxLength before onChangeText on a paste. A
+  // programmatic DOM value assignment needs to model that step explicitly.
+  const pasted = nativePaste && field.maxLength >= 0 ? value.slice(0, field.maxLength) : value;
+  await act(async () => { field.value = pasted; field.dispatchEvent(new Event('input', { bubbles: true })); });
+}
+const RECOVERY_TEST_PASSWORD = 'new-password-long-enough-123';
+async function renderSavedCodeReset(language: 'en' | 'es') {
+  locale.language = language;
+  api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
+  await render(reset);
+  await act(async () => buttonNamed(COPY[language].useRecovery)!.click());
+  await input(COPY[language].password, RECOVERY_TEST_PASSWORD);
+  await input(COPY[language].confirm, RECOVERY_TEST_PASSWORD);
 }
 // A state first, then both boxes, the
 // terms and the age attestation that state selects.
 async function chooseState(name: string) {
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="State where you live"]')!.click());
+  const language = locale.language === 'es' ? 'es' : 'en';
+  const stateLabel = legalAcceptanceCopy(language).state;
+  await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label^="${stateLabel}"]`)!.click());
   await act(async () => container.querySelector<HTMLButtonElement>(`[role="radio"][aria-label="${name}"]`)!.click());
 }
 async function accept(state = 'Texas') {
+  const language = locale.language === 'es' ? 'es' : 'en';
+  const actionLabel = legalAcceptanceCopy(language).action;
   await chooseState(state);
   for (const box of container.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')) {
     await act(async () => box.click());
   }
-  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Accept and continue')!.click());
+  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === actionLabel)!.click());
 }
 
 describe('native secure email screen', () => {
@@ -209,7 +296,7 @@ describe('native secure email screen', () => {
     expect(container.textContent).toContain('keep using your existing password; no new password is sent');
     expect(container.textContent).toContain(`Use at least ${NEW_PASSWORD_MIN} characters.`);
     expect(container.textContent).toContain(`Terms of use, version ${legalAcceptanceVersions()['terms-of-use']}`);
-    // Owner direction of October 16, 2026: every instrument is operative, so
+    // Every instrument is operative, so
     // the screen no longer says they are not.
     expect(container.textContent).not.toContain('not operative');
     expect(container.querySelectorAll('[role="link"]')).toHaveLength(6);
@@ -255,6 +342,40 @@ describe('native secure email screen', () => {
     expect(api.acceptEmailInvitation).toHaveBeenCalledWith(invite.token, legalAcceptanceVersions(), 'OH', true, '0A1B-2C3D-4E5F');
   });
 
+  it.each<['en' | 'es', ReferralOutcome, string]>([
+    ['en', 'attributed', 'Your referral code was recorded.'],
+    ['en', 'declined', 'We couldn’t apply your referral code. Your invitation was accepted.'],
+    ['en', 'unconfirmed', 'We couldn’t confirm whether your referral code was recorded. Your invitation was accepted.'],
+    ['es', 'attributed', 'Se registró tu código de referido.'],
+    ['es', 'declined', 'No se pudo aplicar tu código de referido. Tu invitación fue aceptada.'],
+    ['es', 'unconfirmed', 'No pudimos confirmar si se registró tu código de referido. Tu invitación fue aceptada.'],
+  ])('announces the %s referral result for %s after accepting', async (language, referralOutcome, message) => {
+    locale.language = language;
+    api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: false, referralOutcome });
+    await render(invite);
+    const label = language === 'es' ? 'Código de referido (opcional)' : 'Referral code (optional)';
+    await input(label, '1A2B-3C4D-5E6F');
+    await accept('Ohio');
+    expect(container.textContent).toContain(message);
+    expect(announced).toHaveBeenCalledExactlyOnceWith(message);
+    expect(container.textContent).toContain(language === 'es' ? 'Tu invitación fue aceptada' : 'Your invitation is accepted');
+    expect(container.textContent).not.toContain('1A2B-3C4D-5E6F');
+  });
+
+  it('describes a malformed referral and still lets the person accept', async () => {
+    api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: false, referralOutcome: 'declined' });
+    await render(invite);
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Referral code (optional)"]')!;
+    expect(field.getAttribute('aria-description')).toContain('Use 12 characters, digits and letters A–F');
+    await input('Referral code (optional)', 'typo');
+    await act(async () => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Check your referral code.');
+    expect(field.value).toBe('typo');
+    await accept('Ohio');
+    expect(api.acceptEmailInvitation).toHaveBeenCalledExactlyOnceWith(invite.token, legalAcceptanceVersions(), 'OH', true, 'typo');
+    expect(container.textContent).toContain('We couldn’t apply your referral code.');
+  });
+
   it('offers no referral field on a password reset link', async () => {
     api.beginEmailPasswordReset.mockResolvedValue({ status: 'link-invalid' });
     await render(reset);
@@ -282,14 +403,15 @@ describe('native secure email screen', () => {
     expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Accept and continue')).toBeTruthy();
   });
 
-  it('says the refusal in English for a Spanish-language worker', async () => {
+  it('says the store-age refusal in Spanish for a Spanish-language worker', async () => {
     locale.language = 'es';
     store.request.mockResolvedValue(shared(null, 16));
     await render(invite);
+    expect(container.textContent).toContain(NEW_PASSWORD_RULE.es);
     await accept('California');
     expect(api.acceptEmailInvitation).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Your app store account reports an age under 18');
-    expect(container.textContent).not.toContain('indica una edad menor de 18 años');
+    expect(container.textContent).toContain('indica una edad menor de 18 años');
+    expect(container.textContent).not.toContain('Your app store account reports an age under 18');
   });
 
   it('lets a store-reported adult, an unavailable signal and a missing module through to the self-attested acceptance', async () => {
@@ -349,7 +471,7 @@ describe('native secure email screen', () => {
     await render(reset, onRequestNewLink);
     expect(api.beginEmailPasswordReset).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('This reset link is invalid, expired, or already used');
-    expect(container.textContent).not.toMatch(/administrator|Request a new link/);
+    expect(container.textContent).not.toMatch(/administrator|\bAdmin\b|Request a new link/u);
     const button = buttonNamed('Send me a new reset link');
     expect(button).toBeTruthy();
     await act(async () => button!.click());
@@ -386,7 +508,7 @@ describe('native secure email screen', () => {
     expect(container.querySelector('[data-testid="support-link"]')).toBeNull();
   });
 
-  it('does not point at a reset action that is absent for an unknown link (gate round 1, Sol r1s1)', async () => {
+  it('does not point at a reset action that is absent for an unknown link', async () => {
     await render(null);
     expect(buttonNamed('Send me a new reset link')).toBeUndefined();
     expect(container.textContent).not.toContain('below');
@@ -399,15 +521,14 @@ describe('native secure email screen', () => {
     expect(container.textContent).toContain('You remain signed in.');
   });
 
-  // Owner ruling: native member copy is English only. A Spanish-language
-  // member reads the same failed-link guidance in English; only the shared
-  // support control keeps its own language.
-  it('names both ways forward, in English for a Spanish-language worker too, when the kind of link is unknown', async () => {
+  // Standards 2.3 (Dec 7, 2026): failed-link guidance speaks English and
+  // Spanish in full, matching the support control's language.
+  it('names both ways forward in English and failed-invitation guidance in Spanish', async () => {
     const onRequestNewLink = vi.fn();
     await render(null, onRequestNewLink);
     expect(container.textContent).toContain("ask your organization's administrator");
     expect(container.textContent).toContain('send yourself a new link below');
-    expect(container.querySelector('[data-testid="support-link"]')?.textContent).toContain('No administrator to ask?');
+    expect(container.querySelector('[data-testid="support-link"]')?.textContent).toBe('No administrator to ask? Ask the person who invited you.');
     expect(buttonNamed('Send me a new reset link')).toBeTruthy();
     await act(async () => root.unmount());
     locale.language = 'es';
@@ -415,13 +536,13 @@ describe('native secure email screen', () => {
     api.acceptEmailInvitation.mockResolvedValue({ status: 'link-invalid' });
     await render(invite, onRequestNewLink);
     await accept();
-    expect(container.textContent).toContain("Ask your organization's administrator to send a new invitation");
-    expect(container.textContent).not.toContain('Pide a la administración');
+    expect(container.textContent).toContain('que te envíe una invitación nueva');
+    expect(container.textContent).not.toContain("Ask your organization's administrator to send a new invitation");
     const support = container.querySelector('[data-testid="support-link"]')!;
-    expect(support.textContent).toBe('No administrator to ask? Ask the person who invited you.');
+    expect(support.textContent).toBe(LINK_COPY.es.noAdministrator);
     expect(support.getAttribute('data-language')).toBe('es');
     expect(buttonNamed('Send me a new reset link')).toBeUndefined();
-    expect(buttonNamed('Envíame un enlace de restablecimiento nuevo')).toBeUndefined();
+    expect(buttonNamed(LINK_COPY.es.newResetLink)).toBeUndefined();
   });
 
   it.skipIf(!LEGAL_SITE_ORIGIN)('opens public instrument links without redeeming or sending the private token', async () => {
@@ -454,7 +575,7 @@ describe('native secure email screen', () => {
       openURL.mockRejectedValue(new Error('no browser'));
       await render(invite);
       await act(async () => termsLink().click());
-      expect(push).toHaveBeenCalledWith('/legal/terms');
+      expect(push).toHaveBeenCalledWith('/legal/terms?full=1');
       expect(container.textContent).not.toContain('could not be opened');
       await consent();
       expect(acceptButton().disabled).toBe(false);
@@ -537,7 +658,7 @@ describe('native secure email screen', () => {
       const second = order === 'history-first' ? refuseInstrument : refuseHistory;
       await act(async () => first(new Error('no browser')));
       await act(async () => second(new Error('no browser')));
-      expect(push).toHaveBeenCalledWith('/legal/terms');
+      expect(push).toHaveBeenCalledWith('/legal/terms?full=1');
       expect(container.textContent).not.toContain('could not be opened');
       expect(acceptButton().disabled).toBe(false);
       expect(api.acceptEmailInvitation).not.toHaveBeenCalled();
@@ -650,6 +771,43 @@ describe('native secure email screen', () => {
     });
   });
 
+  // #15979: only the unreachable and the referral sentences were said.
+  describe.each<['ios' | 'android', 'en' | 'es']>([['ios', 'en'], ['ios', 'es'], ['android', 'en'], ['android', 'es']])('refusals said on %s in %s', (os, language) => {
+    const legal = legalAcceptanceCopy(language);
+    const said = () => announced.mock.calls.map(([words]) => words);
+    beforeEach(() => { setPlatform(os); locale.language = language; announced.mockReturnValue(() => {}); });
+
+    it('says each refusal to accept once for each press', async () => {
+      api.acceptEmailInvitation.mockResolvedValue({ status: 'unavailable' });
+      await render(invite);
+      await accept('Ohio');
+      const words = COPY[language].unavailable;
+      expect(container.textContent).toContain(words);
+      expect(said()).toEqual([words]);
+      await act(async () => buttonNamed(COPY[language].retry)!.click());
+      expect(said()).toEqual([words, words]);
+    });
+
+    it('says an invitation that needs the newer terms, and one that cannot be reached, once', async () => {
+      api.acceptEmailInvitation.mockResolvedValueOnce({ status: 'offline' }).mockResolvedValueOnce({ status: 'terms-version-stale' });
+      await render(invite);
+      await accept('Ohio');
+      const unreachable = language === 'es' ? 'No se pudo conectar con Union Ground. Revisa tu conexión y vuelve a intentarlo.' : 'Could not reach Union Ground. Check your connection and try again.';
+      expect(said()).toEqual([unreachable]);
+      await act(async () => buttonNamed(COPY[language].retry)!.click());
+      expect(said()).toEqual([unreachable, COPY[language]['terms-version-stale']]);
+    });
+
+    it("says the store's age refusal once", async () => {
+      store.request.mockResolvedValue(os === 'ios' ? { platform: 'ios', status: 'shared', lower: 13, upper: 15, source: 'test' } : { platform: 'android', status: 'shared', lower: 13, upper: 15, source: 'test' });
+      await render(invite);
+      await accept('Texas');
+      expect(container.textContent).toContain(legal.storeBlocked);
+      expect(said()).toEqual([legal.storeBlocked]);
+      expect(api.acceptEmailInvitation).not.toHaveBeenCalled();
+    });
+  });
+
   it('announces a stale pack and requires the updated app or web clickwrap instead of retrying it', async () => {
     api.acceptEmailInvitation.mockResolvedValue({ status: 'terms-version-stale' });
     await render(invite);
@@ -670,6 +828,53 @@ describe('native secure email screen', () => {
     expect(container.querySelector('[role="checkbox"]')).toBeNull();
     expect(container.textContent).not.toContain('Try again');
     expect(api.acceptEmailInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it('says no reply came back when opening a reset link and offers a new link', async () => {
+    const transport = await vi.importActual<typeof import('../services/emailAuth')>('../services/emailAuth');
+    api.beginEmailPasswordReset.mockImplementation(transport.beginEmailPasswordReset);
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('Network request failed'));
+    vi.stubGlobal('fetch', fetcher);
+    const requestNewLink = vi.fn();
+    await render(reset, requestNewLink);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toBe('Could not reach Union Ground. Check your connection and try again.');
+    await act(async () => buttonNamed('Send me a new reset link')!.click());
+    expect(requestNewLink).toHaveBeenCalledOnce();
+  });
+
+  const resetUnconfirmedCopy = {
+    en: "We couldn't confirm your password changed. Check your connection and try signing in with your new password before you retry.",
+    es: 'No pudimos confirmar el cambio de contraseña. Revisa tu conexión e intenta entrar con tu contraseña nueva antes de volver a intentarlo.',
+  };
+  const resetTestLanguages: (keyof typeof resetUnconfirmedCopy)[] = ['en', 'es'];
+  const resetReplyCases: ('no reply' | 'unreadable success' | 'incomplete success')[] = [
+    'no reply', 'unreadable success', 'incomplete success',
+  ];
+  it.each(
+    resetTestLanguages.flatMap(language => resetReplyCases.map(reply => ({ language, reply }))),
+  )('keeps the code and passwords after $reply when finishing a reset ($language)', async ({ language, reply }) => {
+    locale.language = language;
+    api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
+    const transport = await vi.importActual<typeof import('../services/emailAuth')>('../services/emailAuth');
+    api.finishEmailPasswordReset.mockImplementation(transport.finishEmailPasswordReset);
+    const fetcher = vi.fn<typeof fetch>();
+    if (reply === 'no reply') fetcher.mockRejectedValueOnce(new TypeError('Network request failed'));
+    else fetcher.mockResolvedValueOnce(new Response(reply === 'unreadable success' ? '{"completed":' : '{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    await render(reset);
+    const { code, password, confirm, finish } = COPY[language];
+    await input(code, '582914');
+    await input(password, RECOVERY_TEST_PASSWORD);
+    await input(confirm, RECOVERY_TEST_PASSWORD);
+    await act(async () => buttonNamed(finish)!.click());
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect.soft(container.querySelector('[role="alert"]')?.textContent).toBe(resetUnconfirmedCopy[language]);
+    expect.soft(container.querySelector<HTMLInputElement>(`input[aria-label="${code}"]`)?.value).toBe('582914');
+    expect.soft(container.querySelector<HTMLInputElement>(`input[aria-label="${password}"]`)?.value).toBe(RECOVERY_TEST_PASSWORD);
+    expect.soft(container.querySelector<HTMLInputElement>(`input[aria-label="${confirm}"]`)?.value).toBe(RECOVERY_TEST_PASSWORD);
+    expect(pending.record?.state).toBe('sealed-state');
   });
 
   it('requires matching passwords and a complete authenticator code before submitting recovery', async () => {
@@ -765,6 +970,31 @@ describe('native secure email screen', () => {
     }
   });
 
+  it.each<'en' | 'es'>(['en', 'es'])('submits the complete spaced recovery paste in %s', async (language) => {
+    api.finishEmailPasswordReset.mockResolvedValue({ status: 'completed', sessionsEnded: true, recoveryCodeUsed: true });
+    await renderSavedCodeReset(language);
+    await input(COPY[language].recoveryCode, ' UG -A BC D- 12 34 -A BC D- 12 34', { nativePaste: true });
+    await act(async () => buttonNamed(COPY[language].finish)!.click());
+    expect(api.finishEmailPasswordReset).toHaveBeenCalledExactlyOnceWith(
+      'sealed-state', 'UG-ABCD-1234-ABCD-1234', RECOVERY_TEST_PASSWORD,
+    );
+  });
+
+  it.each<['en' | 'es', string]>([
+    ['en', 'A recovery code is 18 to 32 letters, numbers and dashes.'],
+    ['es', 'Un código de recuperación tiene de 18 a 32 letras, números y guiones.'],
+  ])('keeps a 33-character recovery paste invalid in %s', async (language, reason) => {
+    await renderSavedCodeReset(language);
+    const longCode = 'A1-'.repeat(11);
+    await input(COPY[language].recoveryCode, longCode, { nativePaste: true });
+    const finish = buttonNamed(COPY[language].finish)!;
+    expect(finish.disabled).toBe(true);
+    expect(finish.getAttribute('data-disabled-reason')).toBe(reason);
+    expect(container.querySelector<HTMLInputElement>(`input[aria-label="${COPY[language].recoveryCode}"]`)?.value).toBe(longCode);
+    await act(async () => presses.get(COPY[language].finish)!());
+    expect(api.finishEmailPasswordReset).not.toHaveBeenCalled();
+  });
+
   it.each<['en' | 'es', boolean]>([
     ['en', true], ['en', false], ['es', true], ['es', false],
   ])('explains enrollment and offers recovery codes in %s (sessions ended: %s)', async (language, sessionsEnded) => {
@@ -777,9 +1007,9 @@ describe('native secure email screen', () => {
     expect(copy).toContain('Microsoft Authenticator');
     for (const text of language === 'en'
       ? ['free options', 'protect your account', 'about a minute', 'six-digit code', 'only after the code is accepted',
-        'No phone', 'unable to use an authenticator app', 'campaign administrator', 'Add this key in your authenticator app']
+        'No phone', 'unable to use an authenticator app', 'campaign Admin', 'Add this key in your authenticator app']
       : ['opciones gratuitas', 'proteger tu cuenta', 'aproximadamente un minuto', 'seis dígitos', 'solo después de que se acepte el código',
-        'No tienes teléfono', 'no puedes usar una app de autenticación', 'administración de tu campaña', 'Añade esta clave en tu app de autenticación']) {
+        'No tienes teléfono', 'no puedes usar una app de autenticación', 'Administrador/a de tu campaña', 'Añade esta clave en tu app de autenticación']) {
       expect(copy).toContain(text);
     }
     expect(container.textContent).toContain('A'.repeat(32));
@@ -793,7 +1023,7 @@ describe('native secure email screen', () => {
     expect(api.finishEmailPasswordReset).toHaveBeenCalledWith('sealed-state', '123456', 'a'.repeat(NEW_PASSWORD_MIN));
     expect(container.textContent).toContain(language === 'en' ? 'Union Ground on the web' : 'Union Ground desde la web');
     expect(container.textContent).toContain(language === 'en'
-      ? 'Settings > Security > Recovery codes' : 'Configuración > Seguridad > Códigos de recuperación');
+      ? 'Settings > Security > Recovery codes' : 'Ajustes > Seguridad > Códigos de recuperación');
     expect(container.textContent).toContain(language === 'en' ? 'if your organization allows it' : 'si tu organización lo permite');
     expect(container.textContent).not.toContain('A'.repeat(32));
     expect(container.querySelector('input')).toBeNull();
@@ -822,7 +1052,7 @@ describe('native secure email screen', () => {
   });
 
   // BUG-UG-RESET-REFUSES-RECOVERY-CODE-20261018
-  // The native app's copy is English-only by owner ruling: the recovery-code
+  // The native app's copy is English-only: the recovery-code
   // strings exist in English alone.
   it('sends a saved recovery code instead of the authenticator code and says what happened', async () => {
     api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
@@ -859,24 +1089,23 @@ describe('native secure email screen', () => {
     expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Continue to sign in')).toBeUndefined();
   });
 
-  it.each(['en', 'es'])('keeps held recovery closed and offers the English support route (%s)', async (language) => {
+  it.each<'en' | 'es'>(['en', 'es'])('keeps held recovery closed and offers the support route in %s', async (language) => {
     locale.language = language;
     api.beginEmailPasswordReset.mockResolvedValue({ status: 'challenge', state: 'sealed-state', secret: '' });
     api.finishEmailPasswordReset.mockResolvedValue({ status: 'recovery-held' });
     await render(reset);
     await act(async () => [...container.querySelectorAll('button')].find((button) =>
-      button.textContent === 'Lost your authenticator? Use a saved recovery code instead')!.click());
-    await input(language === 'en' ? 'New password' : 'Contraseña nueva', 'new-password-long-enough-123');
-    await input(language === 'en' ? 'Confirm new password' : 'Confirma la contraseña nueva', 'new-password-long-enough-123');
-    await input('One-time recovery code', 'UG-ABCD-1234-ABCD-1234');
-    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === (language === 'en' ? 'Change password' : 'Cambiar contraseña'))!.click());
-    expect(container.textContent).toContain('Your recovery could not be completed and is now on hold, so we cannot tell you whether your password changed');
-    expect(container.textContent).toContain('Ask your campaign administrator to reset your two-step sign-in');
+      button.textContent === COPY[language].useRecovery)!.click());
+    await input(COPY[language].password, 'new-password-long-enough-123');
+    await input(COPY[language].confirm, 'new-password-long-enough-123');
+    await input(COPY[language].recoveryCode, 'UG-ABCD-1234-ABCD-1234');
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === COPY[language].finish)!.click());
+    expect(container.textContent).toContain(COPY[language]['recovery-held']);
     const support = container.querySelector<HTMLAnchorElement>('[data-testid="support-link"]');
     expect(support).not.toBeNull();
     expect(support?.getAttribute('href')).toBe('mailto:support@unionground.example');
-    expect(support?.getAttribute('data-language')).toBe('en');
-    expect(support?.textContent).toContain('No administrator to ask? Ask the person who invited you.');
+    expect(support?.getAttribute('data-language')).toBe(language);
+    expect(support?.textContent).toContain(LINK_COPY[language].noAdministrator);
     expect(container.querySelector('input')).toBeNull();
     for (const label of ['Change password', 'Cambiar contraseña', 'Try again', 'Volver a intentar']) {
       expect([...container.querySelectorAll('button')].some((button) => button.textContent === label)).toBe(false);
@@ -1155,6 +1384,25 @@ describe('native secure email screen', () => {
     expect(api.acceptEmailInvitation).toHaveBeenCalledTimes(1);
   });
 
+  // Ledger 1471 (a) and (c): while the reset is offered the whole screen is in
+  // the signed-out column (390 wide here, so 35 on each side) with button
+  // system B, the Reset password button and the open form included; before
+  // that, and where no reset is offered, it keeps its own look.
+  it('puts the screen in the 320 column with button system B while the reset is offered', async () => {
+    api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: false });
+    api.passwordResetRequestAvailable.mockReturnValue(true);
+    await render(invite);
+    const page = () => container.querySelector('main')!;
+    expect(page().getAttribute('data-signed-out-gutter')).toBeNull();
+    await accept();
+    expect(page().getAttribute('data-signed-out-gutter')).toBe('35');
+    const resetButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset your password')!;
+    expect(resetButton.getAttribute('data-system-b')).toBe('true');
+    await act(async () => resetButton.click());
+    expect(page().getAttribute('data-signed-out-gutter')).toBe('35');
+    expect(page().querySelector('[data-testid="password-reset-request"]')).toBeTruthy();
+  });
+
   it("routes the reset form's Back to sign in control to sign-in, as its label says", async () => {
     api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: false });
     api.passwordResetRequestAvailable.mockReturnValue(true);
@@ -1173,6 +1421,7 @@ describe('native secure email screen', () => {
     await accept();
     expect(container.textContent).toContain('"Your Union Ground sign-in password"');
     expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset your password')).toBeUndefined();
+    expect(container.querySelector('main')!.getAttribute('data-signed-out-gutter')).toBeNull();
     await act(async () => root.unmount());
     root = createRoot(container);
     api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: true });
@@ -1183,21 +1432,33 @@ describe('native secure email screen', () => {
     expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset your password')).toBeUndefined();
   });
 
-  // Owner ruling: native member copy is English only. The accepted-invitation
-  // guidance and its reset control read in English for a Spanish-language
-  // member; the older Spanish heading of the screen is unchanged.
-  it('says the accepted-invitation guidance in English for a Spanish-language worker', async () => {
+  // Standards 2.3 (Dec 7, 2026): accepted-invitation guidance, password rule,
+  // and its reset control read in Spanish for a Spanish-language member.
+  it('says the accepted-invitation guidance in Spanish for a Spanish-language worker', async () => {
     locale.language = 'es';
     api.acceptEmailInvitation.mockResolvedValue({ status: 'accepted', reactivated: false });
     api.passwordResetRequestAvailable.mockReturnValue(true);
     await render(invite);
     await accept();
     expect(container.textContent).toContain('Acepta tu invitación');
-    expect(container.textContent).toContain('Your invitation is accepted. Your sign-in password is in a separate email from Union Ground');
-    expect(container.textContent).toContain('"Your Union Ground sign-in password"');
-    expect(container.textContent).not.toContain('con el asunto');
-    expect(container.textContent).not.toContain('¿No llegó?');
-    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset your password')).toBeTruthy();
-    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Restablecer mi contraseña')).toBeUndefined();
+    expect(container.textContent).toContain(LINK_COPY.es.accepted);
+    expect(container.textContent).toContain('"Tu contraseña de Union Ground"');
+    expect(container.textContent).toContain(NEW_PASSWORD_RULE.es);
+    expect(container.textContent).toContain('¿No llegó?');
+    expect(container.textContent).not.toContain('Your invitation is accepted.');
+    expect([...container.querySelectorAll('button')].find((button) => button.textContent === LINK_COPY.es.resetPassword)).toBeTruthy();
+    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset your password')).toBeUndefined();
+  });
+
+  it('translates a sign-out notice passed from auth/callback into Spanish', async () => {
+    locale.language = 'es';
+    const { GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE } = await import('../services/signOutFailure');
+    await act(async () => root.render(h(StrictMode, null, h(EmailAuthScreen, {
+      link: invite,
+      notice: GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE,
+      onSignIn: () => undefined,
+    }))));
+    expect(container.textContent).toContain('Cerrar sesión en todas partes quedó incompleto');
+    expect(container.textContent).not.toContain(GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE);
   });
 });

@@ -1,4 +1,5 @@
-// REQ-UG-QUOTES-MINI-LESSONS-20260928: the bounded native editor for
+import { isDemoPractice } from '../../lib/demoPracticeAnswer';
+// REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: the bounded native editor for
 // governed quotes and mini-lessons. It opens inside Know your rights for an
 // account the server says manages the selected scope, and offers only that
 // scope's switches, selection and content. Saving always returns an item to
@@ -12,10 +13,16 @@ import { useIsFocused, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
+import { useSessionViewerTimeZone } from '../../lib/useSessionViewerTimeZone';
+import { typingClock } from '../../lib/dateTimeChoice';
+import { zoneForGroup, zonePlaceLabel } from '../../../../../src/lib/groupTimeZoneModel.js';
+import { groupTimeZone } from '../../../../../src/lib/zoneTime.js';
 
-import { Body, Button, Card, Heading, Screen, StateMessage, StatusPill } from '../../components/ui';
+import { SavedWorkWaiting } from '../../components/SavedWorkCheckFailed';
+import { Body, Button, Card, Heading, Notice as FailedNotice, Screen, StateMessage, StatusPill } from '../../components/ui';
 import {
   LEARNING_LIMITS,
+  LEARNING_WORKSPACE_PAGE,
   emptyLearningDraftForm,
   learningBodyLimit,
   learningDraftFormChanged,
@@ -39,8 +46,9 @@ import {
 import { learningActionDone, type LearningCopy } from '../../lib/learningContentCopy';
 import { readRetainedDraft, retainedDraftKey, type ResumeScopeKind } from '../../lib/resumeDraftHolder';
 import { defineRetainedSurface, useRetainedDraft, type Held, type RetainedPending } from '../../lib/retainedDraft';
-import { withReadDeadline } from '../../lib/readDeadline';
+import { isAuthoritativeReadRefusal, isReadRefusal } from '../../lib/readRefusal';
 import { useScreenBackInterceptor } from '../../lib/screenBack';
+import { lookForSaved } from '../../lib/unansweredWrite';
 import { haptics } from '../../services/haptics';
 import { LearningValidationError, learningFailureKind } from '../../services/learningContent';
 import { useApp } from '../../state/AppProvider';
@@ -85,10 +93,11 @@ type Notice = { text: string; failed: boolean; conflict?: boolean };
 
 // The copy key of a failure: kept with a held draft, so a session check or a
 // remount shows the same line in the person's language.
-type FailureKey = 'conflict' | 'notAuthorized' | 'invalid' | 'failed' | 'fixIssues';
-const FAILURE_KEYS: readonly FailureKey[] = ['conflict', 'notAuthorized', 'invalid', 'failed', 'fixIssues'];
+type FailureKey = 'practice' | 'conflict' | 'notAuthorized' | 'invalid' | 'failed' | 'fixIssues';
+const FAILURE_KEYS: readonly FailureKey[] = ['practice', 'conflict', 'notAuthorized', 'invalid', 'failed', 'fixIssues'];
 
 function failureKey(error: unknown): FailureKey {
+  if (isDemoPractice(error)) return 'practice';
   switch (learningFailureKind(error)) {
     case 'forbidden': return 'notAuthorized';
     case 'conflict': return 'conflict';
@@ -244,9 +253,11 @@ type PageState = {
   nextOffset: number;
   loadingMore: boolean;
   loadMoreFailed: boolean;
+  /** The last read of this list only failed: the items are the ones read before it. */
+  stale: boolean;
 };
 
-const EMPTY_PAGE: PageState = { status: 'idle', items: [], hasMore: false, nextOffset: 0, loadingMore: false, loadMoreFailed: false };
+const EMPTY_PAGE: PageState = { status: 'idle', items: [], hasMore: false, nextOffset: 0, loadingMore: false, loadMoreFailed: false, stale: false };
 
 function mergePage(current: PageState, offset: number, items: readonly LearningItem[], hasMore: boolean): PageState {
   const known = new Set(offset === 0 ? [] : current.items.map((item) => item.id));
@@ -257,10 +268,14 @@ function mergePage(current: PageState, offset: number, items: readonly LearningI
     nextOffset: offset + items.length,
     loadingMore: false,
     loadMoreFailed: false,
+    stale: offset === 0 ? false : current.stale,
   };
 }
 
 type Editing = { key: string; item: LearningItem | null; kind: LearningKind };
+type LearningTimestamp = (item: LearningItem, value: string) => string;
+/** The clock an item's dates are typed on: null until the group clock is read. */
+type LearningClock = { zoneOf: (item: LearningItem) => string | null; reading: boolean; retry: () => void };
 
 function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomInset }: {
   scope: LearningScopeContext;
@@ -273,6 +288,23 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
   const theme = useTheme();
   const app = useApp();
   const { organizationRoles } = app;
+  const [clockAttempt, setClockAttempt] = useState(0);
+  const { zones, viewerZone, resolvedViewerZone, clockReading } = useSessionViewerTimeZone(clockAttempt);
+  const ownerZone = (item: LearningItem): string => String(item.scope === 'platform' ? groupTimeZone() : zoneForGroup(zones, { chapterId: item.scope === 'chapter' ? item.chapter_id : null }));
+  const clock: LearningClock = {
+    zoneOf: (item) => (item.scope === 'platform' || resolvedViewerZone ? typingClock(ownerZone(item)) : null),
+    reading: clockReading,
+    retry: () => setClockAttempt((value) => value + 1),
+  };
+  const timestamp: LearningTimestamp = (item, value) => {
+    // The platform editor runs on the operator's clock. Other items can
+    // have a different owning chapter or organization clock from the reader.
+    if (item.scope === 'platform') return formatLearningMoment(value, scope.locale, ownerZone(item));
+    const itemZone = ownerZone(item);
+    const viewer = formatLearningMoment(value, scope.locale, viewerZone);
+    const owner = itemZone === viewerZone ? viewer : formatLearningMoment(value, scope.locale, itemZone);
+    return owner === viewer ? viewer : `${viewer} · ${owner}`;
+  };
   const alive = useAlive();
   const [policy, setPolicy] = useState<LearningPolicy | null>(null);
   const [policyFailed, setPolicyFailed] = useState(false);
@@ -309,6 +341,8 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
   const draft = policyHeld.shown && savedPolicy ? policyHeld.value.draft : null;
   const policySaving = policyHeld.pending === 'sending';
   const ownPolicySave = useRef(false);
+  const refusePolicyDraft = useRef(policyHeld.refused);
+  refusePolicyDraft.current = policyHeld.refused;
   // Which editor was open, so the person returns to it.
   const position = useRetainedDraft<Position>({ surface: positionSurface, item: place, empty: NO_POSITION, fresh: policy !== null, scope: 'platform' });
   const restored = useRef(false);
@@ -328,28 +362,43 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
     });
   }, [alive, policyAttempt, scope]);
 
-  const loadWorkspace = useCallback(async (target: LearningScope, offset: number) => {
+  // Resolves to true once the list has been read. A read again that only
+  // failed puts back the list it was replacing.
+  const loadWorkspace = useCallback(async (target: LearningScope, offset: number): Promise<boolean> => {
     const request = ++workspaceRequest.current;
     const stillCurrent = scope.captureGuard();
-    setWorkspace((current) => (offset === 0 ? { ...EMPTY_PAGE, status: 'loading' } : { ...current, loadingMore: true, loadMoreFailed: false }));
+    const again = offset === 0 && workspaceScope.current === target;
+    if (offset === 0 && !again) workspaceScope.current = null;
+    setWorkspace((current) => (offset > 0 ? { ...current, loadingMore: true, loadMoreFailed: false }
+      : { ...(again ? current : EMPTY_PAGE), status: 'loading', loadingMore: false, loadMoreFailed: false }));
     try {
       const page = await scope.api.getWorkspace({ chapterId: scope.chapterId, scope: target, offset });
-      if (!alive.current || request !== workspaceRequest.current || !stillCurrent()) return;
+      if (!alive.current || request !== workspaceRequest.current || !stillCurrent()) return false;
       setWorkspace((current) => mergePage(current, offset, page.items, page.hasMore));
       if (offset === 0) {
         workspaceScope.current = target;
         setSavedPolicy(page.policy);
         setPolicyNotice(null);
       }
+      return true;
     } catch (error) {
-      if (!alive.current || request !== workspaceRequest.current || !stillCurrent()) return;
+      if (!alive.current || request !== workspaceRequest.current || !stillCurrent()) return false;
       if (offset > 0) {
         setWorkspace((current) => ({ ...current, loadingMore: false, loadMoreFailed: true }));
-        return;
+        return false;
       }
-      setWorkspace({ ...EMPTY_PAGE, status: learningFailureKind(error) === 'forbidden' ? 'unauthorized' : 'failed' });
+      const refused = learningFailureKind(error) === 'forbidden' || isReadRefusal(error);
+      if (again && !refused) {
+        setWorkspace((current) => ({ ...current, status: 'ready', stale: true }));
+        return false;
+      }
+      // An expired session says nothing about the person's role, and Try again can read with a fresh one.
+      const expired = isReadRefusal(error) && !isAuthoritativeReadRefusal(error);
+      setWorkspace({ ...EMPTY_PAGE, status: refused && !expired ? 'unauthorized' : 'failed' });
       workspaceScope.current = null;
       setSavedPolicy(null);
+      refusePolicyDraft.current(error);
+      return false;
     }
   }, [alive, scope]);
 
@@ -470,16 +519,17 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
     setPolicyNotice(null);
     const sent = attempt.value;
     try {
-      // Ledger 667: a hung save ends at the deadline as a definite failure
-      // (its revision makes sending again conflict, never duplicate).
-      const saved = await withReadDeadline(scope.api.savePolicy({
+      // Record 15068: a save waits for its answer with no read deadline, as on the
+      // website. A timer that does not stop the request showed a failure for a
+      // slow save that then landed, and Save again was refused as a conflict.
+      const saved = await scope.api.savePolicy({
         chapterId: scope.chapterId,
         scope: target,
         quotesEnabled: sent.draft.quotes,
         lessonsEnabled: sent.draft.lessons,
         selectedIds: learningSelectionForSave(target, sent.draft),
         expectedRevision: sent.revision,
-      }));
+      });
       attempt.settle('done');
       if (!alive.current || !stillCurrent()) return;
       setSavedPolicy(saved);
@@ -496,10 +546,9 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
     }
   }
 
-  // Reload takes the current settings: the held draft goes, as on Main.
-  function reloadPolicy(target: LearningScope) {
-    policyHeld.discard();
-    void loadWorkspace(target, 0);
+  // Reload takes the current settings: the held draft goes once they are read.
+  async function reloadPolicy(target: LearningScope) {
+    if (await loadWorkspace(target, 0)) policyHeld.discard();
   }
 
   // A policy save from an earlier mount that landed: read the settings again.
@@ -533,11 +582,14 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
         <LearningItemEditor
           key={editing.key}
           scope={scope}
+          timestamp={timestamp}
+          clock={clock}
           copy={copy}
           contentScope={activeScope}
           item={editing.item}
           kind={editing.kind}
           fresh={workspaceFresh}
+          listed={workspace.items}
           discardRef={discardEditor}
           onDirtyChange={setEditorDirty}
           onSaved={upsertItem}
@@ -591,6 +643,12 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
             <StateMessage compact title={copy.workspaceLoadingTitle} body={copy.workspaceLoadingBody} />
           ) : (
             <>
+              {workspace.stale ? (
+                <View style={styles.stack}>
+                  <FailedNotice>{copy.listNotReadAgain}</FailedNotice>
+                  <Button label={copy.retry} variant="secondary" onPress={() => { void loadWorkspace(activeScope, 0); }} />
+                </View>
+              ) : null}
               {draft ? (
                 <PolicyPanel
                   copy={copy}
@@ -610,11 +668,11 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
                 // Only the held switches and selection wait; the list stays.
                 <Card>
                   <Heading level={3}>{copy.policyHeading}</Heading>
-                  <Body muted>{copy.heldLoading}</Body>
+                  <SavedWorkWaiting failure={policyHeld.readFailure} line={copy.heldLoading} />
                   {policyLine ? <LearningMessages tone={policyLine.failed ? 'error' : 'status'} messages={[policyLine.text]} /> : null}
                 </Card>
               )}
-              {draft && (policyLine?.conflict || policyHeld.stale) ? <Button label={copy.policyReload} variant="secondary" disabled={policySaving} onPress={() => { reloadPolicy(activeScope); }} /> : null}
+              {draft && (policyLine?.conflict || policyHeld.stale) ? <Button label={copy.policyReload} variant="secondary" disabled={policySaving} disabledReason={copy.waitForSave} onPress={() => { void reloadPolicy(activeScope); }} /> : null}
               <View style={styles.section}>
                 <Heading level={2}>{copy.contentHeading}</Heading>
                 {listNotice ? <LearningMessages tone="status" messages={[listNotice]} /> : null}
@@ -637,7 +695,7 @@ function ManagerWorkspace({ scope, copy, onClose, isFocused, backLabel, bottomIn
                     <Text style={[styles.cardTitle, { color: theme.cardForeground }]}>{item.title}</Text>
                     <Body muted>{copy.itemMeta(copy.kind[item.kind], copy.locale[item.locale], item.revision)}</Body>
                     {item.starts_at ? (
-                      <Body muted>{copy.liveWindow(formatLearningMoment(item.starts_at, scope.locale), item.ends_at ? formatLearningMoment(item.ends_at, scope.locale) : null)}</Body>
+                      <Body muted>{copy.liveWindow(timestamp(item, item.starts_at), item.ends_at ? timestamp(item, item.ends_at) : null)}</Body>
                     ) : null}
                     <LearningRowAction
                       label={copy.edit}
@@ -724,7 +782,7 @@ function PolicyPanel({ copy, scope, draft, saved, choices, saving, stale, notice
       ) : null}
       {stale ? <LearningMessages messages={[copy.heldPolicyStale]} /> : null}
       {notice ? <LearningMessages tone={notice.failed ? 'error' : 'status'} messages={[notice.text]} /> : null}
-      <Button label={copy.savePolicy} busy={saving} disabled={!changed || overLimit} onPress={onSave} />
+      <Button label={copy.savePolicy} busy={saving} disabled={!changed || overLimit} disabledReason={overLimit ? copy.selectionLimit(LEARNING_LIMITS.selectedIds) : copy.noChanges} onPress={onSave} />
     </Card>
   );
 }
@@ -741,14 +799,34 @@ function entryErrors(copy: LearningCopy, issues: readonly LearningIssue[], field
   });
 }
 
-function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, discardRef, onDirtyChange, onSaved, onConflict, onLandedElsewhere }: {
+// Record 16114: after a new draft's answer was lost, reads the scope's items
+// again, to the end, for the one that was sent. The list names no author, so
+// only an item with every field as sent, still a draft in its first version and
+// not on the list before, is it. The list can be longer than what was loaded, so
+// an older item that was published or changed since is never taken for it.
+const LOOK_PAGES = 25;
+async function findSavedCreate(scope: LearningScopeContext, contentScope: LearningScope, sent: LearningDraftForm, known: readonly string[]): Promise<LearningItem | null> {
+  for (let page = 0; page < LOOK_PAGES; page += 1) {
+    const read = await scope.api.getWorkspace({ chapterId: scope.chapterId, scope: contentScope, offset: page * LEARNING_WORKSPACE_PAGE });
+    const item = read.items.find((entry) => entry.status === 'draft' && entry.revision === 1 && !known.includes(entry.id) && !learningDraftFormChanged(sent, { ...learningDraftFormFromItem(entry), id: null }));
+    if (item) return item;
+    if (!read.hasMore) return null;
+  }
+  throw new Error('The content list could not be read to the end.');
+}
+
+function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, listed, discardRef, onDirtyChange, onSaved, onConflict, onLandedElsewhere, timestamp, clock }: {
   scope: LearningScopeContext;
   copy: LearningCopy;
   contentScope: LearningScope;
+  timestamp: LearningTimestamp;
+  clock: LearningClock;
   item: LearningItem | null;
   kind: LearningKind;
   // The manager's read of this scope's items is back on this mount.
   fresh: boolean;
+  // The items on the manager's list.
+  listed: readonly LearningItem[];
   discardRef: MutableRefObject<(() => void) | null>;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (item: LearningItem) => void;
@@ -772,6 +850,8 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
   const form = held.value;
   const [attempted, setAttempted] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // What the last look for an unanswered new draft found; null before the first.
+  const [looked, setLooked] = useState<{ result: 'absent' | 'unread' } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const ownSave = useRef(false);
   const saving = held.pending === 'sending';
@@ -800,9 +880,10 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
   const existing = form.id !== null;
 
   // One save at a time, held through an unmount and settled after it. Only a
-  // create is unkeyed: an answer lost on the way back leaves it unconfirmed and
-  // locked until a deliberate Save again or Discard. An update carries its
-  // revision, so sending it again conflicts instead of making a copy.
+  // create is unkeyed: after a lost answer it is looked for in the content list
+  // (record 16114). One that is there is saved; otherwise it stays unconfirmed and
+  // locked until a deliberate Save again, which looks once more, or Discard.
+  // An update carries its revision, so sending it again conflicts instead of making a copy.
   async function save() {
     setAttempted(true);
     if (learningDraftFormIssues(form).length > 0) {
@@ -810,27 +891,48 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
       void haptics.warning();
       return;
     }
+    // The items on the list before the first send wait with the form, so an
+    // editor drawn again still tells the new one from them.
+    if (form.id === null && !uncertain) held.set({ known: listed.map((entry) => entry.id) });
     const attempt = held.begin();
     if (!attempt) return;
     ownSave.current = true;
     const stillCurrent = scope.captureGuard();
     const create = attempt.value.id === null;
     setNotice(null);
-    try {
-      // Ledger 667: a hung save ends at the deadline. Its expiry is a network
-      // failure: unconfirmed for an unkeyed create, a definite failure for a
-      // revision-guarded update.
-      const result = await withReadDeadline(scope.api.saveContent({ chapterId: scope.chapterId, form: attempt.value }));
+    const landed = (result: LearningItem, words: string) => {
       attempt.settle('done');
       if (!alive.current || !stillCurrent()) return;
+      setLooked(null);
       setSaved(result);
       setAttempted(false);
-      setNotice({ text: copy.saved, failed: false });
+      setNotice({ text: words, failed: false });
       onSaved(result);
       void haptics.success();
+    };
+    // True when the unanswered draft is in the list; it is then named as saved.
+    const look = async (): Promise<'found' | 'absent' | 'unread'> => {
+      const result = await lookForSaved({ check: () => Promise.resolve('current') }, () => alive.current && stillCurrent(), () => findSavedCreate(scope, contentScope, attempt.value, attempt.value.known ?? []));
+      if (typeof result === 'object') { landed(result.entry, copy.foundSaved(result.entry.title)); return 'found'; }
+      if (alive.current) setLooked({ result });
+      return result;
+    };
+    try {
+      if (create && uncertain) {
+        const earlier = await look();
+        if (earlier === 'found') return;
+        // Not sent while the list cannot be read: the draft may be there.
+        if (earlier === 'unread') { attempt.settle('uncertain'); void haptics.warning(); return; }
+      }
+      // Record 15068: a save waits for its answer with no read deadline, as on the
+      // website, so a slow save that lands is shown as saved. A lost answer is
+      // still unconfirmed for an unkeyed create and a failure for an update.
+      const result = await scope.api.saveContent({ chapterId: scope.chapterId, form: attempt.value });
+      landed(result, copy.saved);
     } catch (error) {
       const failure = learningFailureKind(error);
       const unknown = create && (failure === 'network' || failure === 'unknown' || failure === 'contract');
+      if (unknown && await look() === 'found') return;
       attempt.settle(unknown ? 'uncertain' : { failed: error instanceof LearningValidationError ? 'fixIssues' : failureKey(error) });
       if (!alive.current || !stillCurrent()) return;
       // Keep the open draft intact; refresh its cached revision only after
@@ -847,6 +949,7 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
 
   function discardUnconfirmed() {
     held.discard();
+    setLooked(null);
     setNotice(null);
     setAttempted(false);
   }
@@ -872,7 +975,7 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
         // Only the held text and Save wait for this mount's reads; the failure
         // line, Back and the publication panel below stay.
         <Card>
-          <Body muted>{copy.heldLoading}</Body>
+          <SavedWorkWaiting failure={held.readFailure} line={copy.heldLoading} />
           {failureLine ? <LearningMessages tone={failureLine.failed ? 'error' : 'status'} messages={[failureLine.text]} /> : null}
         </Card>
       ) : (
@@ -907,10 +1010,10 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
         <LearningChoiceGroup label={copy.fields.locale_state} options={reviewOptions} value={form.locale_state} onChange={(value) => update({ locale_state: value })} />
         {issues.length > 0 ? <LearningMessages heading={copy.fixIssues} messages={[...new Set(issues.map(copy.issue))]} /> : null}
         {held.stale && dirty ? <LearningMessages messages={[copy.heldStale]} /> : null}
-        {uncertain ? <LearningMessages messages={[copy.heldUncertain]} /> : null}
-        {failureLine ? <LearningMessages tone={failureLine.failed ? 'error' : 'status'} messages={[failureLine.text]} /> : null}
+        {uncertain ? <LearningMessages attempt={looked} messages={[looked?.result === 'absent' ? copy.heldUncertainAbsent : looked?.result === 'unread' ? copy.heldUncertainUnread : copy.heldUncertain]} /> : null}
+        {failureLine ? <LearningMessages attempt={failureLine} tone={failureLine.failed ? 'error' : 'status'} messages={[failureLine.text]} /> : null}
         <Body muted>{copy.saveNote}</Body>
-        <Button label={uncertain ? copy.saveAgain : copy.saveDraft} busy={saving} disabled={!dirty && existing && !uncertain} onPress={() => { void save(); }} />
+        <Button label={uncertain ? copy.saveAgain : copy.saveDraft} busy={saving} disabled={!dirty && existing && !uncertain} disabledReason={copy.noChanges} onPress={() => { void save(); }} />
         {uncertain ? <Button label={copy.discard} variant="secondary" onPress={discardUnconfirmed} /> : null}
       </Card>
       )}
@@ -933,6 +1036,8 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
       {saved ? (
         <PublicationPanel
           scope={scope}
+          timestamp={timestamp}
+          clock={clock}
           copy={copy}
           item={saved}
           dirty={dirty}
@@ -947,7 +1052,7 @@ function LearningItemEditor({ scope, copy, contentScope, item, kind, fresh, disc
         />
       ) : null}
       {saved ? <ProvenanceCard copy={copy} provenance={saved.provenance} /> : null}
-      {saved ? <HistoryPanel scope={scope} copy={copy} item={saved} /> : null}
+      {saved ? <HistoryPanel scope={scope} copy={copy} item={saved} timestamp={timestamp} /> : null}
     </>
   );
 }
@@ -1006,10 +1111,12 @@ function LearningPreview({ copy, item }: { copy: LearningCopy; item: PreviewItem
   );
 }
 
-function PublicationPanel({ scope, copy, item, dirty, waiting, onChanged, onConflict }: {
+function PublicationPanel({ scope, copy, item, dirty, waiting, onChanged, onConflict, timestamp, clock }: {
   scope: LearningScopeContext;
   copy: LearningCopy;
   item: LearningItem;
+  timestamp: LearningTimestamp;
+  clock: LearningClock;
   dirty: boolean;
   // The editor's held text is waiting for this mount's reads: no new
   // publication starts; an open confirmation and a change in flight go on.
@@ -1020,24 +1127,29 @@ function PublicationPanel({ scope, copy, item, dirty, waiting, onChanged, onConf
   const theme = useTheme();
   const alive = useAlive();
   const [pending, setPending] = useState<LearningTransition | null>(null);
-  const [input, setInput] = useState<LearningWindowInput>(() => defaultLearningWindowInput(new Date()));
+  const zone = clock.zoneOf(item);
+  // Null until the editor types: the form then opens on tomorrow at 9:00.
+  const [typed, setInput] = useState<LearningWindowInput | null>(null);
+  const [openedAt, setOpenedAt] = useState(() => new Date());
+  const input = typed ?? (zone ? defaultLearningWindowInput(openedAt, zone) : { startDate: '', startTime: '', endDate: '', endTime: '' });
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const blockers = [...new Set(learningItemPublicationIssues(item).map(copy.issue))];
   const actions = learningActionsFor(item);
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
 
   function begin(action: LearningTransition) {
     setPending(action);
     setProblems([]);
     setNotice(null);
-    setInput(defaultLearningWindowInput(new Date()));
+    setOpenedAt(new Date());
+    setInput(null);
   }
 
   async function confirm() {
-    if (!pending) return;
-    const parsed = parseLearningWindowInput(pending, input);
+    // Nothing typed needs no clock: an item can be withdrawn, or published with no end, while it is not read.
+    if (!pending || (!zone && (pending === 'schedule' || typed))) return;
+    const parsed = parseLearningWindowInput(pending, input, zone ?? '');
     if (!parsed.ok) {
       setProblems([copy.invalidDateTime]);
       return;
@@ -1067,41 +1179,48 @@ function PublicationPanel({ scope, copy, item, dirty, waiting, onChanged, onConf
 
   const prompt = pending === 'publish' ? copy.confirmPublish : pending === 'schedule' ? copy.confirmSchedule : copy.confirmWithdraw;
   const blocked = dirty || waiting || blockers.length > 0;
+  const publishReason = waiting ? copy.heldLoading : dirty ? copy.publicationSaveFirst : blockers[0];
   return (
     <Card>
       <Heading level={3}>{copy.publicationHeading}</Heading>
       <StatusPill label={copy.status[item.status]} state={learningStatusState(item.status)} />
       {item.starts_at ? (
-        <Body muted>{copy.liveWindow(formatLearningMoment(item.starts_at, scope.locale), item.ends_at ? formatLearningMoment(item.ends_at, scope.locale) : null)}</Body>
+        <Body muted>{copy.liveWindow(timestamp(item, item.starts_at), item.ends_at ? timestamp(item, item.ends_at) : null)}</Body>
       ) : null}
       {dirty ? <Body muted>{copy.publicationSaveFirst}</Body> : null}
       {!dirty && blockers.length > 0 ? <LearningMessages heading={copy.publicationBlocked} messages={blockers} /> : null}
       {pending === null ? (
         <View style={styles.actions}>
-          <Button label={copy.publishNow} disabled={blocked} onPress={() => begin('publish')} />
-          <Button label={copy.schedule} variant="secondary" disabled={blocked} onPress={() => begin('schedule')} />
-          {actions.includes('withdraw') ? <Button label={copy.withdraw} variant="danger" disabled={dirty || waiting} onPress={() => begin('withdraw')} /> : null}
+          <Button label={copy.publishNow} disabled={blocked} disabledReason={publishReason} onPress={() => begin('publish')} />
+          <Button label={copy.schedule} variant="secondary" disabled={blocked} disabledReason={publishReason} onPress={() => begin('schedule')} />
+          {actions.includes('withdraw') ? <Button label={copy.withdraw} variant="danger" disabled={dirty || waiting} disabledReason={waiting ? copy.heldLoading : copy.saveBeforeWithdrawal} onPress={() => begin('withdraw')} /> : null}
         </View>
       ) : (
         <View style={styles.stack}>
           <Text accessibilityRole="header" style={[styles.prompt, { color: theme.cardForeground }]}>{prompt}</Text>
-          {pending === 'schedule' ? (
+          {pending !== 'withdraw' && !zone ? (
+            <>
+              <Body muted={clock.reading} accessibilityRole={clock.reading ? undefined : 'alert'}>{clock.reading ? copy.clockReading : copy.clockUnavailable}</Body>
+              {clock.reading ? null : <Button label={copy.clockRetry} variant="secondary" disabled={busy} disabledReason={copy.waitForSave} onPress={clock.retry} />}
+            </>
+          ) : null}
+          {pending === 'schedule' && zone ? (
             <>
               <LearningTextField label={copy.startDate} hint={copy.dateHint} placeholder={copy.dateHint} value={input.startDate} onChangeText={(startDate) => setInput({ ...input, startDate })} limit={10} counter={false} copy={copy} editable={!busy} />
               <LearningTextField label={copy.startTime} hint={copy.timeHint} placeholder="09:00" value={input.startTime} onChangeText={(startTime) => setInput({ ...input, startTime })} limit={5} counter={false} copy={copy} editable={!busy} />
             </>
           ) : null}
-          {pending !== 'withdraw' ? (
+          {pending !== 'withdraw' && zone ? (
             <>
               <LearningTextField label={copy.endDate} hint={copy.dateHint} placeholder={copy.dateHint} value={input.endDate} onChangeText={(endDate) => setInput({ ...input, endDate })} limit={10} counter={false} copy={copy} editable={!busy} />
               <LearningTextField label={copy.endTime} hint={copy.timeHint} placeholder="17:00" value={input.endTime} onChangeText={(endTime) => setInput({ ...input, endTime })} limit={5} counter={false} copy={copy} editable={!busy} />
-              {zone ? <Body muted>{copy.timeZoneNote(zone)}</Body> : null}
+              <Body muted>{copy.timeZoneNote(zonePlaceLabel(zone, scope.locale))}</Body>
             </>
           ) : null}
           <LearningMessages messages={problems} />
           <View style={styles.actions}>
-            <Button label={copy.confirm} variant={pending === 'withdraw' ? 'danger' : 'primary'} busy={busy} onPress={() => { void confirm(); }} />
-            <Button label={copy.cancel} variant="secondary" disabled={busy} onPress={() => { setPending(null); setProblems([]); }} />
+            <Button label={copy.confirm} variant={pending === 'withdraw' ? 'danger' : 'primary'} busy={busy} disabled={!zone && (pending === 'schedule' || typed !== null)} disabledReason={clock.reading ? copy.clockReading : copy.clockUnavailable} onPress={() => { void confirm(); }} />
+            <Button label={copy.cancel} variant="secondary" disabled={busy} disabledReason={copy.waitForSave} onPress={() => { setPending(null); setProblems([]); }} />
           </View>
         </View>
       )}
@@ -1110,7 +1229,7 @@ function PublicationPanel({ scope, copy, item, dirty, waiting, onChanged, onConf
   );
 }
 
-function HistoryPanel({ scope, copy, item }: { scope: LearningScopeContext; copy: LearningCopy; item: LearningItem }) {
+function HistoryPanel({ scope, copy, item, timestamp }: { scope: LearningScopeContext; copy: LearningCopy; item: LearningItem; timestamp: LearningTimestamp }) {
   const theme = useTheme();
   const alive = useAlive();
   const [open, setOpen] = useState(false);
@@ -1161,7 +1280,7 @@ function HistoryPanel({ scope, copy, item }: { scope: LearningScopeContext; copy
           {!loading && !failed && entries.length === 0 ? <Body muted>{copy.historyEmpty}</Body> : null}
           {entries.map((entry) => {
             const line = `${copy.historyRevision(entry.revision)} · ${copy.historyAction(entry.action)}`;
-            const meta = `${formatLearningMoment(entry.changedAt, scope.locale)} · ${by(entry)}`;
+            const meta = `${timestamp(item, entry.changedAt)} · ${by(entry)}`;
             const title = learningSnapshotTitle(entry.snapshot);
             return (
               <View key={`${entry.revision}:${entry.action}:${entry.changedAt}`} accessible accessibilityLabel={`${line}. ${meta}. ${title}`} style={[styles.historyRow, { borderTopColor: theme.border }]}>

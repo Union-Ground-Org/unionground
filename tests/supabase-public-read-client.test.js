@@ -113,10 +113,9 @@ describe("public read client", () => {
         detectSessionInUrl: false,
         storageKey: PUBLIC_READ_STORAGE_KEY,
       });
-      expect(first.options.global).toEqual({
-        fetch: boundedSampleFetch,
-        headers: { "X-Client-Info": "unionground-public-read" },
-      });
+      // #12625: the request-id wrapper is the outer fetch, around the bounded one.
+      expect(first.options.global.fetch.transport).toBe(boundedSampleFetch);
+      expect(first.options.global.headers).toEqual({ "X-Client-Info": "unionground-public-read" });
       expect(first.options.auth.storageKey).not.toBe(mod.supabase.options.auth.storageKey);
     });
   });

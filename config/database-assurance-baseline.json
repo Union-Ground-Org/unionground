@@ -19,13 +19,6 @@
       "count": 2
     },
     {
-      "id": "4ace3b3d0a6f40e06e117fb935a667d5aa44d0d73268581175305dff9f334ecd",
-      "kind": "lint",
-      "rule": "42804",
-      "level": "warning",
-      "count": 1
-    },
-    {
       "id": "50929640214929b499fde7babc3d707205daf0bf5a83184f7b62984aecd4ef57",
       "kind": "lint",
       "rule": "00000",

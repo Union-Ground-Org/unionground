@@ -206,6 +206,21 @@ live("learning period tasks on a disposable database", () => {
     expect(await taskState(task.id)).toMatchObject({ deleted: true });
   });
 
+  it("undoes a delete into a since-archived workstream by restoring that workstream too (#11120)", async () => {
+    await start();
+    const workstream = randomUUID();
+    await c.query("insert into public.chapter_workstreams(id, chapter_id, name) values ($1, $2, 'Bargaining')", [workstream, world.org.chapter]);
+    const task = await create(world.steward, { title: "Leave with its workstream", workstream: "Bargaining" });
+    await one("select public.soft_delete_chapter_task($1) as r", [task.id], world.steward);
+    await one("select public.archive_empty_chapter_workstream($1) as r", [workstream], world.steward);
+    const journal = await entries(task.id);
+    expect(journal.at(-1).action_kind).toBe("task_delete");
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [journal.at(-1).id], world.steward)).toMatchObject({ status: "undone" });
+    expect(await taskState(task.id)).toMatchObject({ deleted: false, workstream: "Bargaining" });
+    expect((await c.query("select archived_at, archived_by from public.chapter_workstreams where id = $1", [workstream])).rows)
+      .toEqual([{ archived_at: null, archived_by: null }]);
+  });
+
   it("keeps every co-assignee through an edit that does not touch the assignee, with or without a period", async () => {
     for (const running of [false, true]) {
       if (running) await start();
@@ -238,12 +253,12 @@ live("learning period tasks on a disposable database", () => {
     since = await titles();
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [(await entries(task.id)).at(-1).id], world.steward)).toMatchObject({ status: "undone" });
     expect(await taskState(task.id)).toMatchObject({ deleted: true });
-    expect(await added(since)).toEqual(["A task was removed"]);
+    expect(await added(since)).toEqual(["A task was archived"]);
     // Undoing a creation takes the task away from its assignee too.
     const made = await create(world.steward, { title: "Made", assignee_id: world.member.id });
     since = await titles();
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [(await entries(made.id))[0].id], world.steward)).toMatchObject({ status: "undone" });
-    expect(await added(since)).toEqual(["A task was removed"]);
+    expect(await added(since)).toEqual(["A task was archived"]);
     // Your own task tells nobody.
     const mine = await create(world.steward, { title: "Mine", assignee_id: world.steward.id });
     const own = (await c.query("select count(*)::int as n from public.member_notifications where user_id = $1", [world.steward.id])).rows[0].n;
@@ -311,22 +326,22 @@ live("learning period tasks on a disposable database", () => {
     // A link: added, then removed and put back by undo.
     const link = await one("select public.add_chapter_task_attachment($1, 'Case file', '/m/cases') as r", [task.id], world.steward);
     await one("select public.remove_chapter_task_attachment($1) as r", [link.id], world.steward);
-    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1", [link.id])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1 and archived_at is null", [link.id])).rows[0].n).toBe(0);
     expect(await undoNewest("public.chapter_task_attachments")).toMatchObject({ status: "undone" });
-    expect((await c.query("select label, record_url from public.chapter_task_attachments where id = $1", [link.id])).rows).toEqual([{ label: "Case file", record_url: "/m/cases" }]);
+    expect((await c.query("select label, record_url from public.chapter_task_attachments where id = $1 and archived_at is null", [link.id])).rows).toEqual([{ label: "Case file", record_url: "/m/cases" }]);
     // Undoing the add now removes it: the remove was undone, so the add is the newest active step.
     const added = (await edgeEntries("public.chapter_task_attachments")).find((entry) => entry.action_kind === "task_link_add");
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [added.id], world.steward)).toMatchObject({ status: "undone" });
-    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1", [link.id])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1 and archived_at is null", [link.id])).rows[0].n).toBe(0);
     // A dependency and a subtask link.
     const dependency = await row("select * from public.add_chapter_task_dependency($1, $2)", [task.id, other.id], world.steward);
     expect(await one("select public.remove_chapter_task_dependency($1) as r", [dependency.id], world.steward)).toEqual({ id: dependency.id });
-    expect(await one("select public.remove_chapter_task_dependency($1) as r", [dependency.id], world.steward)).toBeNull();
+    expect(await one("select public.remove_chapter_task_dependency($1) as r", [dependency.id], world.steward)).toMatchObject({ id: dependency.id });
     expect(await undoNewest("public.chapter_task_dependencies")).toMatchObject({ status: "undone" });
-    expect((await c.query("select depends_on_id from public.chapter_task_dependencies where id = $1", [dependency.id])).rows).toEqual([{ depends_on_id: other.id }]);
+    expect((await c.query("select depends_on_id from public.chapter_task_dependencies where id = $1 and archived_at is null", [dependency.id])).rows).toEqual([{ depends_on_id: other.id }]);
     const subtask = await row("select * from public.add_chapter_task_subtask($1, $2)", [task.id, other.id], world.steward);
     expect(await undoNewest("public.chapter_task_subtasks")).toMatchObject({ status: "undone" });
-    expect((await c.query("select count(*)::int as n from public.chapter_task_subtasks where id = $1", [subtask.id])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_subtasks where id = $1 and archived_at is null", [subtask.id])).rows[0].n).toBe(0);
     // Watching is a member's own preference.
     await one("select public.watch_chapter_task($1) as r", [task.id], world.member);
     await one("select public.unwatch_chapter_task($1) as r", [task.id], world.member);
@@ -349,7 +364,7 @@ live("learning period tasks on a disposable database", () => {
     await one("select public.remove_chapter_task_attachment($1) as r", [link.id], world.steward);
     const linkAdd = (await edgeEntries("public.chapter_task_attachments")).find((entry) => entry.action_kind === "task_link_add");
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [linkAdd.id], world.steward)).toMatchObject({ status: "undone", undoneCount: 2 });
-    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1", [link.id])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where id = $1 and archived_at is null", [link.id])).rows[0].n).toBe(0);
     const dependency = await row("select * from public.add_chapter_task_dependency($1, $2)", [task.id, other.id], world.steward);
     await one("select public.remove_chapter_task_dependency($1) as r", [dependency.id], world.steward);
     const depAdd = (await edgeEntries("public.chapter_task_dependencies")).find((entry) => entry.action_kind === "task_dependency_add");
@@ -378,8 +393,8 @@ live("learning period tasks on a disposable database", () => {
     expect((await c.query("select count(*)::int as n from public.chapter_task_watchers where task_id = $1 and user_id = $2", [task.id, world.member.id])).rows[0].n).toBe(1);
   });
 
-  // Carried from #6979 round 5 into 20261104075000 (#6942, section 0).
-  it("keeps co-assignees when an edit repeats the current primary (r5g2)", async () => {
+  // Carried from #6979 into 20261104075000 (#6942, section 0).
+  it("keeps co-assignees when an edit repeats the current primary", async () => {
     const task = await create(world.steward, { title: "Repeat primary" });
     await one("select public.set_chapter_task_assignees($1, $2::uuid[]) as r", [task.id, [world.other.id, world.member.id]], world.steward);
     await c.query("select set_config('sg.setting_task_assignees', '', true)");
@@ -387,19 +402,21 @@ live("learning period tasks on a disposable database", () => {
     expect((await c.query("select assignee_id from public.chapter_task_assignments where task_id = $1 order by position", [task.id])).rows.map((r) => r.assignee_id)).toEqual([world.other.id, world.member.id]);
   });
 
-  it("undoes a source-created task together with its own later deletion (r5s1)", async () => {
+  it("undoes a source-created task together with its own later deletion", async () => {
     await start();
     const notice = (await c.query("insert into public.member_notifications (user_id, title, body, kind) values ($1, 'Source', 'Body', 'general') returning id", [world.steward.id])).rows[0].id;
     const made = await one("select public.create_chapter_task_from_source('notification', $1) as r", [notice], world.steward);
     const task = made.task.id;
     await one("select public.soft_delete_chapter_task($1) as r", [task], world.steward);
+    expect(await call("select public.create_chapter_task_from_source('notification', $1) as r", [notice], world.steward))
+      .toMatchObject({ ok: false, code: "22023" });
     const creation = (await entries(task)).find((entry) => entry.action_kind === "task_create");
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [creation.id], world.steward)).toMatchObject({ status: "undone", undoneCount: 3 });
     expect(await taskState(task)).toMatchObject({ deleted: true });
-    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where task_id = $1", [task])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_attachments where task_id = $1 and archived_at is null", [task])).rows[0].n).toBe(0);
   });
 
-  it("refuses to undo a task's creation once someone else's check-offs hang off it (r5s2)", async () => {
+  it("refuses to undo a task's creation once someone else's check-offs hang off it", async () => {
     await start();
     await c.query("insert into public.organization_setting_values(organization_id, setting_key, value) values ($1, 'features.tasks.coop_checkoff_lists', 'true'::jsonb) on conflict (organization_id, setting_key) do update set value = excluded.value", [world.org.id]);
     const task = await create(world.steward, { title: "Theirs on mine" });
@@ -411,7 +428,7 @@ live("learning period tasks on a disposable database", () => {
     expect((await c.query("select state from private.learning_action_journal where id = $1", [creation.id])).rows[0].state).toBe("active");
   });
 
-  it("refuses to put back a dependency whose other end was deleted since, and changes nothing (r5g1)", async () => {
+  it("refuses to put back a dependency whose other end was deleted since, and changes nothing", async () => {
     await start();
     const task = await create(world.steward, { title: "X" });
     const other = await create(world.steward, { title: "Y" });
@@ -420,11 +437,90 @@ live("learning period tasks on a disposable database", () => {
     await one("select public.soft_delete_chapter_task($1) as r", [other.id], world.other);
     const removed = (await edgeEntries("public.chapter_task_dependencies")).find((entry) => entry.action_kind === "task_dependency_remove");
     expect(await undo(world.steward, removed.id)).toMatchObject({ ok: false, code: "42501" });
-    expect((await c.query("select count(*)::int as n from public.chapter_task_dependencies where id = $1", [dependency.id])).rows[0].n).toBe(0);
+    expect((await c.query("select count(*)::int as n from public.chapter_task_dependencies where id = $1 and archived_at is null", [dependency.id])).rows[0].n).toBe(0);
     expect((await c.query("select state from private.learning_action_journal where id = $1", [removed.id])).rows[0].state).toBe("active");
   });
 
-  it("keeps comments, task messages and file removals as sent, never undoable", async () => {
+  it("restores the original links only when the current task graph permits it", async () => {
+    const task = await create(world.steward, { title: "First task" });
+    const other = await create(world.steward, { title: "Second task" });
+    const parent = await create(world.steward, { title: "Alternative parent" });
+    const link = await one("select public.add_chapter_task_attachment($1, 'Notes', '/m/tasks')", [task.id], world.steward);
+    const dep = await row("select * from public.add_chapter_task_dependency($1, $2)", [task.id, other.id], world.steward);
+    const subtask = await row("select * from public.add_chapter_task_subtask($1, $2)", [task.id, other.id], world.steward);
+    await one("select public.remove_chapter_task_attachment($1)", [link.id], world.steward);
+    await one("select public.remove_chapter_task_dependency($1)", [dep.id], world.steward);
+    await one("select public.remove_chapter_task_subtask($1)", [subtask.id], world.steward);
+    for (const [table, id] of [["attachments", link.id], ["dependencies", dep.id], ["subtasks", subtask.id]]) {
+      expect(await one(`select count(*)::int from public.chapter_task_${table} where id=$1`, [id], world.steward)).toBe(0);
+      expect((await c.query(`select archived_by from public.chapter_task_${table} where id=$1`, [id])).rows).toEqual([{ archived_by: world.steward.id }]);
+    }
+
+    const list = "select * from public.list_archived_chapter_task_parts($1)";
+    const restore = "select public.restore_chapter_task_part($1, $2, $3)";
+    expect(await call(list, [task.id], world.member)).toMatchObject({ code: "42501" });
+    expect(await call(restore, [task.id, "link", link.id], world.member)).toMatchObject({ code: "42501" });
+    expect((await call(list, [task.id], world.steward)).rows.map(({ id }) => id).sort()).toEqual([link.id, dep.id, subtask.id].sort());
+    const backEdge = await row("select * from public.add_chapter_task_dependency($1, $2)", [other.id, task.id], world.steward);
+    const newParent = await row("select * from public.add_chapter_task_subtask($1, $2)", [parent.id, other.id], world.steward);
+    expect(await call(restore, [task.id, "dependency", dep.id], world.steward)).toMatchObject({ code: "22023" });
+    expect(await call(restore, [task.id, "subtask", subtask.id], world.steward)).toMatchObject({ code: "23505" });
+    await one("select public.remove_chapter_task_dependency($1)", [backEdge.id], world.steward);
+    await one("select public.remove_chapter_task_subtask($1)", [newParent.id], world.steward);
+    for (const [kind, id] of [["link", link.id], ["dependency", dep.id], ["subtask", subtask.id]]) {
+      expect(await one(restore, [task.id, kind, id], world.steward)).toMatchObject({ id });
+    }
+    expect(await one(restore, [task.id, "link", link.id], world.steward)).toMatchObject({ id: link.id });
+    expect((await c.query("select actor_id, to_value from public.chapter_task_activity where task_id=$1 and action='attachment_restored'", [task.id])).rows)
+      .toEqual([{ actor_id: world.steward.id, to_value: link.id }]);
+    expect((await call(list, [task.id], world.steward)).rows.map(({ id }) => id)).not.toContain(dep.id);
+  });
+
+  it("archives a file for an older client without queuing deletion, and replays after restoration", async () => {
+    await start();
+    const task = await create(world.steward, { title: "Keep the original file" });
+    const id = randomUUID();
+    const attempt = randomUUID();
+    const name = `${world.org.chapter}/${task.id}/${id}.pdf`;
+    await c.query(`insert into public.chapter_task_files(id, task_id, chapter_id, bucket_id, object_name, filename, mime_type, size_bytes, uploaded_by, confirmed_at)
+      values ($1, $2, $3, 'chapter-task-files', $4, 'notes.pdf', 'application/pdf', 10, $5, now())`, [id, task.id, world.org.chapter, name, world.steward.id]);
+    await c.query("insert into storage.objects(bucket_id, name, created_at) values ('chapter-task-files', $1, now() - interval '2 hours')", [name]);
+    const request = "select public.request_chapter_task_file_removal($1, $2)";
+    const restore = "select public.restore_chapter_task_part($1, 'file', $2)";
+    expect(await call(request, [id, attempt], world.member)).toMatchObject({ code: "22023" });
+    const receipt = { id, removalId: attempt, absent: true };
+    expect(await one(request, [id, attempt], world.steward)).toMatchObject(receipt);
+    expect(await one(request, [id, attempt], world.steward)).toMatchObject(receipt);
+    expect((await c.query("select archived_by, removal_id, removal_requested_at, cleanup_requested_at from public.chapter_task_files where id=$1", [id])).rows).toEqual([{
+      archived_by: world.steward.id, removal_id: null, removal_requested_at: null, cleanup_requested_at: null,
+    }]);
+    expect(await one("select count(*)::int from public.chapter_task_files where id=$1", [id], world.steward)).toBe(0);
+    const archived = await call("select * from public.list_archived_chapter_task_parts($1, 'file')", [task.id], world.steward);
+    expect(archived.rows).toMatchObject([{ id, kind: "file", label: "notes.pdf" }]);
+    expect(archived.rows[0]).not.toHaveProperty("object_name");
+    expect(await call("select public.confirm_chapter_task_file_upload($1)", [id], world.steward)).toMatchObject({ code: "22023" });
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "service_role" })]);
+    await c.query("set local role service_role");
+    const reconciled = (await c.query("select public.reconcile_chapter_task_files(500, '[]'::jsonb) as report")).rows[0].report;
+    await c.query("reset role");
+    expect(reconciled.objectDeletes).not.toContainEqual(expect.objectContaining({ objectName: name }));
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "authenticated", sub: world.steward.id, session_id: world.steward.session, aal: "aal2" })]);
+    expect((await c.query("select private.can_read_chapter_task_object('chapter-task-files', $1) as allowed", [name])).rows).toEqual([{ allowed: false }]);
+    expect(await call(restore, [task.id, id], world.member)).toMatchObject({ code: "42501" });
+    expect(await one(restore, [task.id, id], world.other)).toMatchObject({ id });
+    expect(await one(restore, [task.id, id], world.other)).toMatchObject({ id });
+    expect(await one(request, [id, attempt], world.steward)).toMatchObject(receipt);
+    expect(await one("select count(*)::int from public.chapter_task_files where id=$1", [id], world.steward)).toBe(1);
+    expect((await c.query("select count(*)::int as n from storage.objects where name=$1", [name])).rows).toEqual([{ n: 1 }]);
+    const restoreEntries = (await edgeEntries("public.chapter_task_files"))
+      .filter(row => row.action_kind === "task_file_restore" && row.target_id === id);
+    expect(restoreEntries).toHaveLength(1);
+    expect(await undo(world.other, restoreEntries[0].id)).toMatchObject({ ok: true, rows: [{ r: { status: "undone" } }] });
+    expect(await one("select count(*)::int from public.chapter_task_files where id=$1", [id], world.other)).toBe(0);
+    expect((await c.query("select count(*)::int as n from storage.objects where name=$1", [name])).rows).toEqual([{ n: 1 }]);
+  });
+
+  it("keeps comments and task messages as sent, never undoable", async () => {
     await start();
     const task = await create(world.steward, { title: "Talk" });
     await one("select public.add_chapter_task_comment($1, 'Practice comment', '{}'::uuid[]) as r", [task.id], world.steward);
@@ -439,7 +535,38 @@ live("learning period tasks on a disposable database", () => {
     }
   });
 
-  it("undoes your own upload by requesting its removal for the reconciler", async () => {
+  it("replays a keyed task reply without sending or journalling it again", async () => {
+    await start();
+    const task = await create(world.steward, { title: "Reply retry" });
+    const assign = "select public.set_chapter_task_assignees($1, $2::uuid[]) as r";
+    await one(assign, [task.id, [world.other.id]], world.steward);
+    const key = randomUUID();
+    const send = "select public.send_chapter_task_message($1::uuid, $2::text, $3::uuid) as r";
+    const noticeCount = async () => (await c.query("select count(*)::int as n from public.member_notifications where user_id=$1 and copy_key='task.message'", [world.other.id])).rows[0].n;
+    const before = await noticeCount();
+
+    // Ignore the first reply at the client boundary and retry the draft.
+    expect(await call(send, [task.id, "  Retry this reply  ", key], world.steward)).toMatchObject({ ok: true });
+    const retry = await one(send, [task.id, "Retry this reply", key], world.steward);
+    const saved = (await c.query("select id, body from public.chapter_task_messages where task_id=$1", [task.id])).rows;
+    expect(saved).toEqual([{ id: retry.id, body: "Retry this reply" }]);
+    expect(retry).toMatchObject({ taskId: task.id, senderId: world.steward.id, recipientId: world.other.id });
+    expect(await noticeCount()).toBe(before + 1);
+    expect((await edgeEntries("public.chapter_task_messages")).filter(row => row.target_id === retry.id)).toHaveLength(1);
+
+    expect(await call(send, [task.id, "Different reply", key], world.steward)).toMatchObject({ ok: false, code: "22023", message: "task reply retry does not match the original send" });
+    expect(await call(send, [task.id, "Retry this reply", key], world.member)).toMatchObject({ ok: false, code: "22023", message: "task unavailable" });
+    expect(await call(send, [task.id, "Unkeyed", null], world.steward)).toMatchObject({ ok: false, code: "22023", message: "task reply requires an operation key" });
+
+    const otherReply = await one(send, [task.id, "Retry this reply", randomUUID()], world.steward);
+    expect(otherReply.id).not.toBe(retry.id);
+    await one(assign, [task.id, [world.member.id]], world.steward);
+    expect(await call(send, [task.id, "Retry this reply", key], world.steward)).toMatchObject({ ok: false, code: "22023", message: "task reply retry does not match the original send" });
+    expect(await noticeCount()).toBe(before + 2);
+    expect((await c.query("select id from public.chapter_task_messages where task_id=$1 order by id", [task.id])).rows.map(row => row.id)).toEqual([retry.id, otherReply.id].sort());
+  });
+
+  it("undoes your own upload by archiving the registered file", async () => {
     await start();
     const task = await create(world.steward, { title: "Files" });
     const file = randomUUID();
@@ -454,9 +581,9 @@ live("learning period tasks on a disposable database", () => {
       private.learning_fingerprint(private.learning_task_file_state($1::uuid)), null, '{}'::jsonb) as r`, [file])).rows[0].r;
     expect(await undo(world.other, entry)).toMatchObject({ ok: false, code: "P0002" });
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [entry], world.steward)).toMatchObject({ status: "undone" });
-    const removal = (await c.query("select removal_id is not null as requested, removal_requested_by from public.chapter_task_files where id = $1", [file])).rows[0];
-    expect(removal).toEqual({ requested: true, removal_requested_by: world.steward.id });
-    // Removing a file someone else uploaded stays permanent.
+    const removal = (await c.query("select removal_id is null and archived_at is not null as archived, archived_by from public.chapter_task_files where id = $1", [file])).rows[0];
+    expect(removal).toEqual({ archived: true, archived_by: world.steward.id });
+    // Archiving a teammate’s upload is recorded as a kept activity. Restore uses the archive.
     const theirs = randomUUID();
     await c.query(`insert into public.chapter_task_files(id, task_id, chapter_id, bucket_id, object_name, filename, mime_type, size_bytes, uploaded_by, confirmed_at)
       values ($1, $2, $3, 'chapter-task-files', $4, 'minutes.pdf', 'application/pdf', 10, $5, now())`, [theirs, task.id, world.org.chapter, `${world.org.chapter}/${task.id}/${theirs}.pdf`, world.other.id]);

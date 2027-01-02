@@ -1,5 +1,7 @@
 // Local SAMPLE projection. It is created only by the fixture branch in App;
 // live sessions always use the server facade. No source bodies enter metadata.
+import { ConnectedWorkflowError } from './api.js';
+
 export function createDemoConnectedWorkflowApi({ getData, getStaffData = () => null, state, isStaff, createTask, sendTaskMessage }) {
   const unavailable = () => ({ available: false, reason: 'source_unavailable' });
   function source(ref) {
@@ -112,10 +114,14 @@ export function createDemoConnectedWorkflowApi({ getData, getStaffData = () => n
     },
     async updateReminder(id, action, remindAt) {
       const row = state.reminders.get(id);
-      if (!row) throw new Error('Unavailable');
+      if (!row) throw new ConnectedWorkflowError('source_unavailable', { reason: 'reminder' });
       if (action === 'open') return api.context(row.reference);
       if (action === 'snooze') {
-        if (!(await api.context(row.reference)).canRemind || !(Date.parse(remindAt) > Date.now())) throw new Error('Unavailable');
+        const current = await api.context(row.reference);
+        if (!current.available) throw new ConnectedWorkflowError('source_unavailable');
+        if (current.cancelled) throw new ConnectedWorkflowError('event_cancelled');
+        if (!current.canRemind) throw new ConnectedWorkflowError('capability_unavailable', { reason: 'source_removed' });
+        if (!(Date.parse(remindAt) > Date.now())) throw new ConnectedWorkflowError('invalid_input', { reason: 'remind_at' });
         Object.assign(row, { remindAt, status: 'scheduled' });
       } else if (['complete', 'cancel'].includes(action)) row.status = action === 'complete' ? 'completed' : 'cancelled';
       else throw new Error('Unavailable');

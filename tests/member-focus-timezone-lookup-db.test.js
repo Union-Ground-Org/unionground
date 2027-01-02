@@ -155,7 +155,8 @@ live("member focus timezone lookup on a disposable database", () => {
     expect(disagreements).toEqual([]);
     // Every invalid sample really is absent from the view, so each one exercised a refusal.
     expect(rows.filter((row) => INVALID.includes(row.candidate) && !row.accepted)).toHaveLength(INVALID.length);
-    expect(await q("select pg_temp.timezone_accepted(null) as accepted")).toMatchObject({ rows: [{ accepted: false }] });
+    // No saved override means quiet hours follow the person's group.
+    expect(await q("select pg_temp.timezone_accepted(null) as accepted")).toMatchObject({ rows: [{ accepted: true }] });
   });
 
   it("still accepts a zone the copy lacks through the catalog fallback", async () => {
@@ -167,16 +168,16 @@ live("member focus timezone lookup on a disposable database", () => {
   });
 
   it("refuses an unknown or wrong-case zone on member_profiles insert and update with the same error", async () => {
-    for (const zone of ["Mars/Olympus", "america/new_york", null]) {
+    for (const zone of ["Mars/Olympus", "america/new_york"]) {
       const update = await refusal(() => setZone(zone));
-      expect(update, String(zone)).toEqual({ code: "22023", message: `Unknown IANA timezone: ${zone === null ? "<NULL>" : zone}` });
+      expect(update, String(zone)).toEqual({ code: "22023", message: `Unknown IANA timezone: ${zone}` });
       const insert = await refusal(() => q(
         "insert into public.member_profiles(id, quiet_hours_timezone) values($1, $2) on conflict (id) do nothing",
         [member, zone],
       ));
-      expect(insert, String(zone)).toEqual({ code: "22023", message: `Unknown IANA timezone: ${zone === null ? "<NULL>" : zone}` });
+      expect(insert, String(zone)).toEqual({ code: "22023", message: `Unknown IANA timezone: ${zone}` });
     }
-    expect(await zoneOf()).toBe("America/New_York");
+    expect(await zoneOf()).toBeNull();
   });
 
   it("accepts exact-case zones on member_profiles insert and update", async () => {
@@ -192,12 +193,14 @@ live("member focus timezone lookup on a disposable database", () => {
     expect(await zoneOf()).toBe("Europe/Lisbon");
     const refused = await refusal(() => as("authenticated", () => setZone("europe/lisbon")));
     expect(refused).toEqual({ code: "22023", message: "Unknown IANA timezone: europe/lisbon" });
+    await as("authenticated", () => setZone(null));
+    expect(await zoneOf()).toBeNull();
     // A signup's auth.users insert runs private.handle_new_member, which
-    // inserts the profile and fires this trigger with the default zone.
+    // inserts the profile without making a zone choice for that person.
     const signup = randomUUID();
     await q("insert into auth.users(id,email) values($1,'focus-timezone-signup@example.invalid')", [signup]);
     const { rows } = await q("select quiet_hours_timezone from public.member_profiles where id = $1", [signup]);
-    expect(rows).toEqual([{ quiet_hours_timezone: "America/New_York" }]);
+    expect(rows).toEqual([{ quiet_hours_timezone: null }]);
   });
 
   it("gives no browser or service role the copy or the function", async () => {

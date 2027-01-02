@@ -6,6 +6,7 @@ import { getExposed, press, render, setPlatform, type Rendered } from '../testin
 import { syncResumeDraftContext, type ResumeDraftReads } from '../lib/resumeDraftHolder';
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn<typeof fetch>(), focused: true }));
+vi.mock('../lib/useNativeGroupClock', () => ({ useNativeGroupClock: () => ({ viewerZone: 'America/New_York' }) }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 // Metro gives the cross-root hook native React. CI installs only the mobile
 // package before this suite, so bind that lifecycle adapter to native React
@@ -29,7 +30,7 @@ vi.mock('./ui', async () => {
   return {
     Card: View, Body: Text, Heading: Text,
     Notice: ({ children }: PropsWithChildren) => h(Text, { accessibilityRole: 'alert' }, children),
-    Button: ({ label, onPress, disabled, busy, selected }: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean; selected?: boolean }) => h(Pressable, { accessibilityLabel: label, onPress, disabled: disabled || busy, accessibilityRole: selected === undefined ? 'button' : 'radio', accessibilityState: { disabled: disabled || busy, busy, selected } }),
+    Button: ({ label, onPress, disabled, disabledReason, busy, selected }: { label: string; onPress: () => void; disabled?: boolean; disabledReason?: string; busy?: boolean; selected?: boolean }) => h(Pressable, { accessibilityLabel: label, accessibilityHint: disabled && !busy ? disabledReason : undefined, onPress, disabled: disabled || busy, accessibilityRole: selected === undefined ? 'button' : 'radio', accessibilityState: { disabled: disabled || busy, busy, selected } }),
   };
 });
 
@@ -56,7 +57,7 @@ async function fill(label: string, value: string) {
   });
 }
 async function fillForm() {
-  await fill('Their name', 'Alex Worker');
+  await fill('Their name', 'Alex worker');
   await fill('Their email address', 'alex@example.test');
 }
 beforeEach(() => {
@@ -71,6 +72,96 @@ beforeEach(() => {
 afterEach(async () => { await screen?.unmount(); screen = null; setPlatform('ios'); vi.unstubAllGlobals(); });
 
 describe.each(platforms)('worker invitation card on %s', (os) => {
+  it.each([
+    ['en', 'Their name', 'Enter 2 to 120 characters for their name.', 'Use up to 80 characters in the first word of their name.', '0 of 120 characters', '11 of 120 characters'],
+    ['es', 'Su nombre', 'Escribe entre 2 y 120 caracteres para su nombre.', 'Usa hasta 80 caracteres en la primera palabra de su nombre.', '0 de 120 caracteres', '11 de 120 caracteres'],
+  ])('states both name limits before entry and counts without an alert below the cap in %s', async (language: string, name: string, range: string, firstWord: string, emptyCount: string, typedCount: string) => {
+    setPlatform(os);
+    app.memberLanguage = language;
+    screen = await render(h(MemberInvitationCard));
+    const input = getExposed(screen.container, name);
+    expect(input.getAttribute('aria-description')).toBe(`${range} ${firstWord}`);
+    expect(input.parentElement?.textContent).toContain(range);
+    expect(input.parentElement?.textContent).toContain(firstWord);
+    expect(input.parentElement?.textContent).toContain(emptyCount);
+    await fill(name, `${' '.repeat(108)}Alex worker  `);
+    expect(input.parentElement?.querySelector('[role="text"]')?.textContent).toBe(typedCount);
+    expect(input.parentElement?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('lets a padded 120-character name paste through whole and sends it trimmed', async () => {
+    setPlatform(os);
+    screen = await render(h(MemberInvitationCard));
+    const atLimit = `${'A'.repeat(60)} ${'B'.repeat(59)}`;
+    const padded = `  ${atLimit}  `;
+    const input = getExposed(screen.container, 'Their name') as HTMLInputElement;
+    // The DOM stand-in cannot clip native pastes; this attribute is what
+    // would make iOS and Android cut the last letters before React sees them.
+    expect(input.getAttribute('maxlength')).toBeNull();
+    await fill('Their name', padded);
+    await fill('Their email address', 'alex@example.test');
+    expect(input.value).toBe(padded);
+    expect(input.parentElement?.querySelector('[role="alert"]')?.textContent).toBe('Limit reached: 120 characters.');
+    const send = getExposed(screen.container, 'Send invitation');
+    expect(send.getAttribute('aria-disabled')).not.toBe('true');
+    await press(send);
+    const sentBody: unknown = JSON.parse(String(mocks.fetch.mock.calls[0]?.[1]?.body));
+    expect(sentBody).toMatchObject({ fullName: atLimit });
+  });
+
+  it('explains and blocks a name under two characters after trimming, then accepts two', async () => {
+    setPlatform(os);
+    screen = await render(h(MemberInvitationCard));
+    await fill('Their email address', 'alex@example.test');
+    await fill('Their name', ' A ');
+    const send = getExposed(screen.container, 'Send invitation');
+    expect(send.getAttribute('aria-disabled')).toBe('true');
+    expect(send.getAttribute('aria-description')).toBe('Enter 2 to 120 characters for their name.');
+    await press(send);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    await fill('Their name', 'Al');
+    await press(send);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains and blocks a first word over 80 code points, then accepts 80', async () => {
+    setPlatform(os);
+    screen = await render(h(MemberInvitationCard));
+    await fill('Their email address', 'alex@example.test');
+    const wordAtLimit = `${'𐐀'.repeat(35)}${'A'.repeat(45)}`;
+    await fill('Their name', `  ${wordAtLimit}B C`);
+    const send = getExposed(screen.container, 'Send invitation');
+    expect(send.getAttribute('aria-disabled')).toBe('true');
+    expect(send.getAttribute('aria-description')).toBe('Use up to 80 characters in the first word of their name.');
+    await press(send);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    await fill('Their name', `${wordAtLimit} C`);
+    await press(send);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an overlong name from a retained draft editable and sends the corrected 120-character name', async () => {
+    setPlatform(os);
+    screen = await render(h(MemberInvitationCard));
+    const atLimit = `${'A'.repeat(60)} ${'B'.repeat(59)}`;
+    await fill('Their name', `${atLimit}C`);
+    await fill('Their email address', 'alex@example.test');
+    await screen.unmount();
+    screen = await render(h(MemberInvitationCard));
+    const input = getExposed(screen.container, 'Their name') as HTMLInputElement;
+    const send = getExposed(screen.container, 'Send invitation');
+    expect(send.getAttribute('aria-disabled')).toBe('true');
+    await press(send);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(input.value).toBe(`${atLimit}C`);
+    expect(send.getAttribute('aria-description')).toBe('Enter 2 to 120 characters for their name.');
+    await fill('Their name', atLimit);
+    expect(input.parentElement?.querySelector('[role="alert"]')?.textContent).toBe('Limit reached: 120 characters.');
+    await press(send);
+    const sentBody: unknown = JSON.parse(String(mocks.fetch.mock.calls[0]?.[1]?.body));
+    expect(sentBody).toMatchObject({ fullName: atLimit });
+  });
+
   it('offers a labelled form only after the switch read, posts the chosen language and speaks a private answer', async () => {
     setPlatform(os);
     const permission = deferred<typeof enabled>();
@@ -87,7 +178,7 @@ describe.each(platforms)('worker invitation card on %s', (os) => {
     expect(getExposed(screen.container, 'Español').getAttribute('aria-selected')).toBe('true');
     expect(getExposed(screen.container, 'English').getAttribute('aria-selected')).toBe('false');
     await press(getExposed(screen.container, 'Send invitation'));
-    expect(JSON.parse(String(mocks.fetch.mock.calls[0]?.[1]?.body))).toEqual({ action: 'member-send', fullName: 'Alex Worker', email: 'alex@example.test', locale: 'es' });
+    expect(JSON.parse(String(mocks.fetch.mock.calls[0]?.[1]?.body))).toEqual({ action: 'member-send', fullName: 'Alex worker', email: 'alex@example.test', locale: 'es' });
     expect(screen.container.querySelector('[role="alert"]')?.textContent).toBe('If that address can be invited, the invitation is on its way. It works for 15 minutes.');
     expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('');
   });
@@ -113,19 +204,39 @@ it('does not offer a form without a current home campaign', async () => {
   expect(screen.container.textContent).toBe('');
 });
 
-it.each([
-  ['not-permitted', 403, "Your account can't send invitations right now."],
-  ['email-domain-blocked', 400, 'Use a personal email address.'],
-  ['service-unavailable', 503, 'The invitation could not be sent.'],
-  ['rate-limited', 429, 'You can send more after Nov 11, 2026 · 8:30 PM ET.'],
-] as const)('shows the %s answer without an account or invitation lookup', async (error, status, text) => {
-  mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ error, retryAt: '2026-11-12T01:30:00Z', limit: 'member_daily', message: 'existing account' }), { status }));
-  screen = await render(h(MemberInvitationCard));
-  await fillForm();
-  await press(getExposed(screen.container, 'Send invitation'));
-  expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(text);
-  expect(screen.container.textContent).not.toContain('existing account');
-  expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex Worker');
+describe.each(languages)('invitation send feedback in %s', (language) => {
+  it.each<[string, number | null, string, string]>([
+    ['lost reply', null, 'We couldn’t confirm this invitation was sent.', 'No pudimos confirmar el envío de esta invitación.'],
+    ['not-permitted', 403, 'The invitation service refused this attempt.', 'El servicio de invitaciones rechazó este intento.'],
+    ['unauthenticated', 401, 'Your sign-in couldn’t be verified for this attempt.', 'No se pudo verificar tu inicio de sesión para este intento.'],
+    ['invalid-request', 400, 'Check the name and email address.', 'Revisa el nombre y la dirección de correo electrónico.'],
+    ['request-unavailable', 400, 'The invitation service refused this request.', 'El servicio de invitaciones rechazó esta solicitud.'],
+    ['email-domain-blocked', 400, 'Use a personal email address.', 'Usa un correo personal.'],
+    ['not-configured', 503, 'The invitation service is unavailable here.', 'El servicio de invitaciones no está disponible aquí.'],
+    ['not-available', 404, 'The invitation service is unavailable here.', 'El servicio de invitaciones no está disponible aquí.'],
+    ['untrusted-origin', 403, 'The invitation service is unavailable here.', 'El servicio de invitaciones no está disponible aquí.'],
+    ['method-not-allowed', 405, 'The invitation service is unavailable here.', 'El servicio de invitaciones no está disponible aquí.'],
+    ['service-unavailable', 503, 'The invitation service couldn’t confirm this send.', 'El servicio de invitaciones no pudo confirmar este envío.'],
+    ['rate-limited', 429, 'You can send more after Nov 11, 2026 · 8:30 PM ET.', 'Puedes enviar más después de 11 nov 2026 · 8:30 p. m. ET.'],
+  ])('explains %s and keeps the draft private', async (error, status, english, spanish) => {
+    app.memberLanguage = language;
+    const labels = language === 'es'
+      ? { name: 'Su nombre', email: 'Su dirección de correo electrónico', send: 'Enviar invitación' }
+      : { name: 'Their name', email: 'Their email address', send: 'Send invitation' };
+    if (status === null) mocks.fetch.mockRejectedValueOnce(new TypeError('Network request failed'));
+    else mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      error, retryAt: '2026-11-12T01:30:00Z', limit: 'member_daily', message: 'existing account',
+    }), { status }));
+    screen = await render(h(MemberInvitationCard));
+    await fill(labels.name, 'Alex worker');
+    await fill(labels.email, 'alex@example.test');
+    await press(getExposed(screen.container, labels.send));
+    expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(language === 'es' ? spanish : english);
+    expect(screen.container.textContent).not.toContain('existing account');
+    expect((getExposed(screen.container, labels.name) as HTMLInputElement).value).toBe('Alex worker');
+    expect((getExposed(screen.container, labels.email) as HTMLInputElement).value).toBe('alex@example.test');
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+  });
 });
 
 it('blocks a second tap while sending and retires the old account’s late answer', async () => {
@@ -181,7 +292,7 @@ it('requires a new switch read when the same worker’s session changes', async 
   await screen.rerender(h(MemberInvitationCard));
   expect(screen.container.textContent).toBe('');
   await act(async () => permission.resolve(enabled));
-  expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex Worker');
+  expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex worker');
   await fillForm();
   await press(getExposed(screen.container, 'Send invitation'));
   expect(mocks.fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer refreshed-session-a' });
@@ -215,7 +326,7 @@ describe.each(platforms)('invitation resume on %s', (os) => {
   it.each(languages)('keeps the editor and private completion in %s', async (language) => {
     app.memberLanguage = language;
     const copy = language === 'es' ? {
-      title: 'Invite a alguien a su sección', name: 'Su nombre', email: 'Su dirección de correo electrónico', send: 'Enviar invitación',
+      title: 'Invita a alguien a tu campaña', name: 'Su nombre', email: 'Su dirección de correo electrónico', send: 'Enviar invitación',
       success: 'Si esa dirección puede recibir una invitación, ya va en camino. Es válida durante 15 minutos.',
     } : {
       title: 'Invite someone to your campaign', name: 'Their name', email: 'Their email address', send: 'Send invitation',
@@ -308,7 +419,7 @@ describe.each(platforms)('invitation resume on %s', (os) => {
     mocks.rpc.mockResolvedValue(enabled);
     mocks.focused = true;
     await screen.rerender(h(MemberInvitationCard));
-    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex Worker');
+    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex worker');
   });
 
   it.each([true, false])('settles a pending send across remount (accepted=%s) without a duplicate', async (accepted) => {
@@ -323,7 +434,7 @@ describe.each(platforms)('invitation resume on %s', (os) => {
     await press(getExposed(screen.container, 'Send invitation'));
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
     await act(async () => sending.resolve(new Response(JSON.stringify(accepted ? { accepted: true } : { error: 'service-unavailable' }), { status: accepted ? 202 : 503 })));
-    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe(accepted ? '' : 'Alex Worker');
+    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe(accepted ? '' : 'Alex worker');
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -337,7 +448,7 @@ describe.each(platforms)('invitation resume on %s', (os) => {
     await act(async () => sending.resolve(new Response(JSON.stringify(accepted ? { accepted: true } : { error: 'service-unavailable' }), { status: accepted ? 202 : 503 })));
     expect(screen.container.textContent).toBe('');
     await returnToApp();
-    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe(accepted ? '' : 'Alex Worker');
+    expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe(accepted ? '' : 'Alex worker');
     expect(getExposed(screen.container, 'Send invitation').getAttribute('aria-busy')).toBe('false');
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
@@ -358,8 +469,8 @@ describe.each(platforms)('invitation resume on %s', (os) => {
     screen = await render(h(MemberInvitationCard)); await fillForm();
     await press(getExposed(screen.container, 'Send invitation')); await leaveApp();
     app.memberLanguage = 'es'; await returnToApp();
-    expect(screen.container.textContent).toContain('No se pudo enviar la invitación. Revísela e inténtelo de nuevo.');
-    expect(screen.container.textContent).not.toContain('The invitation could not be sent.');
+    expect(screen.container.textContent).toContain('El servicio de invitaciones no pudo confirmar este envío.');
+    expect(screen.container.textContent).not.toContain('The invitation service couldn’t confirm this send.');
   });
 
   it.each(['account', 'permissions', 'revoked'])('keeps the correct pending owner after a %s decision', async (change) => {
@@ -380,11 +491,11 @@ describe.each(platforms)('invitation resume on %s', (os) => {
       mocks.rpc.mockResolvedValue(enabled);
       mocks.focused = true;
       await screen.rerender(h(MemberInvitationCard));
-      expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex Worker');
+      expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex worker');
       expect(getExposed(screen.container, 'Send invitation').getAttribute('aria-busy')).toBe('true');
       await act(async () => sending.resolve(new Response(JSON.stringify({ error: 'service-unavailable' }), { status: 503 })));
-      expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex Worker');
-      expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain('The invitation could not be sent.');
+      expect((getExposed(screen.container, 'Their name') as HTMLInputElement).value).toBe('Alex worker');
+      expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain('The invitation service couldn’t confirm this send.');
       return;
     }
     await fill('Their name', 'Replacement draft');

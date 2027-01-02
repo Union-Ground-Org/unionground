@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { dateTimeFormat } from "../lib/i18n.js";
-import { taskKey } from "../lib/kanban.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
+import { taskKey, taskStatusLabel } from "../lib/kanban.js";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { useKeptDraft, useKeptNames } from "../lib/keptDrafts.jsx";
 import { BusyButton, BusyInput, BusyTextarea } from "../components/BusyControls.jsx";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 const MENTION_CHIP_LIMIT = 12;
+const NOTE = "task-note:";
+const NO_NOTE = Object.freeze({ text: "", mentions: [] });
 
 function compareCommentAscending(a, b) {
   return String(a.createdAt).localeCompare(String(b.createdAt))
@@ -38,6 +43,7 @@ export function TaskFieldNotesView({
   onAddComment,
   packet = null,
 }) {
+  const viewerZone = useViewerTimeZone(chapterId);
   const eligibleTasks = useMemo(
     () => tasks.filter((task) => doneVisible || task.status !== "done"),
     [doneVisible, tasks],
@@ -67,11 +73,12 @@ export function TaskFieldNotesView({
     return finiteTaskNumber(a) - finiteTaskNumber(b) || String(a.id).localeCompare(String(b.id));
   }), [commentsByTask, eligibleTasks]);
 
-  const [selectedId, setSelectedId] = useState(() => indexTasks[0]?.id || null);
-  const [drafts, setDrafts] = useState({});
-  const [mentions, setMentions] = useState({});
-  const [busy, setBusy] = useState(false);
-  // A note save's outcome belongs to the task it
+  // A note typed here stays with its task over a menu press (keptDrafts.jsx),
+  // and the page opens again at a task whose note waits.
+  const waiting = useKeptNames(NOTE);
+  const [selectedId, setSelectedId] = useState(() => (indexTasks.find((task) => waiting.includes(NOTE + task.id)) || indexTasks[0])?.id || null);
+  const [running, setBusy] = useState(false);
+  // Tooling ledgers 445 and 451: a note save's outcome belongs to the task it
   // was for, one message per task, so work on another task never drops it.
   const [messages, setMessages] = useState({});
   // The messages belong to one member in one
@@ -117,8 +124,12 @@ export function TaskFieldNotesView({
   const selectedTaskId = selectedTask?.id;
   const selectedMessage = messages[selectedTaskId];
   const selectedComments = selectedTask ? commentsByTask.get(selectedTask.id) || [] : [];
-  const body = selectedTask ? drafts[selectedTask.id] || "" : "";
-  const selectedMentions = selectedTask ? mentions[selectedTask.id] || [] : [];
+  const [note, setNote, noteSaved, { save, saving }] = useKeptDraft(NOTE + (selectedTaskId || ""), NO_NOTE, {
+    label: () => t("leave.fieldNote", { text: selectedTask?.title || "" }), isEmpty: (value) => !value.text.trim(),
+  });
+  const busy = running || saving;
+  const body = note.text;
+  const selectedMentions = note.mentions;
   const peopleById = useMemo(() => new Map(assignees.map((person) => [person.id, person])), [assignees]);
   // Design pass 2026-09-13: production rendered the same first name up to 38
   // times because `assignees` carries one entry per assignment. One chip per
@@ -132,10 +143,6 @@ export function TaskFieldNotesView({
   }, [assignees, memberId, lang]);
   const [showAllMentions, setShowAllMentions] = useState(false);
   const visibleMentions = showAllMentions ? mentionCandidates : mentionCandidates.slice(0, MENTION_CHIP_LIMIT);
-  const stamp = useMemo(
-    () => dateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }),
-    [lang],
-  );
 
   useLayoutEffect(() => () => focusRequestRef.current?.cancel(), [selectedTaskId, memberId, chapterId]);
 
@@ -254,18 +261,13 @@ export function TaskFieldNotesView({
 
   function updateBody(value) {
     if (!selectedTask) return;
-    setDrafts((current) => ({ ...current, [selectedTask.id]: value }));
+    setNote((current) => ({ ...current, text: value }));
     dropMessage(selectedTask.id);
   }
 
   function toggleMention(id) {
     if (!selectedTask) return;
-    setMentions((current) => {
-      const taskMentions = new Set(current[selectedTask.id] || []);
-      if (taskMentions.has(id)) taskMentions.delete(id);
-      else taskMentions.add(id);
-      return { ...current, [selectedTask.id]: [...taskMentions] };
-    });
+    setNote((current) => ({ ...current, mentions: current.mentions.includes(id) ? current.mentions.filter((other) => other !== id) : [...current.mentions, id] }));
   }
 
   function submit(event) {
@@ -307,10 +309,9 @@ export function TaskFieldNotesView({
       setMessages((current) => ({ ...current, [request.taskId]: message }));
     };
     try {
-      const created = await onAddComment?.(selectedTask.id, text, [...new Set(selectedMentions)]);
+      const created = await save(() => onAddComment?.(selectedTask.id, text, [...new Set(selectedMentions)]));
       if (!created) throw new Error("comment unavailable");
-      setDrafts((current) => ({ ...current, [selectedTask.id]: "" }));
-      setMentions((current) => ({ ...current, [selectedTask.id]: [] }));
+      noteSaved(note);
       keepOutcome({ kind: "notice", text: t("tasks.fieldNoteAdded") });
     } catch {
       keepOutcome({ kind: "error", text: t("tasks.fieldNoteFailed") });
@@ -364,10 +365,10 @@ export function TaskFieldNotesView({
                   >
                     <strong className="task-owned">{task.title}</strong>
                     {task.unitName && <span className="task-owned">{task.unitName}</span>}
-                    <small className="task-owned">{[taskKey(task, chapterId), task.workstream, t(`tasks.status.${task.status}`)].filter(Boolean).join(" · ")}</small>
+                    <small className="task-owned">{[taskKey(task, chapterId), task.workstream, taskStatusLabel(t, task.status)].filter(Boolean).join(" · ")}</small>
                     <span className="task-owned">
                       {t(rows.length === 1 ? "tasks.fieldNoteOne" : "tasks.fieldNoteCount", { count: rows.length })}
-                      {latest && <time dateTime={latest.createdAt}>{stamp.format(new Date(latest.createdAt))}</time>}
+                      {latest && <time dateTime={latest.createdAt}>{formatGroupMoment(latest.createdAt, lang, viewerZone)}</time>}
                     </span>
                   </button>
                 </li>
@@ -380,7 +381,7 @@ export function TaskFieldNotesView({
               <div>
                 <span>{taskKey(selectedTask, chapterId)}</span>
                 <h3>{selectedTask.title}</h3>
-                <p>{[selectedTask.workstream, t(`tasks.status.${selectedTask.status}`)].filter(Boolean).join(" · ")}</p>
+                <p>{[selectedTask.workstream, taskStatusLabel(t, selectedTask.status)].filter(Boolean).join(" · ")}</p>
               </div>
               <div>
                 <button className="task-owned" type="button" onClick={() => composerRef.current?.focus()}>{t("tasks.newFieldNote")}</button>
@@ -395,7 +396,7 @@ export function TaskFieldNotesView({
               </div>
             </header>
 
-            <div className="tasks-field-notes__thread" role="feed" aria-label={t("tasks.fieldNotesThread", { task: selectedTask.title })}>
+            <div className="tasks-field-notes__thread" role={selectedComments.length > 0 ? "feed" : "group"} aria-label={t("tasks.fieldNotesThread", { task: selectedTask.title })}>
               {selectedComments.length === 0 && (!commentsUnavailable || commentsTruncated) && (
                 <p className="tasks-field-notes__empty">
                   {commentsTruncated ? t("tasks.fieldNotesEmptyTruncated") : t("tasks.fieldNotesEmpty")}
@@ -407,7 +408,7 @@ export function TaskFieldNotesView({
                   <article key={comment.id} className={mine ? "tasks-field-note tasks-field-note--mine" : "tasks-field-note"}>
                     <header className="task-owned">
                       <strong>{mine ? t("tasks.you") : peopleById.get(comment.authorId)?.fullName || t("tasks.chapterMember")}</strong>
-                      <time dateTime={comment.createdAt}>{stamp.format(new Date(comment.createdAt))}</time>
+                      <time dateTime={comment.createdAt}>{formatGroupMoment(comment.createdAt, lang, viewerZone)}</time>
                     </header>
                     <p className="task-owned">{comment.body}</p>
                   </article>
@@ -433,7 +434,7 @@ export function TaskFieldNotesView({
                             onChange={() => togglePacketNote(comment.id)}
                           />
                           <span className="visually-hidden">{t("fieldNotes.packet.selectLabel")}</span>
-                          <time className="task-owned" dateTime={comment.createdAt}>{stamp.format(new Date(comment.createdAt))}</time>
+                          <time className="task-owned" dateTime={comment.createdAt}>{formatGroupMoment(comment.createdAt, lang, viewerZone)}</time>
                           <span>{comment.body}</span>
                         </label>
                       </li>
@@ -443,7 +444,7 @@ export function TaskFieldNotesView({
                 <footer className="task-owned">
                   <small>{t("fieldNotes.packet.selected", { count: packetSelected.length, limit: packetLimit })}</small>
                   {packetSelected.length >= packetLimit && <small>{t("fieldNotes.packet.limitReached", { limit: packetLimit })}</small>}
-                  <BusyButton className="task-owned" type="submit" pending={packetBusy} disabled={packetSelected.length === 0}>
+                  <BusyButton className="task-owned" type="submit" pending={packetBusy} disabled={packetSelected.length === 0} disabledReason={t("fieldNotes.packet.needNotes")}>
                     {packetBusy ? t("fieldNotes.packet.working") : t("fieldNotes.packet.submit")}
                   </BusyButton>
                   <BusyButton className="task-owned" type="button" onClick={closePacket} pending={packetBusy}>{t("fieldNotes.packet.cancel")}</BusyButton>
@@ -519,7 +520,7 @@ export function TaskFieldNotesView({
               </div>
               <footer className="task-owned">
                 <small>{body.length}/2000</small>
-                <BusyButton className="task-owned" type="submit" pending={busy} disabled={!body.trim()}>
+                <BusyButton className="task-owned" type="submit" pending={busy} disabled={!body.trim()} disabledReason={t("tasks.fieldNoteNeedsText")}>
                   {busy ? t("tasks.addingFieldNote") : t("tasks.addFieldNote")}
                 </BusyButton>
               </footer>
@@ -527,7 +528,7 @@ export function TaskFieldNotesView({
                   ledger 445): one that answers after a task switch shows only
                   when that task is open again. */}
               {selectedMessage?.kind === "error" && <p className="tasks-error" role="alert">{selectedMessage.text}</p>}
-              <p className="visually-hidden" role="status" aria-live="polite">{selectedMessage?.kind === "notice" ? selectedMessage.text : ""}</p>
+              <SpokenMessage className="visually-hidden">{selectedMessage?.kind === "notice" ? selectedMessage.text : ""}</SpokenMessage>
             </form>
           </section>
         </div>

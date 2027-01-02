@@ -4,6 +4,7 @@ import { runBusyWrite } from "../lib/busyWrite.js";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { publicContact } from "../lib/publicContact.js";
+import { typedInto, useUnsentForm } from "../lib/unsentForm.js";
 
 const EMPTY = Object.freeze({ name: "", email: "", organization: "", note: "", website: "" });
 
@@ -29,11 +30,12 @@ export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
   // normalized (trim + lower case) exactly as api/_lib/inviteRequest.js stores
   // it as reply_to, so the screen shows the address the team will write to.
   const [sentTo, setSentTo] = useState("");
+  useUnsentForm(typedInto(fields, EMPTY));
   const messageRef = useRef(null);
   const busyWriteRef = useRef(new Set());
 
   useEffect(() => {
-    if (["sent", "invalid", "unavailable", "error"].includes(state)) messageRef.current?.focus();
+    if (["sent", "unconfirmed", "invalid", "unavailable", "error"].includes(state)) messageRef.current?.focus();
   }, [state]);
 
   const update = (name) => (event) => setFields((current) => ({ ...current, [name]: event.target.value }));
@@ -57,9 +59,11 @@ export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
           setSentTo(fields.email.trim().toLowerCase());
           setFields(EMPTY);
           setState("sent");
+        } else if (response.ok && payload?.outcome === "unconfirmed") {
+          setState("unconfirmed");
         } else if (response.status === 400) {
           setState("invalid");
-        } else if (response.status === 404 || response.status === 503) {
+        } else if (response.status === 404 || response.status === 429 || response.status === 503) {
           setState("unavailable");
         } else {
           setState("error");
@@ -70,7 +74,7 @@ export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
     });
   }
 
-  const failure = ["invalid", "unavailable", "error"].includes(state) ? state : null;
+  const feedback = ["unconfirmed", "invalid", "unavailable", "error"].includes(state) ? state : null;
   return (
     <main className="auth-screen iac-screen">
       <section className="auth-card iac-card" aria-labelledby="request-invite-title">
@@ -114,10 +118,10 @@ export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
                 Website
                 <input name="website" autoComplete="off" tabIndex={-1} value={fields.website} onChange={update("website")} />
               </label>
-              {failure && (
-                <p ref={messageRef} className="rqi-error" role="alert" tabIndex="-1">
-                  {t(`requestInvite.${failure}`)}
-                  {failure === "unavailable" && supportContact && <> <a href={supportContact.href}>{supportContact.email}</a></>}
+              {feedback && (
+                <p ref={messageRef} className={feedback === "unconfirmed" ? "rqi-privacy" : "rqi-error"} role={feedback === "unconfirmed" ? "status" : "alert"} tabIndex="-1">
+                  {t(`requestInvite.${feedback}`)}
+                  {["unconfirmed", "unavailable"].includes(feedback) && supportContact && <> <a href={supportContact.href}>{supportContact.email}</a></>}
                 </p>
               )}
               <BusyButton className="iac-action" type="submit" pending={state === "submitting"}>

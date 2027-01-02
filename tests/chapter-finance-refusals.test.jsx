@@ -31,8 +31,8 @@ function renderFinances({ language = "en", canAuthor = false, name, error, docum
 }
 
 it.each([
-  ["en", "42501", "step-up required", "Sign in with your password or passkey to do that."],
-  ["es", "42501", "step-up required", "Inicia sesión con tu contraseña o llave de acceso para hacer eso."],
+  ["en", "42501", "step-up required", "Sign in with your password to do that."],
+  ["es", "42501", "step-up required", "Inicia sesión con tu contraseña para hacer eso."],
   ["en", "42501", "chapter finance context required", "Check your sign-in and selected campaign."],
   ["en", "42501", "finance attribution access required", "You do not have access to make this change in this campaign."],
   ["en", "42501", "active chapter member required", "This request must be for an active campaign worker."],
@@ -50,7 +50,7 @@ it.each([
   const form = within(submit.closest("form"));
   const title = form.getByLabelText(t(language, "finance.titleLabel"));
   const description = form.getByLabelText(t(language, "finance.description"));
-  const amount = form.getByLabelText(t(language, "finance.amount"));
+  const amount = form.getByLabelText(t(language, "finance.amount", { currency: "USD" }));
   fireEvent.change(title, { target: { value: "Meeting" } });
   fireEvent.change(description, { target: { value: "Fictional receipt" } });
   fireEvent.change(amount, { target: { value: "12" } });
@@ -65,8 +65,7 @@ it.each([
 });
 
 it.each([
-  ["en", "PT409", "financial document conflict", "Somebody changed this first. Reload the list and try again."],
-  ["en", "40001", "financial document conflict", "Somebody changed this first. Reload the list and try again."],
+  ["en", "PT409", "unknown financial conflict", "Somebody changed this first. Reload the list and try again."],
   ["en", "42501", "financial publication access required", "You do not have access to make this change in this campaign."],
   ["en", "42501", "budget unavailable", "Choose an available budget from this campaign."],
   ["en", "22023", "invalid financial document", "Check “Document type”, “Title”, “Report or notice”, and “Publication”."],
@@ -91,6 +90,34 @@ it.each([
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it.each([
+  ["en", "PT409", "This financial document may have changed or may no longer be available. Copy your edits, then refresh the page to check."],
+  ["es", "PT409", "Es posible que este documento financiero haya cambiado o ya no esté disponible. Copia tus cambios y actualiza la página para comprobarlo."],
+  ["en", "40001", "This financial document may have changed or may no longer be available. Copy your edits, then refresh the page to check."],
+])("explains a financial document conflict and keeps the edited fields (%s, %s)", async (language, code, notice) => {
+  const name = "save_chapter_financial_document";
+  const rpc = renderFinances({
+    language, canAuthor: true, name, error: { code, message: "financial document conflict" },
+    documents: [{ id: "doc", title: "Existing document", body: "A draft", kind: "financial_report", status: "draft", revision: 3 }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t(language, "finance.editDocument") }));
+  const save = screen.getByRole("button", { name: t(language, "finance.save") });
+  const form = save.closest("form");
+  const editor = within(form);
+  const title = editor.getByLabelText(t(language, "finance.titleLabel"));
+  const body = editor.getByLabelText(t(language, "finance.body"));
+  fireEvent.change(title, { target: { value: "Edited title" } });
+  fireEvent.change(body, { target: { value: "Edited report" } });
+  fireEvent.submit(form);
+
+  expect(await editor.findByRole("alert")).toHaveTextContent(notice);
+  expect(save).toHaveAccessibleDescription(notice);
+  expect(title).toHaveValue("Edited title");
+  expect(body).toHaveValue("Edited report");
+  expect(rpc).toHaveBeenCalledWith(name, expect.objectContaining({ p_id: "doc", p_revision: 3, p_title: "Edited title", p_body: "Edited report" }));
+  expect(rpc.mock.calls.filter(([called]) => called === name)).toHaveLength(1);
+});
+
 it("clears an old document alert when switching directly between editors", async () => {
   renderFinances({
     canAuthor: true, name: "save_chapter_financial_document",
@@ -113,6 +140,9 @@ it("clears an old document alert when switching directly between editors", async
 
 it.each([
   ["en", "22023", "invalid financial decision", "Choose a decision and enter its reason."],
+  ["en", "PT409", "financial request conflict", "This request has changed, has already been decided, or is no longer available. Refresh the page to see the current requests."],
+  ["es", "PT409", "financial request conflict", "Esta solicitud cambió, ya tiene una decisión o ya no está disponible. Actualiza la página para ver las solicitudes actuales."],
+  ["en", "40001", "financial request conflict", "This request has changed, has already been decided, or is no longer available. Refresh the page to see the current requests."],
   ["en", "42501", "unknown finance refusal", "We could not confirm that your decision was recorded. Check the request before you record it again."],
   ["es", "42501", "unknown finance refusal", "No pudimos confirmar que se registró tu decisión. Revisa la solicitud antes de registrarla otra vez."],
 ])("shows a refused decision beside the decision it concerns (%s, %s, %s)", async (language, code, message, notice) => {

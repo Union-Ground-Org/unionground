@@ -39,6 +39,7 @@ __pycache__/
 /ds-bundle/
 /e2e/*
 !/e2e/assurance-smoke.spec.js
+!/e2e/assurance-entry.jsx
 /scratch/
 /tmp/
 /reports/

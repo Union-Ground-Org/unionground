@@ -42,12 +42,12 @@ describe("case list column widths", () => {
     const { container } = renderStewardList();
     const headers = [...container.querySelectorAll(".case-list__table thead th")].map((th) => th.getAttribute("data-column"));
     // There is no step column: Union Ground issues have no grievance
-    // procedure (owner decision, 2026-10-13), even when a row carries a step.
+    // procedure, even when a row carries a step.
     expect(headers).toEqual(["member", "title", "deadline", "status"]);
     expect(container.querySelector('[data-column="step"]')).toBeNull();
   });
 
-  it("gives the member column a declared share at least 180px wide at the table's narrowest", () => {
+  it("gives the worker column a declared share at least 180px wide at the table's narrowest", () => {
     const { container } = renderStewardList();
     const table = container.querySelector(".case-list__table");
     const member = table.querySelector('th[data-column="member"]');
@@ -63,7 +63,7 @@ describe("case list column widths", () => {
     }
   });
 
-  it("keeps the avatar, name, reference and reason chip in the member cell", () => {
+  it("keeps the avatar, name, reference and reason chip in the worker cell", () => {
     const { container } = renderStewardList();
     const cell = [...container.querySelectorAll('.case-list__table tbody td[data-column="member"]')]
       .find((td) => td.textContent.includes("Darnell Foster"));

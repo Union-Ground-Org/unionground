@@ -12,8 +12,8 @@ export const CHAPTER_OVERRIDE_STATES = Object.freeze(["inherit", "enabled", "dis
 export const ACCOUNT_OWNERS = Object.freeze(["organization", "chapter"]);
 
 // CBA ingest and Stripe dues entries are not offered: there is
-// no collective bargaining agreement before a first contract (owner decision
-// D5), and Union Ground leaves dues out. An inert database row for either,
+// no collective bargaining agreement before a first contract,
+// and Union Ground leaves dues out. An inert database row for either,
 // if any, is ignored because every surface lists only these ids.
 export const INTEGRATION_PROVIDER_CATALOG = Object.freeze({
   twilio: {
@@ -32,7 +32,7 @@ export const INTEGRATION_PROVIDER_CATALOG = Object.freeze({
     activation: "optional_unset",
     capabilities: Object.freeze(["calendar:oauth", "calendar:freebusy", "calendar:import"]),
     chapterOverrideKeys: Object.freeze(["calendarId"]),
-    setupSummary: "Google OAuth is a customer activation. Free/busy and opaque event import stay unavailable until that organization connects its own provider.",
+    setupSummary: "Once your organization sets up this service, you can connect a work calendar to check availability and see when events start and end. Event titles, attendees, and locations aren’t imported.",
   },
   microsoft_calendar: {
     id: "microsoft_calendar",
@@ -41,7 +41,7 @@ export const INTEGRATION_PROVIDER_CATALOG = Object.freeze({
     activation: "optional_unset",
     capabilities: Object.freeze(["calendar:oauth", "calendar:freebusy", "calendar:import"]),
     chapterOverrideKeys: Object.freeze(["calendarId"]),
-    setupSummary: "Microsoft OAuth is a customer activation. Free/busy and opaque event import stay unavailable until that organization connects its own provider.",
+    setupSummary: "Once your organization sets up this service, you can connect a work calendar to check availability and see when events start and end. Event titles, attendees, and locations aren’t imported.",
   },
   constant_contact: {
     id: "constant_contact",
@@ -59,7 +59,7 @@ export const INTEGRATION_PROVIDER_CATALOG = Object.freeze({
     activation: "optional_unset",
     capabilities: Object.freeze(["drive:oauth", "drive:list", "drive:upload", "drive:download"]),
     chapterOverrideKeys: Object.freeze([]),
-    setupSummary: "Google Drive stays unset until an organization administrator connects that organization's own account from the Knowledge library.",
+    setupSummary: "Google Drive stays unset until an organization Admin connects that organization's own account from the Knowledge library.",
   },
   customer_webhooks: {
     id: "customer_webhooks",
@@ -87,7 +87,7 @@ export const INTEGRATION_PROVIDER_CATALOG = Object.freeze({
     capabilities: Object.freeze(["directory:users", "directory:groups", "directory:deactivate"]),
     chapterOverrideKeys: Object.freeze([]),
     setupSurface: "scim",
-    setupSummary: "Your identity provider invites, updates and deprovisions workers over SCIM 2.0. An organization admin turns it on, picks a default campaign and issues a token on the SCIM tab.",
+    setupSummary: "Your identity provider invites, updates and deprovisions workers over SCIM 2.0. An organization Admin turns it on, picks a default campaign and issues a token on the SCIM tab.",
   },
 });
 

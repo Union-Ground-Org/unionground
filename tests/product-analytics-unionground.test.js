@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_HOST, PORTAL_ORIGIN } from "./helpers/fictional-provider.js";
 
 // OPS-UG-POSTHOG-ANALYTICS-ON-MEMBER-PRODUCT-AND-PUBLIC-PAGES-20261027
-// (#6247): product analytics on unionground.net. The SDK is a stub that
+// (#6247): product analytics on unionground.org. The SDK is a stub that
 // records init options, captures and sends; every event is run through the
 // before_send the module installed, so these tests see exactly what would
 // leave the page.
@@ -59,7 +59,7 @@ async function settle() {
   await memberIdentitySettled();
 }
 
-describe("product analytics on unionground.net", () => {
+describe("product analytics on unionground.org", () => {
   let observability;
   let location;
 
@@ -78,7 +78,7 @@ describe("product analytics on unionground.net", () => {
     window.sessionStorage.clear();
     location = { href: `${PORTAL_ORIGIN}/`, origin: PORTAL_ORIGIN, pathname: "/" };
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "phc_fixture");
-    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.net");
+    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.example.org");
     vi.stubEnv("VITE_SENTRY_DSN", "");
     Object.defineProperty(navigator, "doNotTrack", { configurable: true, value: null });
     Object.defineProperty(navigator, "globalPrivacyControl", { configurable: true, value: undefined });
@@ -91,7 +91,7 @@ describe("product analytics on unionground.net", () => {
   it("starts the analytics instance cookieless, in memory, with every automatic capture off", async () => {
     await start();
     expect(productOptions()).toMatchObject({
-      api_host: "https://e.unionground.net", cookieless_mode: "always", persistence: "memory", disable_persistence: true, disable_cookie: true,
+      api_host: "https://e.example.org", cookieless_mode: "always", persistence: "memory", disable_persistence: true, disable_cookie: true,
       autocapture: false, capture_pageview: false, capture_pageleave: false, capture_performance: false, capture_heatmaps: false,
       disable_session_recording: true, disable_surveys: true, advanced_disable_flags: true, opt_out_capturing_by_default: false, respect_dnt: true,
     });
@@ -177,7 +177,7 @@ describe("product analytics on unionground.net", () => {
     // Anything captured before the switch is dropped by the closed gate.
     expect(options.before_send({ event: "$pageview", properties: { view: "cases" } })).toBeNull();
     // The installed send gate refuses what is still queued.
-    expect(posthog.default._send_request({ url: "https://e.unionground.net/e/", data: { event: "$pageview" } })).toBeUndefined();
+    expect(posthog.default._send_request({ url: "https://e.example.org/e/", data: { event: "$pageview" } })).toBeUndefined();
     expect(sendRequest).not.toHaveBeenCalled();
     expect(Object.keys(window.localStorage).filter((key) => key !== "sg-demo-analytics-disabled")).toEqual([]);
     expect(Object.keys(window.sessionStorage)).toEqual([]);
@@ -226,7 +226,7 @@ describe("product analytics on unionground.net", () => {
     expect(observability.captureProductAction("save")).toBe(false);
   });
 
-  it("leaves the demo host on its own instance and never starts product analytics in the fixture demo on unionground.net", async () => {
+  it("leaves the demo host on its own instance and never starts product analytics in the fixture demo on unionground.org", async () => {
     await start();
     posthog.default.capture.mockClear();
     observability.syncObservabilityContext({ demoActive: true, view: "cases" });

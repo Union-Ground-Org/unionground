@@ -28,11 +28,18 @@
         "p_label": "Fictional updated label"
       }
     },
-    "award_chapter_bid(p_bid_id uuid, p_award text)": {
+    "award_chapter_bid(p_bid_id uuid, p_award text, p_reason text)": {
       "reason": "Batch 30: a real existing own object reaches the successful scope-checked branch; a live foreign-organization target is compared whole against the identical absent id after rollback. Org/chapter pairs exercise the chapter-wide authorization boundary. The unit steward is refused by the chapter staff gate before bid rows are read; the other-unit bid does not establish a unit filtering guarantee. ",
       "arguments": {
         "p_bid_id": "@b30__bid",
-        "p_award": "Fictional awarded choice"
+        "p_award": "Fictional awarded choice",
+        "p_reason": "Fictional award reason"
+      }
+    },
+    "get_member_chapter_bid_window(p_window_id uuid, p_bid_offset integer, p_notice_id uuid, p_delivery_id uuid)": {
+      "reason": "Use the batch 30 bid window as the sole lookup key so the own chapter can reach the round detail. Another chapter's or organization's live window must answer the same as an absent window. The bid-results DB suite separately covers notice and delivery lookups.",
+      "arguments": {
+        "p_window_id": "@b30__bid_window"
       }
     },
     "get_organization_coordination_export_payload(p_run_id uuid)": {
@@ -73,6 +80,14 @@
         "p_limit": 50
       }
     },
+    "list_member_chapter_bid_window_bids(p_window_id uuid, p_offset integer, p_limit integer)": {
+      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243) review: the members' page of one round's bids, probed on the batch 30 bid window as list_chapter_bid_window_bids is; a member of that window's chapter reaches it, another chapter's or organization's caller is refused.",
+      "arguments": {
+        "p_window_id": "@b30__bid_window",
+        "p_offset": 0,
+        "p_limit": 100
+      }
+    },
     "record_chapter_bid(p_window_id uuid, p_user_id uuid, p_choice text)": {
       "reason": "Batch 30: a real existing own object reaches the successful scope-checked branch; a live foreign-organization target is compared whole against the identical absent id after rollback. Org/chapter pairs exercise the chapter-wide authorization boundary. The unit steward is refused by the chapter staff gate before bid rows are read; the other-unit bid does not establish a unit filtering guarantee. ",
       "arguments": {
@@ -105,7 +120,7 @@
         "p_idempotency_key": "00300000-0000-4000-8000-000000000001"
       }
     },
-    "save_chapter_bid_window(p_id uuid, p_chapter_id text, p_subject text, p_opens_at timestamp with time zone, p_closes_at timestamp with time zone, p_status text)": {
+    "save_chapter_bid_window(p_id uuid, p_chapter_id text, p_subject text, p_opens_at timestamp with time zone, p_closes_at timestamp with time zone, p_status text, p_request_key uuid)": {
       "reason": "Batch 30: a real existing own object reaches the successful scope-checked branch; a live foreign-organization target is compared whole against the identical absent id after rollback. The selected authorized chapter remains fixed while the existing window id varies, exercising its scoped UPDATE lookup. ",
       "arguments": {
         "p_id": "@b30__bid_window",
@@ -113,7 +128,8 @@
         "p_subject": "Fictional updated window",
         "p_opens_at": "@b30__opens",
         "p_closes_at": "@b30__closes",
-        "p_status": "open"
+        "p_status": "open",
+        "p_request_key": "00300000-0000-4000-8000-000000000068"
       }
     },
     "take_over_organization_coordination_page(p_page_id uuid, p_reason text, p_idempotency_key uuid)": {
@@ -131,7 +147,7 @@
         "p_section_slug": "ni30-section",
         "p_slug": "ni30-page",
         "p_title_en": "Fictional updated page",
-        "p_title_es": "P\u00e1gina ficticia actualizada",
+        "p_title_es": "Página ficticia actualizada",
         "p_body_en": "Fictional updated body",
         "p_body_es": "Texto ficticio actualizado",
         "p_sort_order": 1,
@@ -144,7 +160,7 @@
         "p_chapter_code": "@b30__public_chapter",
         "p_slug": "ni30-section",
         "p_title_en": "Fictional updated section",
-        "p_title_es": "Secci\u00f3n ficticia actualizada",
+        "p_title_es": "Sección ficticia actualizada",
         "p_body_en": "Fictional updated body",
         "p_body_es": "Texto ficticio actualizado",
         "p_sort_order": 1,
@@ -156,7 +172,7 @@
       "arguments": {
         "p_chapter_code": "@b30__public_chapter",
         "p_title_en": "Fictional updated chapter",
-        "p_title_es": "Cap\u00edtulo ficticio actualizado",
+        "p_title_es": "Capítulo ficticio actualizado",
         "p_body_en": "Fictional updated body",
         "p_body_es": "Texto ficticio actualizado",
         "p_is_published": false,

@@ -45,7 +45,7 @@ describe("handleDeleteAccount surfaces an unaudited deletion instead of staying 
     render(createElement(AppModule.AppStatusNotice, { message }));
     expect(screen.getByRole("status")).toHaveTextContent(message);
 
-    const signedOutBranch = APP.match(/if \(!session\) \{\n    const authScreen[\s\S]*?\n {2}\}/)?.[0] ?? "";
+    const signedOutBranch = APP.match(/if \(!session\) \{\n {4}const authScreen[\s\S]*?\n {2}\}/)?.[0] ?? "";
     expect(signedOutBranch).toContain("<AppStatusNotice message={deletionAuditPendingNotice} />");
     // The ordinary toast state is deliberately NOT rendered here: `notice` is
     // not cleared on sign-out, so including it would flash a stale member toast

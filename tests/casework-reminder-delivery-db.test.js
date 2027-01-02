@@ -12,6 +12,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROOF_FILES, assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { storedNoticeWords } from "./helpers/stored-notice-words.js";
 
 const migration = readFileSync(
   new URL("../supabase/migrations/20260924190100_casework_reminder_delivery.sql", import.meta.url),
@@ -20,8 +21,8 @@ const migration = readFileSync(
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 
 const COPY = {
-  en: { title: "A casework reminder is due", body: "Open Casework to review your reminders." },
-  es: { title: "Tienes un recordatorio de caso pendiente", body: "Abre Casos para revisar tus recordatorios." },
+  en: { title: "An issue work reminder is due", body: "Open Issue work to review your reminders." },
+  es: { title: "Tienes un recordatorio pendiente sobre tus asuntos", body: "Abre Seguimiento de asuntos para revisar tus recordatorios." },
 };
 
 describe("casework reminder delivery (static)", () => {
@@ -48,7 +49,8 @@ describe("casework reminder delivery (static)", () => {
 
   it("keeps the notice free of case detail in English and Spanish", () => {
     for (const [lang, copy] of Object.entries(COPY)) {
-      expect(migration).toContain(`('casework.reminder.due', '${lang}', '${copy.title}', '${copy.body}')`);
+      expect(migration).toContain(`('casework.reminder.due', '${lang}', `);
+      expect(storedNoticeWords({ key: "casework.reminder.due", lang })).toMatchObject(copy);
     }
     expect(migration).toContain("private.notify_member(v_reminder.owner_user_id, 'casework.reminder.due', '{}'::jsonb, 'cases')");
   });
@@ -180,7 +182,7 @@ live("casework reminder delivery on a disposable database", () => {
       );
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

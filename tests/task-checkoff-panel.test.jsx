@@ -16,7 +16,7 @@ import {
 } from "../src/lib/taskCheckoff.js";
 
 const me = "steward-me";
-const entry = (id, extra = {}) => ({ id, memberUserId: `m-${id}`, memberName: `Member ${id}`, assignedStewardId: me, assignedStewardName: "Me Steward", status: "pending", note: "", actionedBy: null, actionedByName: null, ...extra });
+const entry = (id, extra = {}) => ({ id, memberUserId: `m-${id}`, memberName: `Worker ${id}`, assignedStewardId: me, assignedStewardName: "Me Steward", status: "pending", note: "", actionedBy: null, actionedByName: null, ...extra });
 const list = (entries, extra = {}) => ({ enabled: true, list: { taskId: "task-1", mode: "split_even", status: "open", createdBy: "creator", canManage: false, entries, ...extra } });
 
 function clientWith(responses) {
@@ -56,7 +56,7 @@ describe("check-off helpers", () => {
   it("maps database refusals to stable reasons", () => {
     expect(checkoffDenialReason({ message: "checkoff:assigned_to_other" })).toBe("assigned_to_other");
     expect(checkoffDenialReason({ message: "checkoff:unknown_thing" })).toBe("failed");
-    expect(checkoffDenialReason({ message: "member check-off lists are turned off" })).toBe("disabled");
+    expect(checkoffDenialReason({ message: "Worker check-off lists are turned off" })).toBe("disabled");
     expect(checkoffDenialReason(null)).toBe("failed");
   });
 
@@ -144,7 +144,7 @@ describe("TaskCheckoffPanel", () => {
       set_task_checkoff_entry: after,
     });
     render(<TaskCheckoffPanel client={client} taskId="task-1" memberId={me} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Done: Member 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done: Worker 1" }));
     expect(screen.queryByRole("button", { name: "Done: Member 2" })).not.toBeInTheDocument();
     expect(await screen.findByText("1 of 2 complete · Split evenly")).toBeVisible();
     expect(client.rpc).toHaveBeenCalledWith("set_task_checkoff_entry", { p_entry_id: "1", p_status: "done", p_note: "", p_expected_status: "pending" });
@@ -155,7 +155,7 @@ describe("TaskCheckoffPanel", () => {
     const stale = Object.assign(new Error("checkoff:stale"), { code: "40001" });
     const client = clientWith({ get_task_checkoff_list: list([entry("1")]), set_task_checkoff_entry: stale });
     render(<TaskCheckoffPanel client={client} taskId="task-1" memberId={me} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Unreachable: Member 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unreachable: Worker 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Someone else updated this worker first");
     await waitFor(() => expect(client.rpc.mock.calls.filter(([name]) => name === "get_task_checkoff_list")).toHaveLength(2));
   });
@@ -169,7 +169,7 @@ describe("TaskCheckoffPanel", () => {
     });
     render(<TaskCheckoffPanel client={client} taskId="task-1" memberId={me} />);
     expect(await screen.findByText("Spoke at lunch")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Reset to pending: Member 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset to pending: Worker 1" }));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("set_task_checkoff_entry", { p_entry_id: "1", p_status: "pending", p_note: "Spoke at lunch", p_expected_status: "done" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: "follow_up" } });
     expect(screen.getByText("No workers match this filter.")).toBeVisible();
@@ -221,7 +221,7 @@ describe("check-off controls keep focus while their writes run (#8435)", () => {
     const after = list([entry("1", { status: "done", actionedBy: me, actionedByName: "Me Steward" })]);
     const client = clientWith({ get_task_checkoff_list: list([entry("1")]), set_task_checkoff_entry: after });
     render(<TaskCheckoffPanel client={client} taskId="task-1" memberId={me} />);
-    const done = await screen.findByRole("button", { name: "Done: Member 1" });
+    const done = await screen.findByRole("button", { name: "Done: Worker 1" });
     await expectHeldWriteFocus(client.rpc, done);
     await waitFor(() => expect(client.rpc.mock.calls.filter(([name]) => name === "set_task_checkoff_entry")).toHaveLength(1));
   });

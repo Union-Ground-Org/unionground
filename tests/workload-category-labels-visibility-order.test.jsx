@@ -21,6 +21,9 @@ import {
 } from "../src/lib/workloadCategories.js";
 import { loadOrganizationWorkloadCategories, saveOrganizationWorkloadCategories } from "../src/lib/memberApi.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const ORDER = ["aged_cases", "priority", "pending", "unread_docs", "todos", "referrals", "ce_activities", "assistance_requests"];
 const HIDDEN = ["todos", "referrals"];
 const categories = { categories: ORDER.map((key) => ({ key, visible: !HIDDEN.includes(key) })), canEdit: false };
@@ -74,7 +77,7 @@ describe("member Workload log with organization categories", () => {
     expect(screen.getByRole("group", { name: "Hot files" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("en", "workload.stepper.increase", { label: "Hot files" }) })).toBeInTheDocument();
     openTab("history");
-    expect(container.querySelector(".mwl-histline")).toHaveTextContent("Hot files 1");
+    expect(container.querySelector(".mwl-histcounts__item")).toHaveTextContent("Hot files1");
     openTab("stats");
     expect([...container.querySelectorAll(".mwl-bar__label")].map((node) => node.textContent)[0]).toBe("Hot files");
     expect([...container.querySelectorAll(".mwl-cmprow__label")].map((node) => node.textContent)).toContain("Old cases");
@@ -88,7 +91,8 @@ describe("member Workload log with organization categories", () => {
 
     openTab("history");
     const line = container.querySelector(".mwl-histline").textContent;
-    expect(line.startsWith(`${name("aged_cases")} 8`)).toBe(true);
+    expect(container.querySelector(".mwl-histcounts__item dt").textContent).toBe(name("aged_cases"));
+    expect(container.querySelector(".mwl-histcounts__item dd").textContent).toBe("8");
     for (const key of HIDDEN) expect(line).not.toContain(name(key));
 
     openTab("stats");
@@ -162,11 +166,11 @@ describe("admin workload categories card", () => {
     const { container, api, reload, onNotice } = renderCard();
     await waitFor(() => expect(rowKeys(container)).toEqual(WORKLOAD_CATEGORY_KEYS));
     expect(screen.getByLabelText(new RegExp(t("en", "admin.workloadCategories.nameFor", { label: name("priority") })))).toHaveValue("Hot files");
-    expect(saveButton()).toBeDisabled();
+    expect(saveButton()).toHaveAccessibleDescription(t("en", "admin.workloadCategories.noChanges"));
 
     fireEvent.click(screen.getByRole("button", { name: t("en", "admin.workloadCategories.moveDown", { label: "Hot files" }) }));
     expect(rowKeys(container).slice(0, 2)).toEqual(["pending", "priority"]);
-    expect(screen.getByRole("status")).toHaveTextContent(t("en", "admin.workloadCategories.moved", { label: "Hot files", position: 2, total: 8 }));
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(t("en", "admin.workloadCategories.moved", { label: "Hot files", position: 2, total: 8 }));
     fireEvent.click(screen.getByRole("button", { name: t("en", "admin.workloadCategories.moveUp", { label: name("aged_cases") }) }));
     expect(rowKeys(container).slice(-2)).toEqual(["aged_cases", "assistance_requests"]);
     expect(screen.getByRole("button", { name: t("en", "admin.workloadCategories.moveUp", { label: name("pending") }) })).toBeDisabled();
@@ -229,7 +233,7 @@ describe("admin workload categories card", () => {
     await waitFor(() => expect(rowKeys(container)).toEqual(WORKLOAD_CATEGORY_KEYS));
     rerender(view(make()));
     await waitFor(() => expect(rowKeys(container)).toEqual(reordered));
-    expect(saveButton()).toBeDisabled();
+    expect(saveButton()).toHaveAccessibleDescription(t("en", "admin.workloadCategories.noChanges"));
   });
 
   it("saves only names when the order and visibility did not change", async () => {
@@ -253,7 +257,7 @@ describe("admin workload categories card", () => {
     const input = screen.getByLabelText(new RegExp(t("en", "admin.workloadCategories.nameFor", { label: name("pending") })));
     fireEvent.change(input, { target: { value: "<b>" } });
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(saveButton()).toBeDisabled();
+    expect(saveButton()).toHaveAccessibleDescription(t("en", "admin.workloadCategories.fixNames"));
   });
 
   it("reports a failed save and keeps the edits", async () => {
@@ -312,7 +316,7 @@ describe("admin workload categories card", () => {
     await screen.findAllByRole("checkbox");
     expect(screen.getByRole("heading", { name: t("es", "admin.workloadCategories.title") })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: t("es", "admin.workloadCategories.showName", { label: name("priority", "es") }) })).toBeInTheDocument();
-    expect(saveButton("es")).toBeDisabled();
+    expect(saveButton("es")).toHaveAccessibleDescription("Cambia un nombre, el orden o lo que se muestra para guardar.");
     for (const key of Object.keys(catalogue.en).filter((item) => item.startsWith("admin.workloadCategories."))) {
       expect(catalogue.es[key], key).toBeTruthy();
       expect(catalogue.es[key], key).not.toBe(catalogue.en[key]);

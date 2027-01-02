@@ -31,9 +31,10 @@ native controls above. A disabled state alone does not meet it.
   but looks different from a blocked one. Two patterns meet it: the shared web
   button's `disabledReason` (`src/components/BusyControls.jsx` and
   `src/components/Button.jsx`), which keeps the button reachable,
-  shows the reason beside it and reads it out on press; or a button that stays
-  pressable and whose press shows the rule (the password change form in
-  `src/views/SettingsView.jsx`).
+  shows the reason beside it and reads it out on press. The shared phone
+  button (`apps/mobile/src/components/ui.tsx`) also takes `disabledReason`.
+  A button may instead stay pressable and explain the rule on press, as the
+  password change form in `src/views/SettingsView.jsx` does.
 - (b) **A limit is stated before it is tripped.** A length, format, count or
   file limit is shown before the person reaches it, and input is never cut
   silently. The number comes from the policy constant, never typed.
@@ -50,19 +51,26 @@ to the control or field it is about, and is announced to a screen reader (a
 role or live region on the web, `accessibilityRole` or a live region on the
 phone).
 
-Enforcement is not on yet. Nothing in CI fails on this rule today: it is
-held by review. `node scripts/lib/blocked-control-scan.mjs --list` is a
-reporting tool for rule (a) on web screens. It reads the tracked files under
-`src/` as text and lists each `<button>`, or component whose name ends in
-`Button`, with a top-level `disabled` attribute whose gate does not look
-busy-only and with no `disabledReason`. It is a hint, not a verdict: it
-decides "busy" by how a gate's names are spelled (`disabled={loading}` is
-taken to mean loading), it does not see a `disabled` inside a spread, a
-wrapper component not named like a button, `React.createElement`, a
-`select`, an `input` or a link, and it counts button markup inside a string.
-An enforcing guard (a baseline that may only shrink, compared with the default
-branch, with classification a rename cannot change and a one-line exemption a
-developer can write next to a button the scanner reads wrongly) is planned as
-its own change. The phone joins when its shared button takes a reason. Rules
-(b) to (e) cannot be read by a scanner; reviewers check them by walking each
-screen with wrong input.
+The root test reads tracked JSX and TSX under `src/` and
+`apps/mobile/src/`. It checks web buttons, components whose name ends in
+`Button`, and the phone's Pressable and Touchable controls for rule (a).
+An explicit busy state exempts the matching disabled condition. When a
+control already explains the rule in visible text that the scanner cannot
+link to it, put a `blocked-control: <where the reason is shown>` comment on
+the same line immediately before the opening tag or on the line above it.
+
+`node scripts/lib/blocked-control-scan.mjs --list` shows every counted
+control. The baseline records each expression and button identity by file,
+ignoring line numbers, formatting and identifier spelling. A new occurrence
+fails even if an unrelated control is fixed in the same change. An exact
+Git rename within the same source tree carries the baseline entries with it.
+After fixing or removing a control, run
+`node scripts/lib/blocked-control-baseline.mjs --write`. The test compares
+the baseline with the default branch, and CI holds the comparison file locally.
+
+The scan reads explicit props and inline prop objects. Review is still
+needed for dynamic spreads, other wrappers and whether a reason appears
+under every blocked condition. Rules (b) to (e) cannot
+be read by a scanner; reviewers check them by walking each screen with wrong
+input.
+

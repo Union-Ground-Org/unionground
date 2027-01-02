@@ -92,7 +92,7 @@ it.each([true, false, undefined])("maps authorized availability %s without copyi
       select(columns) { select.push([table, columns]); return query; },
       eq() { return query; },
       async maybeSingle() { return { error: null, data: table === "member_events" ? {
-        id: "event", title: "Event", starts_at: "2026-11-01T17:00:00Z",
+        id: "event", title: "Meeting", starts_at: "2026-11-01T17:00:00Z",
         check_in_offered: offered, check_in_code: "SG-SECRET",
       } : null }; },
     };

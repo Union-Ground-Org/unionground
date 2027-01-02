@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "migration": "20261221067101_president_desk_deleted_account_months.sql",
+  "migration_sha256": "20900d852fb05c58198e4a3602fa400988359bd9e79288e021ecc95466117450",
+  "add": [
+    {
+      "child": "private.chapter_deleted_account_months",
+      "parent": "public.chapters",
+      "name": "chapter_deleted_account_months_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    }
+  ],
+  "remove": []
+}

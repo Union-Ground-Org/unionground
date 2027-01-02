@@ -7,21 +7,24 @@
 
 import { WriterSessionChanged } from '../../../../src/lib/sessionBoundWriter.js';
 import { businessRpcProvenance } from '../services/businessWriters';
+import { nativeChapterText, nativeUiText, type NativeLanguage, type NativeUiKey } from './nativeUiCopy';
 
 export const MOBILE_CHAPTER_ROLES = ['steward', 'coordinator', 'advisor', 'admin', 'vp'] as const;
 export type MobileChapterRole = (typeof MOBILE_CHAPTER_ROLES)[number];
+export type MobileChapterOffice = 'secretary' | 'records' | 'treasurer';
+export const MOBILE_CHAPTER_OFFICES: readonly MobileChapterOffice[] = ['secretary', 'records', 'treasurer'];
 
-export const MOBILE_CONNECTION_OUTCOMES = ['active', 'error', 'disabled'] as const;
-export type MobileConnectionOutcome = (typeof MOBILE_CONNECTION_OUTCOMES)[number];
+export type MobileConnectionOutcome = 'active' | 'error' | 'disabled';
+export const MOBILE_CONNECTION_OUTCOMES: readonly MobileConnectionOutcome[] = ['active', 'error', 'disabled'];
 
-// Notion sync ships planned and inactive, and enterprise SSO/SCIM are
-// organization-wide activations an organization admin sets up on the website
-// never a chapter connection; so the request
-// control is withheld for both. A verification control left standing would let an
-// operator record `active` for a system that does not exist, which is the
-// same false operational claim in the other direction.
-export type MobilePlannedCapability = 'notion' | 'enterprise';
-export const MOBILE_PLANNED_CAPABILITIES: readonly MobilePlannedCapability[] = ['notion', 'enterprise'];
+// Enterprise SSO/SCIM are organization-wide activations an organization admin
+// sets up on the website, never a chapter
+// connection; so the request control is withheld. A verification control left
+// standing would let an operator record `active` for a system that does not
+// exist, which is the same false operational claim in the other direction.
+// (The Notion sync stub that also sat here was dropped, record #14688.)
+export type MobilePlannedCapability = 'enterprise';
+export const MOBILE_PLANNED_CAPABILITIES: readonly MobilePlannedCapability[] = ['enterprise'];
 
 export function isPlannedChapterCapability(capability: string): boolean {
   return MOBILE_PLANNED_CAPABILITIES.some((planned) => planned === capability);
@@ -34,11 +37,11 @@ export function isPlannedChapterCapability(capability: string): boolean {
 // directory sync from its control read (services/scimRelease.ts;). Held,
 // unread or failed, a feature is not named; with both held the card names
 // neither.
-export function enterpriseControlsCopy(ssoReleased: boolean, scimReleased: boolean): string {
-  if (ssoReleased && scimReleased) return 'SSO and SCIM are organization-wide activations an organization admin sets up on the website. They never replace provisioned email-and-password access, and nothing is verified per campaign here.';
-  if (ssoReleased) return 'SSO is an organization-wide activation an organization admin sets up on the website. It never replaces provisioned email-and-password access, and nothing is verified per campaign here.';
-  if (scimReleased) return 'SCIM is an organization-wide activation an organization admin sets up on the website. It never replaces provisioned email-and-password access, and nothing is verified per campaign here.';
-  return 'Organization-wide controls are set up by an organization admin on the website. They never replace provisioned email-and-password access, and nothing is verified per campaign here.';
+export function enterpriseControlsCopy(ssoReleased: boolean, scimReleased: boolean): NativeUiKey {
+  if (ssoReleased && scimReleased) return 'An organization Admin sets up single sign-on and directory sync on the website for the whole organization. You can still sign in with your existing email and password.';
+  if (ssoReleased) return 'An organization Admin sets up single sign-on on the website for the whole organization. You can still sign in with your existing email and password.';
+  if (scimReleased) return 'An organization Admin sets up directory sync on the website for the whole organization. You can still sign in with your existing email and password.';
+  return 'An organization Admin manages these settings for the whole organization on the website. You can still sign in with your existing email and password.';
 }
 
 // A connection is verifiable only once the chapter has actually asked for it
@@ -51,11 +54,13 @@ export function chapterConnectionIsVerifiable(capability: string, status: string
 // An operator must not certify a connection they cannot identify. The card
 // states the chapter-owned provider the request named, and says so plainly
 // when the request carried none.
-export function chapterConnectionProviderLine(providerLabel: string): string {
+export function chapterConnectionProviderLine(providerLabel: string, language: NativeLanguage = 'en', chapterLabel?: string): string {
   const label = providerLabel.trim();
-  return label
-    ? `Campaign-owned provider: ${label}`
-    : 'No provider identity was recorded with this request. Confirm it with the campaign before marking the connection active.';
+  const t = nativeUiText(language);
+  const template = label
+    ? t('Provider for your campaign: {provider}')
+    : t('This request does not name a provider. Check with your campaign before marking the connection active.');
+  return nativeChapterText(template, language === 'en' ? chapterLabel : undefined, language).replace('{provider}', () => label);
 }
 
 export type MobileAdminChapter = {
@@ -87,7 +92,9 @@ export type MobileDirectoryMember = {
   fullName: string;
   chapterID: string;
   chapterName: string;
-  roles: MobileChapterRole[];
+  // Every role the server names, offices like Secretary included. A role left
+  // out here reads as "roles none" on the page an Admin checks it on.
+  roles: string[];
 };
 
 export type MobileBindingVerification = {
@@ -114,17 +121,13 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function chapterRoles(value: unknown): MobileChapterRole[] {
-  return (Array.isArray(value) ? value as unknown[] : []).flatMap((entry) => (
-    typeof entry === 'string' && (MOBILE_CHAPTER_ROLES as readonly string[]).includes(entry)
-      ? [entry as MobileChapterRole]
-      : []
-  ));
+function heldRoles(value: unknown): string[] {
+  return [...new Set((Array.isArray(value) ? value as unknown[] : []).flatMap((entry) => text(entry).trim() || []))];
 }
 
 // `get_admin_org_structure` answers with the caller's own scope. A payload
 // that does not name a scope and a chapter list is not an authorization
-// answer, so it is reported as "no admin scope" rather than guessed at.
+// answer, so it is reported as "no Admin scope" rather than guessed at.
 export function normalizeAdminScope(payload: unknown): MobileAdminScope | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const row = payload as Record<string, unknown>;
@@ -193,10 +196,20 @@ export function classifyMembershipFailure(error: unknown): MembershipFailureKind
 // PGRST code): the database answered, so the change was refused. An error with
 // no code is the transport's: the request may or may not have reached the
 // database, so the outcome is unconfirmed.
-export function membershipRpcFailure(error: { code?: unknown } | null | undefined, refusedName: string): Error {
+export function membershipRpcFailure(
+  error: { code?: unknown; message?: unknown; hint?: unknown } | null | undefined,
+  refusedName: string,
+): MembershipRpcFailure {
   const code = error && typeof error.code === 'string' ? error.code.trim() : '';
-  return new Error(code ? refusedName : 'membership-outcome-unconfirmed');
+  if (!code) return new Error('membership-outcome-unconfirmed');
+  // The database's code rides along, so a screen can match its refusal text
+  // to the action that was refused.
+  const hint = error?.hint;
+  return Object.assign(new Error(refusedName), { rpcCode: code },
+    code === '42501' && hint === 'admin-approval-required' ? { hint } : {});
 }
+
+export type MembershipRpcFailure = Error & { rpcCode?: string; hint?: string };
 
 // Every outcome the memberships screen announces, with the person it was for.
 // A pure description so the delivered behaviour can be proven without a
@@ -281,7 +294,7 @@ export function normalizeDirectoryMembers(payload: unknown): MobileDirectoryMemb
       fullName: text(row.fullName),
       chapterID: text(row.chapterId),
       chapterName: text(row.chapterName),
-      roles: chapterRoles(row.roles),
+      roles: heldRoles(row.roles),
     }];
   });
 }

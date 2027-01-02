@@ -8,8 +8,8 @@
 // content-free event (batch id, import kind, deleted row count) per discard.
 //
 // The offline half pins the migration text and the db-contract entry. The
-// live half (disposable loopback only) discards a staged batch through the
-// real RPC as an MFA-verified admin and reads the tenant audit table.
+// live half proves the successor archives and restores staged batches under
+// the same scoped role and writes the tenant audit event without row contents.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -47,10 +47,10 @@ describe("member import discard audit migration", () => {
     expect(body).not.toMatch(/normalized_data|validation_errors|filename/);
   });
 
-  it("pins the discard body and the widened event-type check in the database contract", () => {
+  it("pins the archive body and preserves the tenant audit event contract", () => {
     const entry = contract.functions.find((row) => row.sig === "public.discard_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)");
     expect(entry.bodyContains).toEqual(expect.arrayContaining([
-      "get diagnostics discarded = row_count",
+      "archived_at = pg_catalog.now()",
       "private.mi1_w2_write_audit(org, 'member_operations_import_discarded'",
     ]));
     const check = contract.constraints.find((row) => row.name === "organization_audit_events_event_type_check");
@@ -60,21 +60,21 @@ describe("member import discard audit migration", () => {
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
-live("discarding a staged import appends one content-free tenant audit event", () => {
+live("archiving a staged import appends one content-free tenant audit event", () => {
   let client;
   const id = Object.fromEntries([
     "admin", "adminSession", "org", "batch", "committedBatch", "discardKey",
   ].map((key) => [key, randomUUID()]));
   const chapter = `mida-${id.org}`;
 
-  const discard = async (batch, key = randomUUID()) => {
+  const asAdmin = async (sql, params = [], aal = "aal2") => {
     await client.query("reset role");
     await client.query("select set_config('request.jwt.claims',$1,true)", [
-      JSON.stringify({ role: "authenticated", sub: id.admin, session_id: id.adminSession, aal: "aal2" }),
+      JSON.stringify({ role: "authenticated", sub: id.admin, session_id: id.adminSession, aal }),
     ]);
     await client.query("set local role authenticated");
     try {
-      const result = await client.query("select public.discard_member_operations_import($1,$2) as out", [batch, key]);
+      const result = await client.query(sql, params);
       return result.rows[0].out;
     } finally {
       // After a refusal the transaction is aborted until the caller rolls
@@ -82,6 +82,8 @@ live("discarding a staged import appends one content-free tenant audit event", (
       await client.query("reset role").catch(() => {});
     }
   };
+  const discard = (batch, key = randomUUID()) =>
+    asAdmin("select public.discard_member_operations_import($1,$2) as out", [batch, key]);
 
   const events = async () => (await client.query(
     "select event_type, actor_user_id, metadata from public.organization_audit_events where organization_id=$1 and event_type='member_operations_import_discarded' order by created_at, id",
@@ -131,10 +133,10 @@ live("discarding a staged import appends one content-free tenant audit event", (
     await client.end();
   });
 
-  it("deletes the staged rows and records the actor, batch, kind and count only", async () => {
+  it("keeps the staged rows and records the actor, batch, kind and count without contents", async () => {
     expect(await discard(id.batch, id.discardKey)).toEqual({ id: id.batch, state: "discarded" });
     const remaining = await client.query("select count(*)::int as n from public.organization_import_rows where batch_id=$1", [id.batch]);
-    expect(remaining.rows[0].n).toBe(0);
+    expect(remaining.rows[0].n).toBe(3);
     const rows = await events();
     expect(rows).toHaveLength(1);
     expect(rows[0].actor_user_id).toBe(id.admin);
@@ -154,5 +156,29 @@ live("discarding a staged import appends one content-free tenant audit event", (
     const remaining = await client.query("select count(*)::int as n from public.organization_import_rows where batch_id=$1", [id.committedBatch]);
     expect(remaining.rows[0].n).toBe(3);
     expect(await events()).toHaveLength(1);
+  });
+
+  it("lists archive metadata only and requires fresh validation after restore", async () => {
+    const items = (await asAdmin("select public.list_archived_member_operations_imports() as out")).items;
+    const active = () => asAdmin("select public.list_member_import_batches() as out");
+    expect(items).toEqual([{ id: id.batch, filename: "synthetic.csv", kind: "grievance", rowCount: 3, archivedAt: expect.any(String) }]);
+    expect((await active()).items.map((row) => row.id)).not.toContain(id.batch);
+    await client.query("savepoint needs_mfa");
+    await expect(asAdmin("select public.list_archived_member_operations_imports() as out", [], "aal1")).rejects.toMatchObject({ code: "42501" });
+    await client.query("rollback to savepoint needs_mfa; release savepoint needs_mfa");
+    await client.query("savepoint stale_archive");
+    await expect(asAdmin("select public.restore_member_operations_import($1,$2,$3) as out", [id.batch, "2026-11-30T12:00:00Z", randomUUID()])).rejects.toMatchObject({ code: "55000" });
+    await client.query("rollback to savepoint stale_archive; release savepoint stale_archive");
+    const restoreSql = "select public.restore_member_operations_import($1,$2,$3) as out";
+    const args = [id.batch, items[0].archivedAt, randomUUID()];
+    expect(await asAdmin(restoreSql, args)).toEqual({ id: id.batch, state: "uploaded" });
+    expect(await asAdmin(restoreSql, args)).toEqual({ id: id.batch, state: "uploaded" });
+    expect((await asAdmin("select public.list_archived_member_operations_imports() as out")).items).toEqual([]);
+    expect((await active()).items).toContainEqual(expect.objectContaining({ id: id.batch, state: "uploaded", rowCount: 3, validCount: 0, errorCount: 0 }));
+    const { rows } = await client.query("select normalized_data from public.organization_import_rows where batch_id=$1 order by row_number", [id.batch]);
+    expect(rows.map((row) => row.normalized_data)).toEqual([1, 2, 3].map((n) => ({ email: `staged-${n}@example.invalid` })));
+    await client.query("savepoint needs_validation");
+    await expect(asAdmin("select public.commit_member_operations_import($1,$2) as out", [id.batch, randomUUID()])).rejects.toMatchObject({ code: "55000" });
+    await client.query("rollback to savepoint needs_validation; release savepoint needs_validation");
   });
 });

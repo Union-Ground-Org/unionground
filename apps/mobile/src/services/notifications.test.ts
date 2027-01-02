@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { samplePersonas } from '../../../../src/lib/sampleBackend';
 
 const mocks = vi.hoisted(() => ({
   records: new Map<string, string>(),
@@ -52,6 +53,15 @@ vi.mock('expo-notifications', () => ({
   addPushTokenListener: mocks.addPushTokenListener,
 }));
 vi.mock('react-native', () => ({ Platform: mocks.platform }));
+type SampleBackendModule = typeof import('../../../../src/lib/sampleBackend');
+vi.mock('../../../../src/lib/sampleBackend', async (original) => {
+  const { TEST_BACKENDS } = await import('../test/backends');
+  return { ...await original<SampleBackendModule>(), pinnedSampleSupabaseOrigin: () => TEST_BACKENDS.sample.supabaseUrl };
+});
+vi.mock('../lib/config', async () => {
+  const { TEST_BACKENDS } = await import('../test/backends');
+  return { mobileConfig: { backendConfigured: true, supabaseUrl: TEST_BACKENDS.sample.supabaseUrl } };
+});
 vi.mock('./supabase', () => ({
   getSupabaseClient: () => ({
     rpc: mocks.rpc,
@@ -126,6 +136,55 @@ describe('native notification token lifecycle', () => {
       throw new Error(`unexpected RPC ${name}`);
     });
     resumeNativePushRegistration();
+  });
+
+  it('leaves the worker’s push registration and device state alone throughout the store demo', async () => {
+    vi.resetModules();
+    const { settleDeviceStoreSpace } = await import('../lib/deviceStoreSpace');
+    settleDeviceStoreSpace(true);
+    const demo = await import('./notifications');
+    const memberRecords: [string, string][] = [
+      [installationKey, '2a2e0fab-98a1-4d60-a07f-a7283c85d532'],
+      [ownerKey, userID], [enabledKey, '1'], [previewEnabledKey, '1'],
+    ];
+    for (const [key, value] of memberRecords) mocks.records.set(key, value);
+
+    const listener = demo.startNativePushTokenRotationListener(vi.fn());
+    const state = await demo.readNativePushState();
+    await demo.syncNativePushRegistration({ type: 'ios', data: rotatedToken });
+    await expect(demo.enableNativePushNotifications()).rejects.toThrow();
+    await demo.disableNativePushNotifications();
+    await demo.deleteNativePushInstallationForSignOut({ rpc: mocks.rpc }, userID, accessToken, () => true);
+    await demo.clearNativePushPreferenceForSignOut(userID);
+    await demo.clearLocalNotificationPreference();
+    await demo.configureNotificationCategories();
+    await expect(demo.sendTestNotification({ title: 'Union Ground test', body: 'Notifications are working.' })).resolves.toBe(false);
+    listener.remove();
+
+    expect(state).toEqual({ enabled: false, registered: false, provider: null });
+    expect([...mocks.records]).toEqual(memberRecords);
+    for (const io of [mocks.secureGet, mocks.secureSet, mocks.secureDelete, mocks.rpc, mocks.getSession,
+      mocks.addPushTokenListener, mocks.getPermissions, mocks.getDevicePushToken, mocks.setCategory, mocks.setBadge]) {
+      expect(io).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    { path: 'manual enable', register: enableNativePushNotifications, granted: false },
+    { path: 'automatic sync', register: syncNativePushRegistration, granted: true },
+  ])('blocks $path for a verified shared demo persona before touching the device', async ({ register, granted }) => {
+    const email = samplePersonas()[0]?.email;
+    expect(email).toBeTypeOf('string');
+    mocks.getUser.mockResolvedValue({ data: { user: { id: userID, email } }, error: null });
+    mocks.records.set(ownerKey, userID);
+    mocks.records.set(enabledKey, '1');
+    mocks.getPermissions.mockResolvedValue({ granted });
+
+    await expect(register()).rejects.toThrow('Push registration is unavailable for a shared demo account.');
+    expect(mocks.getPermissions).not.toHaveBeenCalled();
+    expect(mocks.requestPermissions).not.toHaveBeenCalled();
+    expect(mocks.getDevicePushToken).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it('binds an iOS development-build token to APNs sandbox and stores only device preferences locally', async () => {
@@ -306,7 +365,7 @@ describe('native notification token lifecycle', () => {
   });
 
   it('preserves the RPC rejection provenance so sign-out names a service problem', async () => {
-    // Round-2 Codex review, P2-1: the plain-Error rethrow discarded the RPC
+    // The plain-Error rethrow discarded the RPC
     // code/status, so a genuine service rejection during sign-out was classified
     // transport and the member was wrongly told to reconnect. The failing
     // operation now tags its own provenance, and it survives the rethrow
@@ -610,6 +669,15 @@ describe('native notification token lifecycle', () => {
     const state = await readNativePushState();
     expect(state).toEqual({ enabled: true, registered: true, provider: 'apns' });
     expect(JSON.stringify(state)).not.toMatch(/token|fingerprint/i);
+  });
+
+  it('clears a leftover preview notification preference without touching live registration consent', async () => {
+    mocks.records.set(enabledKey, '1');
+    mocks.records.set(previewEnabledKey, '1');
+
+    await clearLocalNotificationPreference();
+    expect(mocks.records.has(previewEnabledKey)).toBe(false);
+    expect(mocks.records.get(enabledKey)).toBe('1');
   });
 
   it('keeps preview notification consent isolated from live registration consent', async () => {

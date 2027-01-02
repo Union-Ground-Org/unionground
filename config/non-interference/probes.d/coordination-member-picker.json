@@ -1,0 +1,9 @@
+{
+  "note": "#11599: the staff lookup has an own-organization success path with fictional members. A foreign organization cannot alter that response; the dedicated coordination DB test also confirms foreign arguments and unauthorized callers are refused.",
+  "functions": {
+    "search_organization_coordination_members(p_organization_id uuid, p_query text)": {
+      "reason": "Search existing fictional names as an organization staff member; the result cannot pick up members of a neighboring organization.",
+      "arguments": { "p_organization_id": "$organizationId", "p_query": "Fictional" }
+    }
+  }
+}

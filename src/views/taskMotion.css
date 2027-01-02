@@ -1,0 +1,32 @@
+/* tasks.
+   Imported by KanbanCalendar, which TasksView loads statically, so it rides
+   TasksView's lazy chunk and the full stylesheet is unchanged.
+
+   U07-R2-20: in the workspace layout a task card's own resting shadow outranked the shared
+   hover shadow (src/motion.css), so a hovered card only moved 2 px and read as
+   flat. Under the pointer or keyboard focus it now takes a brand edge and the
+   pop shadow; the lift itself stays the shared one, reset under Reduce Motion. */
+@media (hover: hover) {
+  .tasks-screen[data-fern-work] .kan-board .kan-col .kan-card:is(:hover, :focus-within):not(.kan-card--ghost) {
+    box-shadow: inset 0 0 0 1px var(--sg-light-brand), var(--sg-shadow-pop);
+  }
+}
+
+/* A month change or the Month and Week switch drew the new grid in
+   one frame. KanbanCalendar flips data-period-swap between a and b when the
+   shown period changes, which restarts this fade on every week row, shared
+   rows included; the same period redrawing does not. Still under Reduce Motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .kan-cal__weeks[data-period-swap] > .kan-cal__week { animation: var(--sg-motion-duration-base) var(--sg-motion-ease-standard) both; }
+  .kan-cal__weeks[data-period-swap="a"] > .kan-cal__week { animation-name: kan-cal-period-a; }
+  .kan-cal__weeks[data-period-swap="b"] > .kan-cal__week { animation-name: kan-cal-period-b; }
+}
+@keyframes kan-cal-period-a { from { opacity: 0; } }
+@keyframes kan-cal-period-b { from { opacity: 0; } }
+
+/* The Month and Week pills cross-faded their fill and text together,
+   so for a few frames both read as grey blobs with no legible label. The
+   chosen pill now switches at once; only its press still eases. */
+.kan-cal__bar button[aria-pressed] {
+  transition-property: box-shadow, transform;
+}

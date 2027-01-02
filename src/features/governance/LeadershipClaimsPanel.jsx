@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useKeptNotes } from "../../lib/keptNotes.js";
 import { ShieldCheck } from "lucide-react";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { formatDateTimeWithZone } from "../../lib/i18n.js";
 import { PLANE_CARD_CLASS } from "../../lib/staffPlaneStyles.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { failedSaveKey } from "../../lib/lostReply.js";
 
 // REQ-UG-CHAPTER-LEADERSHIP-RECOVERY-20261001: the organization admin's
 // cooling-off review. Pending claims come first with a Reject control (an
@@ -16,7 +18,6 @@ export function LeadershipClaimsPanel({ api, onNotice = () => {} }) {
   const { t, lang } = useLang();
   const [list, setList] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [notes, setNotes] = useState({});
   const [busy, setBusy] = useState(null);
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
@@ -33,6 +34,8 @@ export function LeadershipClaimsPanel({ api, onNotice = () => {} }) {
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+  // Notes being written stay over a menu press.
+  const { notes, ...kept } = useKeptNotes("leadership-claims:notes", { label: () => t("leave.leadershipClaim"), again: load });
 
   if (!api?.listLeadershipClaims) return null;
 
@@ -44,11 +47,11 @@ export function LeadershipClaimsPanel({ api, onNotice = () => {} }) {
     setBusy(item.id);
     setError("");
     try {
-      await api.rejectLeadershipClaim(item.id, notes[item.id] ?? "");
+      await kept.send(item.id, (note) => api.rejectLeadershipClaim(item.id, note));
       onNotice(t("leadershipClaims.rejected"));
       await load();
-    } catch {
-      setError(t("leadershipClaims.failed"));
+    } catch (error) {
+      setError(t(failedSaveKey(error, "leadershipClaims.failed")));
     } finally {
       setBusy(null);
     }
@@ -85,9 +88,9 @@ export function LeadershipClaimsPanel({ api, onNotice = () => {} }) {
             {item.status === "pending" && (
               <div className="xus-form">
                 <label className="xus-field" htmlFor={noteId}>{t("leadershipClaims.note")}
-                  <textarea id={noteId} className="xus-input xus-input--area" maxLength={1000} value={notes[item.id] ?? ""} onChange={(event) => setNotes((current) => ({ ...current, [item.id]: event.target.value }))} />
+                  <textarea id={noteId} className="xus-input xus-input--area" maxLength={1000} value={notes[item.id] ?? ""} onChange={(event) => kept.write(item.id, event.target.value)} />
                 </label>
-                <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null} aria-label={t("leadershipClaims.rejectNamed", { name, chapter })} onClick={() => reject(item)}>
+                <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null || kept.saving} aria-label={t("leadershipClaims.rejectNamed", { name, chapter })} onClick={() => reject(item)}>
                   {busy === item.id ? t("auth.working") : t("leadershipClaims.reject")}
                 </BusyButton>
               </div>

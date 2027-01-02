@@ -7,6 +7,8 @@ import { inspectPrivateFileInWorker } from "../api/_lib/privateFileInspection.js
 
 const metadata = (bytes) => ({ filename: "document.pdf", mimeType: "application/pdf", expectedSize: bytes.length });
 const inspect = (bytes) => inspectPrivateFileBytes(bytes, metadata(bytes));
+const uriAction = { S: "URI", URI: PDFString.of("https://example.invalid/") };
+const destination = (doc) => [doc.getPage(0).ref, "Fit"];
 async function pdf(change = () => {}, objectStreams = true) {
   const doc = await PDFDocument.create();
   doc.addPage().drawText("Synthetic document");
@@ -34,6 +36,66 @@ describe("private PDF structure and active-content inspection", () => {
       doc.catalog.set(PDFName.of("SyntheticAction"), ref);
     });
     await expect(inspect(bytes)).rejects.toThrow(/pdf-active/);
+  });
+
+  it.each([
+    ["OpenAction", "direct"], ["OpenAction", "indirect"],
+    ["Next", "direct"], ["Next", "indirect"],
+  ])("treats an optional %s with %s null as absent", async (key, kind) => {
+    const bytes = await pdf((doc) => {
+      const nil = doc.context.obj(null);
+      const value = kind === "indirect" ? doc.context.register(nil) : nil;
+      const action = key === "OpenAction" ? value : doc.context.obj({ S: "GoTo", D: destination(doc), Next: value });
+      doc.catalog.set(PDFName.of("OpenAction"), action);
+    });
+    await expect(inspect(bytes)).resolves.toMatchObject({ sizeBytes: bytes.length });
+  });
+
+  it.each([uriAction, { S: "Named", N: "Print" }, {}, { S: null }])("rejects non-GoTo or missing document-open action types %#", async (action) => {
+    const bytes = await pdf((doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj(action)));
+    await expect(inspect(bytes)).rejects.toThrow("private-file-pdf-active-content");
+  });
+
+  it("rejects a null element inside a Next action array", async () => {
+    const bytes = await pdf((doc) => {
+      const action = doc.context.obj({ S: "GoTo", D: destination(doc), Next: [null] });
+      doc.catalog.set(PDFName.of("OpenAction"), action);
+    });
+    await expect(inspect(bytes)).rejects.toThrow("private-file-pdf-active-content");
+  });
+
+  it("rejects an unresolved OpenAction reference", async () => {
+    const bytes = await pdf((doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.nextRef()));
+    await expect(inspect(bytes)).rejects.toThrow("private-file-pdf-active-content");
+  });
+
+  it("checks every branch of an indirect document-open action chain", async () => {
+    const bytes = await pdf((doc) => {
+      const goTo = { S: "GoTo", D: destination(doc) };
+      const first = doc.context.obj(goTo);
+      const ref = doc.context.register(first);
+      const next = doc.context.obj([{ ...goTo, Next: uriAction }, ref]);
+      first.set(PDFName.of("Next"), doc.context.register(next));
+      doc.catalog.set(PDFName.of("OpenAction"), ref);
+    });
+    await expect(inspect(bytes)).rejects.toThrow("private-file-pdf-active-content");
+  });
+
+  it("allows a destination array or a chain of internal GoTo actions at open", async () => {
+    const array = await pdf((doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj(destination(doc))));
+    const actions = await pdf((doc) => {
+      const goTo = { S: "GoTo", D: destination(doc) };
+      doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ ...goTo, Next: [goTo] }));
+    });
+    for (const bytes of [array, actions]) await expect(inspect(bytes)).resolves.toMatchObject({ sizeBytes: bytes.length });
+  });
+
+  it("allows a URI link annotation activated by the reader", async () => {
+    const bytes = await pdf((doc) => {
+      const link = doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 40, 20], A: uriAction });
+      doc.getPage(0).node.addAnnot(doc.context.register(link));
+    });
+    await expect(inspect(bytes)).resolves.toMatchObject({ sizeBytes: bytes.length });
   });
 
   it("rejects encoded action names rather than scanning raw strings alone", async () => {

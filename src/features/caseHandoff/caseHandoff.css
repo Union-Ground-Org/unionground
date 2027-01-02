@@ -1,0 +1,11 @@
+/* A case handed from one Steward to another. */
+.case-handoff__heading { margin: 0; font-size: .95rem; }
+.case-handoff__note { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.case-handoff__help { margin: 0; font-size: .875rem; }
+.case-handoff__form { margin-top: 12px; }
+.stack-form.case-handoff__form[hidden] { display: none; }
+.stack-form label.case-handoff__check { display: flex; align-items: center; gap: 4px; min-height: 44px; }
+.case-handoff__offers { padding: 16px 20px; }
+.case-handoff__list { display: grid; gap: 16px; margin: 12px 0 0; padding: 0; list-style: none; }
+.case-handoff__offer { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.case-handoff__said:empty { display: none; }

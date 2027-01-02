@@ -57,13 +57,14 @@ const YEAR_MS = 366 * 24 * 60 * 60 * 1000;
  * rate_limited, idempotency_conflict, network, invalid_response, unavailable.
  */
 export class ConnectedWorkflowError extends Error {
-  constructor(code, { reason = null, retryable = false, sqlState = null, cause = undefined } = {}) {
+  constructor(code, { reason = null, retryable = false, sqlState = null, status = null, cause = undefined } = {}) {
     super(reason ? `${code}:${reason}` : code);
     this.name = 'ConnectedWorkflowError';
     this.code = code;
     this.reason = reason;
     this.retryable = retryable;
     this.sqlState = sqlState;
+    this.status = status;
     if (cause !== undefined) this.cause = cause;
   }
 }
@@ -74,22 +75,22 @@ function invalid(reason) {
 
 // Server refusals carry DETAIL "cw:<code>[:<reason>]"; anything else falls back
 // to the SQLSTATE so a raw PostgREST error still lands on a stable code.
-function toError(error) {
+function toError(error, status = null) {
   if (error instanceof ConnectedWorkflowError) return error;
   const details = String(error?.details ?? '');
   const match = /cw:([a-z_]+)(?::([a-z_]+))?/.exec(details) || /cw:([a-z_]+)(?::([a-z_]+))?/.exec(String(error?.message ?? ''));
   const sqlState = typeof error?.code === 'string' ? error.code : null;
   if (match) {
     return new ConnectedWorkflowError(match[1], {
-      reason: match[2] ?? null, sqlState, retryable: match[1] === 'rate_limited', cause: error,
+      reason: match[2] ?? null, sqlState, status, retryable: match[1] === 'rate_limited', cause: error,
     });
   }
-  if (sqlState === '42501') return new ConnectedWorkflowError('not_authorized', { sqlState, cause: error });
-  if (sqlState === '54000') return new ConnectedWorkflowError('rate_limited', { sqlState, retryable: true, cause: error });
-  if (sqlState === '23505') return new ConnectedWorkflowError('idempotency_conflict', { sqlState, cause: error });
-  if (sqlState === '22023') return new ConnectedWorkflowError('invalid_input', { sqlState, cause: error });
-  if (!sqlState) return new ConnectedWorkflowError('network', { retryable: true, cause: error });
-  return new ConnectedWorkflowError('unavailable', { sqlState, cause: error });
+  if (sqlState === '42501') return new ConnectedWorkflowError('not_authorized', { sqlState, status, cause: error });
+  if (sqlState === '54000') return new ConnectedWorkflowError('rate_limited', { sqlState, status, retryable: true, cause: error });
+  if (sqlState === '23505') return new ConnectedWorkflowError('idempotency_conflict', { sqlState, status, cause: error });
+  if (sqlState === '22023') return new ConnectedWorkflowError('invalid_input', { sqlState, status, cause: error });
+  if (!sqlState) return new ConnectedWorkflowError('network', { retryable: true, status, cause: error });
+  return new ConnectedWorkflowError('unavailable', { sqlState, status, cause: error });
 }
 
 // `request` is a thunk that performs exactly one `client.rpc("<literal name>", args)`
@@ -103,8 +104,8 @@ async function perform(client, request, name) {
   } catch (cause) {
     throw toError(cause);
   }
-  const { data, error } = response || {};
-  if (error) throw toError(error);
+  const { data, error, status } = response || {};
+  if (error) throw toError(error, status);
   if (data === null || data === undefined || typeof data !== 'object') {
     throw new ConnectedWorkflowError('invalid_response', { reason: name });
   }

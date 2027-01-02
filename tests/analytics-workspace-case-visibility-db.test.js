@@ -24,6 +24,7 @@ import { parseFunctions, readMigrationFunctions } from "../scripts/account-case-
 import { runnerTimeoutMultiplier } from "../scripts/lib/runner-timeout.mjs";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 // Statement budgets fit the runner like every test budget: three times on
 // GitHub's standard 2-vCPU runner, as written elsewhere. On run 43131067684
@@ -199,6 +200,7 @@ live("analytics workspace case counters follow private.casework_staff_can_access
     await client.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,$2,$3)", [id.org, `awscope-${id.org}`, id.admin]);
     for (const [chapter, order] of [[chapterA, 9941], [chapterB, 9942]]) {
       await client.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,$1,$1,$2,false,$3)", [chapter, id.org, order]);
+      await openStewardReadingLikeBefore(client, [id.org]);
     }
     await client.query("insert into public.org_security_policy(id,organization_id,require_staff_mfa) values(true,$1,true)", [id.org]);
     for (const [user, , chapter, fullName] of people) {
@@ -212,7 +214,7 @@ live("analytics workspace case counters follow private.casework_staff_can_access
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'steward',$3)", [id.org, id.steward, id.admin]);
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'coordinator',$3)", [id.org, id.coordinator, id.admin]);
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'admin',$2)", [id.org, id.admin]);
-    // #8589 round 1: committed data gives every steward grant its migration carry-over; the analytics roster follows it.
+    // #8589: committed data gives every steward grant its migration carry-over; the analytics roster follows it.
     await migrateLegacyStewardFixtures(client);
 
     for (const [caseId, owner, chapter, reference, steward, restricted] of [
@@ -320,7 +322,7 @@ live("analytics workspace case counters follow private.casework_staff_can_access
     try {
       // Exercise assignment-only visibility explicitly. October 31 makes
       // ordinary chapter grievances visible to stewards by default.
-      await client.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false)", [chapterA]);
+      await client.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values($1,false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances", [chapterA]);
       await client.query("update public.member_cases set steward_user_id=null where id=$1", [id.assignedCase]);
       await act(id.steward, id.stewardSession);
       expect(row(await workspace(), id.memberM, chapterA).activeCases).toBe(0);
@@ -395,7 +397,6 @@ live("analytics workspace case counters follow private.casework_staff_can_access
       await client.query("reset role");
     }
     // On the standard runner each fixture statement may take up to 360 s, so
-    // the test gets 15 minutes there; 180 s everywhere else (gate round 1 on
-    // #5857, Grok).
+    // the test gets 15 minutes there; 180 s everywhere else (#5857).
   }, runnerTimeoutMultiplier() === 1 ? 180000 : 900000);
 });

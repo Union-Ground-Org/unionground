@@ -4,8 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { chapterIdentityPresentation } from './chapterIdentity';
 
-// REQ-UNION-BASE-MULTI-CHAPTER-MEMBERSHIP-20260818, finding F3 (2026-09-26):
-// the authenticated Home mounted no chapter rail, so the live switcher was
+// The authenticated Home mounted no chapter rail, so the live switcher was
 // unreachable. The mobile lane ships no React renderer: the identity copy is
 // exercised here and the Home, the rail and the provider are pinned by source.
 
@@ -23,7 +22,7 @@ describe('campaign identity control copy', () => {
     expect(identity.title).toBe('No active campaign membership');
     expect(identity.accessibilityLabel).toBe('Campaign, no active membership');
     expect(identity.accessibilityHint).toBe('Opens the campaign rail');
-    expect(identity.subtitle).toBe('You\u2019re not in a campaign yet. Your campaign administrator can add you to one.');
+    expect(identity.subtitle).toBe('You\u2019re not in a campaign yet. Your campaign Admin can add you to one.');
     expect(identity.subtitle).not.toMatch(/restore/i);
   });
 
@@ -65,15 +64,15 @@ describe('authenticated Home reaches the live campaign rail', () => {
     expect(prototype).toContain('<ChapterRail open={railOpen} onClose={() => setRailOpen(false)} />');
   });
 
-  it('keeps the live rail branch: search, current/switch labels, pins, empty and single-chapter notes', () => {
+  it('keeps the live rail branch: search, switch and pin actions, empty and single-chapter notes', () => {
     expect(rail).toContain("const live = mode === 'authenticated';");
-    expect(rail).toContain('accessibilityLabel="Search your campaigns"');
-    expect(rail).toContain("accessibilityLabel={`${chapter.name}${chapter.selected ? ', current campaign' : ', switch campaign'}`}");
-    expect(rail).toContain("accessibilityLabel={`${chapter.pinned ? 'Unpin' : 'Pin'} ${chapter.name}`}");
-    expect(rail).toContain('No active campaign membership');
-    expect(rail).toContain('{NO_CHAPTER_SUBTITLE}');
+    expect(rail).toContain("accessibilityLabel={t('Search your campaigns')}");
+    expect(rail).toContain('onPress={() => askChapter(chapter.chapterID)}');
+    expect(rail).toContain('onPress={() => void togglePin(chapter.chapterID, chapter.pinned)}');
+    expect(rail).toContain("liveLabel('No active campaign membership')");
+    expect(rail).toContain("liveLabel('You’re not in a campaign yet. Your organization’s Admin can add you to one.')");
     expect(rail).not.toMatch(/restore access/i);
-    expect(rail).toContain('This account currently belongs to one campaign. Additional active campaign memberships will appear here automatically.');
+    expect(rail).toContain('This account currently belongs to one campaign. Additional active memberships will appear here automatically.');
     expect(rail).toContain('await switchChapter(chapterID);');
     expect(rail).toContain('await setChapterPinned(chapterID, !pinned);');
   });

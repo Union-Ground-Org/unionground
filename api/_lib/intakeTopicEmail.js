@@ -10,6 +10,7 @@
 // stop confirmation, and api/public-interest-unsubscribe.js confirms it with
 // public.confirm_public_interest_stop. The raw token exists only in the email.
 import { PUBLIC_POSTAL_ADDRESS } from "../../src/lib/publicContact.js";
+import { copyForLanguage, languageForCopy } from "./languageCopy.js";
 import { stopConfirmationDigest, stopConfirmationToken } from "./publicInterestStopConfirmation.js";
 
 export const TOPIC_UPDATE_TOPICS = Object.freeze(["chapter_updates", "public_meetings", "union_news"]);
@@ -28,7 +29,7 @@ export const TOPIC_UPDATE_MAILING_ADDRESS = POSTAL ? [
 // The landing form's own names for the topics (landing.interest* in
 // src/lib/i18n/locales/{en,es}/public.js).
 const TOPIC_NAMES = Object.freeze({
-  chapter_updates: { en: "Chapter updates", es: "Novedades de capítulos" },
+  chapter_updates: { en: "Campaign updates", es: "Novedades de campañas" },
   public_meetings: { en: "Public meetings", es: "Reuniones públicas" },
   union_news: { en: "Union news", es: "Noticias sindicales" },
 });
@@ -53,10 +54,10 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-export function topicName(topic, locale = "en") {
+export function topicName(topic, locale) {
   const names = TOPIC_NAMES[topic];
   if (!names) return "";
-  return names[locale === "es" ? "es" : "en"];
+  return copyForLanguage(names, locale);
 }
 
 // Mirrors private.intake_topic_update_content: CRLF and CR become LF, the
@@ -115,7 +116,7 @@ function paragraphs(body) {
  * @param {boolean} [o.test]     marks the operator's test send
  */
 export function topicUpdateEmail({ topic, subject, body, locale, link, address = TOPIC_UPDATE_MAILING_ADDRESS, test = false }) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(COPY, locale);
   const copy = COPY[lang];
   const name = topicName(topic, lang);
   const why = copy.why(name);

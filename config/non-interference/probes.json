@@ -1,6 +1,42 @@
 {
-  "note": "Reviewed arguments for functions the proof's generic arguments cannot get past (tests/non-interference-db.test.js). Keys are exact signatures. In the own and neighbour variants a listed function is called with these arguments instead of generic ones: \"@<table>\" is that variant's object of the table (the persona's own, or the neighbour's), \"$organizationId\", \"$chapterId\", \"$userId\" and \"$unitId\" its scope, and \"$callerId\" the calling persona in both variants; parameters not listed keep their defaults. Adding a probe for a function in unreachable.json is how that list shrinks (#8359). A probe's \"release\" names a held feature switch that its calls release inside their own savepoint; every other call runs with it held.",
+  "note": "Reviewed arguments for functions the proof's generic arguments cannot get past (tests/non-interference-db.test.js). Keys are exact signatures. In the own and neighbour variants a listed function is called with these arguments instead of generic ones: \"@<table>\" is that variant's object of the table (the persona's own, or the neighbour's), \"$organizationId\", \"$chapterId\", \"$userId\" and \"$unitId\" its scope, and \"$callerId\" the calling persona in both variants; \"$now-<n>d\" and \"$now+<n>d\" the database clock that many days away; parameters not listed keep their defaults. Adding a probe for a function in unreachable.json is how that list shrinks (#8359). A probe's \"release\" names a held feature switch that its calls release inside their own savepoint; every other call runs with it held.",
   "functions": {
+    "evidence_log_filing_windows(p_entry_id uuid, p_topic text, p_state text, p_schedule boolean)": {
+      "reason": "#14376: schedule against the member’s own standalone shift and attempt the same with a neighbouring entry. Both held switches are released only inside the rolled-back call.",
+      "release": ["features.rights.pay_and_proof_log", "features.cases.wage_claim_deadlines"],
+      "arguments": {
+        "p_entry_id": "@member_evidence_log_entries",
+        "p_topic": "wage",
+        "p_state": "IA",
+        "p_schedule": true
+      }
+    },
+    "save_steward_away(p_chapter text, p_action text, p_id uuid, p_cover uuid, p_start timestamp with time zone, p_end timestamp with time zone, p_note text)": {
+      "reason": "#14690: request coverage from the fixture's chapter Steward. The other Stewards can ask in their chapter only. Compare the returned status, with each request rolled back.",
+      "arguments": {
+        "p_chapter": "$chapterId",
+        "p_action": "request",
+        "p_cover": "c0000000-0000-4000-8000-0000000000a3",
+        "p_start": "$now+1d",
+        "p_end": "$now+2d"
+      }
+    },
+    "list_member_message_task_cards(p_message_ids uuid[], p_after_id uuid, p_limit integer)": {
+      "reason": "#13649: request the persona's own or neighbour's loaded private message and compare the entire task-card page. Current message visibility and staff/chapter scope are rechecked, including archived tasks; the dedicated DB proof exercises real links, archive, restore and permission loss.",
+      "arguments": {
+        "p_message_ids": "@member_messages",
+        "p_after_id": null,
+        "p_limit": 100
+      }
+    },
+    "casework_dashboard_deadline_cases(p_bucket text, p_kind text, p_after uuid)": {
+      "reason": "The dashboard deadline drill-down requires a valid bucket. Read the whole first overdue page for the authenticated staff personas in every world (#10235).",
+      "arguments": {
+        "p_bucket": "overdue",
+        "p_kind": null,
+        "p_after": null
+      }
+    },
     "submit_weekly_poll_question(p_body text, p_options jsonb)": {
       "reason": "#9279: valid body/options replay each persona's existing current-chapter submission, comparing its complete original id and created=false response without masks. weekly-question-chapter-move-db.test.js also proves full departure, insertion in the new chapter, and strict previous-chapter-row absent/present replay with whole-row preservation.",
       "arguments": {
@@ -21,6 +57,54 @@
       "reason": "Needs a private message the caller can read; generic arguments pass no source kind, so the body never runs.",
       "arguments": {
         "p_source_kind": "private",
+        "p_message_id": "@member_messages"
+      }
+    },
+    "get_member_message_archive_states(p_message_ids uuid[])": {
+      "reason": "#12620: the persona's own private message (tests/non-interference-db.test.js seeds one per member); the body resolves the caller's window size from their roles and reads only the caller's own archive rows for those ids.",
+      "arguments": {
+        "p_message_ids": "@member_messages"
+      }
+    },
+    "set_member_message_archived(p_message_id uuid, p_archived boolean)": {
+      "reason": "#12620: the persona's own private message; bringing a message back (p_archived false) is open to every reader, so the body runs the shared private-message read check and writes only the caller's own state inside the proof savepoint. The answer names no generated id or time.",
+      "arguments": {
+        "p_message_id": "@member_messages",
+        "p_archived": false
+      }
+    },
+    "set_my_kit_slot_choice(p_slot text, p_version text)": {
+      "reason": "#13235: every persona saves its own choice for the redemption effect slot inside the proof savepoint; the body checks the slot list and writes only the caller's own row, so a neighbour organization, chapter or unit cannot change the answer.",
+      "arguments": {
+        "p_slot": "redemption-effect",
+        "p_version": "quiet"
+      }
+    },
+    "set_my_home_glass(p_glass boolean)": {
+      "reason": "#13235: every persona saves its own Home glass switch inside the proof savepoint; the body writes only the caller's own row and answers with the value it was sent, so a neighbour organization, chapter or unit cannot change the answer.",
+      "arguments": {
+        "p_glass": false
+      }
+    },
+    "set_organization_kit_slot_default(p_slot text, p_version text)": {
+      "reason": "#13235: an organization administrator saves the organization's default for the redemption effect slot inside the proof savepoint; everyone else is refused before any read. The organization is the caller's own, so a neighbour cannot change the answer.",
+      "arguments": {
+        "p_slot": "redemption-effect",
+        "p_version": "quiet"
+      }
+    },
+    "save_organization_case_type(p_action text, p_type_key text, p_label_en text, p_label_es text)": {
+      "reason": "#14667: an organization administrator renames the seeded Pay type to the names it already has inside the proof savepoint, an exact retry that writes nothing; everyone else is refused before any read. The organization is the caller's own and the list it answers with is that organization's, so a neighbour organization, chapter or unit cannot change the answer.",
+      "arguments": {
+        "p_action": "relabel",
+        "p_type_key": "Pay",
+        "p_label_en": "Pay",
+        "p_label_es": "Salario"
+      }
+    },
+    "list_member_message_revisions(p_message_id uuid)": {
+      "reason": "#12629: the persona's own private message (tests/non-interference-db.test.js seeds one per member); the body runs the shared private-message read check before it reads the earlier versions of that message.",
+      "arguments": {
         "p_message_id": "@member_messages"
       }
     },
@@ -59,7 +143,7 @@
       }
     },
     "set_member_access_role(p_user uuid, p_chapter text, p_role text, p_enabled boolean, p_unit uuid, p_committee uuid)": {
-      "reason": "#8589 round 1: with generic arguments the persona's own steward removal now stops at the clear refusal that keeps a surviving organization steward grant limited to a unit. Removing a coordinator role in the persona's chapter runs the same authorization and chapter-scope checks.",
+      "reason": "#8589: with generic arguments the persona's own steward removal now stops at the clear refusal that keeps a surviving organization steward grant limited to a unit. Removing a coordinator role in the persona's chapter runs the same authorization and chapter-scope checks.",
       "arguments": {
         "p_user": "$userId",
         "p_chapter": "$chapterId",
@@ -135,6 +219,12 @@
         "p_id": "@member_events"
       }
     },
+    "restore_archived_member_event(p_archive_id uuid)": {
+      "reason": "#12411: each world holds a deleted event kept for its chapter (batch 26 fixture), so the own world's event is restored and a neighbour's archive reaches the chapter-scoped lookup and its ordinary refusal.",
+      "arguments": {
+        "p_archive_id": "@member_event_archives__archived"
+      }
+    },
     "restore_member_event(p_id text)": {
       "reason": "A chapter meeting an hour from now (tests/non-interference-db.test.js seeds one in the fresh chapter and in the second chapter); generic arguments pass no event id, so staff never get past the event lookup; the meeting is not cancelled, so the body answers that nothing changed.",
       "arguments": {
@@ -151,6 +241,14 @@
       "reason": "Needs an active form document of the caller's organization (tests/non-interference-db.test.js seeds one in the fresh organization and one in the neighbouring organization); generic arguments pass no document id.",
       "arguments": {
         "p_id": "@organization_form_documents"
+      }
+    },
+    "list_archived_organization_form_documents(p_after_archived_at timestamp with time zone, p_after_id uuid, p_limit integer)": {
+      "reason": "#12411: an empty cursor pair and a page of 50. The list reads only the caller's selected organization; tests/organization-form-documents-db.test.js proves another organization's archive never appears.",
+      "arguments": {
+        "p_after_archived_at": null,
+        "p_after_id": null,
+        "p_limit": 50
       }
     },
     "act_on_member_message(p_source_kind text, p_message_id uuid, p_action text, p_value text)": {
@@ -511,6 +609,51 @@
         "p_approved": true
       }
     },
+    "list_vp_chapter_history(p_expected_organization uuid, p_expected_chapter text, p_kind text, p_offset integer)": {
+      "reason": "#14680(c): read chapter leadership terms with the President's selected organization and chapter. The other worlds cannot contribute terms to this page.",
+      "arguments": {
+        "p_expected_organization": "$organizationId",
+        "p_expected_chapter": "$chapterId",
+        "p_kind": "leadership_term",
+        "p_offset": 0
+      }
+    },
+    "list_archived_chapter_minutes(p_expected_chapter text, p_expected_organization uuid, p_offset integer, p_limit integer)": {
+      "reason": "A read of the caller's own chapter's archived minutes. The expected chapter and organization must match the caller's current scope; rows outside the caller's chapter or archive authority are never returned.",
+      "arguments": {
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId",
+        "p_offset": 0,
+        "p_limit": 26
+      }
+    },
+    "list_archived_chapter_contacts(p_expected_chapter text, p_expected_organization uuid, p_offset integer, p_limit integer)": {
+      "reason": "#12411: a read of the caller's own chapter's archived Contact Log entries and legacy contact records. The expected chapter and organization must match the caller's current scope; rows outside the caller's chapter or contact-record authority are never returned.",
+      "arguments": {
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId",
+        "p_offset": 0,
+        "p_limit": 26
+      }
+    },
+    "restore_chapter_contact_log(p_contact_id uuid, p_expected_chapter text, p_expected_organization uuid)": {
+      "reason": "#12411: each world holds an archived Contact Log entry (batch 26 fixture), so the own entry is restored and a neighbour entry reaches the scoped lookup and its ordinary refusal. The expected chapter and organization must match the caller's current scope.",
+      "arguments": {
+        "p_contact_id": "@chapter_contact_log__archived",
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId"
+      }
+    },
+    "set_chapter_minutes_archived(p_record_id uuid, p_expected_version integer, p_archive boolean, p_expected_chapter text, p_expected_organization uuid)": {
+      "reason": "Use the seeded published minutes at version one. The expected chapter and organization must match the caller's current scope to archive.",
+      "arguments": {
+        "p_record_id": "@chapter_records__minutes",
+        "p_expected_version": 1,
+        "p_archive": true,
+        "p_expected_chapter": "$chapterId",
+        "p_expected_organization": "$organizationId"
+      }
+    },
     "attach_minutes_to_meeting(p_record_id uuid, p_event_id text)": {
       "reason": "Published minutes of the variant's chapter, linked to its meeting, with a scheduled pre-meeting notice (tests/non-interference-db.test.js seeds them in the fresh chapter, the second chapter and the neighbouring organization under chapter_records__minutes). Generic arguments pass no record. Chapter staff attach the own minutes to the own meeting (no change, since they are linked); the lookup is limited to the caller's chapter, so another world's live minutes are an unknown record.",
       "arguments": {
@@ -518,13 +661,14 @@
         "p_event_id": "@member_events"
       }
     },
-    "save_minutes_pre_event_notice(p_record_id uuid, p_event_id text, p_audience text, p_hours_before integer)": {
+    "save_minutes_pre_event_notice(p_record_id uuid, p_event_id text, p_audience text, p_hours_before integer, p_expected jsonb)": {
       "reason": "Published minutes of the variant's chapter, linked to its meeting, with a scheduled pre-meeting notice (tests/non-interference-db.test.js seeds them in the fresh chapter, the second chapter and the neighbouring organization under chapter_records__minutes). Generic arguments pass no record. Chapter staff schedule a notice of the own minutes for the own meeting; the record and meeting lookups are limited to the caller's chapter, so another world's live minutes are not found.",
       "arguments": {
         "p_record_id": "@chapter_records__minutes",
         "p_event_id": "@member_events",
         "p_audience": "all_members",
-        "p_hours_before": 24
+        "p_hours_before": 24,
+        "p_expected": null
       }
     },
     "remove_chapter_task_subtask(p_subtask_link_id uuid)": {
@@ -557,7 +701,7 @@
       }
     },
     "set_chapter_space_controls(p_space_id uuid, p_posting_mode text, p_slow_mode_seconds integer, p_approvals_required boolean)": {
-      "reason": "A channel of the variant's chapter open to the whole chapter, with members (tests/non-interference-db.test.js seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no posting mode. The probe opens the own channel to members with no slow mode; the channel lookup is limited to the caller's organization, so another organization's live channel is not found. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup (ledger 292).",
+      "reason": "A channel of the variant's chapter open to the whole chapter, with members (tests/non-interference-db.test.js seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no posting mode. The probe opens the own channel to members with no slow mode; the channel lookup is limited to the caller's organization, so another organization's live channel is not found. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup.",
       "arguments": {
         "p_space_id": "@chapter_spaces",
         "p_posting_mode": "members",
@@ -613,6 +757,15 @@
         "p_limit": 50
       }
     },
+    "list_member_chapter_seniority(p_chapter_id text, p_after_date date, p_after_id uuid, p_limit integer)": {
+      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): needs the caller's own chapter and no cursor, as list_chapter_seniority does; generic arguments pass a cursor date with no cursor id, which the body refuses as invalid.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_after_date": null,
+        "p_after_id": null,
+        "p_limit": 50
+      }
+    },
     "save_chapter_seniority_entry(p_chapter_id text, p_user_id uuid, p_seniority_date date, p_classification text, p_tie_break_note text)": {
       "reason": "Needs a seniority date and a member of the chapter; generic arguments name no member's entry. Every persona of the fresh chapter has an entry, so the save upserts it and answers its fixed id, never a new one; the neighbour variant names the neighbour's member and chapter (#8359 batch 21).",
       "arguments": {
@@ -626,6 +779,37 @@
       "reason": "Needs an entry id; its parameter names no public table, so generic arguments never filled it. The variant's member entry (#8359 batch 21).",
       "arguments": {
         "p_entry_id": "@chapter_seniority_entries"
+      }
+    },
+    "archive_chapter_seniority_entry(p_entry_id uuid)": {
+      "reason": "#11120: use the existing seniority entry in each world. A scoped staff member can archive the permitted entry but must not affect an entry outside that scope.",
+      "arguments": {
+        "p_entry_id": "@chapter_seniority_entries"
+      }
+    },
+    "restore_chapter_seniority_entry(p_entry_id uuid)": {
+      "reason": "#11120: a restore already completed is safe to repeat for an authorized caller, while the existing entry in the neighbouring world still gets the ordinary refusal. The chapter seniority database test separately proves restoration from an actual archived row.",
+      "arguments": {
+        "p_entry_id": "@chapter_seniority_entries"
+      }
+    },
+    "list_archived_civic_items(p_org text, p_kind text, p_after_archived_at timestamp with time zone, p_after_id uuid, p_limit integer)": {
+      "reason": "#12411: the batch35 civic chapter, the campaign archive and an empty cursor pair. tests/civic-archive-db.test.js proves another chapter's officer and a member are refused and that only the chapter's own archived rows are listed.",
+      "arguments": {
+        "p_org": "@b35__chapter",
+        "p_kind": "campaign",
+        "p_after_archived_at": null,
+        "p_after_id": null,
+        "p_limit": 50
+      }
+    },
+    "list_archived_chapter_seniority(p_chapter_id text, p_after_archived_at timestamp with time zone, p_after_id uuid, p_limit integer)": {
+      "reason": "#11120: use the variant chapter and an empty cursor pair. The seniority archive database fixture separately puts retained entries in two units to prove returned rows stay in the steward's scope.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_after_archived_at": null,
+        "p_after_id": null,
+        "p_limit": 50
       }
     },
     "question_my_seniority_entry(p_entry_id uuid, p_note text)": {
@@ -677,6 +861,18 @@
         "p_name": "Fictional renamed"
       }
     },
+    "archive_empty_chapter_workstream(p_id uuid)": {
+      "reason": "Uses the chapter's fictional empty target workstream. Organization and chapter probes compare the caller's chapter with a foreign chapter. Workstreams belong to the chapter and have no unit boundary.",
+      "arguments": {
+        "p_id": "@chapter_workstreams__target"
+      }
+    },
+    "restore_chapter_workstream(p_id uuid)": {
+      "reason": "Uses the chapter's fictional archived workstream. Organization and chapter probes compare the caller's chapter with a foreign chapter. Workstreams belong to the chapter and have no unit boundary.",
+      "arguments": {
+        "p_id": "@chapter_workstreams__archived"
+      }
+    },
     "preview_chapter_workstream_merge(p_source_id uuid, p_target_id uuid)": {
       "reason": "Needs two workstreams of one chapter; generic arguments name none. The variant's General workstream into its second one (#8359 batch 22). Tasks and workstreams belong to the chapter, not a unit, so the unit pair passes no object of unit two and cannot fail it; the organization and chapter pairs can.",
       "arguments": {
@@ -695,6 +891,14 @@
       "reason": "Needs a task's record link; generic arguments name none. The variant's link on its chapter task (chapter_task_attachments__link, #8359 batch 22). Tasks and workstreams belong to the chapter, not a unit, so the unit pair passes no object of unit two and cannot fail it; the organization and chapter pairs can.",
       "arguments": {
         "p_attachment_id": "@chapter_task_attachments__link"
+      }
+    },
+    "restore_chapter_task_part(p_task_id uuid, p_kind text, p_part_id uuid)": {
+      "reason": "The archived record link and its parent task come from the same chapter fixture. The chapter's authorized staff can restore it. Organization and chapter neighbours seed their own archived links so those calls must refuse without disclosing whether the link exists.",
+      "arguments": {
+        "p_task_id": "@chapter_tasks__archive_link_parent",
+        "p_kind": "link",
+        "p_part_id": "@chapter_task_attachments__archived"
       }
     },
     "update_chapter_task_content(p_task_id uuid, p_expected_updated_at timestamp with time zone, p_title text, p_description text)": {
@@ -721,35 +925,47 @@
       }
     },
     "rsvp_organization_live_poll(p_poll_id uuid, p_rsvp text)": {
-      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no answer, so every call was refused \"invalid rsvp\". The probe answers yes to the variant's poll; another world's live poll must be refused as a missing one is. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874, ledger 315 P3-2).",
+      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no answer, so every call was refused \"invalid rsvp\". The probe answers yes to the variant's poll; another world's live poll must be refused as a missing one is. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874 P3-2).",
       "arguments": {
         "p_poll_id": "@organization_live_polls",
         "p_rsvp": "yes"
       }
     },
     "transition_organization_live_poll(p_poll_id uuid, p_action text)": {
-      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no action. The probe closes the variant's open poll as staff; another world's live poll must be refused as a missing one is. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874, ledger 315 P3-2).",
+      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments pass no action. The probe closes the variant's open poll as staff; another world's live poll must be refused as a missing one is. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874 P3-2).",
       "arguments": {
         "p_poll_id": "@organization_live_polls",
         "p_action": "close"
       }
     },
     "set_organization_live_poll_event(p_poll_id uuid, p_event_id text)": {
-      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments never fill a text id. The probe links the variant's poll to the variant's meeting as staff; another world's poll and meeting must be refused as missing ones are. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874, ledger 315 P3-2).",
+      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments never fill a text id. The probe links the variant's poll to the variant's meeting as staff; another world's poll and meeting must be refused as missing ones are. Only the organization pair can fail it: the chapter pair has no organization staff persona, so its calls are refused before the lookup. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874 P3-2).",
       "arguments": {
         "p_poll_id": "@organization_live_polls",
         "p_event_id": "@member_events"
       }
     },
     "check_in_organization_live_poll(p_poll_id uuid, p_user_id uuid)": {
-      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments name the neighbour's member, so a caller who is not organization staff was refused before the poll lookup. The probe checks the caller in: the own poll's eligible member is checked in, and another world's live poll must be refused as a missing one is. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874, ledger 315 P3-2).",
+      "reason": "An open organization live poll limited to the variant's chapter, with two options and a member's eligible attendance row (tests/non-interference-db.test.js livePollFor seeds one in the fresh chapter, the second chapter and the neighbouring organization). Generic arguments name the neighbour's member, so a caller who is not organization staff was refused before the poll lookup. The probe checks the caller in: the own poll's eligible member is checked in, and another world's live poll must be refused as a missing one is. The unit pair cannot fail it: polls have no unit scope and the unit neighbour holds none, so its neighbour call passes no poll (review of #8874 P3-2).",
       "arguments": {
         "p_poll_id": "@organization_live_polls",
         "p_user_id": "$callerId"
       }
     },
+    "archive_member_event_draft(p_draft_id uuid)": {
+      "reason": "#11120: exercise an active staff draft in each chapter or organization world; the original chapter scope must hold even when a caller knows the foreign draft ID.",
+      "arguments": { "p_draft_id": "@member_event_drafts" }
+    },
+    "list_archived_member_event_drafts(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "#11120: read the first archive page; both cursor fields must be null to start pagination.",
+      "arguments": { "p_before": null, "p_before_id": null }
+    },
+    "restore_member_event_draft(p_draft_id uuid)": {
+      "reason": "#11120: exercise a restorable staff draft in each fixture world; unit variants reuse the chapter's archive because these drafts have no unit scope.",
+      "arguments": { "p_draft_id": "@member_event_drafts__archived" }
+    },
     "save_member_event_draft(p_draft_id uuid, p_fields jsonb)": {
-      "reason": "A saved event draft of the variant's chapter (tests/non-interference-db.test.js eventDraftFor seeds one in the fresh chapter, the second chapter and the neighbouring organization's chapter). Generic arguments pass empty fields, so every call was refused for a missing title. The probe saves the variant's draft with a title as chapter staff; another world's live draft must be refused as an unknown one is. The unit pair cannot fail it: a draft belongs to the chapter, not a unit, so the unit pair passes the chapter's own draft, present in both worlds, and repeats its own call (review of #8874, ledger 315 P3-2).",
+      "reason": "A saved event draft of the variant's chapter (tests/non-interference-db.test.js eventDraftFor seeds one in the fresh chapter, the second chapter and the neighbouring organization's chapter). Generic arguments pass empty fields, so every call was refused for a missing title. The probe saves the variant's draft with a title as chapter staff; another world's live draft must be refused as an unknown one is. The unit pair cannot fail it: a draft belongs to the chapter, not a unit, so the unit pair passes the chapter's own draft, present in both worlds, and repeats its own call (review of #8874 P3-2).",
       "arguments": {
         "p_draft_id": "@member_event_drafts",
         "p_fields": "{\"title\": \"Fictional edited draft\"}"
@@ -804,7 +1020,7 @@
       }
     },
     "casework_decide_deadline_extension(p_extension_id uuid, p_decision text, p_note text)": {
-      "reason": "A pending extension request on the case's filing deadline (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass no decision. The probe approves it as staff who may work the case; another world's live request must be refused \"extension not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit (ledger 333).",
+      "reason": "A pending extension request on the case's filing deadline (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass no decision. The probe approves it as staff who may work the case; another world's live request must be refused \"extension not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit.",
       "arguments": {
         "p_extension_id": "@casework_deadline_extensions",
         "p_decision": "approved",
@@ -812,14 +1028,14 @@
       }
     },
     "casework_set_checklist_item(p_item_id uuid, p_completed boolean)": {
-      "reason": "An open item of an intake checklist on the case (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass false, which leaves the item as it is. The probe completes it as staff who may work the case; another world's live item must be refused \"checklist item not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit (ledger 333).",
+      "reason": "An open item of an intake checklist on the case (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass false, which leaves the item as it is. The probe completes it as staff who may work the case; another world's live item must be refused \"checklist item not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit.",
       "arguments": {
         "p_item_id": "@casework_checklist_items",
         "p_completed": true
       }
     },
     "casework_review_retaliation_flag(p_flag_id uuid, p_status text, p_note text)": {
-      "reason": "An open staff retaliation flag on the case (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass no status. The probe confirms it with a note as staff who may work the case; another world's live flag must be refused \"flag not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit (ledger 333).",
+      "reason": "An open staff retaliation flag on the case (tests/non-interference-db.test.js filesAndInvitationFor seeds it on the world's member case or chapter). Generic arguments pass no status. The probe confirms it with a note as staff who may work the case; another world's live flag must be refused \"flag not found\" as a missing one is. The unit pair cannot fail it: a steward limited to one unit is not case staff (casework_staff_can_access does not count unit-scoped grants), so its own and its neighbour call are both refused at that test, whatever the case's unit.",
       "arguments": {
         "p_flag_id": "@casework_retaliation_flags",
         "p_status": "confirmed",
@@ -859,7 +1075,7 @@
       }
     },
     "set_chapter_thread_pinned(p_thread_id uuid, p_pinned boolean)": {
-      "reason": "A thread in the variant's chapter channel (tests/non-interference-db.test.js channelAndTaskMessagesFor, key chapter_threads__channel, which only this probe passes). Generic arguments pass no pin choice. The probe pins the variant's thread as the channel's manager; another world's live thread must be refused as a missing one is. The unit pair cannot fail it: a thread belongs to the chapter, so the unit neighbour holds none and passes none (ledger 346).",
+      "reason": "A thread in the variant's chapter channel (tests/non-interference-db.test.js channelAndTaskMessagesFor, key chapter_threads__channel, which only this probe passes). Generic arguments pass no pin choice. The probe pins the variant's thread as the channel's manager; another world's live thread must be refused as a missing one is. The unit pair cannot fail it: a thread belongs to the chapter, so the unit neighbour holds none and passes none.",
       "arguments": {
         "p_thread_id": "@chapter_threads__channel",
         "p_pinned": true
@@ -883,6 +1099,29 @@
       "arguments": {
         "p_chapter_id": "$chapterId",
         "p_entries": "[]",
+        "p_hat": "member"
+      }
+    },
+    "get_pulse_board(p_chapter_id text, p_hat text)": {
+      "reason": "#14614: reach the website board beside the per-person layout in the selected chapter with a valid member hat; the neighbour chapter must have the same refusal as a missing chapter. The writer selects an empty board and mutates only the caller, inside the proof savepoint.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "member"
+      }
+    },
+    "save_pulse_board(p_chapter_id text, p_entries jsonb, p_hat text)": {
+      "reason": "#14614: reach the website board beside the per-person layout in the selected chapter with a valid member hat; the neighbour chapter must have the same refusal as a missing chapter. The writer selects an empty board and mutates only the caller, inside the proof savepoint.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_entries": "[]",
+        "p_hat": "member"
+      }
+    },
+    "list_shared_pulse_boards(p_chapter_id text, p_surface text, p_hat text)": {
+      "reason": "#14614: reach the boards shared in the selected chapter with a valid member hat; the answer lists only this chapter's shares cut to the caller's own keys, so a neighbour organization or chapter must not change it, and the neighbour chapter must have the same refusal as a missing chapter.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_surface": "web",
         "p_hat": "member"
       }
     },
@@ -919,9 +1158,22 @@
       }
     },
     "steward_delete_private_reminder(p_reminder_id uuid)": {
-      "reason": "Batch 23: delete the chapter steward's existing private reminder and read back only that caller's reminders. Another chapter's or organization's reminder must give the same reminder-not-found refusal as an absent id. The unit neighbour carries no reminder.",
+      "reason": "Batch 23: remove (since #12411, archive) the chapter steward's existing private reminder and read back only that caller's active reminders. Another chapter's or organization's reminder must give the same reminder-not-found refusal as an absent id. The unit neighbour carries no reminder.",
       "arguments": {
         "p_reminder_id": "@steward_private_reminders__unattached"
+      }
+    },
+    "steward_list_archived_private_reminders(p_before_reminder_id uuid)": {
+      "reason": "#12411: the first page of the caller's own archived private reminders (no cursor). It reads only the caller's rows in the selected organization; a neighbour's archive must never change it.",
+      "arguments": {
+        "p_before_reminder_id": null
+      }
+    },
+    "steward_set_private_reminder_archived(p_reminder_id uuid, p_archived boolean)": {
+      "reason": "#12411: archive the chapter steward's existing private reminder and read back only that caller's active and archived reminders. Another chapter's or organization's reminder must give the same reminder-not-found refusal as an absent id. The unit neighbour carries no reminder.",
+      "arguments": {
+        "p_reminder_id": "@steward_private_reminders__unattached",
+        "p_archived": true
       }
     },
     "set_case_row_topic(p_case uuid, p_shown boolean)": {
@@ -1198,7 +1450,7 @@
         "p_offer_id": "@chapter_handshake_offers__withdraw"
       }
     },
-    "save_chapter_contact_log(p_contact_id uuid, p_contact_kind text, p_channel text, p_purpose text, p_summary text, p_outcome text, p_occurred_at timestamp with time zone, p_follow_up_at timestamp with time zone, p_subject_user_id uuid, p_case_id uuid, p_task_id uuid, p_archive boolean)": {
+    "save_chapter_contact_log(p_contact_id uuid, p_contact_kind text, p_channel text, p_purpose text, p_summary text, p_outcome text, p_occurred_at timestamp with time zone, p_follow_up_at timestamp with time zone, p_subject_user_id uuid, p_case_id uuid, p_task_id uuid, p_archive boolean, p_workplace_issue_id uuid, p_expected jsonb)": {
       "reason": "#8359 batch 26: Existing contact ids take the update branch. Keep authorized own subject and valid linked inputs fixed while varying the contact, so foreign/missing records reach the scoped lookup. Exact id, chapter and changed summary are asserted. Other-unit contacts carry their own subjects; restricted callers cannot access the fixed out-of-unit subject.",
       "arguments": {
         "p_contact_id": "@chapter_contact_log__edit",
@@ -1212,7 +1464,9 @@
         "p_subject_user_id": "c0000000-0000-4000-8000-0000000000a2",
         "p_case_id": null,
         "p_task_id": null,
-        "p_archive": false
+        "p_archive": false,
+        "p_workplace_issue_id": null,
+        "p_expected": null
       }
     },
     "authorize_mfa_reset(p_user_id uuid)": {
@@ -1314,6 +1568,27 @@
         "p_chapter_id": "$chapterId"
       }
     },
+    "get_pulse_meeting_turnout(p_chapter_id text, p_hat text)": {
+      "reason": "#8927: an administrative hat can read the selected chapter; another or missing chapter is refused. The live layout proof covers released counts and withheld cohorts.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "admin"
+      }
+    },
+    "get_pulse_steward_coverage(p_chapter_id text, p_hat text)": {
+      "reason": "#13551: an administrative hat reads the selected chapter's worksites; another or a missing chapter is refused alike. Released and withheld states are proved in pulse-four-charts-db.test.js.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "admin"
+      }
+    },
+    "get_pulse_engagement_score(p_chapter_id text, p_hat text)": {
+      "reason": "#13551: an organization-wide staff hat reads the selected chapter's stored monthly answer; another or a missing chapter is refused alike. Released and withheld states are proved in pulse-four-charts-db.test.js.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "admin"
+      }
+    },
     "get_pulse_meeting_poll(p_poll_id uuid)": {
       "reason": "Selects the latest readable open channel poll in the current chapter; an explicit random UUID would exercise only the unavailable branch. Numeric partition, refresh and cross-channel cases are proved in pulse-notice-poll-db.test.js.",
       "arguments": {
@@ -1386,16 +1661,17 @@
         "p_credential_ref": null
       }
     },
-    "save_chapter_committee(p_id uuid, p_chapter text, p_name text, p_purpose text, p_starts_on date, p_ends_on date, p_grievance_access boolean)": {
-      "reason": "Batch 28: Update a preseeded chapter committee, preserving its id. Exercise chapter leadership and independently test a foreign committee id under the own chapter. Foreign/missing ids cannot mutate the other committee. No create-path id is masked.",
+    "save_chapter_committee(p_id uuid, p_chapter text, p_name text, p_purpose text, p_starts_on date, p_ends_on date, p_grievance_access boolean, p_expected jsonb)": {
+      "reason": "Batch 28: Update a preseeded chapter committee, preserving its id. Exercise chapter leadership and independently test a foreign committee id under the own chapter. Foreign/missing ids cannot mutate the other committee. No create-path id is masked. #15730: the window starts later than the stored one, because a call that names no p_expected cannot widen it.",
       "arguments": {
         "p_id": "@b28__committee",
         "p_chapter": "@b28__chapter",
         "p_name": "Fictional B28 renamed",
         "p_purpose": "Fictional changed purpose",
-        "p_starts_on": "2026-01-01",
+        "p_starts_on": "2099-01-01",
         "p_ends_on": null,
-        "p_grievance_access": false
+        "p_grievance_access": false,
+        "p_expected": null
       }
     },
     "save_member_operational_profile(p_member_user_id uuid, p_expected_version integer, p_fields jsonb, p_idempotency_key uuid)": {
@@ -1429,7 +1705,7 @@
         "p_idempotency_key": "@b28__operationKey"
       }
     },
-    "save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text)": {
+    "save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text, p_expected jsonb)": {
       "reason": "Batch 28: Edit a real authored draft article under its chapter steward. The returned row must preserve the fixture id, advance version and contain the changed text. Foreign article ids under the own chapter and ungranted foreign chapters refuse uniformly; no imported-content inspection is bypassed.",
       "arguments": {
         "p_article_id": "@b28__article",
@@ -1440,7 +1716,8 @@
         "p_keywords": [],
         "p_status": "draft",
         "p_confirm_verified": false,
-        "p_chapter_id": "@b28__chapter"
+        "p_chapter_id": "@b28__chapter",
+        "p_expected": null
       }
     },
     "set_contract_clause_status(p_expected_organization_id uuid, p_id uuid, p_status text)": {
@@ -1663,7 +1940,7 @@
         "p_idempotency_key": "$callerId"
       }
     },
-    "update_chapter_document_content(p_id uuid, p_title text, p_document_type text, p_summary text, p_body text, p_visibility text, p_action text)": {
+    "update_chapter_document_content(p_id uuid, p_title text, p_document_type text, p_summary text, p_body text, p_visibility text, p_action text, p_expected jsonb)": {
       "reason": "#9277: explicit own unit-one and neighbour unit-two restricted documents reach the real scope check. Dedicated document-scope-refusals-db probes strictly compare full missing/unit-two/committee-two refusals and unchanged row snapshots; authorized unit-one and organization-admin updates persist successfully.",
       "arguments": {
         "p_id": "@chapter_documents__scope_refusal",
@@ -1672,7 +1949,229 @@
         "p_summary": "",
         "p_body": "Fictional revision",
         "p_visibility": "chapter",
-        "p_action": "save"
+        "p_action": "save",
+        "p_expected": null
+      }
+    },
+    "get_pulse_weekly_activity(p_chapter_id text, p_hat text)": {
+      "reason": "#8927 F: foreign and missing chapters fail alike. The disposable Pulse proof checks unpermitted channels, the organization floor and repeated reads.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "admin"
+      }
+    },
+    "get_pulse_member_actions(p_chapter_id text, p_hat text)": {
+      "reason": "#8927: the admin proves the selected chapter can be read. A foreign or missing chapter gets the same refusal. The live Pulse proof checks real signup counts at the organization floor.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_hat": "admin"
+      }
+    },
+    "restore_chapter_document(p_id uuid, p_expected_version integer)": {
+      "reason": "#12411: each world holds an archived document in the same container as the scope-refusal document. An authorized caller restores it as a draft at version one; the neighbour's archived document gets the ordinary missing or scope refusal. The answer carries only the id, status and version.",
+      "arguments": {
+        "p_id": "@chapter_documents__archived",
+        "p_expected_version": 1
+      }
+    },
+    "get_conversation_named_item(p_kind text, p_id uuid, p_locale text)": {
+      "reason": "#13649 current caller item metadata; own/neighbour ids have identical permission checks.",
+      "arguments": {
+        "p_kind": "task",
+        "p_id": "@chapter_tasks",
+        "p_locale": "en"
+      }
+    },
+    "list_conversation_named_items(p_query text, p_kind text, p_after text, p_locale text)": {
+      "reason": "#13649 permission-filtered search, complete first page for both worlds.",
+      "arguments": {
+        "p_query": "",
+        "p_kind": null,
+        "p_after": null,
+        "p_locale": "en"
+      }
+    },
+    "list_item_share_conversations(p_after text, p_selected_hat text)": {
+      "reason": "#13649 writable conversations within the selected organization.",
+      "arguments": {
+        "p_after": null,
+        "p_selected_hat": "member"
+      }
+    },
+    "read_conversation_named_items(p_source_kind text, p_message_ids uuid[], p_locale text, p_after text)": {
+      "reason": "#13649 loaded private messages with independent source and item checks.",
+      "arguments": {
+        "p_source_kind": "private",
+        "p_message_ids": "@member_messages",
+        "p_locale": "en",
+        "p_after": null
+      }
+    },
+    "send_conversation_named_item(p_source_kind text, p_conversation_id uuid, p_body text, p_item_kind text, p_item_id uuid, p_operation_id uuid, p_selected_hat text)": {
+      "reason": "#13649 / the fixture conversation belongs to the member and its task is staff-only, so a valid positive probe explicitly selects Steward; Member must refuse this other-member official reply. Current-role/source/item checks still refuse neighbours. Personal Member sends are covered by the focused named-item database suite.",
+      "arguments": {
+        "p_source_kind": "private",
+        "p_conversation_id": "@member_conversations",
+        "p_body": "Fictional task reference",
+        "p_item_kind": "task",
+        "p_item_id": "@chapter_tasks",
+        "p_operation_id": "55c97600-0000-4000-8000-000000000001",
+        "p_selected_hat": "steward"
+      }
+    },
+    "get_my_reply_thread_page(p_root_id uuid, p_channel_id uuid, p_after_at timestamp with time zone, p_after_id uuid, p_limit integer)": {
+      "reason": "#13574: reads the root in the variant's chapter channel; another organization or chapter's real root must be refused like a missing root. Channel fixtures include a reply. Channels span units, so the unit variant uses the shared chapter root.",
+      "arguments": {
+        "p_root_id": "@chapter_thread_posts__channel",
+        "p_channel_id": "@chapter_spaces",
+        "p_limit": 50
+      }
+    },
+    "mark_reply_thread_read(p_root_id uuid, p_read_through_at timestamp with time zone, p_read_through_id uuid)": {
+      "reason": "#13574: marks the exact existing reply in the variant's channel as its participating root author, inside each call's savepoint. Another organization or chapter's root must be refused like a missing one; units share their chapter channel.",
+      "arguments": {
+        "p_root_id": "@chapter_thread_posts__channel",
+        "p_read_through_at": "@chapter_thread_replies__at",
+        "p_read_through_id": "@chapter_thread_replies__read"
+      }
+    },
+    "list_admin_organization_group_children(p_selected_hat text, p_expected_organization_id uuid, p_parent_id uuid, p_after_id uuid, p_limit integer)": {
+      "reason": "#9491 S6a: read a populated chapter descendant, comparing its complete child row. A foreign organization has the same parent and child UUIDs with different names; explicit own and foreign controls prove tenant binding without masking values.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_parent_id": "9491a000-0000-4000-8000-000000000001",
+        "p_after_id": null,
+        "p_limit": 100
+      }
+    },
+    "create_organization_group(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid, p_parent_id uuid, p_name text, p_kind text)": {
+      "reason": "#9491 S6a: create below a real chapter descendant with caller-owned stable keys. The NI fixture seeds the same parent UUID in the foreign organization, checks the complete own receipt stays equal, and refuses that foreign tenant before comparing every world. No generated values or refusals are waived.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491a000-0000-4000-8000-000000000002",
+        "p_parent_id": "9491a000-0000-4000-8000-000000000001",
+        "p_name": "Fictional night operations",
+        "p_kind": "Shift team"
+      }
+    },
+    "get_organization_group_time_zone(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid)": {
+      "reason": "#9491 S5a: read an actual custom group with its own named zone. Own and foreign organizations share its UUID with different zones; positive controls compare the complete own answer and refuse the foreign expected tenant.",
+      "release": "features.governance.group_time_zones",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000001"
+      }
+    },
+    "set_organization_group_time_zone(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid, p_time_zone text, p_previous_zone text)": {
+      "reason": "#9491 S5a: change the actual own group's zone through the public setter with its read previous zone, inside the existing call rollback. Matching foreign UUIDs have different zones and never change the complete own result; foreign expected tenants refuse. The release is confined to each call savepoint.",
+      "release": "features.governance.group_time_zones",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000001",
+        "p_time_zone": "Asia/Tokyo",
+        "p_previous_zone": "Europe/Berlin"
+      }
+    },
+    "get_organization_group_settings(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid)": {
+      "reason": "#9491 S5: read a middle group that carries settings. Own and foreign organizations share its UUID with different settings; positive controls compare the complete own answer and refuse the foreign expected tenant.",
+      "release": "features.governance.per_unit_settings",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000005"
+      }
+    },
+    "preview_chapter_group_move(p_selected_hat text, p_expected_organization_id uuid, p_chapter_id text, p_group_id uuid)": {
+      "reason": "#9491: what moving the caller's chapter into a middle group would change. The group carries a Steward, settings and a clock, so each part of the answer is filled. Own and foreign organizations share the group's UUID with other settings and another clock; positive controls compare the complete own answer and refuse the foreign expected tenant.",
+      "release": [
+        "features.governance.per_unit_settings",
+        "features.governance.group_time_zones"
+      ],
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_chapter_id": "$chapterId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000006"
+      }
+    },
+    "move_chapter_to_group(p_selected_hat text, p_expected_organization_id uuid, p_chapter_id text, p_group_id uuid, p_seen text)": {
+      "reason": "#9491: move the caller's chapter into the same middle group with the effects its preview gave, inside the existing call rollback. A matching foreign UUID never changes the own result; the foreign expected tenant refuses.",
+      "release": [
+        "features.governance.per_unit_settings",
+        "features.governance.group_time_zones"
+      ],
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_chapter_id": "$chapterId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000006",
+        "p_seen": "@chapter_move__seen"
+      }
+    },
+    "get_group_placements(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid, p_find text, p_offset integer, p_limit integer)": {
+      "reason": "#9491: who is in a department below the caller's chapter and where they can go. Own and foreign organizations share both groups' UUIDs with different people; positive controls compare the complete own answer and refuse the foreign expected tenant.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000007"
+      }
+    },
+    "set_group_placement(p_selected_hat text, p_expected_organization_id uuid, p_user_id uuid, p_from_group_id uuid, p_to_group_id uuid)": {
+      "reason": "#9491: move a person from one department to another through the public setter, inside the existing call rollback. Matching foreign UUIDs never change the own result; the foreign expected tenant refuses.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_user_id": "$userId",
+        "p_from_group_id": "9491b000-0000-4000-8000-000000000007",
+        "p_to_group_id": "9491b000-0000-4000-8000-000000000008"
+      }
+    },
+    "set_organization_group_settings(p_selected_hat text, p_expected_organization_id uuid, p_group_id uuid, p_defaults jsonb, p_previous jsonb)": {
+      "reason": "#9491 S5: change the own middle group's settings through the public setter with the value it read, inside the existing call rollback. A matching foreign UUID carries other settings and never changes the own result; the foreign expected tenant refuses. The release is confined to each call savepoint.",
+      "release": "features.governance.per_unit_settings",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_expected_organization_id": "$organizationId",
+        "p_group_id": "9491b000-0000-4000-8000-000000000005",
+        "p_defaults": "{\"forms\": []}",
+        "p_previous": "{\"templates\": []}"
+      }
+    },
+    "begin_member_message_draft(p_place_kind text, p_place_id uuid, p_expected_org uuid)": {
+      "reason": "#13573: the reservation for a first draft in the persona's own steward conversation and organization. Only a writer who can send there gets an empty revision, the caller's own row inside the proof savepoint; another place, organization or writer gets the same refusal or a content-free conflict, never someone else's reservation.",
+      "arguments": {
+        "p_place_kind": "steward",
+        "p_place_id": "@member_conversations",
+        "p_expected_org": "$organizationId"
+      }
+    },
+    "save_member_message_draft(p_place_kind text, p_place_id uuid, p_body text, p_expected_revision uuid)": {
+      "reason": "#13573: a first draft that consumes the member's own outstanding empty revision for the own steward conversation, planted for this one call (CALL_SETUPS in tests/non-interference-db.test.js). Any other writer, place or organization holds no matching reservation and gets a content-free conflict; nothing is written for them.",
+      "arguments": {
+        "p_place_kind": "steward",
+        "p_place_id": "@member_conversations",
+        "p_body": "Fictional draft.",
+        "p_expected_revision": "13573000-0000-4000-8000-000000000002"
+      }
+    },
+    "delete_member_message_draft(p_place_kind text, p_place_id uuid, p_expected_revision uuid)": {
+      "reason": "#13573: the member's matching live revision exists only for the own place and organization in the call savepoint. A different owner, place or organization must not clear it, and gets a content-free conflict.",
+      "arguments": {
+        "p_place_kind": "steward",
+        "p_place_id": "@member_conversations",
+        "p_expected_revision": "13573000-0000-4000-8000-000000000001"
+      }
+    },
+    "update_scheduled_member_message(p_scheduled_message_id uuid, p_body text, p_scheduled_for timestamp with time zone)": {
+      "reason": "#13573: the persona's own pending scheduled message (seeded beside its conversation); the body changes only the caller's own pending row, after the same send check as scheduling.",
+      "arguments": {
+        "p_scheduled_message_id": "@member_scheduled_messages",
+        "p_body": "Fictional changed message.",
+        "p_scheduled_for": "$now+2d"
       }
     }
   }

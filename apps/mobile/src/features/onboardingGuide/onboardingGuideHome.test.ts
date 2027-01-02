@@ -1,8 +1,12 @@
-import { createElement, type ReactNode } from 'react';
+// @vitest-environment jsdom
+import { act, createElement, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL as NodeURL } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+// #14696: Home's announcement guide reads the server and opens the shared sheet; its cases live in DecisionGuideView.screen.test.tsx.
+vi.mock('../home/HomeAnnouncementGuide', () => ({ HomeAnnouncementGuide: () => null }));
 vi.mock('../PulseOpeningPreference', () => ({ PulseOpeningPreferenceCard: () => null }));
 
 import type { MemberDashboard } from '../../models/member';
@@ -28,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   app: {
     mode: 'authenticated' as 'authenticated' | 'preview',
     previewHat: null as string | null,
+    liveSampleBackend: false,
+    sampleHat: null as string | null,
+    memberLanguage: 'en' as 'en' | 'es',
     dashboard: null as MemberDashboard | null,
     error: null as string | null,
     refreshing: false,
@@ -36,6 +43,7 @@ const mocks = vi.hoisted(() => ({
     sessionRestricted: false,
     session: null,
     authorizedRoles: [] as string[],
+    staffRoleChoices: [] as string[],
     chosenStaffRole: null,
   },
   router: { push: vi.fn((_href: string) => undefined), replace: vi.fn() },
@@ -58,6 +66,9 @@ vi.mock('react-native', () => {
     return style && typeof style === 'object' ? style as Record<string, unknown> : {};
   };
   return {
+    // The next-deadline card catches its countdown up when the app returns (#13168).
+    AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+    AccessibilityInfo: { announceForAccessibility: vi.fn() },
     Platform: { OS: 'ios', select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default },
     View: ({ children, accessibilityLabel, accessibilityRole }: HostProps) => createElement('div', { 'aria-label': accessibilityLabel, role: accessibilityRole }, children as ReactNode),
     ScrollView: Host,
@@ -99,8 +110,12 @@ vi.mock('../home/HomeTakeoverCards', () => ({
 vi.mock('../IssueSignalHomeCard', () => ({ IssueSignalHomeCard: () => null }));
 vi.mock('../LegalAcceptanceCard', () => ({ LegalAcceptanceCard: () => null }));
 vi.mock('../../components/StaffTwoStepNotice', () => ({ StaffTwoStepNotice: () => null }));
+vi.mock('../home/ChapterCaseReadersCard', () => ({ ChapterCaseReadersCard: () => null }));
 vi.mock('../home/useStaffDeskNumbers', () => ({ useStaffDeskNumbers: () => null }));
 vi.mock('../home/useMemberRecruitedCount', () => ({ useMemberRecruitedCount: () => null }));
+// #14120: the Coordinator, Advisor and Admin Home's period figures.
+vi.mock('../home/useStaffDeskTrends', () => ({ useStaffDeskTrends: () => null }));
+vi.mock('../home/StaffDeskFiguresCard', () => ({ StaffDeskFiguresCard: () => null }));
 vi.mock('../../components/HomeCarousel', () => ({ HomeCarousel: ({ children }: HostProps) => createElement('main', null, children as ReactNode) }));
 vi.mock('../home/WhatMattersNow', () => ({ useWhatMattersNow: () => ({ enabled: false, rank: () => ({ item: null }) }), WhatMattersNowSection: () => null }));
 vi.mock('../home/NavUsage', () => ({ useNativeNavUsage: () => ({ enabled: false, weights: [] }), MostUsedRow: () => null }));
@@ -108,14 +123,15 @@ vi.mock('../home/WelcomeBack', () => ({ useNativeWelcomeBack: () => ({ show: fal
 vi.mock('../../components/NumberFlow', () => ({ NumberFlow: () => null }));
 vi.mock('../../data/demoChannels', () => ({ channelStore: { subscribe: () => () => undefined, getVersion: () => 0 } }));
 vi.mock('../../data/useChannels', () => ({ useChannelStore: () => ({
-  channels: () => [], subscribe: () => () => undefined, getVersion: () => 0,
+  channels: () => [], status: () => 'ready', subscribe: () => () => undefined, getVersion: () => 0,
 }) }));
 vi.mock('../../components/ui', () => {
   const Host = ({ children }: HostProps) => createElement('div', null, children as ReactNode);
   return {
+    useOutcomeAnnouncement: () => undefined,
     Button: ({ label, onPress }: ButtonCapture) => {
       mocks.buttons.push({ label, onPress });
-      return createElement('button', null, label);
+      return createElement('button', { onClick: onPress }, label);
     },
     Screen: Host,
     Card: ({ children }: HostProps) => createElement('article', null, children as ReactNode),
@@ -159,9 +175,51 @@ function renderHome(): string {
 
 const source = readFileSync(fileURLToPath(new NodeURL('../../../app/(tabs)/home.tsx', import.meta.url)), 'utf8');
 
+it.each<{ language: 'en' | 'es'; launch: string; exit: string; question: string; choice: string; done: string }>([
+  { language: 'en', launch: 'Practice in demo', exit: 'Exit practice', question: 'Where can you learn about your rights at work?', choice: 'Read your rights and ask the Guide about organizing at work.', done: 'Practice complete. Nothing was sent or saved.' },
+  { language: 'es', launch: 'Practicar en la demo', exit: 'Salir de la práctica', question: '¿Dónde puedes aprender sobre tus derechos en el trabajo?', choice: 'Leer tus derechos y preguntar a la Guía sobre cómo organizarte en el trabajo.', done: 'Práctica completada. No se envió ni se guardó nada.' },
+])('opens Getting started practice on the demo worker Home in $language', async ({ language, launch, exit, question, choice, done }) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(mocks.app, { mode: 'authenticated', liveSampleBackend: true, sampleHat: 'member', memberLanguage: language, dashboard: DASHBOARD });
+  mocks.guide = INACTIVE_ONBOARDING_GUIDE;
+  mocks.router.push.mockClear();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const press = async (label: string) => {
+    const item = [...host.querySelectorAll('button')].find((button) => button.textContent === label);
+    expect(item, label).toBeDefined();
+    await act(async () => { item?.click(); });
+  };
+  try {
+    await act(async () => { root.render(createElement(HomeScreen)); });
+    await press(launch);
+    expect(host.textContent).toContain(question);
+    await press(choice);
+    expect(host.textContent).toContain(done);
+    await press(exit);
+    expect(host.textContent).not.toContain(question);
+    await press(launch);
+    expect(host.textContent).toContain(question);
+    expect(host.textContent).not.toContain(done);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+
+    mocks.app.sampleHat = null;
+    await act(async () => { root.render(createElement(HomeScreen)); });
+    expect(host.textContent).not.toContain(question);
+    expect(host.textContent).not.toContain(launch);
+  } finally {
+    await act(async () => { root.unmount(); });
+    host.remove();
+  }
+});
+
 describe('native Home onboarding guide (BUG-UG-NATIVE-HOME-HIDES-ONBOARDING-GUIDE-20261018)', () => {
   beforeEach(() => {
     mocks.app.mode = 'authenticated';
+    mocks.app.liveSampleBackend = false;
+    mocks.app.sampleHat = null;
+    mocks.app.memberLanguage = 'en';
     mocks.app.dashboard = DASHBOARD;
     mocks.guide = INACTIVE_ONBOARDING_GUIDE;
     mocks.guideLoadFailed = false;

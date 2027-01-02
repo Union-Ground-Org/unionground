@@ -3,6 +3,20 @@ import { memberPollCard, memberStatisticsCards } from './memberPulse';
 
 const statistics = { available: true, privacyFloor: 25, actions: { withheld: false, months: [{ month: '2026-10', count: 32 }] }, outcomes: { withheld: false, rows: [{ outcome: 'settled', count: 25 }] } };
 describe('worker Pulse privacy and live values', () => {
+  it('describes only released, consecutive complete months in the reader’s language', () => {
+    const counts = [50, 50, 50, 50, 50, 50, 75, 999];
+    const months = counts.map((count, i) => ({ month: '2026-0' + (i + 1), count }));
+    const read = (data: typeof months) => memberStatisticsCards({
+      ...statistics, actions: { withheld: false, months: data },
+    }, 'open', 'es')[0];
+    expect(read(months)?.message).toMatch(/Cambio inusual.*75.*\+50%.*50/);
+    expect(read(months)?.message).not.toContain('999');
+    expect(read(months.filter((_, i) => i !== 2))?.message).toBeUndefined();
+    expect(read(months.map((item) => ({ ...item, count: 0 })))?.message).not.toContain('%');
+    expect(read([...months.slice(0, 7), { month: '2026-08', count: 1 }])).toMatchObject({
+      rows: [], message: expect.not.stringContaining('75'),
+    });
+  });
   it('ignores figures on every locked, failed or malformed gate answer', () => {
     for (const gate of ['locked', 'error'] as const) for (const card of memberStatisticsCards(statistics, gate)) expect(card.rows).toEqual([]);
     expect(memberStatisticsCards({ ...statistics, locked: true }, 'open')[0]?.message).toContain('quarterly survey');
@@ -13,7 +27,7 @@ describe('worker Pulse privacy and live values', () => {
   });
   it('uses the published series and whole-breakdown floor, including explicit zero periods', () => {
     const cards = memberStatisticsCards(statistics, 'open');
-    expect(cards.map((card) => card.number)).toEqual(['01', '04']);
+    expect(cards.map((card) => card.id)).toEqual(['actions', 'outcomes']);
     // Card 01 is Mock A's (#8926): its privacy line states the server's floor.
     expect(cards[0]).toMatchObject({ title: 'Workers taking action', subtitle: 'actions by month · 12 months', rows: [{ label: '2026-10', value: 32 }], privacy: 'Published only when every month counts at least 25 people.' });
     expect(cards[0]?.trend).toEqual({ series: 'actions', latest: 'this month', marks: [{ axis: 'O', name: 'October', spoken: 'October 2026' }] });
@@ -23,7 +37,7 @@ describe('worker Pulse privacy and live values', () => {
     expect(memberStatisticsCards({ ...statistics, actions: { withheld: false, months: [] } }, 'open')[0]?.message).toContain('No published');
     expect(memberStatisticsCards({ ...statistics, actions: { withheld: false, months: [{ month: '2026-10', count: 0 }] } }, 'open')[0]?.rows[0]?.value).toBe(0);
   });
-  it('keeps no privacy sentence when the server returned no valid floor (#8945 review)', () => {
+  it('keeps no privacy sentence when the server returned no valid floor (#8945)', () => {
     const reads: [unknown, 'open' | 'locked' | 'error'][] = [[{ available: false, locked: true }, 'locked'], [{ ...statistics, locked: true }, 'open'], [null, 'error'], [{ ...statistics, privacyFloor: null }, 'open'], [{ ...statistics, privacyFloor: 9 }, 'open'], [{ ...statistics, privacyFloor: 'ten' }, 'open']];
     for (const [value, gate] of reads) {
       for (const card of memberStatisticsCards(value, gate)) expect(card.privacy, JSON.stringify(value)).toBeUndefined();

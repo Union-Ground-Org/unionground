@@ -39,10 +39,12 @@ function tableClient(tables, refuse = []) {
     };
     return self;
   };
-  return { from, reads };
+  // Nobody is blocked (#15989).
+  const rpc = async () => ({ data: null, error: null });
+  return { from, rpc, reads };
 }
 
-const message = (n, minute) => ({ id: id(100 + n), conversation_id: conversation, user_id: member, sender_kind: "steward", sender_name: "Chapter Steward", body: `Tamarack message ${n}`, created_at: at(minute) });
+const message = (n, minute) => ({ id: id(100 + n), conversation_id: conversation, user_id: member, sender_kind: "steward", sender_name: "Campaign committee member", body: `Tamarack message ${n}`, created_at: at(minute) });
 const post = (n, minute) => ({ id: id(200 + n), thread_id: thread, author_id: other, body: `Tamarack post ${n}`, created_at: at(minute), deleted_at: null });
 const marksFor = (kind, n, field) => ({
   member_saved_messages: [{ id: id(300 + n), owner_id: member, source_kind: kind, [field]: id((kind === "private" ? 100 : 200) + n), saved_at: at(50) }, { id: id(390), owner_id: other, source_kind: kind, [field]: id((kind === "private" ? 100 : 200) + n + 1), saved_at: at(50) }],

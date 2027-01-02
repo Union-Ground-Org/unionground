@@ -13,14 +13,21 @@
 // no page for a chapter they are not in. Surfaces the prototype draws from
 // sample data with no backend here (the card campaign, the chapter's About
 // text) keep their place and say so.
+import { shownChannelPosts } from "../../features/messaging/blockedChannelPosts.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { ProfilePhoto } from "../../features/profilePhoto/ProfilePhoto.jsx";
 import { postBody, spaceName } from "../../lib/bilingualContent.js";
 import { normalizeLiveChapters } from "../../lib/chapterRail.js";
+import { isUpcomingMemberEvent } from "../../lib/eventModel.js";
 import { localeFor } from "../../lib/i18n.js";
+import { formatCalendarDay, formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { memberEventTimingLabel } from "../../lib/memberEventTiming.js";
+import { useGroupTimeZones } from "../../lib/groupTimeZones.js";
+import { groupTimeZone, zoneDay } from "../../lib/zoneTime.js";
 import { ChapterAvatar, Icon } from "../icons.jsx";
-import { formatClock, formatDay, formatShortDay, relativeTime, toDate } from "../format.js";
-import { DAY, dayKey } from "../recordIndex.js";
+import { formatDay, formatShortDay, readerDayZone, relativeTime, toDate } from "../format.js";
+import { DAY, dayKey, zoneDayKey } from "../recordIndex.js";
 import AltPageKpis from "../AltPageKpis.jsx";
 import AltCrumbs from "./AltCrumbs.jsx";
 import "../../lib/i18n/features/altRecordPagesStrings.js";
@@ -34,7 +41,7 @@ const THREAD_TAG = { issue: "ug-t-rights", decision: "ug-t-vote", topic: "ug-t-m
 const STATUS_TAG = { open: "ug-t-rights", resolved: "ug-t-win", closed: "ug-t-action" };
 
 function threadAt(thread) {
-  const times = [thread.updated_at, thread.created_at, ...(thread.posts || []).map((post) => post.created_at)]
+  const times = [thread.updated_at, thread.created_at, ...shownChannelPosts(thread.posts).map((post) => post.created_at)]
     .map(toDate)
     .filter(Boolean)
     .map((date) => date.getTime());
@@ -45,13 +52,20 @@ function initials(name) {
   return String(name || "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
 }
 
-function upcomingMeetings(events, now) {
+function upcomingMeetings(events, now, zone) {
+  const today = zoneDay(now, zone);
   return (events || [])
-    .filter((event) => !event.cancelledAt && event.isPast !== true && (event.eventKind ?? "meeting") === "meeting")
-    .map((event) => ({ event, at: toDate(event.startsAt) ?? toDate(event.eventDate) }))
-    .filter((row) => row.at && row.at.getTime() >= dayKey(now))
-    .sort((left, right) => left.at - right.at)
-    .slice(0, MEETINGS);
+    .filter((event) => isUpcomingMemberEvent(event, now.getTime()) && (event.eventKind ?? "meeting") === "meeting")
+    .map((event) => {
+      const at = toDate(event.startsAt);
+      const day = at ? zoneDay(at, zone) : event.eventDate;
+      // The badge renders a civil date in UTC; the day's zone is already settled.
+      return { event, at, day, badgeDate: day && toDate(`${day}T00:00:00Z`) };
+    })
+    .filter((row) => row.badgeDate && row.day >= today)
+    // Sort by the displayed day, then timed meetings before those with no time.
+    .sort((left, right) => left.day.localeCompare(right.day)
+      || (left.at && right.at ? left.at - right.at : Number(!left.at) - Number(!right.at)));
 }
 
 export default function AltChapterPage({
@@ -64,8 +78,10 @@ export default function AltChapterPage({
   onOpenHome = null,
   workspace = null,
   now: nowProp = null,
+  fern = false,
 }) {
   const { t, lang } = useLang();
+  const groupZones = useGroupTimeZones()?.zones;
   const now = nowProp ?? new Date();
   // App's live chapter switch carries the rail's memberships and the guarded
   // selector; without it (the fixture demo) the member's own memberships show.
@@ -80,7 +96,10 @@ export default function AltChapterPage({
   const threads = spaces.flatMap((space) => (space.threads || []).map((thread) => ({ thread, space, at: threadAt(thread) })));
   const latest = [...threads].sort((left, right) => (right.at?.getTime() ?? 0) - (left.at?.getTime() ?? 0)).slice(0, LATEST);
   const issues = threads.filter((row) => row.thread.kind === "issue");
-  const meetings = upcomingMeetings(data?.events, now);
+  const zone = groupTimeZone();
+  const upcoming = upcomingMeetings(data?.events, now, zone);
+  const meetings = upcoming.slice(0, MEETINGS);
+  const meetingDay = new Intl.DateTimeFormat(localeFor(lang), { month: "short", day: "numeric", timeZone: "UTC" });
   const stewards = Array.isArray(data?.chapterStewards) ? data.chapterStewards : [];
   const contracts = (product.documents || []).filter((document) => document.document_type === "contract");
   // Null while the directory is unknown (a failed read, the fixture demo):
@@ -90,16 +109,28 @@ export default function AltChapterPage({
     ? data.chapterDirectory.filter((row) => row?.id && row?.name && !mine.has(row.id))
     : null;
 
-  const end = dayKey(now);
+  // The record timeline's days on the reader's clock for this chapter
+  // (their own clock, the chapter's or the organization's zone): every key,
+  // position and label from one civil date. Until the zones arrive, or for an
+  // unknown zone, the device's days as before.
+  const dayZone = readerDayZone(groupZones, chapter?.id);
+  const keyOf = dayZone ? (at) => zoneDayKey(at, dayZone) : dayKey;
+  const end = keyOf(now);
   const from = end - (TIMELINE_DAYS - 1) * DAY;
   const span = TIMELINE_DAYS * DAY;
   const records = (product.records || [])
     .map((record) => ({ record, at: toDate(record.occurred_at) }))
-    .filter((row) => row.at && dayKey(row.at) >= from && dayKey(row.at) <= end)
+    .filter((row) => row.at && keyOf(row.at) >= from && keyOf(row.at) <= end)
     .sort((left, right) => left.at - right.at);
   const settled = records.filter((row) => SETTLED_RECORDS.has(row.record.record_type)).length;
-  const position = (at) => Math.max(0.6, Math.min(99.4, ((dayKey(at) - from + DAY / 2) / span) * 100));
+  const position = (at) => Math.max(0.6, Math.min(99.4, ((keyOf(at) - from + DAY / 2) / span) * 100));
   const lastRecord = records[records.length - 1] ?? null;
+  const availableKeys = fern ? [
+    ["chapters", Array.isArray(data?.member?.chapterMemberships) || Boolean(data?.member?.chapterId)],
+    ["stewards", Array.isArray(data?.chapterStewards)],
+    ["meetings", Array.isArray(data?.events)],
+    ["since", data?.member?.sinceYear != null],
+  ].filter(([, available]) => available).map(([key]) => key) : null;
 
   return (
     <>
@@ -109,10 +140,11 @@ export default function AltChapterPage({
           <div className="ug-rec-ch-head">
             {chapter ? <ChapterAvatar chapter={chapter} size="av-xl" /> : null}
             <div className="ug-rec-ch-title">
-              {name
-                ? <h1>{name}</h1>
-                : <h1>{t("altRecordPages.chH1Lead")}<span className="ug-accent">{t("altRecordPages.chH1Accent")}</span></h1>}
-              <p className="ug-lede">{t("altShell.pageLede_chapters")}</p>
+              <h1>{t("nav.myChapter")}</h1>
+              <p className="ug-lede">
+                {name ? <><strong>{name}</strong><br /></> : null}
+                {t("altShell.pageLede_chapters")}
+              </p>
             </div>
             {onAssistant ? (
               <div className="ug-btn-row">
@@ -122,7 +154,7 @@ export default function AltChapterPage({
           </div>
         </div>
       </section>
-      <AltPageKpis view="hub" data={data} now={now} />
+      <AltPageKpis view="hub" data={data} now={now} upcomingEvents={upcoming.map(({ event }) => event)} fern={fern} availableKeys={availableKeys} />
       <section className="ug-wrap ug-rec-dir" aria-labelledby="ug-rec-dir-h">
         <h2 id="ug-rec-dir-h" className="ug-rec-section-h">{t("altRecordPages.chYours")}</h2>
         <div className="ug-ch-grid ug-rec-ch-grid">
@@ -169,7 +201,7 @@ export default function AltChapterPage({
                     key={record.id}
                     className={`ug-tick${SETTLED_RECORDS.has(record.record_type) ? "" : " ug-act"}`}
                     style={{ left: `${position(at).toFixed(2)}%` }}
-                    data-tip={`${formatDay(at, lang)}: ${t(`records.type.${record.record_type}`)}`}
+                    data-tip={`${formatDay(at, lang, { timeZone: dayZone })}: ${t(`records.type.${record.record_type}`)}`}
                     data-tip-sub={record.title || ""}
                     aria-hidden="true"
                   />
@@ -178,9 +210,9 @@ export default function AltChapterPage({
               <div className="ug-tl-count ug-tnum"><span>{settled}</span>{records.length - settled ? <span className="ug-plus">+{records.length - settled}</span> : null}</div>
             </div>
           </div>
-          <div className="ug-tl-axis" aria-hidden="true"><span /><div className="ug-ax"><span style={{ left: "0%" }}>{formatShortDay(new Date(from), lang)}</span><span style={{ left: "100%" }}>{t("altRecordPages.chToday")}</span></div><span /></div>
+          <div className="ug-tl-axis ug-rec-axis" aria-hidden="true"><span /><div className="ug-ax"><span style={{ left: "0%" }}>{formatShortDay(new Date(from), lang, dayZone ? "UTC" : undefined)}</span><span style={{ left: "100%" }}>{t("altRecordPages.chToday")}</span></div><span /></div>
           <p className="ug-rec-tl-sum">{lastRecord
-            ? t("altRecordPages.chTimelineLast", { date: formatDay(lastRecord.at, lang, { year: true }), ago: relativeTime(lastRecord.at, t, now), count: records.length })
+            ? t("altRecordPages.chTimelineLast", { date: formatDay(lastRecord.at, lang, { year: true, timeZone: dayZone }), ago: relativeTime(lastRecord.at, t, now), count: records.length })
             : t("altRecordPages.chTimelineNone", { days: TIMELINE_DAYS })}</p>
         </div>
       </section>
@@ -194,7 +226,7 @@ export default function AltChapterPage({
                   <li key={thread.id}>
                     <button type="button" className="ug-li ug-li-tag ug-rec-li-btn" onClick={() => onOpenThread?.(thread)}>
                       <span className={`ug-tag ${THREAD_TAG[thread.kind] ?? "ug-t-bargaining"}`}>{t(THREAD_TAG[thread.kind] ? `hub.kind.${thread.kind}` : `altRecordPages.chKind_${thread.kind}`)}</span>
-                      <span><b>{thread.title}</b><span>{[spaceName(space, lang), t((thread.posts?.length || 0) === 1 ? "altRecordPages.chPostsOne" : "altRecordPages.chPostsMany", { count: thread.posts?.length || 0 }), at ? relativeTime(at, t, now) : ""].filter(Boolean).join(" · ")}</span></span>
+                      <span><b>{thread.title}</b><span>{[spaceName(space, lang), t(shownChannelPosts(thread.posts).length === 1 ? "altRecordPages.chPostsOne" : "altRecordPages.chPostsMany", { count: shownChannelPosts(thread.posts).length }), at ? relativeTime(at, t, now) : ""].filter(Boolean).join(" · ")}</span></span>
                       <Icon name="right" className="ug-rec-go" />
                     </button>
                   </li>
@@ -219,36 +251,49 @@ export default function AltChapterPage({
             <h2>{t("altRecordPages.chWorkspaceH2")}</h2>
             <div className="ug-legacy ug-rec-workspace">{workspace}</div>
           </div>
-          <div className="ug-panel">
+          {!fern && <div className="ug-panel">
             <h2>{t("altRecordPages.chAboutH2")}</h2>
             <p className="ug-rec-muted">{t("altRecordPages.chAboutNone")}</p>
-          </div>
+          </div>}
         </div>
         <aside className="ug-rec-aside">
           <div className="ug-panel-w">
             <h3>{t("altRecordPages.chMeetingsH3")}</h3>
             {meetings.length ? (
               <ul className="ug-list">
-                {meetings.map(({ event, at }) => (
-                  <li key={event.id} className="ug-li ug-rec-li-two">
-                    <span className="ug-av ug-av-sm ug-rec-date" aria-hidden="true"><span>{at.toLocaleDateString(localeFor(lang), { month: "short" })}</span><span>{at.getDate()}</span></span>
-                    <span><b>{event.title}</b><span>{formatDay(at, lang)} · {formatClock(at, lang)}</span></span>
-                  </li>
-                ))}
+                {meetings.map(({ event, at, day, badgeDate }) => {
+                  const { month, day: dayNumber } = Object.fromEntries(meetingDay.formatToParts(badgeDate).map((part) => [part.type, part.value]));
+                  const when = at
+                    ? [formatGroupMoment(at, lang, zone), memberEventTimingLabel(event, now.getTime(), t)].filter(Boolean).join(" · ")
+                    : formatCalendarDay(day, lang);
+                  return (
+                    <li key={event.id} className="ug-li ug-rec-li-two">
+                      <span className="ug-av ug-av-sm ug-rec-date" aria-hidden="true"><span>{month}</span><span>{dayNumber}</span></span>
+                      <span><b>{event.title}</b><span>{when}</span></span>
+                    </li>
+                  );
+                })}
               </ul>
             ) : <p className="ug-rec-muted">{t("altRecordPages.chMeetingsNone")}</p>}
+            {upcoming.length > meetings.length ? (
+              <p className="ug-rec-muted">{t("altRecordPages.chMeetingsPreview", { shown: meetings.length, total: upcoming.length })}</p>
+            ) : null}
           </div>
-          <div className="ug-panel">
+          {!fern && <div className="ug-panel">
             <h3>{t("altRecordPages.chCampaignH3")}</h3>
             <p className="ug-rec-muted">{t("altRecordPages.chCampaignNone")}</p>
-          </div>
+          </div>}
           <div className="ug-panel">
             <h3>{t("altRecordPages.chLeadersH3")}</h3>
             {stewards.length ? (
               <ul className="ug-list">
                 {stewards.map((steward) => (
                   <li key={steward.id} className="ug-li ug-rec-li-two">
-                    <span className="ug-person" aria-hidden="true">{initials(steward.name) || <Icon name="user" />}</span>
+                    
+                      <ProfilePhoto userId={steward.id} name={steward.name}>
+                        <span className="ug-person" aria-hidden="true">{initials(steward.name) || <Icon name="user" />}</span>
+                      </ProfilePhoto>
+                    
                     <span><b>{steward.name || t("altRecordPages.chStewardUnnamed")}</b><span>{t(`today.stewardRole_${steward.roleLabel === "steward" ? "steward" : "other"}`)}</span></span>
                   </li>
                 ))}

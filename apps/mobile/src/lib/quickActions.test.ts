@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { nativeTabPath, quickActionsPathEligible, quickActionsScope, quickCaptureScope } from './quickActions';
 
 describe('quick-actions drawer gating', () => {
-  it('keeps Home on its own carousel right page for every hat', () => {
-    expect(quickActionsPathEligible('/home')).toBe(false);
-    expect(quickActionsPathEligible('/(tabs)/home')).toBe(false);
+  // Home's right edge opens Compass for
+  // every hat, as every other screen's does; Home's Work page is retired.
+  it('opens Guide from Home for every hat', () => {
+    expect(quickActionsPathEligible('/home')).toBe(true);
+    expect(quickActionsPathEligible('/(tabs)/home')).toBe(true);
   });
 
   it('stays off pre-session and auth screens', () => {

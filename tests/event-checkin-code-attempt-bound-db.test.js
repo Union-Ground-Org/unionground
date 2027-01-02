@@ -5,8 +5,8 @@ import { caseGraphWrappedSource, parseFunctions } from "../scripts/account-case-
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { loadMigrationSql } from "./helpers/migration.js";
 
-// SEC-UG-EVENT-CHECKIN-CODE-UNBOUNDED-GUESSES-20260920 (owner ruling
-// 2026-09-25). Only a live apply proves the bound: the tenth wrong code locks
+// SEC-UG-EVENT-CHECKIN-CODE-UNBOUNDED-GUESSES-20260920.
+// Only a live apply proves the bound: the tenth wrong code locks
 // the (caller, event) pair out, the correct code is then refused with the
 // byte-identical payload a wrong code returns, one audit row names the event
 // and the caller without a code value, another caller on the same event is

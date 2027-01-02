@@ -14,7 +14,7 @@
       }
     },
     "discard_form_draft(p_form_id uuid)": {
-      "reason": "#8359 batch 32: Discard a separate unsubmitted, case-less, attachment-free own non-sealed draft on a free template slot. Inspect real deletion and exact returned id before rollback; foreign and missing drafts must be refused alike.",
+      "reason": "#8359 batch 32: Discard a separate unsubmitted, case-less, attachment-free own non-sealed draft on a free template slot. Inspect the real archive (#12411; it was a deletion before) and exact returned id before rollback; foreign and missing drafts must be refused alike.",
       "arguments": {
         "p_form_id": "@b32__draft"
       }
@@ -55,6 +55,12 @@
       "reason": "#8359 batch 32: Read the actual author-owned notice and its in-audience member receipt; compare full counts/readers and match independent foreign/missing refusals.",
       "arguments": {
         "p_broadcast_id": "@b32__notice"
+      }
+    },
+    "restore_member_broadcast(p_broadcast_id text)": {
+      "reason": "Restore needs a notice in the archived state. Each scope includes an archived notice owned by its steward so a restore reaches the write for the author and preserves the organization and chapter boundaries.",
+      "arguments": {
+        "p_broadcast_id": "@b32__archivedNotice"
       }
     },
     "retract_member_broadcast(p_broadcast_id text)": {

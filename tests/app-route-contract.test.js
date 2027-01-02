@@ -62,7 +62,7 @@ describe("SPA route registry", () => {
   });
 
   // The public union catalog (organization landing pages and the claim
-  // confirmation) is left out of Union Ground (owner decision, wave 2): no
+  // confirmation) is left out of Union Ground (wave 2): no
   // public page may carry a campaign's organization or its claimants, so
   // neither route is served, rewritten, listed or linked.
   it("serves no public organization or claim route", async () => {

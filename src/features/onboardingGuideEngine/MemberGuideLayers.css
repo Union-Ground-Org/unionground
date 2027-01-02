@@ -50,7 +50,12 @@
   margin: 0;
   font-size: 1rem;
 }
-.member-guide-card__group ul { margin: 4px 0 0; padding-left: 26px; }
+/* The You can / Never / Ask lines read as the app's lists do
+   (.xus-list): a gap between lines instead of the browser's packed list, and
+   the bullet in the app's colour. The 26px inset keeps each line's text in line
+   with the heading's text after its 18px icon and 8px gap. */
+.member-guide-card__group ul { display: grid; gap: 6px; margin: 6px 0 0; padding-left: 26px; line-height: 1.5; }
+.member-guide-card__group li::marker { color: var(--primary); }
 .member-guide-card__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .member-guide-card__primary,
 .member-guide-card__quiet,
@@ -74,6 +79,13 @@
 .member-guide-card__primary { background: var(--primary); color: var(--primary-foreground); }
 .member-guide-card__quiet,
 .member-guide-list__fold { background: var(--secondary); color: var(--secondary-foreground); }
+/* Button system B (2.17; record area 3), in every look, including the workspace layout: the card's main action is the green primary and its other actions the green-edged secondary, one 10px shape, never a tinted rest fill. */
+:is(.member-guide-card__primary, .member-guide-card__quiet) { border: var(--sg-button-edge) solid var(--sg-button-primary-fill); border-radius: var(--sg-corner-control); font-weight: 600; }
+.member-guide-card__primary { background: var(--sg-button-primary-fill); color: var(--sg-button-primary-label); }
+.member-guide-card__primary:hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.member-guide-card__quiet { border-color: var(--sg-button-secondary-edge); background: var(--sg-button-secondary-fill); color: var(--sg-button-secondary-label); }
+.member-guide-card__quiet:hover { background: var(--sg-button-secondary-hover); }
+.member-guide-card__quiet:active { background: var(--sg-button-secondary-pressed); }
 .member-guide-list ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .member-guide-list__row {
   width: 100%;
@@ -85,6 +97,8 @@
 }
 .member-guide-list__name { display: grid; gap: 2px; min-width: 0; }
 .member-guide-list__why { font-weight: 400; color: var(--muted-foreground); }
+/* "Practice in demo" is the row's link, so it is drawn as one. */
+.member-guide-list__practice { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .member-guide-list__state { flex-shrink: 0; }
 .member-coach-mark__title { margin: 0; font-weight: 700; }
 .member-coach-mark p { margin: 0; }
@@ -107,3 +121,11 @@
   font-weight: 600;
 }
 .member-guide-list__fold:hover { color: var(--foreground); text-decoration: underline; }
+
+.member-guide-practice { margin: 12px auto; width: min(calc(100% - 24px), 720px); }
+.member-guide-practice p { margin: 0; }
+.member-guide-practice :is([role="status"], [aria-live="polite"]):empty { position: absolute; }
+.member-guide-card__primary[href],
+.member-guide-list__row[href] { text-decoration: none; }
+.member-guide-card__primary[href]:hover,
+.member-guide-list__row[href]:hover { text-decoration: underline; }

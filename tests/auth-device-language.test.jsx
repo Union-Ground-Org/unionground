@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parse } from "@babel/parser";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthScreen } from "../src/components/AuthScreen.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -69,8 +69,6 @@ describe("signed-out device language (pilot finding 20261003)", () => {
     expect(screen.getByRole("heading", { name: expected === "es" ? "Inicia sesión en Union Ground" : "Sign in to Union Ground" })).toBeInTheDocument();
   });
 
-  // A11Y-UG-SIGNIN-LANGUAGE-BUTTONS-LANG-ATTRIBUTE-20261108: each
-  // button names its language in that language, so it carries that lang.
   it.each(["en", "es"])("marks each language button with its own language on the %s page", (lang) => {
     render(authView(lang, vi.fn()));
     expect(screen.getByRole("button", { name: "English" })).toHaveAttribute("lang", "en");
@@ -81,7 +79,7 @@ describe("signed-out device language (pilot finding 20261003)", () => {
     let selected = bootLanguage();
     let attempts = 0;
     const changeLanguage = expression(changeBootLanguageNode, {
-      window, setBootLang: (next) => { selected = next; }, setLanguageAttempt: (advance) => { attempts = advance(attempts); },
+      window, practiceLocale: null, setBootLang: (next) => { selected = next; }, setLanguageAttempt: (advance) => { attempts = advance(attempts); },
     });
     const first = render(authView(selected, changeLanguage));
     fireEvent.click(screen.getByRole("button", { name: "Español" }));
@@ -120,10 +118,10 @@ describe("signed-out device language (pilot finding 20261003)", () => {
       // for this member, so the next member on this device reads their own.
       const forgetNoticeChapters = vi.fn();
       const signOut = appFunction("signOutAndForget", {
-        window, navigator: window.navigator, sessionRef,
+        window, navigator: window.navigator, sessionRef, payDepartures: { current: new Set() },
         departedSessionIDRef: { current: null }, sessionIDFromAccessToken,
         appAuthStorageKey: "synthetic-auth-storage",
-        clearNavUsageForUser: vi.fn(), clearNavPinsForUser: vi.fn(), clearActingHat: vi.fn(), forgetNoticeChapters,
+        clearNavUsageForUser: vi.fn(), clearNavPinsForUser: vi.fn(), clearPayMarksForUser: vi.fn(), clearActingHat: vi.fn(), forgetNoticeChapters,
         guardRef: { current: { captureOperation: () => operation } },
         outboxStoreRef: { current: {} }, deleteSnapshot: vi.fn().mockResolvedValue(undefined),
         purgeSensitiveEntries: vi.fn().mockResolvedValue(undefined), setNotice,

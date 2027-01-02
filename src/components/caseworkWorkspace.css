@@ -1,0 +1,51 @@
+/* The staff case tools as a tabbed workspace: a summary that stays on screen, five tabs that wrap on
+   a narrow screen, and write forms that open from their own button. */
+.cwk-workspace__summary { padding: 14px 20px; border-bottom: 1px solid var(--divider); }
+.cwk-workspace__summary > dl { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 0; }
+.cwk-workspace__summary > dl > div { min-width: 0; }
+.cwk-workspace__summary dt { color: var(--sec); font-size: var(--sg-type-size-meta); font-weight: 700; }
+.cwk-workspace__summary dd { margin: 2px 0 0; color: var(--ink); font-size: var(--sg-type-size-body); font-weight: 700; overflow-wrap: anywhere; }
+
+.cwk-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--divider); }
+.cwk-tab { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--sec); font-family: var(--sg-font-family-body); font-size: var(--sg-type-size-body); font-weight: 700; cursor: pointer; }
+.cwk-tab[aria-selected="true"] { border-bottom-color: var(--primary); color: var(--ink); }
+.cwk-tab:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+
+.cwk-workspace__view { min-width: 0; padding: 16px 20px 20px; }
+.cwk-workspace__view:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+.cwk-workspace__view > .thread-list { margin-bottom: 0; }
+.cwk-workspace__view .cwk-empty { padding: 0; }
+
+.cwk-workspace__guard { display: grid; gap: 8px; margin: 12px 20px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--sg-corner-control); background: var(--sg-color-warn-soft); color: var(--amber-ink); }
+.cwk-workspace__guard > :is(p, div:where([data-spoken])) { margin: 0; font-size: var(--sg-type-size-body); line-height: 1.45; }
+.cwk-workspace__guard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cwk-disclosure { display: grid; gap: 10px; justify-items: start; margin-top: 8px; }
+.cwk-disclosure > .cwk-btn { max-width: 100%; white-space: normal; text-align: start; }
+.cwk-disclosure__mark { font-weight: 800; }
+.cwk-disclosure__body { display: grid; gap: 12px; justify-self: stretch; min-width: 0; }
+.cwk-disclosure__body > .cwk-workspace__guard { margin: 0; }
+.cwk-workspace__guard.cwk-workspace__guard--dialog { position: sticky; top: 0; z-index: 1; margin: 0 0 12px; }
+
+/* The approval receipt moves focus straight into the deadline form. */
+.stack-form.cwk-receipt-deadline :is(input, select, button) {
+  min-height: 48px;
+  scroll-margin-block: 6px; /* Leave the outside ring clear of the dialog edge. */
+}
+.cwk-receipt-deadline :is(input, select, button):focus {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@media (max-width: 767px) {
+  .cwk-workspace__summary { padding: 12px 16px; }
+  .cwk-tabs { padding: 0 8px; }
+  .cwk-workspace__view { padding: 14px 16px 16px; }
+  .cwk-workspace__guard { margin: 12px 16px 0; }
+  /* A long warning, badge or button takes a second line. On one line it
+     widened the form around it, and the words under it ran out on the right. */
+  .cwk-workspace__view :is(.cwk-chip, .cwk-btn) { max-width: 100%; box-sizing: border-box; white-space: normal; }
+  .cwk-workspace__view .cwk-chip { border-radius: 14px; }
+  .cwk-disclosure__body :is(label, input, select) { min-width: 0; }
+}

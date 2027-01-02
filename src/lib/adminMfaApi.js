@@ -1,3 +1,6 @@
+// Every code our endpoints answer with is lowercase words and hyphens.
+export const isOurCode = (value) => typeof value === "string" && /^[a-z]+(?:-[a-z]+)*$/u.test(value);
+
 // Admin-assisted MFA reset, called from the admin plane.
 //
 // This is the way back in for a member who enrolled TOTP and then lost the
@@ -23,10 +26,16 @@ export async function resetMemberMfa(session, userId) {
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw Object.assign(new Error(payload.error || "reset-failed"), {
-      code: payload.error || "reset-failed",
-      removed: Number(payload.removed) || 0,
-      total: Number(payload.total) || 0,
+    // Without one of our own codes the reply came from something in between (a
+    // gateway's page, or its own JSON), and the reset may have gone through: no
+    // code, and the status it came with. A code of ours is an answer, whatever
+    // its status, so it carries none.
+    const code = isOurCode(payload?.error) ? payload.error : undefined;
+    throw Object.assign(new Error(code ?? "reset-failed"), {
+      code,
+      status: code ? undefined : response.status,
+      removed: Number(payload?.removed) || 0,
+      total: Number(payload?.total) || 0,
     });
   }
 

@@ -9,7 +9,9 @@ const block = styles.slice(blockStart, styles.indexOf("\n@media (max-width: 720p
 
 describe("admin form-template editor visual contract", () => {
   it("uses semantic token paint only, with no component-local raw colors", () => {
-    expect(block).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+    // Comments cannot paint, and a record number such as "#13183" reads like a
+    // hex color; only declarations are checked for raw colors.
+    expect(block.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     expect(component).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|style=\{\{/i);
     for (const token of [
       "--background", "--foreground", "--card", "--card-foreground", "--popover",

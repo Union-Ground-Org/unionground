@@ -6,6 +6,17 @@ import { elevation } from '../theme/elevation';
 import { resolveTheme, themeKeys, type ThemeKey } from '../theme/tokens';
 import type { LiveStaffRole } from '../lib/hatFunctions';
 import type { MemberDashboard } from '../models/member';
+import { DRAWER_SPRING_DEADLINE_MS } from '../lib/drawerRecovery';
+
+type Gesture = { dx: number; dy: number; vx: number };
+type DrawerPan = {
+  onMoveShouldSetPanResponder: (event: { nativeEvent: { pageX: number } }, gesture: Gesture) => boolean;
+  onPanResponderGrant: () => void;
+  onPanResponderMove: (event: unknown, gesture: Gesture) => void;
+  onPanResponderRelease: (event: unknown, gesture: Gesture) => void;
+  onPanResponderTerminate: () => void;
+  onPanResponderReject: () => void;
+};
 
 // Execute HomeCarousel's actions and state transitions with native boundaries
 // replaced. This is offline component evidence, not a VoiceOver device run.
@@ -17,16 +28,21 @@ const host = vi.hoisted(() => ({
     chosenStaffRole: null as LiveStaffRole | null,
     authorizedRoles: [] as LiveStaffRole[], chapterRoles: [] as LiveStaffRole[], organizationRoles: [] as LiveStaffRole[],
   },
-  deskStatus: 'ready',
-  readRole: null as LiveStaffRole | null,
-  // Home's shared scroll offset and its measured handle row .
-  rowTop: 0,
+  // Home's shared scroll offset and its measured handle row (#9607).
+  rowTop: 0, os: 'ios', awayFromTop: false, screenReader: false,
   dockSuppressed: false,
+  homeRequests: 0,
+  exitBand: false,
+  reduceMotion: true,
+  snaps: [] as { frame: (value: number) => void; finish: (finished: boolean) => void }[],
+  blur: null as null | (() => void),
+  hardwareBack: null as null | (() => boolean),
   positionReads: [] as number[],
   offset: { listener: null as ((event: { value: number }) => void) | null },
 }));
 vi.mock('react', async (original) => ({
   ...await original<typeof React>(),
+  useContext: () => null,
   useState: <T,>(initial: T) => {
     const index = host.cursor++;
     if (!(index in host.slots)) host.slots[index] = initial;
@@ -47,7 +63,7 @@ vi.mock('react', async (original) => ({
       host.effects.push(effect);
     }
   },
-  useLayoutEffect: () => undefined,
+  useLayoutEffect: (effect: () => void) => { host.effects.push(effect); },
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => number) => snapshot(),
 }));
 vi.mock('react-native', () => {
@@ -65,19 +81,64 @@ vi.mock('react-native', () => {
     }
   }
   return {
-    Platform: { OS: 'ios' },
-    Animated: { Value, View: 'Animated.View', multiply: () => 0 },
+    Platform: { get OS() { return host.os; } },
+    Animated: {
+      Value, View: 'Animated.View', multiply: (by: unknown, factor: unknown) => ({ factor, by }),
+      // Record 12805: the drawers snap on a spring; it behaves here as the
+      // timing did (a frame clock the test drives, then one completion).
+      spring: (value: Value, { toValue }: { toValue: number }) => {
+        let stopped = false;
+        return {
+          start: (onEnd: (result: { finished: boolean }) => void) => {
+            host.snaps.push({
+              frame: (offset) => value.setValue(offset),
+              finish: (finished) => {
+                if (finished && !stopped) value.setValue(toValue);
+                onEnd({ finished });
+              },
+            });
+          },
+          stop: () => { stopped = true; },
+        };
+      },
+      timing: (value: Value, { toValue }: { toValue: number }) => {
+        let stopped = false;
+        return {
+          start: (onEnd: (result: { finished: boolean }) => void) => {
+            host.snaps.push({
+              frame: (offset) => value.setValue(offset),
+              // A stopped animation's completion may arrive after its replacement.
+              finish: (finished) => {
+                if (finished && !stopped) value.setValue(toValue);
+                onEnd({ finished });
+              },
+            });
+          },
+          stop: () => { stopped = true; },
+        };
+      },
+    },
     Easing: { bezier: () => undefined },
+    BackHandler: { addEventListener: (_event: string, handler: () => boolean) => {
+      host.hardwareBack = handler;
+      return { remove: () => { if (host.hardwareBack === handler) host.hardwareBack = null; } };
+    } },
     Keyboard: { dismiss: vi.fn() },
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: { create: (panHandlers: DrawerPan) => ({ panHandlers }) },
     Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 0.5 },
     useWindowDimensions: () => host.window,
   };
 });
-vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+vi.mock('expo-router', () => ({
+  useFocusEffect: (focus: () => () => void) => {
+    if (host.blur) return;
+    const cleanup = focus();
+    host.blur = () => { host.blur = null; cleanup(); };
+  },
+}));
 vi.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
+  useSafeAreaInsets: () => ({ top: 59, bottom: host.os === 'android' ? 24 : 34, left: 0, right: 0 }),
 }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('react-native-svg', () => ({
@@ -95,16 +156,12 @@ vi.mock('../lib/chrome', () => ({
   syncHomeDrawerReveal: vi.fn(), useHomeHandleRowTop: () => host.rowTop,
   readHomeScrollPosition: () => host.positionReads.shift() ?? 0,
   useDockSuppressed: () => host.dockSuppressed,
-  useHomeAwayFromTop: () => false,
+  useHomeAwayFromTop: () => host.awayFromTop,
+  useHomeScrollToTopRequests: () => host.homeRequests,
 }));
-vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => true }));
-vi.mock('../features/home/useStaffDeskNumbers', () => ({ useStaffDeskNumbers: (role: LiveStaffRole | null) => {
-  host.readRole = role;
-  return role ? { status: host.deskStatus, numbers: [{ label: 'Open issues', value: 163 }] } : null;
-} }));
-vi.mock('../data/useChannels', () => ({
-  useChannelStore: () => ({ subscribe: () => () => undefined, getVersion: () => 0, channels: () => [] }),
-}));
+vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => host.reduceMotion }));
+vi.mock('../lib/tabRootExitBand', () => ({ useTabRootExitBand: () => host.exitBand }));
+vi.mock('../lib/screenReader', () => ({ useScreenReader: () => host.screenReader }));
 vi.mock('../state/AppProvider', () => ({
   useApp: () => host.app,
 }));
@@ -116,21 +173,19 @@ vi.mock('../lib/onboardingGuide', () => ({ guidedDestinationGroups: <T,>(groups:
 vi.mock('../services/haptics', () => ({ haptics: { select: vi.fn() } }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({}) }));
 vi.mock('./FunctionDeck', () => ({ FunctionDeck: () => null }));
-vi.mock('./WorkWidgets', () => ({ WorkWidgets: 'WorkWidgets' }));
 vi.mock('./TopChrome', () => ({ TopRamp: () => null }));
-vi.mock('./ui', () => ({ Body: () => null, Button: () => null, Heading: () => null }));
 vi.mock('./Text', () => ({ Text: 'Text', TextInput: 'TextInput' })); // the app's Text, as the react-native stand-in draws it (#8928)
 
 const { HomeCarousel } = await import('./HomeCarousel');
 const { haptics } = await import('../services/haptics');
-const { FontScaleRelayout } = await import('./FontScaleRelayout');
-type Element = React.ReactElement<{
+const { setDockSuppressed, syncHomeDrawerReveal } = await import('../lib/chrome');
+type Element = React.ReactElement<Partial<DrawerPan> & {
   children?: React.ReactNode; accessibilityLabel?: string; accessibilityRole?: string; testID?: string;
   accessibilityActions?: { name: string; label: string }[];
   accessibilityElementsHidden?: boolean; importantForAccessibility?: string;
   pointerEvents?: string; disabled?: boolean; onPress?: () => void;
   style?: unknown; numberOfLines?: number; maxFontSizeMultiplier?: number; adjustsFontSizeToFit?: boolean;
-  staffRole?: LiveStaffRole | null; staffNumbers?: { label: string; value: number | null }[];
+  topPad?: number;
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
 }>;
 function elements(node: React.ReactNode): Element[] {
@@ -159,27 +214,423 @@ function visibleText(element: Element): string[] {
     .filter(node => node.type === 'Text')
     .map(node => React.Children.toArray(node.props.children).join(''));
 }
+// Record 12805 (motion-ios-002): each pill's opacity is its own scroll fade
+// times the pull fade (Animated.multiply(pull, own)); the mock multiply keeps
+// its second factor, so these checks read the pill's own fade.
+function pillOpacityOf(column: Element) {
+  const opacity = flattenStyle(column.props.style).opacity as unknown;
+  return opacity && typeof opacity === 'object' && 'factor' in opacity ? (opacity as { factor: unknown }).factor : opacity;
+}
+
 beforeEach(() => {
+  // Record 12805: a drawer's spring starts on the next frame; here that frame
+  // comes at once, so each snap is registered as it is asked for.
+  vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => { callback(0); return 0; });
   host.slots = []; host.effects = []; host.cursor = 0;
   host.window = { width: 390, height: 844, fontScale: 1 };
   host.app = { dashboard: null, mode: 'live', sessionRestricted: false, chosenStaffRole: null, authorizedRoles: [], chapterRoles: [], organizationRoles: [] };
-  host.deskStatus = 'ready'; host.readRole = null;
-  host.rowTop = 0; host.offset.listener = null; host.dockSuppressed = false; host.positionReads = [];
+  host.rowTop = 0; host.os = 'ios'; host.awayFromTop = false; host.offset.listener = null; host.dockSuppressed = false; host.homeRequests = 0; host.exitBand = false; host.positionReads = [];
+  host.reduceMotion = true; host.screenReader = false; host.snaps = []; host.blur = null; host.hardwareBack = null;
+  vi.mocked(setDockSuppressed).mockClear();
+  vi.mocked(syncHomeDrawerReveal).mockClear();
   vi.stubGlobal('React', React);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+// #11061, #11072: under the store demo's labelled Exit demo (pathname
+// stays /home while a drawer is open), the drawer starts below that control's
+// 48pt tap band, so All features' first row, Close and return to home (the
+// first child of FunctionDeck's ScrollView, which starts at topPad), never sits
+// where a tap ends the demo. Insets: 59 top here; the band runs from
+// max(59 - 8, 4) = 51 for max(48 + 8, 87 - 51) = 56, to 107.
+describe('Home drawers under the store demo Exit demo', () => {
+  it.each(['ios', 'android'])('starts All tools below the Exit tap band on %s, and on the one line without it', (os) => {
+    host.os = os;
+    // All features (FunctionDeck), Home's one drawer since the Work page was retired.
+    const starts = () => render().filter(node => typeof node.props.topPad === 'number').map(node => node.props.topPad as number);
+    expect(starts()).toEqual([87]);
+    host.slots = []; host.effects = []; host.blur = null;
+    host.exitBand = true;
+    const banded = starts();
+    expect(banded).toHaveLength(1);
+    for (const start of banded) {
+      expect(start).toBeGreaterThanOrEqual(51 + 56);
+      // The pushed-screen line: band bottom + 16.
+      expect(start).toBe(123);
+    }
+  });
+});
+
+describe('Home drawer interruption', () => {
+  const closeLabel = 'Close drawer and return to Home';
+  const feedInput = (tree: Element[]) => tree.find(node =>
+    React.isValidElement(node.props.children) && node.props.children.type === 'HomeFeed',
+  )?.props.pointerEvents;
+
+  function pan(tree: Element[]) {
+    const props = tree.find(node => node.props.pointerEvents === 'auto' && node.props.onPanResponderGrant)?.props;
+    const { onMoveShouldSetPanResponder, onPanResponderGrant, onPanResponderMove, onPanResponderRelease, onPanResponderTerminate, onPanResponderReject } = props ?? {};
+    if (!onMoveShouldSetPanResponder || !onPanResponderGrant || !onPanResponderMove || !onPanResponderRelease || !onPanResponderTerminate || !onPanResponderReject) {
+      throw new Error('Missing active drawer responder');
+    }
+    return { onMoveShouldSetPanResponder, onPanResponderGrant, onPanResponderMove, onPanResponderRelease, onPanResponderTerminate, onPanResponderReject };
+  }
+
+  function release(dx: number, vx = 0) {
+    const gesture = { dx, dy: 0, vx };
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    if (dx) drag.onPanResponderMove(null, gesture);
+    drag.onPanResponderRelease(null, gesture);
+  }
+
+  function expectHome() {
+    const tree = render();
+    expect(feedInput(tree)).toBe('auto');
+    expect(tree.some(node => node.props.accessibilityLabel === 'Home navigation')).toBe(true);
+    expect(tree.some(node => node.props.accessibilityLabel === closeLabel)).toBe(false);
+    expect(syncHomeDrawerReveal).toHaveBeenLastCalledWith(0);
+    expect(setDockSuppressed).toHaveBeenLastCalledWith(false);
+  }
+
+  it('keeps the Home peek and a working close target when an open iPhone drawer changes width', () => {
+    host.os = 'ios';
+    control(render(), 'Open All tools').props.onPress!();
+    for (const width of [951, 433, 466]) {
+      host.window = { width, height: 669, fontScale: 1 };
+      render(); // Deliver the size change and the layout effect.
+      const open = render();
+      const card = open.find(node => 'onTouchCancel' in node.props && node.props.pointerEvents === 'none');
+      const transform = flattenStyle(card?.props.style).transform as { translateX: number }[];
+      expect(transform[0]!.translateX).toBeCloseTo(width * 0.83);
+      expect(control(open, closeLabel).props.disabled).not.toBe(true);
+      expect(syncHomeDrawerReveal).toHaveBeenLastCalledWith(1);
+    }
+    control(render(), closeLabel).props.onPress!();
+    expectHome();
+  });
+
+  it('returns to Home on Android Back after Open All tools', () => {
+    host.os = 'android';
+    control(render(), 'Open All tools').props.onPress!();
+    expect(control(render(), closeLabel).props.disabled).not.toBe(true);
+
+    expect(host.hardwareBack?.() ?? false).toBe(true);
+
+    expectHome();
+    expect(host.hardwareBack?.()).toBe(false);
+    host.blur!();
+    expect(host.hardwareBack).toBeNull();
+  });
+
+  it('consumes Android Back even before the drawer opening animation draws a frame', () => {
+    host.os = 'android'; host.reduceMotion = false;
+    control(render(), 'Open All tools').props.onPress!();
+
+    expect(host.hardwareBack?.() ?? false).toBe(true);
+    expect(host.hardwareBack?.()).toBe(true);
+
+    expect(host.snaps).toHaveLength(2);
+    host.snaps[0]!.finish(true);
+    host.snaps[1]!.finish(true);
+    expectHome();
+    expect(host.hardwareBack?.()).toBe(false);
+  });
+
+  it('restores input when a released swipe stops as Home settles', () => {
+    host.reduceMotion = false;
+    release(16);
+    const snap = host.snaps[0]!;
+    snap.frame(0);
+    expect(feedInput(render())).toBe('none');
+    expect(setDockSuppressed).toHaveBeenLastCalledWith(true);
+    snap.finish(false);
+    expectHome();
+  });
+
+  it('restores Home when the closing snap never reports completion', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => { callback(0); return 0; });
+    control(render(), 'Open All tools').props.onPress!();
+    host.reduceMotion = false;
+    control(render(), closeLabel).props.onPress!();
+    host.snaps[0]!.frame(15);
+
+    // Record 12805: the closing spring has DRAWER_SPRING_DEADLINE_MS to report.
+    vi.advanceTimersByTime(DRAWER_SPRING_DEADLINE_MS - 1);
+    expect(feedInput(render())).toBe('none');
+    vi.advanceTimersByTime(1);
+
+    expectHome();
+    host.snaps[0]!.finish(true);
+    expectHome();
+  });
+
+  // BUG-UNIONGROUND-NATIVE-IOS-VERTICAL-SCROLL-FREEZE-20261201 (#11264): the
+  // owner's thumb scrolls the feed, then drifts sideways in the same touch. The
+  // card's pan asks for the gesture, React Native runs its grant, the scrolled
+  // feed refuses to let go, and the pan gets a reject and nothing else.
+  const homeCard = (tree: Element[]) => tree.find(node => node.props.onPanResponderGrant && node.props.pointerEvents === 'auto' && 'onTouchCancel' in node.props);
+  function expectNoLockout(tree: Element[]) {
+    expect(feedInput(tree)).toBe('auto');
+    expect(homeCard(tree)?.props.accessibilityElementsHidden).toBe(false);
+    expect(setDockSuppressed).not.toHaveBeenCalledWith(true);
+  }
+
+  it('leaves the feed, VoiceOver and the tab bar alone when the scrolled feed refuses a granted drag', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => { callback(0); return 0; });
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    // The grant alone changes nothing a member can see.
+    expectNoLockout(render());
+
+    drag.onPanResponderReject();
+
+    // Home is back at once: no timer advance, and no recovery timer left over.
+    expect(vi.getTimerCount()).toBe(0);
+    expectHome();
+    expectNoLockout(render());
+    // A late move or release from the refused gesture does not move the sheet.
+    const late = { dx: 250, dy: 0, vx: 2 };
+    drag.onPanResponderMove(null, late);
+    drag.onPanResponderRelease(null, late);
+    expectHome();
+    expect(host.snaps).toHaveLength(0);
+  });
+
+  it('keeps Home scrolling through repeated refused grants in one touch', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => { callback(0); return 0; });
+    host.reduceMotion = false;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const drag = pan(render());
+      drag.onPanResponderGrant();
+      expectNoLockout(render());
+      drag.onPanResponderReject();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(host.snaps).toHaveLength(0);
+    expectHome();
+    expectNoLockout(render());
+  });
+
+  it('sends a snap the refused grant stopped on to its destination (opening All tools)', () => {
+    host.reduceMotion = false;
+    control(render(), 'Open All tools').props.onPress!();
+    const opening = host.snaps[0]!;
+    opening.frame(100);
+
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    drag.onPanResponderReject();
+    // The stopped snap's late completion is ignored; a new snap carries on.
+    opening.finish(false);
+    expect(host.snaps).toHaveLength(2);
+    expect(feedInput(render())).toBe('none');
+    host.snaps[1]!.finish(true);
+
+    const open = render();
+    expect(syncHomeDrawerReveal).toHaveBeenLastCalledWith(1);
+    expect(control(open, closeLabel).props.disabled).not.toBe(true);
+  });
+
+  it('sends a closing snap the refused grant stopped back to Home', () => {
+    control(render(), 'Open All tools').props.onPress!();
+    host.reduceMotion = false;
+    control(render(), closeLabel).props.onPress!();
+    host.snaps[0]!.frame(100);
+
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    drag.onPanResponderReject();
+    host.snaps[0]!.finish(false);
+    host.snaps[1]!.finish(true);
+    expectHome();
+  });
+
+  it('settles at once when the stopped snap had already reached its destination', () => {
+    host.reduceMotion = false;
+    control(render(), 'Open All tools').props.onPress!();
+    const drawerWidth = 390 * 0.83;
+    host.snaps[0]!.frame(drawerWidth);
+
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    drag.onPanResponderReject();
+
+    expect(host.snaps).toHaveLength(1);
+    expect(control(render(), closeLabel).props.disabled).not.toBe(true);
+  });
+
+  it('still tracks and settles a real sideways drag, locking the feed only once the sheet moves', async () => {
+    const { Keyboard } = await import('react-native');
+    vi.mocked(Keyboard.dismiss).mockClear();
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    expect(Keyboard.dismiss).not.toHaveBeenCalled();
+    drag.onPanResponderMove(null, { dx: 60, dy: 4, vx: 0 });
+    const moving = render();
+    expect(feedInput(moving)).toBe('none');
+    expect(homeCard(moving)?.props.accessibilityElementsHidden).toBe(true);
+    expect(setDockSuppressed).toHaveBeenLastCalledWith(true);
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+    drag.onPanResponderMove(null, { dx: 90, dy: 4, vx: 0 });
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+    drag.onPanResponderRelease(null, { dx: 90, dy: 4, vx: 1 });
+    expect(control(render(), closeLabel).props.disabled).not.toBe(true);
+  });
+
+  it('recovers an abandoned drag and ignores moves and release after recovery', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => { callback(0); return 0; });
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    vi.advanceTimersByTime(1500);
+    drag.onPanResponderMove(null, { dx: 30, dy: 0, vx: 0 });
+    vi.advanceTimersByTime(1500);
+    expect(feedInput(render())).toBe('none');
+
+    vi.advanceTimersByTime(600);
+    expectHome();
+    const late = { dx: 250, dy: 0, vx: 2 };
+    drag.onPanResponderMove(null, late);
+    drag.onPanResponderRelease(null, late);
+    expectHome();
+  });
+
+  it.each(['ios', 'android'])(
+    'opens All tools from a center swipe on %s and leaves vertical drags to the feed',
+    (os) => {
+      host.os = os;
+      const shouldClaim = pan(render()).onMoveShouldSetPanResponder;
+      const claim = (startX: number, dx: number, dy = 0) =>
+        shouldClaim({ nativeEvent: { pageX: startX + dx } }, { dx, dy, vx: 0 });
+      expect(claim(195, -24, 32)).toBe(false);
+      expect(claim(195, 8)).toBe(false);
+      expect(claim(195, 75, 18)).toBe(true);
+      release(130, 1);
+      expect(control(render(), closeLabel).props.disabled).not.toBe(true);
+      // With All features open, a drag toward the left closes it.
+      expect(pan(render()).onMoveShouldSetPanResponder({ nativeEvent: { pageX: 105 } }, { dx: -55, dy: 0, vx: 0 })).toBe(true);
+    },
+  );
+
+  // At rest, a drag toward the left is
+  // not Home's. It goes on to the app-wide Compass drawer above Home, and the
+  // sheet never moves left of rest.
+  it.each(['ios', 'android'])('leaves a leftward drag at rest to Guide on %s', (os) => {
+    host.os = os;
+    const shouldClaim = pan(render()).onMoveShouldSetPanResponder;
+    for (const startX of [195, 360, 388]) {
+      expect(shouldClaim({ nativeEvent: { pageX: startX - 75 } }, { dx: -75, dy: 0, vx: 0 })).toBe(false);
+    }
+    expect(shouldClaim({ nativeEvent: { pageX: 270 } }, { dx: 75, dy: 0, vx: 0 })).toBe(true);
+    // A drag that starts rightward and swings back past rest stays at rest.
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    drag.onPanResponderMove(null, { dx: -200, dy: 0, vx: 0 });
+    const translate = flattenStyle(homeCard(render())?.props.style).transform as { translateX: number }[];
+    expect(translate[0]!.translateX).toBe(0);
+    drag.onPanResponderRelease(null, { dx: -200, dy: 0, vx: -2 });
+    expectHome();
+  });
+
+  it.each([{ side: 'All tools', direction: 1 }])(
+    'settles $side at its endpoint and restores Home after an interrupted close',
+    ({ direction }) => {
+      host.reduceMotion = false;
+      release(direction * 50, direction);
+      host.snaps[0]!.finish(false);
+      const open = render();
+      expect(syncHomeDrawerReveal).toHaveBeenLastCalledWith(1);
+      expect(control(open, closeLabel).props.disabled).not.toBe(true);
+      expect(feedInput(open)).toBe('none');
+      expect(setDockSuppressed).toHaveBeenLastCalledWith(true);
+      control(open, closeLabel).props.onPress!();
+      host.snaps[1]!.frame(direction * 50);
+      host.snaps[1]!.finish(false);
+      expectHome();
+    },
+  );
+
+  it('ignores an old snap completion while a newer drag owns the sheet', () => {
+    host.reduceMotion = false;
+    control(render(), 'Open All tools').props.onPress!();
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    host.snaps[0]!.finish(true);
+    const moving = render();
+    expect(feedInput(moving)).toBe('none');
+    expect(setDockSuppressed).toHaveBeenLastCalledWith(true);
+    expect(moving.some(node => node.props.accessibilityLabel === 'Home navigation')).toBe(true);
+    drag.onPanResponderTerminate();
+    host.snaps[1]!.finish(true);
+    expectHome();
+  });
+
+  it('keeps the newer snap when a replaced snap reports completion', () => {
+    host.reduceMotion = false;
+    const tree = render();
+    control(tree, 'Open All tools').props.onPress!();
+    control(tree, 'Open All tools').props.onPress!();
+    host.snaps[0]!.finish(true);
+    expect(render().some(node => node.props.accessibilityLabel === 'Home navigation')).toBe(true);
+    host.snaps[1]!.finish(true);
+    expect(control(render(), closeLabel).props.disabled).not.toBe(true);
+  });
+
+  it('keeps Home reset when blur is followed by a late completion', () => {
+    host.reduceMotion = false;
+    control(render(), 'Open All tools').props.onPress!();
+    host.blur!();
+    host.snaps[0]!.finish(true);
+    expectHome();
+    expect(pan(render())).toBeDefined();
+  });
+
+  it('ignores drag release meetings that arrive after blur resets Home', () => {
+    host.reduceMotion = false;
+    const drag = pan(render());
+    drag.onPanResponderGrant();
+    host.blur!();
+    const lateGesture = { dx: 95, dy: 0, vx: 1 };
+    drag.onPanResponderMove(null, lateGesture);
+    drag.onPanResponderRelease(null, lateGesture);
+    expect(host.snaps).toHaveLength(0);
+    expectHome();
+  });
+
+  it('keeps a Reduced Motion replacement settled when the old snap completes', () => {
+    host.reduceMotion = false;
+    const tree = render();
+    control(tree, 'Open All tools').props.onPress!();
+    host.reduceMotion = true;
+    render();
+    control(tree, 'Open All tools').props.onPress!();
+    host.snaps[0]!.finish(true);
+    expect(host.snaps).toHaveLength(1);
+    const open = render();
+    expect(control(open, closeLabel).props.disabled).not.toBe(true);
+    control(open, closeLabel).props.onPress!();
+    expectHome();
+  });
+});
 
 describe('Home drawer accessibility', () => {
   it('clips only the sibling handle plane while the Home feed keeps its full height', () => {
     const tree = render();
-    expect(flattenStyle(tree[0]!.props.style).marginBottom).toBe(0);
+    expect(flattenStyle(tree[0]!.props.style).marginBottom ?? 0).toBe(0);
     const clip = tree.find(node => node.props.testID === 'home-drawer-handle-clip');
     expect(clip).toBeDefined();
     expect(flattenStyle(clip!.props.style)).toMatchObject({ bottom: 95, overflow: 'hidden' });
     const children = elements(clip!.props.children);
     expect(children.some(node => node.type === 'HomeFeed')).toBe(false);
     expect(flattenStyle(children[0]!.props.style).bottom).toBe(-95);
-    for (const label of ['Open All tools', 'Open Campaign work']) expect(control(children, label)).toBeDefined();
+    for (const label of ['Open All tools']) expect(control(children, label)).toBeDefined();
     expect(tree.some(node => node.type === 'HomeFeed')).toBe(true);
   });
 
@@ -193,20 +644,70 @@ describe('Home drawer accessibility', () => {
     host.rowTop = 720;
     let tree = render();
     layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), 749);
-    if (pillHeight !== null) for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), pillHeight);
+    if (pillHeight !== null) for (const label of ['Open All tools']) layout(control(tree, label), pillHeight);
     tree = render();
     return tree;
   }
-  const columnsOf = (tree: Element[]) => tree.filter(node => node.type === 'Animated.View' && elements(node.props.children).some(child => /^Open (All tools|Campaign work)$/.test(child.props.accessibilityLabel ?? '')));
+  const columnsOf = (tree: Element[]) => tree.filter(node => node.type === 'Animated.View' && elements(node.props.children).some(child => /^Open All tools$/.test(child.props.accessibilityLabel ?? '')));
+
+  it('keeps Android pills out of the visible tab bar while the feed stays full height', () => {
+    host.os = 'android';
+    host.window = { width: 411, height: 914, fontScale: 1 };
+    // The A4-3 frame maps to 838pt down on a 2.625x Pixel 7.
+    host.rowTop = 838;
+    const clipOf = (tree: Element[]) => tree.find(node => node.props.testID === 'home-drawer-handle-clip');
+    let tree = render();
+    const clip = clipOf(tree);
+    const bottom = flattenStyle(clip?.props.style).bottom;
+    layout(clip, host.window.height - Number(bottom));
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
+    tree = render();
+    expect(bottom).toBe(24 + 80 + 12);
+    for (const column of columnsOf(tree)) expect(column.props.pointerEvents).toBe('none');
+
+    host.rowTop = 700;
+    tree = render();
+    for (const column of columnsOf(tree)) expect(column.props.pointerEvents).toBe('box-none');
+
+    host.awayFromTop = true;
+    tree = render();
+    expect(flattenStyle(clipOf(tree)?.props.style).bottom).toBe(24 + 24 + 48 + 12);
+    expect(flattenStyle(tree[0]!.props.style).marginBottom ?? 0).toBe(0);
+    expect(tree.some(node => node.type === 'HomeFeed')).toBe(true);
+  });
+
+  it.each([320, 411])('keeps drawer pills above the full Android tabs with TalkBack at %spt', (width) => {
+    host.os = 'android';
+    host.window = { width, height: width === 320 ? 780 : 914, fontScale: 1 };
+    host.rowTop = host.window.height - 134;
+    host.awayFromTop = true;
+    host.screenReader = true;
+    const clipOf = (tree: Element[]) => tree.find(node => node.props.testID === 'home-drawer-handle-clip');
+    let tree = render();
+    const visibleTabInset = 24 + 80 + 12;
+    expect(flattenStyle(clipOf(tree)?.props.style).bottom).toBe(visibleTabInset);
+    layout(clipOf(tree), host.window.height - visibleTabInset);
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
+    host.offset.listener?.({ value: 26 });
+    tree = render();
+    expect(columnsOf(tree).map(column => column.props.pointerEvents)).toEqual(['none']);
+    host.offset.listener?.({ value: 31 });
+    expect(columnsOf(render()).map(column => column.props.pointerEvents)).toEqual(['box-none']);
+    host.offset.listener?.({ value: 26 });
+    host.screenReader = false;
+    tree = render();
+    expect(flattenStyle(clipOf(tree)?.props.style).bottom).toBe(24 + 24 + 48 + 12);
+    expect(columnsOf(tree).map(column => column.props.pointerEvents)).toEqual(['box-none']);
+  });
 
   it('draws each drawer pill whole or not at all, never cut by the clip above the tab bar (#9607)', () => {
     let tree = pillTree(48);
-    expect(columnsOf(tree)).toHaveLength(2);
+    expect(columnsOf(tree)).toHaveLength(1);
     for (const column of columnsOf(tree)) {
       // Hidden, not cut: no opacity until the whole pill is inside the clip,
-      // and the fade only starts there ( round 1, r2s1), so no frame
+      // and the fade only starts there, so no frame
       // shows a sliver; a hidden pill takes no tap.
-      expect(flattenStyle(column.props.style).opacity).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
+      expect(pillOpacityOf(column)).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
       expect(column.props.pointerEvents).toBe('none');
     }
     // Scrolled 19pt the pills are whole but still at opacity 0; they act and
@@ -242,7 +743,7 @@ describe('Home drawer accessibility', () => {
     for (const column of columnsOf(tree)) expect(column.props.pointerEvents).toBe('box-none');
   });
 
-  it('measures each pill as it is now, so a pill that gets shorter is whole again (#9630 round 1, r2g1)', () => {
+  it('measures each pill as it is now, so a pill that gets shorter is whole again (#9630)', () => {
     // At a large text size an 80pt pill reaches 64pt below its row: whole
     // from a 35pt scroll.
     let tree = pillTree(80);
@@ -252,39 +753,15 @@ describe('Home drawer accessibility', () => {
     // Back at the default size the pills are 48pt again and fit at 30pt;
     // keeping the tallest height ever measured left them hidden and
     // unpressable here.
-    for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), 48);
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
     tree = render();
     for (const column of columnsOf(tree)) {
       expect(column.props.pointerEvents).toBe('box-none');
-      expect(flattenStyle(column.props.style).opacity).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
+      expect(pillOpacityOf(column)).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
     }
   });
 
-  it('gives each pill its own threshold, so a short pill is not held hidden by a taller one (#9630 split)', () => {
-    host.rowTop = 720;
-    let tree = render();
-    layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), 749);
-    layout(control(tree, 'Open All tools'), 48);
-    layout(control(tree, 'Open Campaign work'), 80);
-    tree = render();
-    const [features, work] = columnsOf(tree) as [Element, Element];
-    // All features (48pt) is whole from 19pt; Work (80pt) reaches 64pt below
-    // its row and is whole only from 35pt.
-    expect(flattenStyle(features.props.style).opacity).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
-    expect(flattenStyle(work.props.style).opacity).toEqual({ interpolated: { inputRange: [35, 35.5], outputRange: [0, 1], extrapolate: 'clamp' } });
-    host.offset.listener?.({ value: 20 });
-    tree = render();
-    const [featuresAt20, workAt20] = columnsOf(tree) as [Element, Element];
-    expect(featuresAt20.props.pointerEvents).toBe('box-none');
-    expect(workAt20.props.pointerEvents).toBe('none');
-    vi.mocked(haptics.select).mockClear();
-    control(tree, 'Open Campaign work').props.onPress!();
-    expect(haptics.select).not.toHaveBeenCalled();
-    control(tree, 'Open All tools').props.onPress!();
-    expect(haptics.select).toHaveBeenCalledTimes(1);
-  });
-
-  it('hides a hidden pill from VoiceOver and TalkBack, and its press does nothing (#9630 final, r3g2)', () => {
+  it('hides a hidden pill from VoiceOver and TalkBack, and its press does nothing (#9630)', () => {
     let tree = pillTree(48);
     for (const column of columnsOf(tree)) {
       expect(column.props.accessibilityElementsHidden).toBe(true);
@@ -292,7 +769,6 @@ describe('Home drawer accessibility', () => {
     }
     vi.mocked(haptics.select).mockClear();
     control(tree, 'Open All tools').props.onPress!();
-    control(tree, 'Open Campaign work').props.onPress!();
     expect(haptics.select).not.toHaveBeenCalled();
     // Drawn again, the pill is announced and opens its drawer.
     host.offset.listener?.({ value: 19.5 });
@@ -305,7 +781,7 @@ describe('Home drawer accessibility', () => {
     expect(haptics.select).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for fresh measurements after a text size change, never using the old bounds (#9630 final, r3s1)', () => {
+  it('waits for fresh measurements after a text size change, never using the old bounds (#9630)', () => {
     let tree = pillTree(48);
     host.offset.listener?.({ value: 19.5 });
     tree = render();
@@ -314,17 +790,17 @@ describe('Home drawer accessibility', () => {
     host.window = { ...host.window, fontScale: 1.4 };
     tree = render();
     for (const column of columnsOf(tree)) {
-      expect(flattenStyle(column.props.style).opacity).toBe(0);
+      expect(pillOpacityOf(column)).toBe(0);
       expect(column.props.pointerEvents).toBe('none');
     }
     // Measured again at the new size, they are drawn against the new bounds.
     layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), 749);
-    for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), 64);
+    for (const label of ['Open All tools']) layout(control(tree, label), 64);
     tree = render();
-    for (const column of columnsOf(tree)) expect(flattenStyle(column.props.style).opacity).toEqual({ interpolated: { inputRange: [27, 27.5], outputRange: [0, 1], extrapolate: 'clamp' } });
+    for (const column of columnsOf(tree)) expect(pillOpacityOf(column)).toEqual({ interpolated: { inputRange: [27, 27.5], outputRange: [0, 1], extrapolate: 'clamp' } });
   });
 
-  it('takes the clip height across a drawer from Home\'s height, never the old one, and keeps the pills and their views (#9630 final, r4g1; Sol answer 5)', () => {
+  it('takes the clip height across a drawer from Home\'s height, never the old one, and keeps the pills and their views (#9630)', () => {
     // Measured while a drawer was moving: the dock stands down and the clip
     // runs to the bottom edge (844pt, inset 0).
     host.dockSuppressed = true;
@@ -337,7 +813,7 @@ describe('Home drawer accessibility', () => {
     host.dockSuppressed = false;
     tree = render();
     expect(tree.find(node => node.props.testID === 'home-drawer-handle-clip')!.key).toBe(clipBefore.key);
-    for (const column of columnsOf(tree)) expect(flattenStyle(column.props.style).opacity).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
+    for (const column of columnsOf(tree)) expect(pillOpacityOf(column)).toEqual({ interpolated: { inputRange: [19, 19.5], outputRange: [0, 1], extrapolate: 'clamp' } });
     host.offset.listener?.({ value: 19.5 });
     tree = render();
     for (const column of columnsOf(tree)) expect(column.props.pointerEvents).toBe('box-none');
@@ -348,15 +824,61 @@ describe('Home drawer accessibility', () => {
     host.rowTop = 701;
     let tree = render();
     layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), 749);
-    for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), 48);
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
     for (const value of [0, -0.25]) {
       host.offset.listener?.({ value });
       tree = render();
       for (const column of columnsOf(tree)) {
-        expect(flattenStyle(column.props.style).opacity).toBe(1);
+        expect(pillOpacityOf(column)).toBe(1);
         expect(column.props.pointerEvents).toBe('box-none');
         expect(column.props.importantForAccessibility).toBeUndefined();
       }
+    }
+  });
+
+  // Record 12805 (motion-ios-002): during the top bounce the pills travel
+  // with the feed (they used to stop and let the feed slide under them), and
+  // wherever they would cross the clip above the tab bar they are already
+  // faded out, so no cut pill is drawn (#9607 still holds).
+  it.each([[320, 780, 0], [390, 844, 4]])('moves iPhone pills with the feed in the top bounce and fades them before the clip at %spt', (width, height, spare) => {
+    host.window = { width, height, fontScale: 1 };
+    const clipHeight = height - 95;
+    host.rowTop = clipHeight - 48 - spare;
+    let tree = render();
+    layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), clipHeight);
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
+    tree = render();
+    const travelAt = (offset: number, column: Element) => {
+      const [{ translateY }] = flattenStyle(column.props.style).transform as [{ translateY: {
+        factor?: number;
+        interpolated?: { inputRange: [number, number]; outputRange: [number, number]; extrapolateLeft: string };
+      } }];
+      if (!translateY.interpolated) return offset * (translateY.factor ?? 0);
+      const { inputRange, outputRange, extrapolateLeft } = translateY.interpolated;
+      const [at, next] = inputRange;
+      const [value, nextValue] = outputRange;
+      const bounded = extrapolateLeft === 'clamp' ? Math.max(at, offset) : offset;
+      return value + (bounded - at) * (nextValue - value) / (next - at);
+    };
+    const fadeAt = (offset: number, column: Element) => {
+      const { by } = flattenStyle(column.props.style).opacity as { by: { interpolated: { inputRange: [number, number]; outputRange: [number, number] } } };
+      const { inputRange, outputRange } = by.interpolated;
+      const [from, to] = inputRange;
+      const [low, high] = outputRange;
+      const bounded = Math.min(to, Math.max(from, offset));
+      return low + (bounded - from) * (high - low) / (to - from);
+    };
+    host.offset.listener?.({ value: -18 });
+    for (const column of columnsOf(render())) {
+      expect(travelAt(-18, column)).toBeCloseTo(18);
+      for (const pull of [-1, -6, -12, -18, -40]) {
+        if (host.rowTop + 48 + travelAt(pull, column) > clipHeight) expect(fadeAt(pull, column)).toBe(0);
+      }
+      expect(fadeAt(0, column)).toBe(1);
+      expect(fadeAt(12, column)).toBe(1);
+      expect(column.props.pointerEvents).toBe('box-none');
+      expect(travelAt(0, column)).toBeCloseTo(0);
+      expect(travelAt(12, column)).toBeCloseTo(-12);
     }
   });
 
@@ -364,7 +886,7 @@ describe('Home drawer accessibility', () => {
     const tree = render();
     for (const column of columnsOf(tree)) {
       expect(flattenStyle(column.props.style)).toMatchObject({ top: '50%', marginTop: -24 });
-      expect(flattenStyle(column.props.style).opacity).toBeUndefined();
+      expect(pillOpacityOf(column)).toBeUndefined();
       expect(column.props.pointerEvents).toBe('box-none');
     }
   });
@@ -375,14 +897,13 @@ describe('Home drawer accessibility', () => {
     host.rowTop = 720;
     let tree = render();
     layout(tree.find(node => node.props.testID === 'home-drawer-handle-clip'), 749);
-    for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), 48);
+    for (const label of ['Open All tools']) layout(control(tree, label), 48);
     tree = render();
     for (const column of columnsOf(tree)) expect(column.props.pointerEvents).toBe('box-none');
     // Scrolled back to 10pt: the press from the last drawn render does nothing.
     host.offset.listener?.({ value: 10 });
     vi.mocked(haptics.select).mockClear();
     control(tree, 'Open All tools').props.onPress!();
-    control(tree, 'Open Campaign work').props.onPress!();
     expect(haptics.select).not.toHaveBeenCalled();
   });
 
@@ -393,11 +914,11 @@ describe('Home drawer accessibility', () => {
     const clip = tree.find(node => node.props.testID === 'home-drawer-handle-clip')!;
     const mounted = !('mount' in seen) || seen.mount !== clip.key;
     if (mounted || seen.clip !== clipHeight) layout(clip, clipHeight);
-    if (mounted || seen.pills !== pillHeight) for (const label of ['Open All tools', 'Open Campaign work']) layout(control(tree, label), pillHeight);
+    if (mounted || seen.pills !== pillHeight) for (const label of ['Open All tools']) layout(control(tree, label), pillHeight);
     Object.assign(seen, { mount: clip.key, clip: clipHeight, pills: pillHeight });
   }
 
-  it('brings both pills back after a text size change or a drawer that leaves their frames where they were (#9630 split, part 2)', () => {
+  it('brings the pill back after a text size change or a drawer that leaves its frame where it was (#9630 split, part 2)', () => {
     host.rowTop = 720;
     const seen = {};
     const settle = (clipHeight: number) => { platformLayout(render(), seen, clipHeight, 48); return render(); };
@@ -417,7 +938,7 @@ describe('Home drawer accessibility', () => {
     tree = settle(749);
     expect(whole(tree)).toBe(true);
     layout(before.find(node => node.props.testID === 'home-drawer-handle-clip'), 600);
-    for (const label of ['Open All tools', 'Open Campaign work']) layout(control(before, label), 120);
+    for (const label of ['Open All tools']) layout(control(before, label), 120);
     tree = render();
     expect(whole(tree)).toBe(true);
     // A drawer: the dock stands down and the clip runs to the bottom edge,
@@ -428,45 +949,30 @@ describe('Home drawer accessibility', () => {
     tree = settle(749);
     expect(whole(tree)).toBe(true);
     vi.mocked(haptics.select).mockClear();
-    control(tree, 'Open Campaign work').props.onPress!();
+    control(tree, 'Open All tools').props.onPress!();
     expect(haptics.select).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a measured row hidden until its clip and both pills are measured, so no first frame is cut', () => {
+  it('keeps a measured row hidden until its clip and its pill are measured, so no first frame is cut', () => {
     const tree = pillTree(null);
     for (const column of columnsOf(tree)) {
-      expect(flattenStyle(column.props.style).opacity).toBe(0);
+      expect(pillOpacityOf(column)).toBe(0);
       expect(column.props.pointerEvents).toBe('none');
     }
   });
 
-  it.each(['ready', 'loading', 'failed'])('passes the authorized campaign lead reader to Work only when %s', status => {
-    host.app = { dashboard: {} as MemberDashboard, mode: 'authenticated', sessionRestricted: false, chosenStaffRole: 'coordinator', authorizedRoles: ['coordinator'], chapterRoles: [], organizationRoles: ['coordinator'] };
-    host.deskStatus = status;
-    const widget = render().find(node => 'staffNumbers' in node.props);
-    expect(host.readRole).toBe('coordinator');
-    expect(widget?.props.staffRole).toBe('coordinator');
-    expect(widget?.props.staffNumbers).toEqual(status === 'ready' ? [{ label: 'Open issues', value: 163 }] : []);
-  });
-
-  it.each(['restricted', 'no-scope', 'signed-out'])('does not read a staff summary for %s sessions', boundary => {
-    host.app = { dashboard: {} as MemberDashboard, mode: boundary === 'signed-out' ? 'signed-out' : 'authenticated', sessionRestricted: boundary === 'restricted', chosenStaffRole: 'coordinator', authorizedRoles: ['coordinator'], chapterRoles: [], organizationRoles: boundary === 'no-scope' ? [] : ['coordinator'] };
-    const widget = render().find(node => 'staffNumbers' in node.props);
-    expect(host.readRole).toBeNull();
-    expect(widget?.props.staffRole).toBeNull();
-    expect(widget?.props.staffNumbers).toEqual([]);
-  });
-
-  it('names navigation neutrally and retains both labelled actions and buttons', () => {
+  // Home's Work page is retired, so Home offers
+  // one drawer action and one labelled button; its right edge opens Compass.
+  it('names navigation neutrally and retains the labelled action and button', () => {
     const tree = render();
     const navigation = control(tree, 'Home navigation');
     expect(navigation.props.accessibilityRole).toBe('summary');
     expect(navigation.props.accessibilityActions).toEqual([
       { name: 'openFeatures', label: 'Open All tools' },
-      { name: 'openWork', label: 'Open Campaign work' },
     ]);
+    expect(tree.some(node => node.props.accessibilityLabel === 'Open Work')).toBe(false);
     expect(tree.some(node => /swipe/i.test(node.props.accessibilityLabel ?? ''))).toBe(false);
-    for (const label of ['Open All tools', 'Open Campaign work']) {
+    for (const label of ['Open All tools']) {
       expect(control(tree, label).props).toMatchObject({ accessibilityRole: 'button', onPress: expect.any(Function) });
     }
   });
@@ -476,7 +982,6 @@ describe('Home drawer accessibility', () => {
   // chevron means; the words sit inside the same 48pt button that opens it.
   it.each([
     { label: 'Open All tools', text: 'All tools' },
-    { label: 'Open Campaign work', text: 'Campaign work' },
   ])('$label shows "$text" as visible text inside the 48pt button', ({ label, text }) => {
     const handle = control(render(), label);
     expect(handle.type).toBe('Pressable');
@@ -493,20 +998,24 @@ describe('Home drawer accessibility', () => {
     expect(style).toHaveProperty('borderColor');
   });
 
-  // Codex P2 on: the two pills are positioned from opposite edges,
-  // so without a shared budget the Work label could grow over All features at
-  // an accessibility text size. Each handle may take half the row inside the
-  // feed inset; the label scales like the hat pill, fits, then truncates.
+  // #4750: the pill stops one 48pt control column and a gap
+  // short of the row's right end, so at any text size it never reaches the
+  // right edge where a swipe opens Compass (the last 28pt on iPhone, 64pt on
+  // Android); the label scales like the hat pill, fits, then truncates.
+  // #14689 area 2: half the row cut Spanish's "Todas las funciones".
   it.each([
     { width: 320, fontScale: 3.12, name: 'AX5 on the narrowest phone' },
     { width: 390, fontScale: 3.12, name: 'AX5 at 390pt' },
     { width: 430, fontScale: 1, name: 'default type at 430pt' },
-  ])('shares one row budget between the handles ($name)', ({ width, fontScale }) => {
+  ])('keeps the handle clear of the Guide edge ($name)', ({ width, fontScale }) => {
     host.window = { width, height: 844, fontScale };
     const tree = render();
-    const budget = Math.floor((width - 16 * 2 - 8) / 2);
-    let occupied = 16 * 2 + 8;
-    for (const label of ['Open All tools', 'Open Campaign work']) {
+    const budget = Math.floor(width - 16 * 2 - 48 - 8);
+    // The handle starts at the 16pt inset; its right end stays left of the
+    // widest Compass edge zone (Android, 64pt).
+    expect(16 + budget).toBeLessThanOrEqual(width - 64);
+    let occupied = 16 * 2 + 48 + 8;
+    for (const label of ['Open All tools']) {
       const handle = control(tree, label);
       const style = flattenStyle(handle.props.style);
       expect(style.maxWidth).toBe(budget);
@@ -530,7 +1039,6 @@ describe('Home drawer accessibility', () => {
   // width, and they are measured again whenever the text size changes.
   it.each([
     { label: 'Open All tools', text: 'All tools' },
-    { label: 'Open Campaign work', text: 'Campaign work' },
   ])('draws "$text" at the largest size on the narrowest phone', ({ label, text }) => {
     host.window = { width: 320, height: 568, fontScale: 3.12 };
     const handle = control(render(), label);
@@ -542,18 +1050,18 @@ describe('Home drawer accessibility', () => {
     const labelStyle = flattenStyle(node!.props.style);
     const drawn = (labelStyle.fontSize as number) * node!.props.maxFontSizeMultiplier!;
     expect(drawn).toBe(21);
-    // Pill budget less its padding, chevron and gap: room for "W…" at 21pt.
+    // Pill budget less its padding, chevron and gap: room for "A…" at 21pt.
     const textBox = (style.maxWidth as number) - (style.paddingHorizontal as number) * 2 - 18 - (style.gap as number) - 1;
     expect(textBox).toBeGreaterThanOrEqual(drawn * 2);
   });
 
-  //  gate r1g1: Android draws siblings by elevation before zIndex,
+  //  Android draws siblings by elevation before zIndex,
   // and the moving sheet carries the level-3 elevation, so the handle layer
-  // must sit above it or both handles vanish under the sheet mid-motion.
-  it('keeps both handles above the moving sheet on Android', () => {
+  // must sit above it or the handle vanishes under the sheet mid-motion.
+  it('keeps the handle above the moving sheet on Android', () => {
     const tree = render();
     const columns = tree.filter(node => node.type === 'Animated.View' && flattenStyle(node.props.style).zIndex === 3);
-    expect(columns).toHaveLength(2);
+    expect(columns).toHaveLength(1);
     const sheet = tree.find(node => node.type === 'View' && flattenStyle(node.props.style).zIndex === 2 && 'transform' in flattenStyle(node.props.style));
     expect(sheet).toBeTruthy();
     // At rest the sheet casts nothing; once moving it takes level 3.
@@ -564,41 +1072,16 @@ describe('Home drawer accessibility', () => {
     }
   });
 
-  it('measures both labels again when the text size changes', () => {
+  it('measures the label again when the text size changes', () => {
     const keys = (fontScale: number) => {
       host.window = { width: 390, height: 844, fontScale };
       const tree = render();
-      return ['Open All tools', 'Open Campaign work'].map(label => elements(control(tree, label).props.children).find(node => node.type === 'Text')!.key);
+      return ['Open All tools'].map(label => elements(control(tree, label).props.children).find(node => node.type === 'Text')!.key);
     };
     const before = keys(1);
     expect(before[0]).toBe('font-scale-1000');
     expect(keys(1)).toEqual(before);
     expect(keys(3.12)).not.toEqual(before);
-  });
-
-  //: launched at the largest text size and lowered to the default, the
-  // Work drawer's '1 unread' badge and Messages card kept their launch frames.
-  // The drawer page sits outside Screen's relayout, so it carries its own.
-  it('mounts the Work drawer page again when the text size is lowered', () => {
-    const page = (fontScale: number) => {
-      host.window = { width: 390, height: 844, fontScale };
-      const drawerPage = render().find(node => typeof node.type === 'function' && node.type.name === 'DrawerPage');
-      if (!drawerPage) throw new Error('Missing DrawerPage');
-      const scroll = (drawerPage.type as (props: object) => Element)(drawerPage.props);
-      const [relayout, ...rest] = React.Children.toArray(scroll.props.children).filter(React.isValidElement) as Element[];
-      expect(rest).toHaveLength(0);
-      expect(relayout!.type).toBe(FontScaleRelayout);
-      const mounted = FontScaleRelayout(relayout!.props) as Element;
-      // The heading and the drawer's cards are all under the key.
-      expect(elements(mounted).some(node => typeof node.type === 'function' && node.type.name === 'Heading')).toBe(true);
-      return mounted.key;
-    };
-    const largest = page(3.571);
-    const lowered = page(1);
-    expect(lowered).toBe('font-scale-1000');
-    expect(lowered).not.toBe(largest);
-    expect(page(1)).toBe(lowered);
-    expect(page(3.571)).toBe(largest);
   });
 
   it.each(themeKeys.flatMap((key): [ThemeKey, boolean][] => [[key, false], [key, true]]))('paints the labels at 4.5:1 or more on the pill (%s, dark %s)', (key, dark) => {
@@ -618,15 +1101,15 @@ describe('Home drawer accessibility', () => {
 
   it.each([
     { action: 'openFeatures', label: 'Open All tools', drawerIndex: 0 },
-    { action: 'openWork', label: 'Open Campaign work', drawerIndex: 1 },
   ])('$action and its button open only the intended drawer and can return Home', ({ action, label, drawerIndex }) => {
     for (const via of ['action', 'button']) {
       const home = render();
       if (via === 'action') control(home, 'Home navigation').props.onAccessibilityAction!({ nativeEvent: { actionName: action } });
       else control(home, label).props.onPress!();
       const opened = render();
-      // The pinned drawer wrappers are the two root children after the action
-      // target unmounts. Assert exposed state, not an internal hook-slot value.
+      // The pinned drawer is the first root child after the action target
+      // unmounts, and the moving sheet the second. Assert exposed state, not
+      // an internal hook-slot value.
       const drawers = elements(opened[0]!.props.children).filter(node => node.props.importantForAccessibility === 'auto' && node.props.pointerEvents === 'auto');
       expect(drawers).toHaveLength(2); // selected drawer and Home's close target
       const rootChildren = React.Children.toArray(opened[0]!.props.children).filter(React.isValidElement) as Element[];
@@ -634,7 +1117,7 @@ describe('Home drawer accessibility', () => {
       expect(rootChildren[1 - drawerIndex]!.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants', pointerEvents: 'none' });
       expect(opened.some(node => node.props.accessibilityLabel === 'Home navigation')).toBe(false);
       const close = control(opened, 'Close drawer and return to Home');
-      expect(close.props.disabled).toBeFalsy();
+      expect(close.props.disabled).not.toBe(true);
       close.props.onPress!();
       expect(control(render(), 'Home navigation')).toBeDefined();
     }

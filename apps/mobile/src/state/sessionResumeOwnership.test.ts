@@ -15,7 +15,8 @@ import {
   resumeProtectedSession,
   SESSION_BOOTSTRAP_DEADLINE_MS,
 } from '../services/sessionResume';
-import { replacesAuthenticatedLineage, sessionIDFromAccessToken } from '../lib/sessionLineage';
+import { accessTokensShareSessionLineage, replacesAuthenticatedLineage, sessionIDFromAccessToken } from '../lib/sessionLineage';
+import { retireResumeDraftChapterSwitches } from '../lib/resumeDraftHolder';
 import { SESSION_UNAVAILABLE_ERROR } from '../lib/sessionUnavailableCopy';
 import { createResumeRefreshProvenance, createSignInCompletion } from '../lib/signInCompletion';
 
@@ -141,6 +142,7 @@ function harness(initial: Session) {
     globalSignOutIncompleteRef: { current: false },
     lastAuthenticatedUserIDRef: { current: null as string | null },
     lastAuthenticatedSessionIDRef: { current: null as string | null }, replacesAuthenticatedLineage,
+    accessTokensShareSessionLineage, retireResumeDraftChapterSwitches,
     blockedShareIsolation: { current: null }, shareIsolationBlocked: { current: false },
     previewStore: { current: {} },
     mobileConfig: { supabaseUrl: '' },
@@ -170,7 +172,7 @@ function harness(initial: Session) {
     setLocked: record('setLocked'), setPreviewHat: record('setPreviewHat'), setPreviewShellState: record('setPreviewShellState'),
     setPreviewDesk: record('setPreviewDesk'), setPreviewThreads: record('setPreviewThreads'), setWidgetLayouts: record('setWidgetLayouts'),
     setDashboard: record('setDashboard'), setMemberLanguage: record('setMemberLanguage'),
-    setChapterMemberships: record('setChapterMemberships'), setOrganizationStaffScope: record('setOrganizationStaffScope'),
+    setChapterMemberships: record('setChapterMemberships'), setOrganizationStaffScope: record('setOrganizationStaffScope'), setStaffScopeHold: record('setStaffScopeHold'),
     setDuesContext: record('setDuesContext'), setOfflineDraftsReady: record('setOfflineDraftsReady'),
     suspendOfflineAvailability: record('suspendOfflineAvailability'),
     liveChannelStore: { resetForSession: record('resetLiveChannels') },
@@ -298,7 +300,7 @@ describe('a superseded resume never acts on its replacement', () => {
     const late = h.resume(accountA);
     await vi.waitFor(() => expect(h.held).toHaveLength(1));
     // The resume never hides the retained diagnosis, so no later owner has to
-    // show it again when this attempt is superseded (gate round 2, Grok).
+    // show it again when this attempt is superseded.
     expect(h.effects).not.toContainEqual(['setSignOutErrorState', null]);
     expect(h.shownDiagnosis()).toBe('Sign out everywhere may be incomplete');
     const linked = session('member-a', 'a2', SID_A2);

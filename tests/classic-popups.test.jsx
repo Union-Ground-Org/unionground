@@ -144,12 +144,12 @@ describe("ActionToast in the classic shell", () => {
 
 const hats = [
   { key: "member", labelKey: "demo.hatMember" },
-  { key: "committee member", labelKey: "demo.hatSteward" },
-  { key: "campaign lead", labelKey: "demo.hatCoordinator" },
+  { key: "steward", labelKey: "demo.hatSteward" },
+  { key: "coordinator", labelKey: "demo.hatCoordinator" },
 ];
 
 function HatHost() {
-  const [active, setActive] = useState("committee member");
+  const [active, setActive] = useState("steward");
   return (
     <LanguageProvider lang="en">
       <DemoHatSelector options={hats} active={active} onChange={setActive} />
@@ -185,7 +185,7 @@ describe("menus (the collapsed desktop rail's hat menu)", () => {
           onNotifications={() => {}}
           onSwitchHat={() => {}}
           renderMode="desktop"
-          staffPlanes={[{ key: "committee member", labelKey: "demo.hatSteward", path: "/m/steward" }]}
+          staffPlanes={[{ key: "steward", labelKey: "demo.hatSteward", path: "/m/steward" }]}
           user={{ name: "Darnell Foster", initials: "DF", onProfile: () => {} }}
         />
       </LanguageProvider>,
@@ -212,7 +212,7 @@ function SheetHost() {
   const [open, setOpen] = useState(false);
   return (
     <LanguageProvider lang="en">
-      <button type="button" onClick={() => setOpen(true)}>Chapter</button>
+      <button type="button" onClick={() => setOpen(true)}>Campaign</button>
       {open ? (
         <ChapterSheet
           chapterName="Cedar Ridge Care Services"
@@ -227,7 +227,7 @@ function SheetHost() {
 }
 
 function openSheet() {
-  const opener = screen.getByRole("button", { name: "Chapter" });
+  const opener = screen.getByRole("button", { name: "Campaign" });
   opener.focus();
   fireEvent.click(opener);
   return opener;
@@ -241,7 +241,7 @@ describe("the phone sheet (ChapterSheet on the shared Dialog)", () => {
     await waitFor(() => expect(close).toHaveFocus());
     expect(document.body.style.overflow).toBe("hidden");
     const dialog = screen.getByRole("dialog");
-    const link = screen.getByRole("link", { name: /Campaign work/ });
+    const link = screen.getByRole("link", { name: "Tasks" });
     link.focus();
     fireEvent.keyDown(dialog, { key: "Tab" });
     expect(close).toHaveFocus();

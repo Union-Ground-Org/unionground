@@ -93,6 +93,8 @@ const ids = {
 // +5: 20261104110000 (#6944) holds a practised event delete for undo:
 // learning_held_member_events.organizer_id, the held RSVP and contact consent
 // user_id, and the held contact link organizer_id/participant_id.
+// +3: 20261206094910 (#12411) keeps a deleted event for restore:
+// member_event_archives.organizer_id/archived_by and the archived RSVP user_id.
 const EXPECTED_OWNERSHIP_IDENTITY_KEYS = reviewedOwnershipIdentityKeys(reviewedForeignKeys.foreign_keys);
 const EXPECTED_OWNERSHIP_IDENTITY_FKS = EXPECTED_OWNERSHIP_IDENTITY_KEYS.length;
 // +4: 20261003051000 adds chapter_leadership_claims.claimant_user_id/decided_by and
@@ -107,7 +109,10 @@ const EXPECTED_OWNERSHIP_IDENTITY_FKS = EXPECTED_OWNERSHIP_IDENTITY_KEYS.length;
 // (cascade): the demo seed's case-deadline proof lives exactly as long as its case.
 // +1 (29) since 20261123111000 (#9610 unit 2) reviewed demo_seed_step_deadline_writes_case_id_fkey
 // (cascade): the demo seed's step-deadline proof lives exactly as long as its case.
-const EXPECTED_TRANSITIVE_RESTRICTIVE_FK_REVIEWS = 29;
+// 29 before the December catch-up, plus two reviewed by 20261201175250: the demo
+// seed's receipts for its evidence files and the transient activity timestamp,
+// both removed with their case.
+const EXPECTED_TRANSITIVE_RESTRICTIVE_FK_REVIEWS = 31;
 
 // Independent of the SQL manifest rows: this verifier-owned map is the
 // mechanical bridge from every `canonical` classification to an actual v1
@@ -305,8 +310,37 @@ const CANONICAL_EXPORT_V1 = new Map([
 // a raw column to an `additional_domains` manifest row. Ordering is meaningful
 // because it is also the stable response-object key order.
 const SAFE_ADDITIONAL_V1 = new Map([
+  // #13238: subject's own organizing data,
+  // including archived entries; no writer identity or request metadata.
+  ["private.coordinator_people_current.member_id", ["list_id", "stage_id", "last_contact_at", "next_step", "next_step_recorded_at", "needs_follow_up", "updated_at"]],
+  ["private.coordinator_people_history.member_id", ["id", "list_id", "event_kind", "recorded_at", "next_step", "archived_at"]],
+  // current entries only, including after loss of admin organization membership.
+  ["private.platform_work_sessions.user_id", ["id", "entered_as", "work_day", "started_at", "ended_at", "typed_minutes", "note"]],
+  // #13235: which version of each Component Kit slot the person chose; a look, never a function.
+  ["private.member_kit_slot_choices.user_id", ["slot_id", "version_id", "updated_at", "home_glass", "home_motion_reset"]],
+  // #12620: which direct messages the caller archived or restored in their own view; no message text.
+  ["private.member_message_archive_states.viewer_id", ["message_id", "state", "changed_at"]],
+  // #13905: the sender's deliberate feedback and context, no other person's data.
+  ["private.app_feedback.sender_user_id", ["id", "body", "screen", "platform", "app_version", "device", "system", "browser", "language", "role", "union_name", "demo", "reply_allowed", "reply_name", "reply_email", "created_at", "read_at"]],
+  // #13762: only unexpired answers. No revision or aggregate.
+  ["private.weekly_response.author_id", ["period_id", "workload", "safety"]],
+  // #14450: a caller's own per-chapter 256 x 256 RGB raster, or a dismissal.
+  ["private.chapter_profile_photos.user_id", ["organization_id", "chapter_id", "pixels"]],
+  // #13573: the caller's own unsent message drafts, with their text; never a revision or reservation.
+  ["private.member_message_drafts.owner_id", ["place_kind", "place_id", "organization_id", "body", "created_at", "updated_at"]],
+  // #14375: the caller's own Pay and proof evidence log entries and file metadata.
+  ["public.member_evidence_log_entries.user_id", [
+    "id", "organization_id", "chapter_id", "entry_kind", "title", "notes", "occurred_at", "time_zone", "recorded_at",
+    "hours_worked", "work_date", "pay_offer_facility", "pay_offer_shift_date", "pay_offer_shift_start", "pay_offer_shift_end",
+    "pay_offer_role", "pay_offer_rate_cents", "pay_offer_currency", "pay_offer_agency", "witness_name", "witness_contact",
+    "shared_with_steward", "shared_at", "attached_case_id", "attached_at", "archived_at", "created_at", "updated_at",
+  ]],
+  ["public.member_evidence_log_files.user_id", ["id", "entry_id", "filename", "mime_type", "size_bytes", "confirmed_at", "created_at"]],
+  // #14376: the caller's explicitly chosen work filing state per case.
+  ["private.case_filing_states.user_id", ["case_id", "filing_state", "updated_at"]],
   // #8927: caller-only chapter layout; keys, array order and pins, no figures.
-  ["private.pulse_layouts.owner_id", ["owner_id", "organization_id", "chapter_id", "entries"]],
+  // #14614: each hat row also carries its website board and share mark; no figures.
+  ["private.pulse_layouts.owner_id", ["owner_id", "organization_id", "chapter_id", "hat", "entries", "board", "share_id", "shared_at"]],
   // #6676: only the caller's own expense/reimbursement and its recorded decision.
   ["private.chapter_financial_requests.subject_id", ["id", "organization_id", "chapter_id", "subject_id", "kind", "title", "description", "amount", "currency", "status", "decision_note", "revision", "created_at", "decided_at"]],
   // #6665 exports only the subject's own unit/committee membership and role
@@ -319,7 +353,8 @@ const SAFE_ADDITIONAL_V1 = new Map([
   // and when it started waiting; it names no other member.
   ["private.member_referral_payouts_waiting.referrer_user_id", ["award_key", "referrer_user_id", "waiting_since"]],
   ["private.organization_steward_unit_assignments.user_id", ["organization_id", "user_id", "role", "chapter_id", "unit_id", "legacy_chapter_coverage"]],
-  ["private.pulse_saved_charts.owner_id", ["id", "owner_id", "organization_id", "chapter_id", "title", "spec", "scope", "pinned", "home", "deleted_at", "created_at", "updated_at"]],
+  // #14480: the owner's own dated notes and monthly goal (never in chart downloads).
+  ["private.pulse_saved_charts.owner_id", ["id", "owner_id", "organization_id", "chapter_id", "title", "spec", "scope", "pinned", "home", "deleted_at", "created_at", "updated_at", "notes", "goal"]],
   ["public.chapter_channel_poll_votes.user_id", ["poll_id", "option_id", "user_id", "created_at", "updated_at"]],
   ["public.chapter_space_notification_settings.user_id", ["organization_id", "space_id", "user_id", "notification_level", "muted", "muted_until", "keywords", "updated_at"]],
   ["public.chapter_task_watchers.user_id", ["user_id", "task_id", "chapter_id", "created_at"]],
@@ -345,7 +380,7 @@ const SAFE_ADDITIONAL_V1 = new Map([
   ["public.member_learning_assignments.user_id", ["id", "session_id", "user_id", "chapter_id", "learning_kind", "activity_kind", "rung", "status", "responded_at", "completed_at", "verified_at", "created_at"]],
   ["public.member_emergency_checklists.member_user_id", ["id", "organization_id", "member_user_id", "scenario", "status", "completed_steps", "notes", "alerted_at", "resolved_at", "created_at", "updated_at"]],
   ["public.member_message_reactions.actor_id", ["id", "actor_id", "source_kind", "private_message_id", "channel_post_id", "task_message_id", "reaction", "created_at"]],
-  ["public.member_message_reminders.owner_id", ["id", "owner_id", "source_kind", "private_message_id", "channel_post_id", "task_message_id", "source_ref", "audience", "note", "title", "repeat_rule", "time_zone", "remind_at", "status", "snooze_count", "completed_at", "created_at", "delivered_at", "updated_at"]],
+  ["public.member_message_reminders.owner_id", ["id", "owner_id", "source_kind", "private_message_id", "channel_post_id", "task_message_id", "source_ref", "audience", "note", "title", "repeat_rule", "time_zone", "remind_at", "status", "snooze_count", "completed_at", "created_at", "delivered_at", "updated_at", "local_anchor", "occurrence"]],
   ["public.member_message_resources.added_by", ["id", "message_id", "document_id", "added_by", "created_at"]],
   ["public.member_membership_periods.user_id", ["id", "user_id", "chapter_id", "joined_on", "left_on", "date_precision", "status", "end_reason", "source_kind", "verified_at", "created_at"]],
   ["public.member_onboarding_steps.user_id", ["id", "membership_period_id", "user_id", "chapter_id", "step_key", "due_on", "status", "source_kind", "completed_at", "created_at"]],
@@ -357,7 +392,7 @@ const SAFE_ADDITIONAL_V1 = new Map([
   ["public.member_qa_votes.user_id", ["organization_id", "user_id", "question_id", "reply_id", "created_at"]],
   ["public.member_recognition_events.user_id", ["id", "user_id", "chapter_id", "recognition_kind", "source_kind", "source_label", "occurred_at", "verified_at", "created_at"]],
   ["public.member_report_preferences.user_id", ["user_id", "config", "updated_at"]],
-  ["public.member_reward_tier_attainment.user_id", ["user_id", "highest_tier", "attained_at", "updated_at"]],
+  ["public.member_reward_tier_attainment.user_id", ["user_id", "highest_tier", "attained_at", "updated_at", "organization_id"]],
   ["public.member_saved_messages.owner_id", ["id", "owner_id", "source_kind", "private_message_id", "channel_post_id", "task_message_id", "saved_at"]],
   ["public.member_weekly_question_promotions.user_id", ["question_id", "reward_grant_id", "organization_id", "chapter_id", "user_id", "promoted_at"]],
   ["public.member_weekly_question_supports.user_id", ["question_id", "user_id", "created_at"]],
@@ -370,8 +405,13 @@ const SAFE_ADDITIONAL_V1 = new Map([
   // 20261009000500: the steward's own private pre-filing reminder (title, date and the case it was attached to).
   // 20261030224501: the member's own seniority entry (with their question) and bids.
   ["private.chapter_seniority_entries.user_id", ["id", "organization_id", "chapter_id", "user_id", "seniority_date", "classification", "tie_break_note", "question_note", "question_status", "questioned_at", "answer_note", "answered_at", "created_at", "updated_at"]],
-  ["private.chapter_bid_entries.user_id", ["id", "window_id", "user_id", "choice", "award", "recorded_at", "awarded_at"]],
-  ["private.steward_private_reminders.owner_id", ["id", "owner_id", "organization_id", "title", "remind_on", "case_id", "attached_at", "created_at", "updated_at"]],
+  ["private.chapter_bid_entries.user_id", ["id", "window_id", "user_id", "choice", "award", "recorded_at", "awarded_at", "award_reason", "posted_award", "award_corrected_at"]],
+  ["private.steward_action_plans.author_id", ["id", "organization_id", "chapter_id", "title", "answers", "updated_at"]],
+  // #14666: each staff-only workplace issue that names the member, as title, date raised and status only.
+  ["private.chapter_workplace_issue_members.user_id", ["title", "raised_on", "status"]],
+  // #9491: every group the member is placed in.
+  ["private.organization_group_members.user_id", ["organization_id", "chapter_id", "group_id", "group_name", "group_kind", "created_at"]],
+  ["private.steward_private_reminders.owner_id", ["id", "owner_id", "organization_id", "title", "remind_on", "case_id", "attached_at", "created_at", "updated_at", "archived_at"]],
 ]);
 
 const UNSAFE_GENERIC_COLUMN = /(token|secret|password|object_name|bucket_id|provider|idempotency_key)/;

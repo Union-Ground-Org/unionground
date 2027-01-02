@@ -4,6 +4,7 @@ import { MESSAGE_REACTION_CHOICES } from "../features/messaging/reactions.js";
 import { REACTION_ARTWORK } from "../features/messaging/reactionArtwork.js";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { FlowValue } from "./FlowValue.jsx";
+import { prefersReducedMotion, subscribeReducedMotion } from "../lib/reducedMotion.js";
 
 function MessageReactionIcon({ kind, glyph }) {
   const art = REACTION_ARTWORK[kind];
@@ -20,18 +21,18 @@ function MessageReactionIcon({ kind, glyph }) {
 
 function ReactionButton({ entry, busy, onReact, showCount = false }) {
   const { t } = useLang();
+  const label = t(entry.labelKey);
   const button = useRef(null);
   const animation = useRef(null);
   const reduced = useRef(true);
   useEffect(() => {
-    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const update = () => {
-      reduced.current = media?.matches ?? true;
+      reduced.current = prefersReducedMotion({ fallback: true });
       if (reduced.current) animation.current?.cancel();
     };
     update();
-    media?.addEventListener?.("change", update);
-    return () => { media?.removeEventListener?.("change", update); animation.current?.cancel(); };
+    const stop = subscribeReducedMotion(update);
+    return () => { stop(); animation.current?.cancel(); };
   }, []);
   function animate(frames, duration) {
     animation.current?.cancel();
@@ -39,7 +40,7 @@ function ReactionButton({ entry, busy, onReact, showCount = false }) {
     animation.current = button.current.animate(frames, { duration, easing: "ease-out", fill: "forwards" });
   }
   return <BusyButton ref={button} type="button" className="message-reaction-button"
-    aria-label={showCount ? `${t(entry.labelKey)}: ${entry.count}` : t(entry.labelKey)}
+    aria-label={showCount ? `${label}: ${entry.count}` : label}
     aria-pressed={Boolean(entry.mine)} pending={busy}
     onPointerDown={() => animate([{ transform: "scale(1)" }, { transform: "scale(.85)" }], 80)}
     onPointerCancel={() => animation.current?.cancel()}
@@ -49,7 +50,7 @@ function ReactionButton({ entry, busy, onReact, showCount = false }) {
       onReact(entry.kind);
     }}>
     <MessageReactionIcon kind={entry.kind} glyph={entry.glyph} />
-    {!showCount && <span>{t(entry.labelKey)}</span>}
+    <span>{label}</span>
     {showCount && <> <span aria-hidden="true"><FlowValue value={entry.count} /></span></>}
   </BusyButton>;
 }

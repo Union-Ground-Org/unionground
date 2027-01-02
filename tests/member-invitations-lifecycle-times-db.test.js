@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 const MIGRATION = "20261103005000_member_invitations_lifecycle_times";
 const PREVIOUS = "20261022171700_roster_invitation_import";
@@ -31,7 +31,18 @@ describe("invitation lifecycle times (static)", () => {
     expect(list.replace(",\n        'acceptedAt', s.accepted_at,\n        'revokedAt', s.revoked_at", "")).toBe(previous);
     // REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171) later adds the
     // source and the sending member after these two times, and nothing else.
-    expect(stripComments(latestFnBody(LIST)).replace(/,\s*'source', s\.source,[\s\S]*?\) end(?=\n\s*\) order by)/u, "")).toBe(list);
+    // #12895 area 3 (20261206104180) then moves the read to the shared read
+    // admission and its lock-free chapter check; nothing else.
+    // #14661 (20261218279000) then re-emits it behind the manager read gate
+    // for an Advisor in reach (tests/advisor-grants-and-invitations-db.test.js);
+    // this chain stops at the #14087 body it replaced.
+    const latest = stripComments(fnBody(stripComments(loadMigrationSql("20261211154500_invitation_links_and_civic_archive_lock")), LIST))
+      .replace("perform private.lock_case_graph_read();", "perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);")
+      .replace("private.member_invitation_inviter_chapter_read()", "private.require_member_invitation_inviter_chapter()");
+    // #14087 exposes the existing predecessor ID without changing lifecycle times.
+    expect(latest).toContain("'replacesId', s.replaces_id");
+    expect(latest.replace(",\n        'replacesId', s.replaces_id", "")
+      .replace(/,\s*'source', s\.source,[\s\S]*?\) end(?=\n\s*\) order by)/u, "")).toBe(list);
   });
 
   it("keeps the browser grant to authenticated callers only", () => {

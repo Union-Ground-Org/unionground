@@ -8,7 +8,7 @@ import {
   type LearningLocale,
   type LearningPolicy,
 } from '../../lib/learningContentModel';
-import type { LearningContentApi, LearningListQuery } from '../../services/learningContent';
+import { LearningRequestError, type LearningContentApi, type LearningListQuery } from '../../services/learningContent';
 import {
   createLearningHomeController,
   createLearningLibraryController,
@@ -18,6 +18,8 @@ import {
   type LearningNextStore,
   type LearningScopeContext,
 } from './learningControllers';
+
+vi.mock('../../services/supabase', () => ({ createCapturedSessionRpcClient: vi.fn() }));
 
 const NOW = new Date(2026, 8, 29, 10, 0, 0).getTime();
 
@@ -256,12 +258,37 @@ describe('Home: delivery at render, Next and timers', () => {
 
   it('keeps the card when hiding fails', async () => {
     const fake = fakeApi({ items: () => [lesson(1)] });
-    fake.setHomeHidden.mockRejectedValueOnce(new Error('offline'));
+    fake.setHomeHidden.mockRejectedValueOnce(new LearningRequestError('forbidden', 'set_learning_home_hidden_refused', { cause: { code: '42501', message: 'denied' }, status: 403 }));
     const home = createLearningHomeController(context(fake.api));
     await home.refreshPolicy();
     await home.hide();
-    expect(home.getSnapshot()).toMatchObject({ hideError: true, status: 'ready' });
+    expect(home.getSnapshot()).toMatchObject({ hideError: 'hideError', status: 'ready' });
     home.dispose();
+  });
+
+  // #17272: no answer came, so what is stored is read before anything is said about it.
+  const lostAnswer = () => new LearningRequestError('network', 'set_learning_home_hidden_refused', { cause: { code: '', message: 'Network request failed' }, status: 0 });
+  it.each<['stored' | 'not stored' | 'unread']>([['stored'], ['not stored'], ['unread']])('reads Home again after a hide without an answer (%s)', async (fate) => {
+    let homeHidden = false; let unread = false;
+    const fake = fakeApi({ policy: () => { if (unread) throw new Error('offline'); return policy({ homeHidden }); }, items: () => [lesson(1)] });
+    const home = createLearningHomeController(context(fake.api));
+    await home.refreshPolicy();
+    fake.setHomeHidden.mockImplementationOnce(async () => { homeHidden = fate === 'stored'; unread = fate === 'unread'; throw lostAnswer(); });
+    await home.hide();
+    expect(home.getSnapshot()).toMatchObject(fate === 'stored' ? { status: 'hidden', hiddenJustNow: true, hideError: null, hiding: false }
+      : { status: 'ready', hiding: false, hideError: fate === 'unread' ? 'homeUnconfirmed' : 'homeUnchanged' });
+    home.dispose();
+  });
+  it.each<['stored' | 'not stored' | 'unread']>([['stored'], ['not stored'], ['unread']])('reads Home again after a restore without an answer (%s)', async (fate) => {
+    let homeHidden = true; let unread = false;
+    const fake = fakeApi({ policy: () => { if (unread) throw new Error('offline'); return policy({ homeHidden }); }, items: () => [lesson(2)] });
+    const library = createLearningLibraryController(context(fake.api));
+    await library.refreshPolicy();
+    fake.setHomeHidden.mockImplementationOnce(async () => { homeHidden = fate !== 'stored'; unread = fate === 'unread'; throw lostAnswer(); });
+    await library.restoreHome();
+    expect(library.getSnapshot()).toMatchObject(fate === 'stored' ? { restoredJustNow: true, restoreError: null, restoring: false }
+      : { restoredJustNow: false, restoring: false, restoreError: fate === 'unread' ? 'homeUnconfirmed' : 'homeUnchanged' });
+    library.dispose();
   });
 });
 

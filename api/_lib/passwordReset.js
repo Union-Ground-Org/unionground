@@ -1,6 +1,7 @@
-// Self-service password reset (REQ-UG-SELF-SERVICE-PASSWORD-RESET-20261006).
+import { languageForCopy, usDateLocale } from "./languageCopy.js";
+// Self-service password reset (REQ-UNIONGROUND-SELF-SERVICE-PASSWORD-RESET-20261006).
 //
-// Owner decision, October 8, 2026: "by a link to the verified email, with
+// "by a link to the verified email, with
 // two-step enforced on recovery and staff reissue kept as the fallback."
 //
 // GoTrue's single-use recovery token (minted by the admin generate_link API,
@@ -117,6 +118,19 @@ export function openResetState(key, state, nowMs = Date.now()) {
   return { accessToken: payload.a, userId: payload.u, factorId: payload.f, mode: payload.m };
 }
 
+// the reset link is built from INVITATION_APP_ORIGIN. A value
+// that is not a bare origin new URL can read made the link throw inside a send
+// that was already accepted; it now counts as missing configuration.
+const PROBE_RESET_TICKET = "t1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA";
+export function usableResetOrigin(appOrigin) {
+  try {
+    return Boolean(appOrigin) && new URL(appOrigin).origin === appOrigin
+      && Boolean(emailedAuthLink(appOrigin, "passwordReset", PROBE_RESET_TICKET));
+  } catch {
+    return false;
+  }
+}
+
 export function resetLink(appOrigin, ticket) {
   // A fragment never reaches a server log or a Referer header.
   return emailedAuthLink(appOrigin, "passwordReset", ticket);
@@ -143,7 +157,7 @@ const COPY = {
 
 // The same Eastern-time stamp the reissued-password email prints.
 function sentAtText(lang, sentAt) {
-  return sentAt.toLocaleString(lang === "es" ? "es-US" : "en-US", {
+  return sentAt.toLocaleString(usDateLocale(lang), {
     timeZone: "America/New_York", year: "numeric", month: "long", day: "numeric",
     hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
   });
@@ -156,7 +170,7 @@ function escapeHtml(value) {
 
 // Same audited dark-on-white text and ink-on-gold action as the signup email.
 export function passwordResetEmail(locale, link, sentAt = new Date(), messageReference = randomUUID()) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(COPY, locale);
   const copy = brandText(COPY[lang]);
   const time = sentAtText(lang, sentAt);
   const sent = copy.sent.replace("{time}", time);
@@ -186,7 +200,10 @@ export async function sendPasswordResetEmail({ resendKey, from, to, locale, link
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     return Boolean(response?.ok);
-  } catch {
-    return false;
+  } catch (error) {
+    // a send cut short by this helper's own time limit or by
+    // the caller's abort may still have reached the provider, so its outcome
+    // is unknown (null), not a refusal (false).
+    return timeout.aborted || signal?.aborted || error?.name === "TimeoutError" ? null : false;
   }
 }

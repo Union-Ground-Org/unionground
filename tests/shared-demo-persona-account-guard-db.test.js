@@ -4,11 +4,10 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
-// UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107 (gate r1s2/r2s2 on
-// #7375). The SAMPLE demo entry releases aal2 sessions for the seven shared
-// persona accounts in config/sample-backend.json, so their durable sign-in
-// state is guarded in the database itself: whatever path reaches Auth, a
-// persona's email, password, phone, factors,
+// UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107 (#7375).
+// The SAMPLE demo entry releases aal2 sessions for seven shared persona
+// accounts, so their durable sign-in state is guarded in the database itself:
+// whatever path reaches Auth, a persona's email, password, phone, factors,
 // passkeys and existence cannot change, while sign-in bookkeeping
 // still can. Every case runs inside one transaction that is rolled back.
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -78,7 +77,7 @@ live("shared demo persona account guard", () => {
     await refused("delete from auth.users where id = $1", [persona]);
   });
 
-  // Gate r3s2/r4s2 on #7375: address recovery and password reissue ban the
+  // #7375: address recovery and password reissue ban the
   // account first (ban_duration plus the recovery lock in one Auth update);
   // that first write is refused, so nothing commits before the refusal.
   it("refuses the recovery ban that address recovery and password reissue write first", async () => {
@@ -88,7 +87,7 @@ live("shared demo persona account guard", () => {
     await refused("update auth.users set banned_until = now() + interval '1 hour' where id = $1", [persona]);
   });
 
-  // Gate r3s1/r4s1 on #7375: no recovery code can be generated or claimed for
+  // #7375: no recovery code can be generated or claimed for
   // a persona, so MFA recovery never reaches the service-role preparation
   // that installs its account-wide lock.
   it("refuses generating or claiming a persona recovery code", async () => {

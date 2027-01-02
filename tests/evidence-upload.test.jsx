@@ -1,3 +1,4 @@
+import { catalogue } from "../src/lib/i18n.js";
 // @vitest-environment jsdom
 //
 // REQ-UG-EVIDENCE-UPLOAD-NAMES-PREVIEWS-20260928.
@@ -13,6 +14,7 @@
 // 10485760 bytes exactly, the post-conversion extension allowlist, and HEIC
 // conversion BEFORE naming and validation.
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+import { demoDocumentPracticeCases } from "./helpers/demoDocumentPractice.js";
 import { afterRenderingUpdate, enableFocusFixup } from "./helpers/focusFixup.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,6 +23,7 @@ import { useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidenceUpload } from "../src/components/EvidenceUpload.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { EvidenceUploadPracticeContext } from "../src/lib/evidenceUploadPractice.js";
 import {
   EVIDENCE_UPLOAD_ACCEPT,
   EVIDENCE_UPLOAD_COPY,
@@ -39,6 +42,9 @@ import {
   uploadPreviewKind,
   validatePreparedUpload,
 } from "../src/lib/evidenceUpload.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const en = (key, vars) => evidenceUploadText("en", key, vars);
 const es = (key, vars) => evidenceUploadText("es", key, vars);
@@ -96,7 +102,80 @@ function renderPanel(props = {}, lang = "en") {
 // panel and a staged one, so one regex reaches it in both states.
 const picker = () => screen.getByLabelText(/Choose a/);
 const nameField = () => screen.getByLabelText(en("evidenceUpload.nameLabel"));
-const status = () => screen.getByRole("status");
+// The stage line is there, empty, before it has anything to say.
+const status = () => document.querySelector('.evidence-upload__stage[aria-live="polite"]');
+
+it("discards staged evidence and completion feedback between demo identities", async () => {
+  const onUpload = vi.fn();
+  const inVisit = (identity) => (
+    <LanguageProvider lang="en">
+      <EvidenceUploadPracticeContext.Provider value={identity}>
+        <EvidenceUpload onUpload={onUpload} />
+      </EvidenceUploadPracticeContext.Provider>
+    </LanguageProvider>
+  );
+  const withNextControl = (identity) => <>{inVisit(identity)}<button type="button">Next control</button></>;
+  const view = render(withNextControl("member"));
+  const selectPhoto = () => fireEvent.change(picker(), { target: { files: [fileOf("practice.png", { type: "image/png" })] } });
+  selectPhoto();
+  await screen.findByRole("button", { name: "Upload" });
+  view.rerender(withNextControl("coordinator"));
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:evidence-preview");
+
+  selectPhoto();
+  const confirm = await screen.findByRole("button", { name: "Upload" });
+  const next = screen.getByRole("button", { name: "Next control" });
+  next.focus();
+  fireEvent.click(confirm);
+  expect(await screen.findByText("Practice complete. The demo did not keep your file.")).toBeInTheDocument();
+  expect(next).toHaveFocus();
+  expect(onUpload).not.toHaveBeenCalled();
+  view.rerender(withNextControl("member"));
+  expect(status()).toBeEmptyDOMElement();
+});
+
+it.each(demoDocumentPracticeCases)("returns focus to the picker after practicing an attachment in %s", async (lang, notice) => {
+  const text = lang === "es" ? es : en;
+  const onUpload = vi.fn();
+  render(<LanguageProvider lang={lang}><EvidenceUploadPracticeContext.Provider value="member">
+    <EvidenceUpload onUpload={onUpload} />
+  </EvidenceUploadPracticeContext.Provider></LanguageProvider>);
+  const input = screen.getByLabelText(text("evidenceUpload.choose"));
+  fireEvent.change(input, { target: { files: [fileOf("practice.pdf", { type: "application/pdf" })] } });
+  const upload = await screen.findByRole("button", { name: text("evidenceUpload.upload") });
+  upload.focus();
+  fireEvent.click(upload);
+
+  expect(await screen.findByText(notice)).toHaveAttribute("aria-live", "polite");
+  expect(upload).not.toBeInTheDocument();
+  expect(input).toHaveFocus();
+  expect(onUpload).not.toHaveBeenCalled();
+});
+
+it.each(demoDocumentPracticeCases)("discards a staged attachment and shows the practice refusal in %s", async (lang, notice) => {
+  const text = lang === "es" ? es : en;
+  const raw = "raw upload refusal";
+  const onUpload = vi.fn().mockRejectedValueOnce(Object.assign(new Error(raw), {
+    code: "42501", hint: "shared-demo-practice-only",
+  }));
+  renderPanel({ onUpload }, lang);
+  const file = fileOf("practice.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText(text("evidenceUpload.choose")), { target: { files: [file] } });
+  const upload = await screen.findByRole("button", { name: text("evidenceUpload.upload") });
+  expect(screen.getByLabelText(text("evidenceUpload.nameLabel"))).toHaveValue("practice");
+  fireEvent.click(upload);
+
+  await waitFor(() => expect(onUpload).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: file.name }), expect.objectContaining({ onPhase: expect.any(Function) }),
+  ));
+  expect(await screen.findByText(notice)).toHaveAttribute("aria-live", "polite");
+  expect(screen.queryByText(raw)).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(text("evidenceUpload.nameLabel"))).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: text("evidenceUpload.upload") })).not.toBeInTheDocument();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:evidence-preview");
+});
 
 async function stage(file) {
   fireEvent.change(picker(), { target: { files: [file] } });
@@ -219,6 +298,12 @@ describe("evidence upload refusals", () => {
     expect(uploadErrorToken(new TypeError("Failed to fetch"))).toBe("unavailable");
     expect(uploadErrorToken({ privateFileCode: "toString" })).toBe("unavailable");
     expect(uploadErrorToken(undefined)).toBe("unavailable");
+    // #13116: a form at its 60-file bound points to its archived files; the
+    // 20-file bound and other refusals keep the retryable sentence.
+    expect(uploadErrorToken({ code: "22023", message: "Attach form file: attachment limit reached (max 60 including archived files)" })).toBe("archivedLimit");
+    expect(uploadErrorToken({ code: "22023", message: "Attach form file: attachment limit reached (max 20)" })).toBe("unavailable");
+    expect(uploadErrorToken({ code: "42501", message: "attachment limit reached (max 60 including archived files)" })).toBe("unavailable");
+    expect(uploadErrorIsPermanent("archivedLimit")).toBe(false);
     for (const token of ["rejected", "unsupportedFormat", "tooLarge", "unsupportedExtension", "empty", "invalidSize"]) {
       expect(uploadErrorIsPermanent(token)).toBe(true);
     }
@@ -327,6 +412,23 @@ describe("EvidenceUpload panel", () => {
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
     expect(onUpload.mock.calls[1][0]).toBe(onUpload.mock.calls[0][0]);
     expect(onUpload.mock.calls[1][0].name).toBe("Evidence title.pdf");
+  });
+
+  it("preserves the selected file but starts a fresh upload after its previous registration expires", async () => {
+    const resume = vi.fn().mockRejectedValue(Object.assign(new Error("expired"), { code: "expired" }));
+    const onUpload = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("confirmation lost"), { retryUpload: resume }))
+      .mockImplementationOnce((_file, options) => options.retryUpload(options.onPhase))
+      .mockResolvedValueOnce({ id: "replacement-file" });
+    renderPanel({ onUpload });
+    await stage(fileOf("original.pdf", { type: "application/pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: en("evidenceUpload.upload") }));
+    fireEvent.click(await screen.findByRole("button", { name: en("evidenceUpload.reconcile") }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This upload expired; upload the file again.");
+    fireEvent.click(screen.getByRole("button", { name: en("evidenceUpload.retry") }));
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(3));
+    expect(onUpload.mock.calls[2][0].name).toBe("original.pdf");
+    expect(onUpload.mock.calls[2][1].retryUpload).toBeUndefined();
   });
 
   it("states the formats, the ceiling, the conversion caveat and the server check before anything is picked", () => {
@@ -578,7 +680,7 @@ describe("EvidenceUpload panel", () => {
     await act(async () => { gate.resolve({ id: "file-late" }); });
   });
 
-  // Record 8435 (review P1 of #8887): the lock is the entity's. Leaving the case
+  // Record 8435 (#8887): the lock is the entity's. Leaving the case
   // and coming back while its upload still runs refuses a second upload to it.
   it("refuses a second upload to a case the panel left and came back to while its upload runs", async () => {
     const gate = deferred();
@@ -729,7 +831,7 @@ describe("EvidenceUpload panel", () => {
     expect(screen.getByText(es("evidenceUpload.inspection"))).toBeInTheDocument();
     const input = screen.getByLabelText(es("evidenceUpload.choose"));
     fireEvent.change(input, { target: { files: [fileOf("recibo.pdf", { type: "application/pdf" })] } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(es("evidenceUpload.stage.staged")));
+    await waitFor(() => expect(screen.getByText(SPOKEN)).toHaveTextContent(es("evidenceUpload.stage.staged")));
     expect(screen.getByLabelText(es("evidenceUpload.nameLabel"))).toHaveValue("recibo");
     fireEvent.click(screen.getByRole("button", { name: es("evidenceUpload.upload") }));
     expect(await screen.findByRole("alert")).toHaveTextContent(es("evidenceUpload.error.pendingCheck"));
@@ -745,6 +847,48 @@ describe("EvidenceUpload panel", () => {
     fireEvent.click(screen.getByRole("button", { name: en("evidenceUpload.upload") }));
     await waitFor(() => expect(props.onUpload).toHaveBeenCalledTimes(1));
     expect(props.onUpload.mock.calls[0][0].name).toBe("evidence.txt");
+  });
+});
+
+describe("EvidenceUpload lets go of a host's lock before its button is on screen (#15526)", () => {
+  // The task modal, the case files and the intake lock their own controls, this
+  // panel's `disabled` included, from onBusyChange. The page is read the moment
+  // it changes: a button shown while the host still holds the lock for work that
+  // has ended ignores the press, with nothing said.
+  function lockingHost(onUpload) {
+    function Host() {
+      const [busy, setBusy] = useState(false);
+      return <LanguageProvider lang="en"><EvidenceUpload label="Attach" onUpload={onUpload} disabled={busy} onBusyChange={setBusy} /></LanguageProvider>;
+    }
+    render(<Host />);
+  }
+  function lockWhenShown(name) {
+    let seen = null;
+    const read = () => {
+      const button = screen.queryByRole("button", { name });
+      if (button && !seen) seen = { locked: button.getAttribute("aria-disabled") === "true" };
+    };
+    const observer = new MutationObserver(read);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    return { read: () => seen, stop: () => observer.disconnect() };
+  }
+
+  it("shows Upload ready to press once the picked file is staged, and Try again once an upload fails", async () => {
+    const onUpload = vi.fn().mockRejectedValueOnce(new Error("dropped")).mockResolvedValue({});
+    lockingHost(onUpload);
+    const uploadShown = lockWhenShown(en("evidenceUpload.upload"));
+    fireEvent.change(screen.getByLabelText("Attach"), { target: { files: [fileOf("notes.txt", { type: "text/plain" })] } });
+    const upload = await screen.findByRole("button", { name: en("evidenceUpload.upload") });
+    uploadShown.stop();
+    expect(uploadShown.read()).toEqual({ locked: false });
+
+    const retryShown = lockWhenShown(en("evidenceUpload.retry"));
+    fireEvent.click(upload);
+    const retry = await screen.findByRole("button", { name: en("evidenceUpload.retry") });
+    retryShown.stop();
+    expect(retryShown.read()).toEqual({ locked: false });
+    fireEvent.click(retry);
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(2));
   });
 });
 

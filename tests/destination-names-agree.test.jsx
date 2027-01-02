@@ -16,6 +16,28 @@ import { LanguageProvider, organizationTranslator } from "../src/lib/LanguageCon
 import { demoData } from "../src/data/demoData.js";
 import { openCommandPalette } from "../src/lib/commandPalette.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
+import { screen, within } from "@testing-library/react";
+
+function stubWidth(width = 1680) {
+  window.matchMedia = vi.fn().mockImplementation((query) => {
+    const min = query.match(/min-width:\s*(\d+)px/)?.[1];
+    const max = query.match(/max-width:\s*(\d+)px/)?.[1];
+    return {
+      matches: (min === "768" || min === "1024") && width >= Number(min) && (max == null || width <= Number(max)),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    };
+  });
+}
+function renderHome(hat, lang, shell = null) {
+  if (lang === "es") window.localStorage.setItem("unionground-lang", "es");
+  primeDemoHat(hat);
+  window.history.replaceState({}, "", shell ? `/m?demo=1&shell=${shell}` : "/m?demo=1");
+  render(<App />);
+}
 
 // Rows whose page heading is not the place's name, each with why.
 const LISTED_REASONS = {
@@ -36,6 +58,9 @@ const LISTED_REASONS = {
   // The fixture draws no Requests panel, so this row falls back to Settings
   // here; on the demo the page is headed Requests (audit finding A-33).
   "/m/settings/requests": "fixture has no Requests panel",
+  // Rows that open The record at one of its parts; the page keeps its own name.
+  "/m/organize/record?part=roles": "a part of The record",
+  "/m/organize/record?part=budget": "a part of The record",
 };
 
 // The pages this record's units renamed. Each keeps exactly one h1, and
@@ -48,7 +73,7 @@ const CHANGED_PAGES = new Set([
 // Palette rows that are not desktop rail rows today, each with why. The
 // Events, Appointments and Find my steward rows are B-36, a later unit.
 const PALETTE_ONLY = new Set([
-  "Events", "Eventos", "One-on-ones", "Reuniones individuales",
+  "Meetings", "Reuniones", "One-on-ones", "Reuniones individuales",
   "Find my committee contact", "Encontrar mi contacto del comité",
   "Union Ground Guide", "Guía de Union Ground",
 ]);
@@ -156,23 +181,6 @@ async function walk(hat, lang) {
   return { rows, mismatches };
 }
 
-describe("one name per place: rail, page heading and tab (#9527)", () => {
-  it.each([
-    ["member", "en"], ["member", "es"],
-    ["steward", "en"], ["steward", "es"],
-    ["coordinator", "en"], ["coordinator", "es"],
-    ["advisor", "en"], ["advisor", "es"],
-    ["admin", "en"], ["admin", "es"],
-    ["vp", "en"], ["vp", "es"],
-  ])("%s hat in %s", async (hat, lang) => {
-    const { rows, mismatches } = await walk(hat, lang);
-    expect(rows.length).toBeGreaterThan(5);
-    if (hat === "member") expect(rows).toContainEqual({ href: "/m/guide", label: catalogue[lang]["nav.siteGuide"] });
-    if (hat === "steward" || hat === "coordinator") expect(rows).toContainEqual({ href: "/m/coordination", label: catalogue[lang]["nav.coordination"] });
-    expect(mismatches).toEqual([]);
-  }, 120000);
-});
-
 describe("an organization's rename names the page as well as the rail (#9527)", () => {
   it.each([
     ["member", { "nav.myCases": "/m/cases", "nav.knowRights": "/m/rights", "nav.messages": "/m/messages", "nav.myChapter": "/m/organize/organize", "nav.settings": "/m/settings" }],
@@ -223,6 +231,21 @@ describe("the command palette uses the rail's names (#9527, B-32)", () => {
     expect(stray).toEqual([]);
     expect(rows).toContain(lang === "es" ? "Votaciones" : "Voting");
   }, 60000);
+
+  it("opens the steward roster from the desktop command palette", async () => {
+    await open("member", "en");
+    await visit("/m/voting");
+    await act(async () => { openCommandPalette(); });
+    const shortcut = await waitFor(() => {
+      const row = [...document.querySelectorAll(".command-palette__option")].find((item) => item.textContent.includes("Find my committee contact"));
+      expect(row).toBeInTheDocument();
+      return row;
+    });
+    fireEvent.click(shortcut);
+    expect(window.location.pathname + window.location.hash).toBe("/m#find-steward");
+    await waitFor(() => expect(document.getElementById("find-steward")).toHaveFocus());
+    expect(railLinks().find((link) => link.getAttribute("href") === "/m")).toHaveAttribute("aria-current", "page");
+  });
 });
 
 describe("the command palette uses distinct rail glyphs (#9565)", () => {
@@ -268,3 +291,71 @@ describe("the Alt Now ballot list is named for its ballots, not the Voting place
       .toBe(true);
   });
 });
+
+describe("the phone Worker tools shortcut uses the Voting page's name (#9527)", () => {
+  it.each([
+    ["en", "Voting", "ballots & receipts"],
+    ["es", "Votaciones", "votos y comprobantes"],
+  ])("opens Voting under the same name in %s", async (lang, name, description) => {
+    window.matchMedia.mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    if (lang === "es") window.localStorage.setItem("unionground-lang", "es");
+    primeDemoHat("member");
+    window.history.replaceState({}, "", "/m/settings/shortcuts?demo=1");
+    render(<App />);
+
+    const main = within(screen.getByRole("main"));
+    const shortcut = (await main.findByText(description, { timeout: 8000 })).closest("button");
+    expect(shortcut).toHaveAccessibleName(new RegExp(`^${name}\\s*${description}$`));
+    fireEvent.click(shortcut);
+    await main.findByRole("heading", { level: 1, name }, { timeout: 8000 });
+    expect(window.location.pathname).toBe("/m/voting");
+    await waitFor(() => expect(document.title.startsWith(`${name} · `)).toBe(true));
+  });
+});
+
+describe("the narrow web quick tab names the inbox for the hat worn (#9527)", () => {
+  it.each([
+    ["steward", "en", "Messages", false],
+    ["steward", "es", "Mensajes", false],
+    ["steward", "en", "Staff inbox", true],
+    ["member", "en", "Messages", false],
+    ["member", "es", "Mensajes", false],
+  ])("opens %s in %s as %s", async (hat, lang, name, renamed) => {
+    if (renamed) fixtureOverrides().labelOverrides = { ...savedOverrides, ...RENAMES };
+    stubWidth(390);
+    renderHome(hat, lang, "alt");
+
+    const tab = await waitFor(() => {
+      const link = document.querySelector('#ug-tabbar a[href="/m/messages"]');
+      expect(link).toBeInTheDocument();
+      return link;
+    });
+    expect(tab).toHaveAccessibleName(new RegExp(`^${name}(?:,|$)`));
+    fireEvent.click(tab);
+    await within(screen.getByRole("main")).findByRole("heading", { level: 1, name }, { timeout: 8000 });
+    expect(window.location.pathname).toBe("/m/messages");
+    expect(tab).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(document.title.startsWith(`${name} · `)).toBe(true));
+  });
+});
+  it.each([
+    ["member", "en"], ["member", "es"],
+    ["steward", "en"], ["steward", "es"],
+    ["coordinator", "en"], ["coordinator", "es"],
+    ["advisor", "en"], ["advisor", "es"],
+    ["admin", "en"], ["admin", "es"],
+    ["vp", "en"], ["vp", "es"],
+  ])("%s hat in %s", async (hat, lang) => {
+    const { rows, mismatches } = await walk(hat, lang);
+    expect(rows.length).toBeGreaterThan(5);
+    if (hat === "member") expect(rows).toContainEqual({ href: "/m/guide", label: catalogue[lang]["nav.siteGuide"] });
+    if (hat === "steward" || hat === "coordinator") expect(rows).toContainEqual({ href: "/m/coordination", label: catalogue[lang]["nav.coordination"] });
+    expect(mismatches).toEqual([]);
+  }, 120000);

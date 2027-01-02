@@ -58,7 +58,7 @@ export const LOW_DATA_REASONS = Object.freeze({
   offline: 'Auto turned low data on: this phone reports no usable connection.',
   constrained: 'Auto turned low data on: this phone is set to save data.',
   expensive: 'Auto turned low data on: this connection is metered.',
-  unrestricted: 'Auto left low data off: this connection is unmetered and unrestricted.',
+  unrestricted: 'Auto is using data normally: this connection is not metered.',
 } as const);
 
 export type LowDataReason = (typeof LOW_DATA_REASONS)[keyof typeof LOW_DATA_REASONS];

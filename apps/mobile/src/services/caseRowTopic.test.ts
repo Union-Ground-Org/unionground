@@ -1,6 +1,7 @@
 import { getSupabaseClient as businessTestClient } from './supabase';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 const businessWriter = stubSessionWriter(() => businessTestClient());
+import { businessRpcProvenance } from './businessWriters';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadCaseRowTopic, loadChapterCaseRowTopic, parseCaseRowTopic, parseChapterCaseRowTopic, saveCaseRowTopic, saveChapterCaseRowTopic } from './caseRowTopic';
 
@@ -27,6 +28,16 @@ describe('case-row topic switches', () => {
     backend.rpc.mockResolvedValueOnce({ data: { updated: true }, error: null });
     await saveCaseRowTopic(businessWriter, 'c1', true);
     expect(backend.rpc).toHaveBeenLastCalledWith('set_case_row_topic', { p_case: 'c1', p_shown: true });
+  });
+
+  it.each<[string, typeof saveCaseRowTopic, number]>([
+    ['campaign refusal', saveChapterCaseRowTopic, 403],
+    ['issue gateway error', saveCaseRowTopic, 502],
+  ])('keeps the response status for a failed topic write (%s)', async (_failure, save, status) => {
+    const error = { code: '42501', message: 'Request failed', details: null, hint: null };
+    backend.rpc.mockResolvedValueOnce({ data: null, error, status });
+    await expect(save(businessWriter, 'target', true)).rejects.toBe(error);
+    expect(businessRpcProvenance(error)).toEqual({ httpStatus: status, postgrestShape: true });
   });
 
   it('refuses unverified answers, server refusals and a missing backend', async () => {

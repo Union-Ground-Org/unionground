@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 
 import { sessionRequiresTotp } from '../lib/authPolicy';
+import { isSecondStepNeeded } from '../lib/readRefusal';
 import { accessTokensShareSessionLineage } from '../lib/sessionLineage';
 import { tagSignOutProvenance } from './signOutFailure';
 import type { BackendReachability } from './backendReachability';
@@ -616,6 +617,7 @@ export async function resumeProtectedSession(
   options.prepareSession(session);
   if (!owns()) return 'stale';
   let bootstrapped = false;
+  let secondStep = false;
   try {
     bootstrapped = await withinDeadline(
       options.bootstrap(session, owns).then(() => true),
@@ -629,8 +631,11 @@ export async function resumeProtectedSession(
         if (stillCurrent()) options.bootstrapTimedOut?.();
       },
     );
-  } catch {
+  } catch (error) {
     // A rejected bootstrap takes the same fail-closed path as its deadline.
+    // It can also learn what Auth does not know: that the organization now asks
+    // for a second step. Retrying would fail the same way, so the code is asked for.
+    secondStep = isSecondStepNeeded(error);
   } finally {
     bootstrapOpen = false;
   }
@@ -640,9 +645,10 @@ export async function resumeProtectedSession(
     // member language) before a sibling RLS query rejects. Re-clear that
     // partial result before exposing the fail-closed retry surface.
     options.clearProtectedState();
-    options.unavailable('assurance');
+    if (secondStep) options.mfaRequired(session);
+    else options.unavailable('assurance');
     finish();
-    return 'unavailable';
+    return secondStep ? 'mfaRequired' : 'unavailable';
   }
   options.authenticated(session);
   finish();

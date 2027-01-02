@@ -79,7 +79,8 @@ describe("admin desk optional Compass deadline", () => {
         () => Promise.resolve(stage === "probe" ? failure : operator),
         () => Promise.resolve(failure),
       );
-      await expect(loadAdminDesk(client)).rejects.toMatchObject({ name: "MemberApiError" });
+      // The desk drops what it read before on this status, whatever the code (#15812).
+      await expect(loadAdminDesk(client)).rejects.toMatchObject({ name: "MemberApiError", status: 401 });
       if (stage === "probe") expect(client.rpc).not.toHaveBeenCalledWith("get_compass_ai_governance");
     }
   });

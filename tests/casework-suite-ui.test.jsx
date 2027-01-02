@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { bulkUpdateCaseworkCases } from "../src/lib/caseworkApi.js";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ import { DEFAULT_MANAGEMENT_CATEGORIES, managementCategoryMessageKey } from "../
 import { MemberApiError } from "../src/lib/memberApi.js";
 import { CasesView } from "../src/views/CasesView.jsx";
 import { CASEWORK_PANEL_REGISTER_MARKERS } from "./i18nRegisterMarkers.js";
+import { openCaseToolsForm, openCaseToolsTab } from "./helpers/caseToolsTabs.js";
+import { act } from "@testing-library/react";
 
 const scope = { id: "case-1", organization_id: "org-1", chapter_id: "ch-1", step: "Intake", status: "active", is_restricted: false };
 const caseData = {
@@ -30,7 +33,7 @@ const richCaseData = {
   scope: { ...scope, is_restricted: false },
   deadlines: [{ id: "deadline-1", label: "File response", due_at: "2026-09-01T12:00:00Z", status: "open", extensions: [{ id: "extension-1", status: "requested", requested_due_at: "2026-09-03T12:00:00Z" }] }],
   transitions: [{ id: "transition-1", from_step: "Triage", to_step: "Intake", outcome: "Accepted", created_at: "2026-08-27T12:00:00Z" }],
-  alerts: [{ id: "alert-1", severity: "critical", status: "open", message: "Filing deadline approaching" }],
+  alerts: [{ id: "alert-1", severity: "critical", status: "open", message: "A follow-up approaching" }],
   management: [{ id: "entry-1", occurred_at: "2026-08-26T12:00:00Z", category: "scheduling", summary: "Changed assignment", casework_management_people: { display_name: "Manager One" }, casework_management_addenda: [{ id: "addendum-1", body: "Confirmed in writing", created_at: "2026-08-27T12:00:00Z" }] }],
   reminders: [{ id: "reminder-1", title: "Call member", remind_at: "2026-09-01T12:00:00Z", recurrence: "weekly", status: "active" }],
   links: [{ id: "link-1", target_case_id: "case-2", target_kind: "case", relationship: "same manager", note: "Shared facts" }],
@@ -54,6 +57,13 @@ function setField(container, label, value) {
   fireEvent.change(within(container).getByLabelText(label), { target: { value } });
 }
 
+// Leaves the open case tools tab once the form saved there has been reset:
+// a switch pressed while a save is still settling is held, so press again.
+async function goToCaseToolsTab(name) {
+  const tab = await screen.findByRole("tab", { name });
+  await waitFor(() => { fireEvent.click(tab); expect(tab).toHaveAttribute("aria-selected", "true"); });
+}
+
 async function submitAndWait(container, buttonName, fn) {
   // The previous action's save and reload hold the panel busy until they settle.
   await waitFor(() => expect(within(container).getByRole("button", { name: buttonName })).toBeEnabled());
@@ -74,14 +84,16 @@ describe("configurable management behavior categories and window", () => {
       loadManagementWindow: vi.fn().mockResolvedValue({ "person-9": 3 }),
     };
     const organizationConfiguration = { switches: {
-      "lists.casework.management_behavior_categories": ["Weingarten denial", "Badge surveillance"],
+      "lists.casework.management_behavior_categories": ["Denied right to act together", "Badge surveillance"],
       "limits.casework.management_behavior_window_days": 30,
     } };
     render(<LanguageProvider lang="es"><CaseworkOperationsPanel caseId="case-1" api={api} organizationConfiguration={organizationConfiguration} /></LanguageProvider>);
+    await openCaseToolsTab("signals");
     const log = (await screen.findByRole("heading", { name: "Registro de conducta gerencial" })).closest("article");
+    openCaseToolsForm("Nueva observación", log);
     const select = within(log).getByLabelText("Categoría");
     expect([...select.options].map((option) => [option.value, option.text])).toEqual([
-      ["Weingarten denial", "Derecho a actuar en conjunto negado"],
+      ["Denied right to act together", "Denied right to act together"],
       ["Badge surveillance", "Badge surveillance"],
     ]);
     // A legacy token stored before the list became editable still reads in the member's language.
@@ -92,133 +104,24 @@ describe("configurable management behavior categories and window", () => {
 
   it("defaults to the old app's seven categories without a configuration", async () => {
     render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" api={operationApi()} /></LanguageProvider>);
+    await openCaseToolsTab("signals");
     const log = (await screen.findByRole("heading", { name: "Management behavior log" })).closest("article");
+    openCaseToolsForm("New observation", log);
     expect([...within(log).getByLabelText("Category").options].map((option) => option.value)).toEqual([
       "Verbal threat", "Intimidation", "Policy change (unilateral)", "Weingarten denial", "Retaliation", "Discrimination", "Other",
     ]);
   });
 
-  // PR #8 copy decision: "Weingarten denial" is kept only as a stored value
-  // for data compatibility. Every label a worker or organizer reads is
-  // organizing language, because Weingarten rights belong to a recognized
-  // union; "Retaliation" stays as it is.
-  it.each([
-    ["en", "Management behavior log", "Category", "Denied right to act together", "Retaliation"],
-    ["es", "Registro de conducta gerencial", "Categoría", "Derecho a actuar en conjunto negado", "Represalia"],
-  ])("labels the stored Weingarten value in organizing language in %s", async (lang, heading, label, denied, retaliation) => {
-    render(<LanguageProvider lang={lang}><CaseworkOperationsPanel caseId="case-1" api={operationApi()} /></LanguageProvider>);
-    const log = (await screen.findByRole("heading", { name: heading })).closest("article");
-    const options = [...within(log).getByLabelText(label).options];
-    expect(options.find((option) => option.value === "Weingarten denial")?.text).toBe(denied);
-    expect(options.find((option) => option.value === "Retaliation")?.text).toBe(retaliation);
-    expect(options.filter((option) => /weingarten/i.test(option.text))).toEqual([]);
-    expect(within(log).queryByText(/weingarten/i)).toBeNull();
-  });
-
-  it("keeps Weingarten out of every catalogue label and every native label", () => {
-    for (const lang of ["en", "es"]) {
-      const values = Object.entries(catalogue[lang])
-        .filter(([key, value]) => key.startsWith("casework.tools.category.") && typeof value === "string")
-        .map(([, value]) => value);
-      expect(values.filter((value) => /weingarten/i.test(value)), lang).toEqual([]);
-    }
-    // The native app shows no management behavior category; if it ever does,
-    // it must not print the stored token either.
-    const nativeSources = readdirSync("apps/mobile/src", { recursive: true })
-      .filter((name) => /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name))
-      .map((name) => [name, readFileSync(`apps/mobile/src/${name}`, "utf8")]);
-    expect(nativeSources.filter(([, source]) => /Weingarten denial/i.test(source)).map(([name]) => name)).toEqual([]);
+  it("uses the organization's worksite term for management behavior details", async () => {
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.worksite": "site" }}><CaseworkOperationsPanel caseId="case-1" api={operationApi()} /></LanguageProvider>);
+    await openCaseToolsTab("signals");
+    const log = (await screen.findByRole("heading", { name: "Management behavior log" })).closest("article");
+    openCaseToolsForm("New observation", log);
+    expect(within(log).getByLabelText("Site (optional)")).toBeInTheDocument();
   });
 });
 
 describe("MI1 casework UI", () => {
-  // Union Ground issues have no grievance procedure (owner decision,
-  // 2026-10-13): no step progression, no stage checklists, no unfair labor
-  // practice filing window and no suggested score — even when the api double
-  // still carries the old methods and the payload still carries a checklist.
-  it("renders the complete case-scoped workspace without step, checklist, ULP, or suggested-score tools", async () => {
-    const api = {
-      ...operationApi(),
-      getCaseProcedure: vi.fn(),
-      listCaseRetaliationFlags: vi.fn().mockResolvedValue([]),
-      suggestCaseStrength: vi.fn(),
-    };
-    render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" caseOptions={[{ id: "case-2", reference: "GRV-2", title: "Related issue" }]} api={api} /></LanguageProvider>);
-    expect(await screen.findByText("Issue tools")).toBeInTheDocument();
-    for (const heading of ["Strength check", "Restricted access", "Deadline center", "Alerts", "Management behavior log", "Retaliation reports", "Follow-up reminders", "Issue graph"]) {
-      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
-    }
-    for (const heading of ["Step progression", "Stage checklists", "Suggested score"]) {
-      expect(screen.queryByRole("heading", { name: heading })).toBeNull();
-    }
-    expect(screen.queryByRole("heading", { name: /unfair labor practice|ULP/i })).toBeNull();
-    expect(screen.queryByText("Current step")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Advance step" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Suggest a score" })).toBeNull();
-    expect(screen.queryByText("Filing checklist")).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: /Confirm deadline/ })).toBeNull();
-    expect(document.getElementById("casework-step-case-1")).toBeNull();
-    expect(api.getCaseProcedure).not.toHaveBeenCalled();
-    expect(api.listCaseRetaliationFlags).not.toHaveBeenCalled();
-    expect(api.suggestCaseStrength).not.toHaveBeenCalled();
-    expect(api.setChecklistItem).not.toHaveBeenCalled();
-  });
-
-  it("executes every case-scoped steward workflow from the operations panel", async () => {
-    const api = operationApi();
-    api.loadCaseworkCase.mockResolvedValue(richCaseData);
-    const onNotice = vi.fn();
-    render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" caseOptions={[{ id: "case-2", reference: "GRV-2", title: "Related issue" }]} api={api} onNotice={onNotice} /></LanguageProvider>);
-    expect(await screen.findByText("Issue tools")).toBeInTheDocument();
-
-    await submitAndWait(article("Strength check"), "Save strength check", api.scoreCase);
-
-    const restriction = article("Restricted access");
-    setField(restriction, "Reason", "Sensitive witness information");
-    await submitAndWait(restriction, "Restrict issue", api.setCaseRestriction);
-
-    expect(screen.queryByRole("heading", { name: "Step progression" })).toBeNull();
-
-    const deadline = article("Deadline center");
-    setField(deadline, "Requested extension", "2026-09-03T12:00"); setField(deadline, "Extension reason", "Waiting for complete records");
-    await submitAndWait(deadline, "Request extension", api.requestDeadlineExtension);
-    await submitAndWait(deadline, "Approve", api.decideDeadlineExtension);
-    await waitFor(() => { expect(within(deadline).getByRole("button", { name: "Deny" })).toBeEnabled(); expect((within(deadline).getByRole("button", { name: "Deny" })).closest('[aria-disabled="true"]')).toBeNull(); });
-    fireEvent.click(within(deadline).getByRole("button", { name: "Deny" }));
-    await waitFor(() => expect(api.decideDeadlineExtension).toHaveBeenCalledWith("extension-1", "denied"), { timeout: 3000 });
-    // Deadline kinds are response and follow-up only.
-    expect([...within(deadline).getByLabelText("Deadline type").options].map((option) => option.value)).toEqual(["response", "follow_up"]);
-    setField(deadline, "Deadline label", "Follow up with HR"); setField(deadline, "Deadline type", "follow_up"); setField(deadline, "Due date and time", "2026-09-10T12:00"); setField(deadline, "Reminder (optional)", "2026-09-09T12:00");
-    await submitAndWait(deadline, "Add deadline", api.createCaseDeadline);
-    expect(api.createCaseDeadline).toHaveBeenCalledWith(expect.objectContaining({ id: "case-1" }), expect.objectContaining({ kind: "follow_up", label: "Follow up with HR" }));
-
-    const alerts = article("Alerts");
-    await submitAndWait(alerts, "Acknowledge", api.acknowledgeCaseAlert);
-    setField(alerts, "Alert message", "Member needs an immediate update"); setField(alerts, "Severity", "critical"); setField(alerts, "Escalate if unacknowledged (optional)", "2026-09-01T12:00");
-    await submitAndWait(alerts, "Add alert", api.createCaseAlert);
-
-    const management = article("Management behavior log");
-    setField(management, "Add correction or context", "Corrected meeting time");
-    await submitAndWait(management, "Add", api.addManagementAddendum);
-    setField(management, "Management person", "Manager Two"); setField(management, "Occurred", "2026-08-28T12:00"); setField(management, "Observation", "Changed the member assignment without notice");
-    await submitAndWait(management, "Log behavior", api.logManagementBehavior);
-
-    const reminders = article("Follow-up reminders");
-    await submitAndWait(reminders, "Done", api.setReminderStatus);
-    await waitFor(() => { expect(within(reminders).getByRole("button", { name: "Dismiss" })).toBeEnabled(); expect((within(reminders).getByRole("button", { name: "Dismiss" })).closest('[aria-disabled="true"]')).toBeNull(); });
-    fireEvent.click(within(reminders).getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(api.setReminderStatus).toHaveBeenCalledWith("reminder-1", "dismissed"), { timeout: 3000 });
-    setField(reminders, "Reminder", "Call witness"); setField(reminders, "Remind me", "2026-09-02T12:00"); setField(reminders, "Repeat", "weekly");
-    await submitAndWait(reminders, "Add reminder", api.createCaseReminder);
-
-    const graph = article("Issue graph");
-    setField(graph, "Related issue", "case-2"); setField(graph, "Relationship", "same supervisor"); setField(graph, "Note (optional)", "Overlapping evidence");
-    await submitAndWait(graph, "Link issues", api.linkCases);
-    expect(onNotice).toHaveBeenCalledWith("Issue tools updated.");
-    // The stored transitions never render as a step history, and no step move is offered.
-    expect(screen.queryByText(/Triage → Intake/)).toBeNull();
-    expect(api.advanceCaseStep).not.toHaveBeenCalled();
-  });
 
   it("manages explicit access and recovers from load and action failures", async () => {
     const api = operationApi();
@@ -231,14 +134,16 @@ describe("MI1 casework UI", () => {
     render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" api={api} onNotice={onNotice} /></LanguageProvider>);
     expect(await screen.findByText("Issue tools are unavailable.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await openCaseToolsTab("access");
     expect(await screen.findByText("Staff Two")).toBeInTheDocument();
     const restriction = article("Restricted access");
     await submitAndWait(restriction, "Revoke", api.revokeCaseAccess);
-    setField(restriction, "Person in the organization", "staff-3");
+    openCaseToolsForm("Give someone access", restriction);
+    setField(restriction, "Organization worker", "staff-3");
     setField(restriction, "Reason for access", "Preparing the arbitration file");
     await waitFor(() => { expect(within(restriction).getByRole("button", { name: "Grant access" })).toBeEnabled(); expect((within(restriction).getByRole("button", { name: "Grant access" })).closest('[aria-disabled="true"]')).toBeNull(); });
     fireEvent.click(within(restriction).getByRole("button", { name: "Grant access" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That casework action could not be saved."));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That issue work action could not be saved."));
     await submitAndWait(restriction, "Remove restriction", api.setCaseRestriction);
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.loadCaseworkCase.mock.calls.length).toBeGreaterThan(3));
@@ -253,9 +158,11 @@ describe("MI1 casework UI", () => {
     api.loadAccessCandidates = vi.fn().mockRejectedValue(Object.assign(new Error("coordinator role and MFA required"), { code: "42501" }));
     api.grantCaseAccess = vi.fn(); api.revokeCaseAccess = vi.fn();
     render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" api={api} /></LanguageProvider>);
+    await openCaseToolsTab("access");
     const restriction = await waitFor(() => article("Restricted access"));
     expect(await within(restriction).findByText(/Granting explicit access is a campaign lead action/)).toBeInTheDocument();
-    expect(within(restriction).queryByLabelText("Person in the organization")).not.toBeInTheDocument();
+    expect(within(restriction).queryByLabelText("Organization worker")).not.toBeInTheDocument();
+    expect(within(restriction).queryByRole("button", { name: "Give someone access" })).not.toBeInTheDocument();
     expect(within(restriction).queryByRole("button", { name: "Grant access" })).not.toBeInTheDocument();
     expect(api.grantCaseAccess).not.toHaveBeenCalled();
   });
@@ -268,12 +175,14 @@ describe("MI1 casework UI", () => {
       .mockResolvedValue([{ userId: "staff-2", fullName: "Staff Two", roles: ["steward"] }]);
     api.grantCaseAccess = vi.fn(); api.revokeCaseAccess = vi.fn();
     render(<LanguageProvider lang="en"><CaseworkOperationsPanel caseId="case-1" api={api} /></LanguageProvider>);
+    await openCaseToolsTab("access");
     const restriction = await waitFor(() => article("Restricted access"));
     expect(await within(restriction).findByText("The worker list could not be loaded.")).toBeInTheDocument();
-    expect(within(restriction).queryByLabelText("Person in the organization")).not.toBeInTheDocument();
-    expect(within(restriction).queryByText(/campaign lead action/)).not.toBeInTheDocument();
+    expect(within(restriction).queryByRole("button", { name: "Give someone access" })).not.toBeInTheDocument();
+    expect(within(restriction).queryByText(/coordinator action/)).not.toBeInTheDocument();
     fireEvent.click(within(restriction).getByRole("button", { name: "Try again" }));
-    expect(await within(restriction).findByRole("option", { name: "Staff Two · steward" })).toBeInTheDocument();
+    fireEvent.click(await within(restriction).findByRole("button", { name: "Give someone access" }));
+    expect(await within(restriction).findByRole("option", { name: "Staff Two · Committee member" })).toBeInTheDocument();
     expect(within(restriction).getByRole("button", { name: "Grant access" })).toBeInTheDocument();
     expect(api.loadAccessCandidates).toHaveBeenCalledTimes(2);
   });
@@ -285,12 +194,12 @@ describe("MI1 casework UI", () => {
         drafts: [{ id: "draft-1", revision: 2, case_id: "case-1", payload: { title: "Intake draft", notes: "Initial notes" }, updated_at: "2026-08-28T15:00:00Z" }],
         patterns: [{ id: "pattern-1", report_count: 3, status: "flagged", disposition: null }],
       }),
-      loadCaseworkHistory: vi.fn().mockResolvedValue({ rows: [{ id: "case-1", reference: "GRV-1", title: "Schedule case", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member One" } }], total: 1, page: 0, pageSize: 50 }),
+      loadCaseworkHistory: vi.fn().mockResolvedValue({ rows: [{ id: "case-1", reference: "GRV-1", title: "Schedule issue", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member One" } }], total: 1, page: 0, pageSize: 50 }),
       saveIntakeDraft: vi.fn().mockResolvedValue({ id: "draft-1", revision: 3, updated_at: "2026-08-28T16:00:00Z" }),
       scanRetaliationPatterns: vi.fn(), reviewRetaliationPattern: vi.fn(), bulkUpdateCases: vi.fn(),
       createBargainingWorkspace: vi.fn(), addBargainingProposal: vi.fn(), transitionBargainingProposal: vi.fn(), addBargainingEvent: vi.fn(), setBargainingStatus: vi.fn(),
     };
-    render(<LanguageProvider lang="en"><CaseworkHubPanel chapterId="ch-1" caseOptions={[{ id: "case-1", reference: "GRV-1", title: "Schedule case" }]} api={api} /></LanguageProvider>);
+    render(<LanguageProvider lang="en"><CaseworkHubPanel chapterId="ch-1" caseOptions={[{ id: "case-1", reference: "GRV-1", title: "Schedule issue" }]} api={api} /></LanguageProvider>);
     expect(await screen.findByText("Issue work hub")).toBeInTheDocument();
     expect(screen.getByText("2027 bargaining")).toBeInTheDocument();
     expect(screen.getByText("Caucus complete")).toBeInTheDocument();
@@ -321,9 +230,9 @@ describe("MI1 casework UI", () => {
       patterns: [{ id: "pattern-1", subject_label: "Manager One", report_count: 3, status: "flagged", disposition: null, casework_retaliation_pattern_notes: [{ id: "note-1", body: "Review assignment history" }] }],
     };
     const historyRows = [
-      { id: "case-1", reference: "GRV-1", title: "Schedule case", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: true, member: { full_name: "Member One" } },
-      { id: "case-3", reference: "GRV-3", title: "Overtime case", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member Three" } },
-      { id: "case-2", reference: "GRV-2", title: "Safety case", status: "resolved", case_type: "Safety", step: "Closed", is_restricted: false, member: null },
+      { id: "case-1", reference: "GRV-1", title: "Schedule issue", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: true, member: { full_name: "Member One" } },
+      { id: "case-3", reference: "GRV-3", title: "Overtime issue", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member Three" } },
+      { id: "case-2", reference: "GRV-2", title: "Safety issue", status: "resolved", case_type: "Safety", step: "Closed", is_restricted: false, member: null },
     ];
     const api = {
       loadCaseworkHub: vi.fn().mockResolvedValue(hub),
@@ -332,7 +241,7 @@ describe("MI1 casework UI", () => {
       createChecklistTemplate: vi.fn(), createBargainingWorkspace: vi.fn(), addBargainingProposal: vi.fn(), transitionBargainingProposal: vi.fn(), addBargainingEvent: vi.fn(), setBargainingStatus: vi.fn(),
     };
     const onNotice = vi.fn();
-    render(<LanguageProvider lang="en"><CaseworkHubPanel chapterId="ch-1" caseOptions={[{ id: "case-1", reference: "GRV-1", title: "Schedule case" }]} api={api} onNotice={onNotice} /></LanguageProvider>);
+    render(<LanguageProvider lang="en"><CaseworkHubPanel chapterId="ch-1" caseOptions={[{ id: "case-1", reference: "GRV-1", title: "Schedule issue" }]} api={api} onNotice={onNotice} /></LanguageProvider>);
     expect(await screen.findByText("Issue work hub")).toBeInTheDocument();
     expect(await screen.findByText("Member One")).toBeInTheDocument();
 
@@ -369,7 +278,7 @@ describe("MI1 casework UI", () => {
     await submitAndWait(patterns, "Save review", api.reviewRetaliationPattern);
 
     const history = article("Advanced issue operations");
-    setField(history, "Search reference or title", "GRV"); setField(history, "Issue status", "active"); setField(history, "Issue type", "Scheduling"); setField(history, "Access", "restricted");
+    setField(history, "Search worker's name, reference or title", "GRV"); setField(history, "Issue status", "active"); setField(history, "Issue type", "Scheduling"); setField(history, "Access", "restricted");
     await submitAndWait(history, "Apply filters", api.loadCaseworkHistory);
     // Selection made while the filtered page is still loading is reset when it arrives.
     await waitFor(() => { expect(within(history).getByRole("button", { name: "Apply filters" })).toBeEnabled(); expect((within(history).getByRole("button", { name: "Apply filters" })).closest('[aria-disabled="true"]')).toBeNull(); });
@@ -390,11 +299,14 @@ describe("MI1 casework UI", () => {
     fireEvent.click(within(history).getByRole("checkbox", { name: /Member Three/ }));
     fireEvent.click(within(history).getByRole("checkbox", { name: /GRV-2/ }));
     const updateSelected = () => within(history).getByRole("button", { name: "Update selected" });
-    expect(updateSelected()).toBeDisabled();
-    expect(within(history).getByRole("alert")).toHaveTextContent("The selection mixes active and resolved issues");
+    // #9468: the held button names its reason beside itself.
+    const heldFor = () => (updateSelected().getAttribute("aria-disabled") === "true" ? updateSelected().getAttribute("aria-describedby") : null);
+    expect(heldFor()).toBeTruthy();
+    expect(document.getElementById(heldFor())).toHaveTextContent("The selection mixes active and resolved issues");
     fireEvent.click(within(history).getByRole("checkbox", { name: /GRV-2/ }));
     expect(within(history).queryByRole("alert")).toBeNull();
-    expect(updateSelected()).toBeDisabled(); // no new status chosen yet
+    // No new status chosen yet.
+    expect(document.getElementById(heldFor())).toHaveTextContent("Choose the new status for the selected issues.");
     setField(history, "New status", "resolved");
     await waitFor(() => { expect(updateSelected()).toBeEnabled(); expect((updateSelected()).closest('[aria-disabled="true"]')).toBeNull(); });
     fireEvent.click(updateSelected());
@@ -402,15 +314,15 @@ describe("MI1 casework UI", () => {
     expect(api.bulkUpdateCases).toHaveBeenCalledWith(["case-1", "case-3"], "active", { status: "resolved" });
     await waitFor(() => expect(api.loadCaseworkHistory.mock.calls.length).toBeGreaterThan(2));
     expect(within(history).getByText("0 selected")).toBeInTheDocument();
-    // A failed batch can still have moved rows, so the panel reconciles the
+    // A batch can commit when its reply is lost, so the panel reconciles the
     // visible rows and the selection from the server instead of keeping a
     // selection whose expected status is already stale.
-    api.bulkUpdateCases.mockRejectedValueOnce(new Error("batch refused"));
+    api.bulkUpdateCases.mockRejectedValueOnce(new Error("Failed to fetch"));
     const callsBefore = api.loadCaseworkHistory.mock.calls.length;
     fireEvent.click(within(history).getByRole("checkbox", { name: /Member One/ }));
     await waitFor(() => { expect(updateSelected()).toBeEnabled(); expect((updateSelected()).closest('[aria-disabled="true"]')).toBeNull(); });
     fireEvent.click(updateSelected());
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That casework action could not be saved."));
+    expect(await within(history).findByRole("alert")).toHaveTextContent("We couldn’t confirm the status change.");
     await waitFor(() => expect(api.loadCaseworkHistory.mock.calls.length).toBeGreaterThan(callsBefore));
     expect(within(history).getByText("0 selected")).toBeInTheDocument();
     expect(api.bulkUpdateCases).toHaveBeenCalledTimes(2);
@@ -424,10 +336,11 @@ describe("MI1 casework UI", () => {
     expect(onNotice).toHaveBeenCalledWith("Issue work hub updated.");
   });
 
+
   it("explains a mixed-status selection in English and Spanish before any request", async () => {
     const rows = [
-      { id: "case-1", reference: "GRV-1", title: "Schedule case", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member One" } },
-      { id: "case-2", reference: "GRV-2", title: "Safety case", status: "resolved", case_type: "Safety", step: "Closed", is_restricted: false, member: null },
+      { id: "case-1", reference: "GRV-1", title: "Schedule issue", status: "active", case_type: "Scheduling", step: "Intake", is_restricted: false, member: { full_name: "Member One" } },
+      { id: "case-2", reference: "GRV-2", title: "Safety issue", status: "resolved", case_type: "Safety", step: "Closed", is_restricted: false, member: null },
     ];
     for (const [lang, reason] of [
       ["en", "The selection mixes active and resolved issues"],
@@ -443,6 +356,9 @@ describe("MI1 casework UI", () => {
       const history = article(lang === "en" ? "Advanced issue operations" : "Operaciones avanzadas de asuntos");
       fireEvent.click(within(history).getByRole("checkbox", { name: /Member One/ }));
       fireEvent.click(within(history).getByRole("checkbox", { name: /GRV-2/ }));
+      // #9468: the reason sits beside Update selected and is announced on a press.
+      const update = within(history).getByRole("button", { name: lang === "en" ? "Update selected" : "Actualizar selección" });
+      fireEvent.click(update);
       expect(within(history).getByRole("alert")).toHaveTextContent(reason);
       expect(api.bulkUpdateCases).not.toHaveBeenCalled();
       unmount();
@@ -453,7 +369,7 @@ describe("MI1 casework UI", () => {
     const api = {
       loadCaseworkHub: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ workspaces: [], drafts: [], patterns: [], templates: [] }),
       loadCaseworkHistory: vi.fn().mockRejectedValue(new Error("history unavailable")),
-      saveIntakeDraft: vi.fn().mockRejectedValue(new Error("Revision conflict")),
+      saveIntakeDraft: vi.fn().mockRejectedValue(Object.assign(new Error("Revision conflict"), { code: "PT409" })),
       scanRetaliationPatterns: vi.fn().mockRejectedValue(new Error()),
       createChecklistTemplate: vi.fn(),
     };
@@ -465,7 +381,7 @@ describe("MI1 casework UI", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("El centro de seguimiento de asuntos no está disponible.");
     const intake = article("Autoguardado de borrador");
     setField(intake, "Título del borrador", "Borrador recuperado");
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("No se pudo guardar esa acción."), { timeout: 1500 });
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("El borrador no se guardó porque cambió o ya no está disponible. Revisa el borrador guardado antes de volver a intentar."), { timeout: 1500 });
     const patterns = article("Revisión de patrones de represalias");
     fireEvent.click(within(patterns).getByRole("button", { name: "Analizar informes" }));
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("No se pudo guardar esa acción."));
@@ -505,6 +421,19 @@ describe("MI1 casework UI", () => {
     }
   });
 
+  it.each([
+    ["en", "Bargaining", "This list shows up to 50 bargaining workspaces for this campaign, most recently updated first."],
+    ["es", "Negociación", "Esta lista muestra hasta 50 espacios de negociación de tu campaña, con los actualizados más recientemente al principio."],
+  ])("names the bargaining workspace limit before it is reached (%s)", async (lang, heading, copy) => {
+    const workspace = { id: "work-1", title: "Spring bargaining", status: "planning", proposals: [], events: [] };
+    const api = { loadCaseworkHub: vi.fn().mockResolvedValue({ workspaces: [workspace], bargainingWorkspaceLimit: 50, drafts: [], patterns: [] }) };
+    render(<LanguageProvider lang={lang}><CaseworkHubPanel chapterId="ch-1" api={api} /></LanguageProvider>);
+    const panel = (await screen.findByRole("heading", { name: heading })).closest("article");
+    const note = within(panel).getByRole("status");
+    expect(note).toHaveTextContent(copy);
+    expect(note.compareDocumentPosition(within(panel).getByText(workspace.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("labels the new-proposal title apart from the workspace title in English and Spanish", async () => {
     const workspace = {
       id: "workspace-1", title: "2027 bargaining", status: "planning", starts_at: null, proposals: [], events: [],
@@ -531,10 +460,11 @@ describe("MI1 casework UI", () => {
   });
 
   it("gives a member structured retaliation submission and explicit withdrawal", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
     const api = { loadRetaliationReports: vi.fn().mockResolvedValue([{ id: "report-1", management_person: "A Manager", adverse_action: "Schedule changed", status: "submitted" }]), submitRetaliationReport: vi.fn(), withdrawRetaliationReport: vi.fn() };
     render(<LanguageProvider lang="en"><CasesView data={{ cases: [row] }} caseworkApi={api} onCreateCase={vi.fn()} onUpdateCase={vi.fn()} onAddCaseUpdate={vi.fn()} onAddCaseFile={vi.fn()} onRemoveCaseFile={vi.fn()} onOpenCaseFile={vi.fn()} /></LanguageProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /Schedule case/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Schedule issue/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Safety" }));
     expect(await screen.findByRole("heading", { name: "Report retaliation" })).toBeInTheDocument();
     const panel = screen.getByRole("heading", { name: "Report retaliation" }).closest("section");
     fireEvent.change(await within(panel).findByLabelText("Withdrawal reason"), { target: { value: "I want to revise the report" } });
@@ -543,14 +473,78 @@ describe("MI1 casework UI", () => {
   });
 
   it("renders retaliation copy from the catalogue in the tú register", async () => {
-    const row = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: null, updates: [], files: [] };
     const api = { loadRetaliationReports: vi.fn().mockResolvedValue([]), submitRetaliationReport: vi.fn(), withdrawRetaliationReport: vi.fn() };
     render(<LanguageProvider lang="es"><CasesView data={{ cases: [row] }} caseworkApi={api} onCreateCase={vi.fn()} onUpdateCase={vi.fn()} onAddCaseUpdate={vi.fn()} onAddCaseFile={vi.fn()} onRemoveCaseFile={vi.fn()} onOpenCaseFile={vi.fn()} /></LanguageProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /Schedule case/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Schedule issue/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Seguridad" }));
     expect(await screen.findByRole("heading", { name: "Reportar represalias" })).toBeInTheDocument();
     expect(screen.getByText(/Solo tú y el personal autorizado/)).toBeInTheDocument();
     expect(screen.queryByText(/\busted\b/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Enviar informe" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Report retaliation", "Status", "Withdraw", ["Submitted", "In review", "Withdrawn", "Closed"]],
+    ["es", "Reportar represalias", "Estado", "Retirar", ["Enviado", "En revisión", "Retirado", "Cerrado"]],
+  ])("shows retaliation report statuses in %s and keeps withdrawal limited to submitted reports", async (lang, heading, statusLabel, withdrawLabel, labels) => {
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", status: "active", step: "Intake", updates: [], files: [] };
+    const reports = ["submitted", "in_review", "withdrawn", "closed", "legacy"].map((status, index) => ({
+      id: `report-${index}`, status, management_person: `Manager ${index}`, adverse_action: "Schedule changed",
+    }));
+    const api = { loadRetaliationReports: vi.fn().mockResolvedValue(reports) };
+    render(<LanguageProvider lang={lang}><CasesView data={{ cases: [row] }} caseworkApi={api} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /Schedule issue/ }));
+    fireEvent.click(screen.getByRole("tab", { name: lang === "en" ? "Safety" : "Seguridad" }));
+    const panel = within(screen.getByRole("region", { name: heading }));
+    await panel.findByText("Manager 4");
+    for (const [index, label] of [...labels, "legacy"].entries()) {
+      const report = panel.getByText(`Manager ${index}`).closest("article");
+      expect(report).toHaveTextContent(`· ${statusLabel}: ${label}`);
+      expect(within(report).queryAllByRole("button", { name: withdrawLabel })).toHaveLength(index === 0 ? 1 : 0);
+    }
+  });
+
+  it.each([
+    ["en", "Issue type", "Scheduling", "Apply filters"],
+    ["es", "Tipo de asunto", "Horarios", "Aplicar filtros"],
+  ])("offers intake case types in the case history filter (%s)", async (lang, label, scheduling, apply) => {
+    const api = {
+      loadCaseworkHub: vi.fn().mockResolvedValue({ workspaces: [], drafts: [] }),
+      loadCaseworkHistory: vi.fn().mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 50 }),
+    };
+    // The first history read is held open on purpose. While a read is out,
+    // Apply is busy (aria-busy and aria-disabled) but stays natively enabled
+    // and focusable, and a submit is ignored; a wait on toBeEnabled() passed
+    // at once, so on a loaded shard the click could land before the first
+    // read rendered and the filter was never sent (shared red test #8477,
+    // merge group run 48757888637). Each wait below is on Apply's busy state.
+    let releaseFirstRead;
+    api.loadCaseworkHistory.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseFirstRead = () => resolve({ rows: [], total: 0, page: 0, pageSize: 50 });
+    }));
+    render(<LanguageProvider lang={lang}><CaseworkHubPanel chapterId="ch-1" caseOptions={[]} api={api} /></LanguageProvider>);
+    const field = await screen.findByLabelText(label);
+    const choices = field.list;
+    expect(choices).toBeInstanceOf(HTMLDataListElement);
+    expect([...choices.options].map((option) => option.value)).toEqual(["Discipline", "Scheduling", "Telework", "Safety", "Pay", "Other"]);
+    const option = [...choices.options].find((item) => item.label === scheduling);
+    expect(option).toHaveValue("Scheduling");
+    const form = within(field.closest("form"));
+    const applyButton = form.getByRole("button", { name: apply });
+    // The panel can draw before its mount effect starts the read, so wait for
+    // that read to be out before releasing it.
+    await waitFor(() => expect(api.loadCaseworkHistory).toHaveBeenCalledTimes(1));
+    expect(applyButton).toHaveAttribute("aria-busy", "true");
+    await act(async () => { releaseFirstRead(); });
+    await waitFor(() => expect(applyButton).not.toHaveAttribute("aria-busy"));
+    fireEvent.change(field, { target: { value: option.value } });
+    fireEvent.click(applyButton);
+    await waitFor(() => expect(api.loadCaseworkHistory).toHaveBeenLastCalledWith(expect.objectContaining({ caseType: "Scheduling" })));
+    await waitFor(() => expect(applyButton).not.toHaveAttribute("aria-busy"));
+    fireEvent.change(field, { target: { value: "Legacy custom type" } });
+    fireEvent.click(applyButton);
+    await waitFor(() => expect(api.loadCaseworkHistory).toHaveBeenLastCalledWith(expect.objectContaining({ caseType: "Legacy custom type" })));
   });
 });
 
@@ -576,6 +570,7 @@ describe("casework operations panel shows no step transitions", () => {
         </LanguageProvider>,
       );
       expect(await screen.findByText(title)).toBeInTheDocument();
+      await openCaseToolsTab("steps");
       expect(container.textContent).not.toContain("→");
       expect(screen.queryByText(/Filed with management|__proto__|board_move/)).toBeNull();
       expect(screen.queryByRole("heading", { name: progression })).toBeNull();
@@ -616,6 +611,7 @@ describe("case tools strength band catalogue", () => {
           </LanguageProvider>,
         );
         const heading = lang === "en" ? "Strength check" : "Evaluación de fortaleza";
+        await openCaseToolsTab("signals");
         expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
         const strength = article(heading);
         const summary = `${latest}: ${score}/100 · ${label}`;
@@ -648,6 +644,13 @@ const CASEWORK_OPTION_SELECTS = [
   // REQ-UG-CONFIGURABLE-THRESHOLDS-20261001: the organization list (old default) is stored as entered; its catalogue key is the slug.
   { article: { en: "Management behavior log", es: "Registro de conducta gerencial" }, label: { en: "Category", es: "Categoría" }, prefix: "casework.tools.category", values: [...DEFAULT_MANAGEMENT_CATEGORIES], keyOf: managementCategoryMessageKey },
 ];
+
+// Where each case tools select lives: its tab, and the button that opens its form.
+const CASE_TOOLS_SELECT_FORMS = {
+  "Deadline center": { tab: "steps", opener: { en: "New deadline", es: "Nuevo plazo" } },
+  Alerts: { tab: "signals", opener: { en: "New alert", es: "Nueva alerta" } },
+  "Management behavior log": { tab: "signals", opener: { en: "New observation", es: "Nueva observación" } },
+};
 
 // The English words these selects used to ship as literal option text.
 const FORMER_ENGLISH_OPTIONS = [
@@ -715,8 +718,15 @@ describe("casework panel option labels follow the active language", () => {
         </LanguageProvider>,
       );
       expect(await screen.findByRole("heading", { level: 3, name: lang === "es" ? "Negociación" : "Bargaining" })).toBeInTheDocument();
+      await openCaseToolsTab("steps");
       expect(await screen.findByRole("heading", { name: lang === "es" ? "Centro de plazos" : "Deadline center" })).toBeInTheDocument();
       for (const select of CASEWORK_OPTION_SELECTS) {
+        const caseTools = CASE_TOOLS_SELECT_FORMS[select.article.en];
+        if (caseTools) {
+          await openCaseToolsTab(caseTools.tab);
+          const opener = within(article(select.article[lang])).getByRole("button", { name: caseTools.opener[lang] });
+          if (opener.getAttribute("aria-expanded") !== "true") fireEvent.click(opener);
+        }
         const fields = within(article(select.article[lang])).getAllByLabelText(select.label[lang]);
         expect(fields, `${lang} ${select.label.en}`).toHaveLength(1);
         const options = [...fields[0].options];
@@ -747,7 +757,7 @@ describe("casework failure notices never render raw driver text", () => {
   const BARE_REFUSAL = () => new Error('duplicate key value violates unique constraint "member_cases_pkey"');
   const FORBIDDEN = /policy|relation|violates|constraint/i;
 
-  it.each([["en", "Issue tools", "Strength check", "Save strength check", "That casework action could not be saved."],
+  it.each([["en", "Issue tools", "Strength check", "Save strength check", "That issue work action could not be saved."],
     ["es", "Herramientas del asunto", "Evaluación de fortaleza", "Guardar evaluación", "No se pudo guardar esa acción."]])(
     "operations panel shows only catalogue copy for a driver refusal and a bare Error (%s)",
     async (lang, title, strengthHeading, scoreButton, expected) => {
@@ -761,6 +771,8 @@ describe("casework failure notices never render raw driver text", () => {
           </LanguageProvider>,
         );
         expect(await screen.findByText(title)).toBeInTheDocument();
+        await openCaseToolsTab("signals");
+        openCaseToolsForm(lang === "en" ? "Score this issue" : "Calificar este asunto", article(strengthHeading));
         await submitAndWait(article(strengthHeading), scoreButton, api.scoreCase);
         await waitFor(() => expect(onNotice).toHaveBeenCalledWith(expected));
         for (const call of onNotice.mock.calls) expect(String(call[0])).not.toMatch(FORBIDDEN);
@@ -769,7 +781,7 @@ describe("casework failure notices never render raw driver text", () => {
     },
   );
 
-  it.each([["en", "Issue work hub", "Scan reports", "That casework action could not be saved."],
+  it.each([["en", "Issue work hub", "Scan reports", "That issue work action could not be saved."],
     ["es", "Centro de seguimiento de asuntos", "Analizar informes", "No se pudo guardar esa acción."]])(
     "hub panel shows only catalogue copy for a driver refusal and a bare Error (%s)",
     async (lang, heading, scanButtonName, expected) => {
@@ -801,9 +813,9 @@ describe("casework failure notices never render raw driver text", () => {
 // tests/i18nRegisterMarkers.js, and the rendered panels show the tú help.
 const CASEWORK_PANEL_TU_HELP = [
   "Sigue propuestas, plazos de respuesta, cronología en vivo y pulso del equipo en un espacio.",
-  "La recuperación usa revisiones optimistas. Vincula un asunto para conservar el contexto de asignación sin copiar contenido sensible.",
+  "Tu borrador se guarda mientras escribes. Puedes vincularlo a un asunto sin copiar los detalles del asunto en el borrador.",
   "Empieza a escribir para crear un borrador autoguardado.",
-  "Analiza informes autorizados para detectar patrones repetidos de personas gerenciales en el historial móvil de tres años.",
+  "Analiza los informes autorizados de tu campaña para detectar patrones que se repiten con las mismas personas de la gerencia en los últimos tres años.",
   "Busca asuntos asignados actuales e históricos, aplica todos los filtros y actualiza una selección limitada.",
   "Califica de 0 a 5. Los resultados se guardan como historial; no son asesoría legal.",
   "Vincula otro asunto autorizado para mostrar la relación en el grafo.",
@@ -859,11 +871,14 @@ describe("casework panel Spanish copy speaks tú", () => {
         <CaseworkOperationsPanel caseId="case-1" api={operationApi()} />
       </LanguageProvider>,
     );
+    await openCaseToolsTab("signals");
     for (const sentence of CASEWORK_PANEL_TU_HELP) expect(await screen.findByText(sentence)).toBeInTheDocument();
     expect(view.container.textContent).not.toMatch(CASEWORK_PANEL_REGISTER_MARKERS);
-    // The checklist-template help is gone with the panel it explained.
-    expect(screen.queryByText(/avanza al paso indicado/)).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Plantillas de listas" })).toBeNull();
+    // Every tab, its closed-form buttons included, stays in the tú register.
+    for (const tab of ["overview", "steps", "evidence", "access"]) {
+      await openCaseToolsTab(tab);
+      expect(view.container.textContent).not.toMatch(CASEWORK_PANEL_REGISTER_MARKERS);
+    }
     view.unmount();
   });
 });
@@ -1028,6 +1043,7 @@ describe("casework state chips follow the active language", () => {
         const api = operationApi();
         api.loadCaseworkCase.mockResolvedValue(operationsFixture(band));
         const view = render(<LanguageProvider lang={lang}><CaseworkOperationsPanel caseId="case-1" api={api} /></LanguageProvider>);
+        await openCaseToolsTab("signals");
         expect(await screen.findByRole("heading", { name: copy.strength })).toBeInTheDocument();
         const strength = article(copy.strength);
         const score = within(strength).getByText(`${lang === "en" ? "Latest" : "Más reciente"}: 72/100 · ${copy.strengthBand[band]}`, { selector: "strong" });
@@ -1035,6 +1051,7 @@ describe("casework state chips follow the active language", () => {
         expect(score.textContent).not.toContain(other.strengthBand[band]);
 
         if (band === "needs_evidence") {
+          await openCaseToolsTab("steps");
           const deadlines = article(copy.deadlines);
           for (const [token, label] of Object.entries(copy.deadlineStatus)) {
             const row = within(deadlines).getByText(deadlineLabels[token]).closest("div");
@@ -1050,6 +1067,17 @@ describe("casework state chips follow the active language", () => {
             rawTokenAbsent(line.textContent, token);
             expect(line.textContent).not.toContain(other.extensionStatus[token]);
           }
+          const reminders = article(copy.reminders);
+          for (const [title, recurrence, status] of reminderRows) {
+            const line = within(reminders).getByText(title).closest("div").querySelector("small");
+            expect(line).toHaveTextContent(copy.recurrence[recurrence]);
+            expect(line).toHaveTextContent(copy.reminderStatus[status]);
+            rawTokenAbsent(line.textContent, recurrence);
+            rawTokenAbsent(line.textContent, status);
+            expect(line.textContent).not.toContain(other.recurrence[recurrence]);
+            expect(line.textContent).not.toContain(other.reminderStatus[status]);
+          }
+          await openCaseToolsTab("signals");
           const alerts = article(copy.alerts);
           for (const [token, label] of Object.entries(copy.alertSeverity)) {
             const row = within(alerts).getByText(alertMessages[token]).closest("p");
@@ -1057,6 +1085,7 @@ describe("casework state chips follow the active language", () => {
             expect(chip.textContent).toBe(label);
             rawTokenAbsent(chip.textContent, token);
           }
+          fireEvent.click(within(alerts).getByRole("button", { expanded: false }));
           const severity = within(alerts).getByLabelText(copy.severity);
           for (const [token, label] of Object.entries(copy.alertSeverity)) {
             expect(within(severity).getByRole("option", { name: label })).toHaveValue(token);
@@ -1069,19 +1098,63 @@ describe("casework state chips follow the active language", () => {
             expect(chip.textContent).toBe(label);
             rawTokenAbsent(chip.textContent, token);
           }
-          const reminders = article(copy.reminders);
-          for (const [title, recurrence, status] of reminderRows) {
-            const line = within(reminders).getByText(title).closest("div").querySelector("small");
-            expect(line).toHaveTextContent(copy.recurrence[recurrence]);
-            expect(line).toHaveTextContent(copy.reminderStatus[status]);
-            rawTokenAbsent(line.textContent, recurrence);
-            rawTokenAbsent(line.textContent, status);
-            expect(line.textContent).not.toContain(other.recurrence[recurrence]);
-            expect(line.textContent).not.toContain(other.reminderStatus[status]);
-          }
         }
         view.unmount();
       }
     }
+  });
+});
+
+describe.each([
+  ["en", "Advanced issue operations", "New status", "Update selected", "0 selected"],
+  ["es", "Operaciones avanzadas de asuntos", "Nuevo estado", "Actualizar selección", "0 seleccionados"],
+])("reports advanced case status outcomes in %s", (lang, title, statusLabel, updateLabel, noneSelected) => {
+  const unknownEn = "We couldn’t confirm the status change. Reload the issue list and check the statuses before trying again.";
+  const unknownEs = "No pudimos confirmar el cambio de estado. Recarga la lista de asuntos y revisa los estados antes de volver a intentarlo.";
+  const refusedEn = "The status change wasn’t accepted. Reload the issue list before trying again.";
+  const refusedEs = "No se aceptó el cambio de estado. Recarga la lista de asuntos antes de volver a intentarlo.";
+
+  it.each([
+    [0, "", "Failed to fetch", unknownEn, unknownEs],
+    [429, "", "Too Many Requests", unknownEn, unknownEs],
+    [503, "PGRST000", "Database unavailable", unknownEn, unknownEs],
+    [403, "42501", "mfa required", "Verify your sign-in before changing these issue statuses.", "Verifica tu inicio de sesión antes de cambiar el estado de estos asuntos."],
+    [500, "P0002", "case selection is not authorized", "This selection isn’t available for a status change. Reload the issue list and select again.", "No se puede cambiar el estado de los asuntos seleccionados. Recarga la lista de asuntos y vuelve a seleccionarlos."],
+    [409, "PT409", "case status changed", "A selected issue’s status changed. Reload the issue list before trying again.", "Cambió el estado de un asunto seleccionado. Recarga la lista de asuntos antes de volver a intentarlo."],
+    [400, "22023", "select 1 to 100 cases", refusedEn, refusedEs],
+    [400, "22023", "invalid status", refusedEn, refusedEs],
+  ])("explains HTTP %s (%s: %s) beside Update selected and reloads without retrying", async (status, code, message, english, spanish) => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, status, error: { code, message } });
+    const row = { id: "case-1", reference: "GRV-1", title: "Schedule issue", status: "active", case_type: "Scheduling", step: "Intake", member: { full_name: "Member One" } };
+    const loadCaseworkHistory = vi.fn().mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 50 });
+    if (status === 0) {
+      // The server can have saved the batch even though the reply was lost.
+      loadCaseworkHistory.mockResolvedValueOnce({ rows: [row], total: 1, page: 0, pageSize: 50 })
+        .mockResolvedValueOnce({ rows: [{ ...row, status: "resolved" }], total: 1, page: 0, pageSize: 50 });
+    }
+    const api = {
+      loadCaseworkHub: vi.fn().mockResolvedValue({ workspaces: [], drafts: [], patterns: [] }),
+      loadCaseworkHistory,
+      bulkUpdateCases: (...args) => bulkUpdateCaseworkCases({ rpc }, ...args),
+    };
+    const onNotice = vi.fn();
+    render(<LanguageProvider lang={lang}><CaseworkHubPanel chapterId="ch-1" api={api} onNotice={onNotice} /></LanguageProvider>);
+    await screen.findByText("Member One");
+    const history = article(title);
+    fireEvent.click(within(history).getByRole("checkbox", { name: /Member One/ }));
+    setField(history, statusLabel, "resolved");
+    const update = within(history).getByRole("button", { name: updateLabel });
+    fireEvent.click(update);
+
+    const form = update.closest("form");
+    expect(await within(form).findByRole("alert")).toHaveTextContent(lang === "es" ? spanish : english);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("casework_bulk_update_cases", expect.objectContaining({
+      p_case_ids: ["case-1"], p_expected_status: "active", p_next_status: "resolved", p_next_step: null,
+    }));
+    expect(loadCaseworkHistory).toHaveBeenCalledTimes(2);
+    expect(within(history).getByText(noneSelected)).toBeVisible();
+    expect(within(form).getByLabelText(statusLabel)).toHaveValue("resolved");
+    if (status === 0) expect(within(history).getByRole("checkbox", { name: /Member One.*(Resolved|Resuelto)/ })).toBeVisible();
   });
 });

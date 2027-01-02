@@ -5,15 +5,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { textOfChildren, wordFitMultiplier } from './wordFit';
+import { fittedChipGrid, textOfChildren, wordFitMultiplier } from './wordFit';
 
 const LARGEST = 3.12;
 // What matters card at 320 pt: the screen's 16 pt inset, the card's 16 pt
 // padding and its 4 pt accent edge.
 const VOTE_LINE = 320 - 16 * 2 - 16 * 2 - 4;
-// A staff guide bullet at 320 pt: the Work drawer's 76% width, its 16 pt
+// A staff guide bullet at 320 pt: the Work drawer's 83% width, its 16 pt
 // inset, the card's 16 pt padding, the guide's 1 pt border and 12 pt body inset.
-const STAFF_BULLET_LINE = Math.floor(320 * 0.76) - 16 * 2 - 16 * 2 - 2 - 12 * 2;
+const STAFF_BULLET_LINE = Math.floor(320 * 0.83) - 16 * 2 - 16 * 2 - 2 - 12 * 2;
 const drawnScale = (cap: number | undefined) => Math.min(LARGEST, cap ?? LARGEST);
 
 describe('word fit at the largest text size', () => {
@@ -58,15 +58,42 @@ describe('word fit at the largest text size', () => {
     const read = (path: string) => readFileSync(join(__dirname, path), 'utf8');
     const ui = read('../components/ui.tsx');
     // A heading fits with Archivo's allowance (#8928).
-    expect(ui).toContain("const fit = useWordFit(fitWords, children, styles[`heading${level}`], 'heading');");
+    expect(ui).toContain("const fit = useWordFit(fitWords || level === 1, children, styles[`heading${level}`], 'heading', fitWords ? 'layout' : 'flow');");
     expect(ui).toContain('const fit = useWordFit(fitWords, children, styles.body);');
     expect(ui.match(/onLayout=\{fit\.onLayout\}\n\s+allowFontScaling=\{fit\.allowFontScaling\}/g)).toHaveLength(2);
     // The fitted sizes come last, after any caller style.
     expect(ui).toContain("style={[styles[`heading${level}`], { color: theme.foreground }, fit.style]}");
     expect(ui).toContain('style={[styles.body, { color: muted ? theme.mutedForeground : theme.foreground }, style, fit.style]}');
-    expect(read('../features/home/WhatMattersNow.tsx')).toContain('<Heading level={3} fitWords>{copy.line}</Heading>');
+    expect(read('../features/home/WhatMattersNow.tsx')).toContain('<Heading level={3} fitWords>{headline}</Heading>');
     for (const guide of ['../features/guideLayers/GuideLayers.tsx', '../features/guideLayers/StaffGuides.tsx']) {
       expect(read(guide)).toContain('{lines.map((line) => <Body key={line} fitWords>{`• ${line}`}</Body>)}');
     }
+  });
+});
+
+// The Search choices on the iPhone Duo's cover: a 350 pt row of 14 pt chips.
+describe('fittedChipGrid', () => {
+  const spanish = ['Todo', 'Asuntos', 'Formularios', 'Reuniones', 'Derechos', 'Votaciones'];
+  const cover = { rowWidth: 350, gap: 8, padding: 12, fontSize: 14 };
+
+  it('keeps three to a row at the default text size, and before the row is measured', () => {
+    expect(fittedChipGrid(spanish, 3, { ...cover, fontScale: 1 })).toEqual({ columns: 3, multiplier: null });
+    expect(fittedChipGrid(spanish, 3, { ...cover, rowWidth: 0, fontScale: 1.353 })).toEqual({ columns: 3, multiplier: null });
+  });
+
+  it('goes to two to a row where larger text broke "Formulari / os"', () => {
+    expect(fittedChipGrid(spanish, 3, { ...cover, fontScale: 1.353 })).toEqual({ columns: 2, multiplier: null });
+    expect(fittedChipGrid(['All', 'Issues', 'Forms', 'Rights'], 3, { ...cover, fontScale: 1.353 })).toEqual({ columns: 3, multiplier: null });
+  });
+
+  it('sets one size at which every word fits when two to a row is still too narrow', () => {
+    const { columns, multiplier } = fittedChipGrid(spanish, 3, { ...cover, fontScale: 3.571 });
+    expect(columns).toBe(2);
+    expect(multiplier).toBe(wordFitMultiplier('Formularios', 14, (350 - 8) / 2 - 24));
+    expect(multiplier).toBeGreaterThan(1);
+  });
+
+  it('leaves a free wrap alone', () => {
+    expect(fittedChipGrid(spanish, null, { ...cover, fontScale: 3.571 })).toEqual({ columns: null, multiplier: null });
   });
 });

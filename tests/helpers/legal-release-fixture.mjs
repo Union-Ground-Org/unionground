@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import "../../src/lib/i18n/allLanguages.js";
@@ -11,9 +11,14 @@ import {
 } from "../../scripts/lib/legal-release.mjs";
 import { TELEMETRY_PINS, readStagedTelemetryPins, readStagedTelemetryWriters, stagedTelemetryConfigPins } from "../../scripts/lib/telemetry-disclosure-sources.mjs";
 
+// A surface this edition does not ship (the phone's own copy of the legal
+// texts) reads as empty, as scripts/lib/legal-release.mjs reads it. Any other
+// missing file still fails.
+const readSurface = (path) => (FILE_SURFACES.includes(path) && !existsSync(path) ? "" : readFileSync(path, "utf8"));
+
 export function realLegalRelease() {
   const base = {};
-  for (const path of [...FILE_SURFACES, "src/lib/i18n.js", "src/lib/i18n/es.js", REGISTER_SOURCE, STAMP_PATH]) base[path] = readFileSync(path, "utf8");
+  for (const path of [...FILE_SURFACES, "src/lib/i18n.js", "src/lib/i18n/es.js", REGISTER_SOURCE, STAMP_PATH]) base[path] = readSurface(path);
   for (const directory of [PIN_DIR, "config/telemetry-disclosure-sources.d", MIGRATIONS_DIR]) {
     for (const name of readdirSync(directory).sort()) {
       if (!name.endsWith(".json") && !name.endsWith(".sql")) continue;
@@ -56,7 +61,7 @@ export function realLegalRelease() {
 // request, instead of at the release.
 export function pendingLegalRelease(options = {}) {
   const tree = {};
-  for (const path of [...FILE_SURFACES, "src/lib/i18n.js", "src/lib/i18n/es.js", REGISTER_SOURCE, STAMP_PATH]) tree[path] = readFileSync(path, "utf8");
+  for (const path of [...FILE_SURFACES, "src/lib/i18n.js", "src/lib/i18n/es.js", REGISTER_SOURCE, STAMP_PATH]) tree[path] = readSurface(path);
   for (const name of readdirSync(PIN_DIR).sort()) if (name.endsWith(".json")) tree[`${PIN_DIR}/${name}`] = readFileSync(`${PIN_DIR}/${name}`, "utf8");
   for (const name of readdirSync(TELEMETRY_PINS).sort()) tree[`${TELEMETRY_PINS}/${name}`] = readFileSync(`${TELEMETRY_PINS}/${name}`, "utf8");
   for (const name of readdirSync(MIGRATIONS_DIR).sort()) if (name.endsWith(".sql")) tree[`${MIGRATIONS_DIR}/${name}`] = readFileSync(`${MIGRATIONS_DIR}/${name}`, "utf8");
@@ -76,6 +81,18 @@ export function pendingLegalRelease(options = {}) {
     generatorVersion: GENERATOR_VERSION, baseCommit: "a".repeat(40), renderTelemetry: renderReleaseTelemetry, ...options,
   });
   return { base: tree, result, declarations };
+}
+
+// The text the next release publishes: the real pending declarations folded
+// in memory while any are pending, and once a release has folded them all,
+// the published files themselves (that release's tree). A test of what a
+// declaration publishes reads this, so it keeps checking the same words after
+// the release that consumed its declaration.
+export function nextOrPublishedLegalTree() {
+  if (readdirSync(PENDING_DIR).some((name) => name.endsWith(".json"))) return pendingLegalRelease().result.tree;
+  const tree = {};
+  for (const path of [...FILE_SURFACES, "src/lib/i18n.js", "src/lib/i18n/es.js", REGISTER_SOURCE]) tree[path] = readSurface(path);
+  return tree;
 }
 
 export function releasedLegalRoot(release) {

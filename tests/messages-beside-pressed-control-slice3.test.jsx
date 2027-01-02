@@ -1,20 +1,22 @@
 // #9466 slice 3: a failure inside a phone-width thread or a campaign confirmation is said there.
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { CampaignsView } from "../src/views/CampaignsView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n/allLanguages.js";
 import { MemberApiError } from "../src/lib/memberApi.js";
+import { zonedDateTimeInputValue } from "../src/lib/localDateTime.js";
+import { endMessageDraftSession } from "../src/lib/messageDrafts.js";
 import { engagementApi } from "../src/features/engagement/api.js";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); endMessageDraftSession(); vi.restoreAllMocks(); });
 const en = catalogue.en;
 const off = () => new Error("offline");
 const noSteward = () => new MemberApiError("Share resource", { message: "no steward assigned", code: "22023", details: "no_steward_assigned" });
 
-function phoneThread({ api = {}, scheduled = [], staff = false, lang = "en" }) {
+function phoneThread({ api = {}, scheduled = [], staff = false, lang = "en", onSendMessage = vi.fn() }) {
   const messagingApi = { toggleReaction: vi.fn(), toggleSaved: vi.fn(), remind: vi.fn(), ...api };
   const data = {
     member: { id: "member-1" },
@@ -24,20 +26,59 @@ function phoneThread({ api = {}, scheduled = [], staff = false, lang = "en" }) {
     product: { spaces: [], documents: [{ id: "doc-1", title: "Overtime policy", status: "published" }] },
   };
   const onNotice = vi.fn();
-  render(<LanguageProvider lang={lang}><MessagesView data={data} messagingApi={messagingApi} staffAccess={staff} engagementSession={staff ? { access_token: "token" } : null} engagementClient={staff ? { rpc: vi.fn() } : null} onNotice={onNotice} onSendMessage={vi.fn()} onReadConversation={vi.fn().mockResolvedValue(null)} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} /></LanguageProvider>);
+  const onReadConversation = vi.fn().mockResolvedValue(null);
+  const tree = (current) => <LanguageProvider lang={lang}><MessagesView data={current} messagingApi={messagingApi} staffAccess={staff} engagementSession={staff ? { access_token: "token" } : null} engagementClient={staff ? { rpc: vi.fn() } : null} onNotice={onNotice} onSendMessage={onSendMessage} onReadConversation={onReadConversation} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} /></LanguageProvider>;
+  const view = render(tree(data));
   fireEvent.click(screen.getByText("Step 2 answer is due.", { selector: ".inbox-row__preview" }));
-  return { dialog: within(screen.getByRole("dialog")), onNotice };
+  return {
+    dialog: within(screen.getByRole("dialog")), onNotice,
+    refreshScheduled: (rows) => view.rerender(tree({ ...data, conversations: [{ ...data.conversations[0], scheduled: rows }] })),
+  };
 }
 const brief = (dialog) => fireEvent.click(dialog.getByRole("region", { name: en["inbox.compassBriefing"] }).querySelector("button"));
 
 describe("a private conversation at phone width", () => {
+  it.each(["en", "es"])("keeps the exact draft when Send is refused (%s)", async (lang) => {
+    const onSendMessage = vi.fn().mockRejectedValue(noSteward());
+    const { dialog } = phoneThread({ lang, onSendMessage });
+    const copy = catalogue[lang];
+    const box = dialog.getByLabelText(copy["inbox.composerPlaceholder"]);
+    const typed = "  Bring the agenda  ";
+    fireEvent.change(box, { target: { value: typed } });
+    fireEvent.click(dialog.getByRole("button", { name: copy["inbox.send"] }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(copy["rpcError.no_steward_assigned"]);
+    expect(onSendMessage).toHaveBeenCalledExactlyOnceWith("conv-1", typed.trim(), false, null, expect.any(String));
+    expect(box).toHaveValue(typed);
+  });
+
+  it.each(["en", "es"])("keeps a refused scheduled draft after the scheduled list refreshes (%s)", async (lang) => {
+    let rejectSend;
+    const schedule = vi.fn(() => new Promise((_resolve, reject) => { rejectSend = reject; }));
+    const { dialog, refreshScheduled } = phoneThread({ api: { schedule }, lang });
+    const copy = catalogue[lang];
+    const box = dialog.getByLabelText(copy["inbox.composerPlaceholder"]);
+    const date = dialog.getByLabelText(new RegExp(`^${copy["inbox.scheduleFor"]} \\(`));
+    const scheduleFor = zonedDateTimeInputValue(Date.now() + 24 * 60 * 60 * 1000, "America/New_York");
+    const typed = "Notes for tomorrow: bring the agenda";
+    fireEvent.change(box, { target: { value: typed } });
+    fireEvent.change(date, { target: { value: scheduleFor } });
+    fireEvent.click(dialog.getByRole("button", { name: copy["inbox.send"] }));
+    expect(schedule).toHaveBeenCalledTimes(1);
+    refreshScheduled([]);
+    await act(async () => { rejectSend(noSteward()); });
+    expect(await dialog.findByRole("alert")).toHaveTextContent(copy["rpcError.no_steward_assigned"]);
+    expect(date).toHaveValue(scheduleFor);
+    expect(box).toHaveValue(typed);
+  });
+
   it("says inside the window why a shared document was refused", async () => {
     const { dialog, onNotice } = phoneThread({ api: { schedule: vi.fn(), sendResource: vi.fn().mockRejectedValue(noSteward()) } });
     fireEvent.change(dialog.getByLabelText(en["inbox.shareResource"]), { target: { value: "doc-1" } });
     fireEvent.click(dialog.getByRole("button", { name: en["inbox.send"] }));
     expect(await dialog.findByRole("alert")).toHaveTextContent(en["rpcError.no_steward_assigned"]);
     expect(dialog.getAllByRole("alert")).toHaveLength(1);
-    expect(onNotice).toHaveBeenCalledWith(en["rpcError.no_steward_assigned"]);
+    // Tooling ledger 739: only the window says it, so it is heard once.
+    expect(onNotice).not.toHaveBeenCalledWith(en["rpcError.no_steward_assigned"]);
   });
 
   it("says a general share failure, and a schedule refusal with the text kept in the box", async () => {
@@ -48,7 +89,7 @@ describe("a private conversation at phone width", () => {
     expect(await dialog.findByRole("alert")).toHaveTextContent(es["inbox.actionFailed"]);
     fireEvent.change(dialog.getByLabelText(es["inbox.shareResource"]), { target: { value: "" } });
     fireEvent.change(dialog.getByLabelText(es["inbox.composerPlaceholder"]), { target: { value: "Más tarde" } });
-    fireEvent.change(dialog.getByLabelText(es["inbox.scheduleFor"]), { target: { value: "2099-08-12T12:30" } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${es["inbox.scheduleFor"]} \\(`)), { target: { value: "2099-08-12T12:30" } });
     fireEvent.click(dialog.getByRole("button", { name: es["inbox.send"] }));
     await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent(es["inbox.notSent"]));
     expect(dialog.getAllByRole("alert")).toHaveLength(1);

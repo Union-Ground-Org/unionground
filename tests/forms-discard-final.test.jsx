@@ -7,7 +7,7 @@ import { createMemoryStore, enqueueWrite, holdQueuedEntryWhile, pendingCount, re
 
 // REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966
 // final: the edits a pending discard holds survive the editor leaving the
-// screen (r3s1/r4s1), and the hold on a queued save reaches every tab (r3s2).
+// screen, and the hold on a queued save reaches every tab.
 
 const flush = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
 const draft = (id) => ({ id, templateKey: "grievance", status: "draft", step: 0, answers: { summary: "Saved" }, cosigners: [] });
@@ -160,7 +160,7 @@ describe("a queued save held by a discard in another tab", () => {
   });
 });
 
-// r6s1: the draft's own first save, whose reply was lost, fails after the
+// The draft's own first save, whose reply was lost, fails after the
 // discard's hold read and is queued late. A confirmed discard voids it in
 // every tab; a refused one leaves it to sync.
 describe("a form save begun before a confirmed discard and queued late", () => {

@@ -1,5 +1,9 @@
 .starter-recommendations { color: var(--card-foreground); background: var(--card); overflow-wrap: anywhere; }
-.starter-recommendations__list { display: grid; gap: 24px; padding-inline-start: 24px; }
+/* Each suggestion is a ruled row, not a browser bullet. */
+.starter-recommendations__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.starter-recommendations__list > li { display: grid; gap: 8px; justify-items: start; padding-block: 16px; border-top: 1px solid var(--divider); }
+.starter-recommendations__list > li > p { margin: 0; }
+.starter-recommendations__list ul { margin: 0; padding: 0; list-style: none; }
 .starter-recommendations__list h4 { margin-block: 0 8px; }
 .starter-recommendations :is(select, .xus-btn) { min-height: 48px; max-width: 100%; }
 .starter-recommendations select { color: var(--card-foreground); }

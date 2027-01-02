@@ -35,7 +35,7 @@ vi.mock('../state/AppProvider', () => ({ useApp: () => ({ session: { access_toke
 vi.mock('../services/emailAuth', () => ({ signedInResetAccount: async (token: string) => { fixture.tokens.push(token); return fixture.signedIn; } }));
 vi.mock('../components/ui', () => {
   const Host = ({ children }: { children?: ReactNode }) => createElement('div', null, children);
-  const Button = ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) => createElement('button', { onClick: onPress, disabled }, label);
+  const Button = ({ label, onPress, disabled, busy }: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean }) => createElement('button', { onClick: onPress, disabled: disabled || busy }, label);
   return { Body: Host, Card: Host, Heading: Host, Button };
 });
 
@@ -75,7 +75,7 @@ describe('Account pending password reset', () => {
     expect(fixture.tokens).toEqual(['member-token', 'member-token']);
   });
 
-  // Grok final on  (r2g1): another account's reset, or a record saved
+  // Another account's reset, or a record saved
   // before the account tag existed, must never sign this member out.
   it('shows nothing for a reset saved for another account', async () => {
     save(Date.now() + RESET_STATE_LIFETIME_MS, OTHER);
@@ -101,7 +101,7 @@ describe('Account pending password reset', () => {
     expect(container.textContent).toBe('');
   });
 
-  // Sol final on  (r2s P2): the press reads the record again, so a reset
+  // The press reads the record again, so a reset
   // that lapsed after focus hides the card and keeps the session.
   it('keeps the session when the reset lapsed between focus and the press', async () => {
     save(Date.now() + RESET_STATE_LIFETIME_MS);

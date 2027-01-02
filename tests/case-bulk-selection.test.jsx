@@ -10,14 +10,15 @@ import {
   selectedRows, selectionState, sharedStatus, toggleSelection,
 } from "../src/lib/caseSelection.js";
 import * as caseSelection from "../src/lib/caseSelection.js";
-import { CASE_EXPORT_COLUMNS, CASE_EXPORT_LIMIT, CASE_RENDERED_ROW_FIELDS, caseExportFilename, csvEscape, serializeCaseCsv } from "../src/lib/caseExport.js";
+import { CASE_EXPORT_COLUMNS, caseExportColumns, CASE_EXPORT_LIMIT, CASE_RENDERED_ROW_FIELDS, caseExportFilename, csvEscape, serializeCaseCsv } from "../src/lib/caseExport.js";
 import { mentionSegments, matchMentionCandidates, activeMentionQuery, completeMention, filterMentionCandidates } from "../src/lib/caseMentions.js";
 import { CaseBulkActions } from "../src/components/CaseBulkActions.jsx";
 import { CaseList } from "../src/components/CaseList.jsx";
 import { CaseNoteBody, CaseNoteComposer } from "../src/components/CaseMentions.jsx";
-import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
-import { ASSIGN_LEAVE_UNCHANGED } from "../src/lib/memberApi.js";
+import { ASSIGN_LEAVE_UNCHANGED, assignMemberCase, coordinatorAddCaseNote } from "../src/lib/memberApi.js";
+import { bulkUpdateCaseworkCases } from "../src/lib/caseworkApi.js";
 import { fnBody, loadMigrationSql } from "./helpers/migration.js";
 import { captureSanitizedDiagnostic } from "../src/lib/observability.js";
 
@@ -44,7 +45,7 @@ const t = (key, vars = {}) => {
 const ledgerRows = () => [...screen.getByRole("status").querySelectorAll("li")].map((node) => node.textContent);
 
 const ROWS = [
-  { id: "c1", reference: "GR-1", memberName: "Ana Ruiz", title: "Schedule", step: "Intake", deadline: "2026-09-20", status: "active" },
+  { id: "c1", reference: "GR-1", memberName: "Ana Ruiz", title: "Schedule", caseType: "Scheduling", step: "Intake", deadline: "2026-09-20", status: "active" },
   { id: "c2", reference: "GR-2", memberName: "Ben Cho", title: "Overtime", step: "Intake", deadline: "2026-09-21", status: "active" },
   { id: "c3", reference: "GR-3", memberName: "Cy Ode", title: "Discipline", step: "Step 1", deadline: "", status: "resolved" },
 ];
@@ -129,14 +130,25 @@ describe("case CSV export", () => {
   it("serializes exactly the columns the list shows, in list order", () => {
     const csv = serializeCaseCsv(ROWS, CASE_EXPORT_COLUMNS, t);
     const lines = csv.split("\r\n");
-    expect(lines[0]).toBe("Reference,Worker,Title,Due,Status");
-    expect(lines[1]).toBe("GR-1,Ana Ruiz,Schedule,2026-09-20,active");
+    expect(lines[0]).toBe("Reference,Worker,Title,Issue type,Due,Status");
+    expect(lines[1]).toBe("GR-1,Ana Ruiz,Schedule,Scheduling,2026-09-20,active");
     // The undated case exports an empty cell, never the localized dash.
-    expect(lines[3]).toBe("GR-3,Cy Ode,Discipline,,resolved");
+    expect(lines[3]).toBe("GR-3,Cy Ode,Discipline,,,resolved");
     // The rows still carry a step; Union Ground exports none.
     expect(CASE_EXPORT_COLUMNS.map((column) => column.key)).not.toContain("step");
     expect(csv).not.toMatch(/Intake|Step 1/);
     expect(csv.endsWith("\r\n")).toBe(true);
+  });
+
+  // The desk that shows a Steward column exports it, and the due date in the
+  // file is the one on the row: the deadline the case runs to first.
+  it("carries the committee member and the row's own next deadline", () => {
+    const row = { ...ROWS[0], stewardName: "Rosa Quintero", deadline: "2027-10-05", nextDeadline: { kind: "step", dueOn: "2027-01-08" } };
+    const lines = serializeCaseCsv([row, { ...ROWS[1], stewardName: "" }], caseExportColumns([row]), t).split("\r\n");
+    expect(lines[0]).toBe("Reference,Worker,Committee member,Title,Issue type,Due,Status");
+    expect(lines[1]).toBe("GR-1,Ana Ruiz,Rosa Quintero,Schedule,Scheduling,2027-01-08,active");
+    expect(lines[2].split(",")[2]).toBe("");
+    expect(caseExportColumns(ROWS)).toBe(CASE_EXPORT_COLUMNS);
   });
 
   // The file can never widen what the desk already showed. Every exported key
@@ -149,6 +161,7 @@ describe("case CSV export", () => {
       reference: "REF-RENDERED-FIELD-91",
       memberName: "Member Rendered Field Quinn",
       title: "Title Rendered Field Distinct",
+      caseType: "Issue Type Rendered Field Distinct",
       step: "Step Rendered Field Distinct",
       deadline: "2041-06-15",
       status: "status-rendered-field-distinct",
@@ -225,9 +238,9 @@ describe("mention parsing and rendering", () => {
     render(<CaseNoteComposer caseId="c1" candidates={people} onSubmit={onSubmit} t={t} />);
     const box = screen.getByRole("combobox");
     fireEvent.change(box, { target: { value: "please review @Ben Cho", selectionStart: 21 } });
-    expect(screen.getByText(t("caseMentions.willNotify", { count: 1 }))).toBeTruthy();
+    expect(screen.getByText(t("caseMentions.willNotify.one", { count: 1 }))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: catalogue.en["coordinator.addNote"] }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "please review @Ben Cho", ["u-ben"]));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "please review @Ben Cho", ["u-ben"], expect.any(String)));
   });
 
   it("segments unknown ids out without dropping their text", () => {
@@ -303,9 +316,9 @@ describe("mention composer and parser edges", () => {
     fireEvent.click(await screen.findByRole("option", { name: "@Anabel Ruiz-Vega" }));
     await waitFor(() => expect(box).toHaveValue("hand this to @Anabel Ruiz-Vega "));
     // Longest-first binding: the completed name wins over the shorter prefix.
-    expect(screen.getByText(t("caseMentions.willNotify", { count: 1 }))).toBeInTheDocument();
+    expect(screen.getByText(t("caseMentions.willNotify.one", { count: 1 }))).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: t("coordinator.addNote") }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "hand this to @Anabel Ruiz-Vega", ["u-anabel"]));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "hand this to @Anabel Ruiz-Vega", ["u-anabel"], expect.any(String)));
     await waitFor(() => expect(box).toHaveValue(""));
   });
 
@@ -345,6 +358,20 @@ describe("mention composer and parser edges", () => {
     expect(root.tagName).toBe("SPAN");
     expect(root.className).toBe("tl-body");
     expect(root.querySelector("mark.case-mention").textContent).toBe("@Ana Ruiz");
+  });
+
+  it("announces its own post as busy on the submit button", async () => {
+    let finish;
+    const onSubmit = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    render(<CaseNoteComposer caseId="c1" candidates={PEOPLE} onSubmit={onSubmit} t={t} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "first pass" } });
+    fireEvent.click(screen.getByRole("button", { name: t("coordinator.addNote") }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const button = screen.getByRole("button", { name: t("coordinator.saving") });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    finish({});
+    await waitFor(() => expect(screen.getByRole("button", { name: t("coordinator.addNote") })).not.toHaveAttribute("aria-busy"));
   });
 });
 
@@ -422,9 +449,9 @@ describe("mention picker combobox", () => {
       fireEvent.keyDown(box, { key: "ArrowDown" });
       fireEvent.keyDown(box, { key: "Enter" });
       await waitFor(() => expect(box).toHaveValue("hand this to @Anabel Ruiz-Vega "));
-      expect(screen.getByText(tl("caseMentions.willNotify", { count: 1 }))).toBeInTheDocument();
+      expect(screen.getByText(tl("caseMentions.willNotify.one", { count: 1 }))).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: tl("coordinator.addNote") }));
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "hand this to @Anabel Ruiz-Vega", ["u-anabel"]));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("c1", "hand this to @Anabel Ruiz-Vega", ["u-anabel"], expect.any(String)));
     });
 
     it(`announces the match count and the close in ${lang}`, async () => {
@@ -513,8 +540,8 @@ describe("note composer caret after a post", () => {
 });
 
 describe("bulk action bar", () => {
-  // Union Ground issues have no grievance procedure (owner decision,
-  // 2026-10-13). Even with an API that still carries the step and procedure
+  // Union Ground issues have no grievance procedure.
+  // Even with an API that still carries the step and procedure
   // routines, the bar offers no Advance-step action and no panel reads a
   // procedure or writes a step.
   it("offers no Advance-step action and reads no procedure from any panel", async () => {
@@ -584,7 +611,7 @@ describe("bulk action bar", () => {
     const api = {
       addCaseNote: vi.fn()
         .mockResolvedValueOnce({})
-        .mockRejectedValueOnce(new Error("Case is restricted")),
+        .mockRejectedValueOnce(new Error("Issue is restricted")),
     };
     render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
       onSelectionChange={() => {}} api={api} t={t} />);
@@ -595,8 +622,8 @@ describe("bulk action bar", () => {
     await waitFor(() => expect(screen.getByText(/GR-2/)).toBeTruthy());
     // The row names the case and the catalogue sentence; the English the
     // server happened to raise is not the coordinator's copy.
-    expect(ledgerRows()).toEqual([`GR-2 \u2014 ${t("caseBulk.failed")}`]);
-    expect(document.body.textContent).not.toContain("Case is restricted");
+    expect(ledgerRows()).toEqual(["GR-2 — We couldn't confirm this note was saved. Check this issue before trying again."]);
+    expect(document.body.textContent).not.toContain("Issue is restricted");
   });
 
   // SEC-UG-CASE-CSV-EXPORT-UNAUDITED-UNBOUNDED-20260917. The CSV is still
@@ -614,6 +641,25 @@ describe("bulk action bar", () => {
     vi.stubGlobal("URL", { ...URL, createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
     return created;
   };
+
+  it.each([
+    ["en", "3 matching issues · showing 2", "Export shown issues (2, CSV)"],
+    ["es", "3 asuntos coinciden · se muestran 2", "Exportar asuntos mostrados (2, CSV)"],
+  ])("names the displayed slice on a paged case list (%s)", (lang, countLabel, exportLabel) => {
+    function PagedCaseQueue() {
+      const { t } = useLang();
+      const [visibleIds, setVisibleIds] = useState([]);
+      return <>
+        <CaseBulkActions rows={ROWS} visibleIds={visibleIds} selection={[]}
+          onSelectionChange={() => {}} api={{}} t={t} />
+        <CaseList plane="coordinator" rows={ROWS} visibleCount={2} onOpenCase={() => {}}
+          onVisibleRowsChange={setVisibleIds} />
+      </>;
+    }
+    render(<LanguageProvider lang={lang}><PagedCaseQueue /></LanguageProvider>);
+    expect(screen.getByText(countLabel)).toBeVisible();
+    expect(screen.getByRole("button", { name: exportLabel })).toBeEnabled();
+  });
 
   it("exports the selection when there is one and the visible slice otherwise, recording each before the file", async () => {
     const order = [];
@@ -695,7 +741,7 @@ describe("bulk action bar", () => {
     const created = spyOnDownload();
     const recordCaseExport = vi.fn();
     const rows = [...ROWS, { reference: "GR-4", memberName: "Di Ng", title: "Leave", step: "Intake", deadline: "", status: "active" }];
-    render(<CaseBulkActions rows={rows} visibleIds={["c1", "c2", "c3"]} selection={[]}
+    render(<CaseBulkActions rows={rows} selection={[]}
       onSelectionChange={() => {}} api={{ recordCaseExport }} t={t} exportPrefix="coordinator-cases" />);
     fireEvent.click(screen.getByRole("button", { name: t("caseBulk.exportVisible", { count: 4 }) }));
     await waitFor(() => expect(screen.getByText(catalogue.en["caseBulk.exportAuditFailed"])).toBeTruthy());
@@ -719,9 +765,9 @@ describe("bulk action bar", () => {
 
   it("applies a macro through the macro RPC, not through a raw case update", async () => {
     const api = {
-      applyMacro: vi.fn().mockResolvedValue({ macroId: "m1", caseCount: 2, actionsApplied: 4, actionsSkipped: 2 }),
+      applyMacro: vi.fn().mockResolvedValue({ macroId: "m1", caseCount: 2, actionsApplied: 1, actionsSkipped: 1 }),
       listMacros: vi.fn().mockResolvedValue([
-        { id: "m1", name: "Close with a note", active: true, actions: [{ kind: "set_status", status: "resolved" }, { kind: "add_note", body: "Closed." }] },
+        { id: "m1", name: "Close with a note", active: true, actions: [{ kind: "add_note", body: "Closed." }] },
         { id: "m2", name: "Retired", active: false, actions: [] },
       ]),
     };
@@ -733,7 +779,7 @@ describe("bulk action bar", () => {
     expect(screen.queryByRole("button", { name: /Retired/ })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /Close with a note/ }));
     await waitFor(() => expect(api.applyMacro).toHaveBeenCalledWith("m1", ["c1", "c2"], expect.any(String)));
-    expect(await screen.findByText(t("caseBulk.macroApplied", { name: "Close with a note", count: 4, skipped: 2 }))).toBeTruthy();
+    expect(await screen.findByText(t("caseBulk.macroApplied", { name: "Close with a note", count: 1, skipped: 1 }))).toBeTruthy();
   });
 
   // UX-UG-WEB-CASE-BULK-PANEL-LOADS-ON-CLOSE-20260920: the click that
@@ -779,8 +825,8 @@ describe("bulk action bar", () => {
     const api = {
       applyMacro: vi.fn()
         .mockRejectedValueOnce(new Error("network"))
-        .mockResolvedValue({ macroId: "m1", caseCount: 2, actionsApplied: 4, actionsSkipped: 0 }),
-      listMacros: vi.fn().mockResolvedValue([{ id: "m1", name: "Close with a note", active: true, actions: [{ kind: "add_note" }] }]),
+        .mockResolvedValue({ macroId: "m1", caseCount: 2, actionsApplied: 2, actionsSkipped: 0 }),
+      listMacros: vi.fn().mockResolvedValue([{ id: "m1", name: "Close with a note", active: true, actions: [{ kind: "add_note", body: "Filed today." }] }]),
     };
     render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
       onSelectionChange={() => {}} api={api} t={t} />);
@@ -848,7 +894,7 @@ describe("bulk action bar", () => {
     fireEvent.click(screen.getByRole("button", { name: t("caseBulk.macros") }));
     const loading = await screen.findByText(t("caseBulk.macroLoading"));
     expect(loading.getAttribute("role")).toBe("status");
-    release([{ id: "m1", name: "Escalate to Step 1", active: true, actions: [{ kind: "add_note" }] }]);
+    release([{ id: "m1", name: "Escalate to Step 1", active: true, actions: [{ kind: "add_note", body: "Filed today." }] }]);
     expect(await screen.findByRole("button", { name: /Escalate to Step 1/ })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(t("caseBulk.macroLoading"))).toBeNull());
   });
@@ -899,7 +945,7 @@ describe("bulk action bar", () => {
       expect(within(c2Roster).queryByRole("option", { name: "Ana Ruiz" })).toBeNull();
     });
 
-    it("offers only the intersection across a mixed-chapter selection and loads every chosen case", async () => {
+    it("offers only the intersection across a mixed-chapter selection and loads every chosen issue", async () => {
       const api = assignApi();
       render(<CaseBulkActions rows={CH_ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
         onSelectionChange={() => {}} api={api} t={t} />);
@@ -914,7 +960,7 @@ describe("bulk action bar", () => {
       expect(api.loadAssignmentCandidates).toHaveBeenCalledWith("c2");
     });
 
-    // Codex round 1 on  (P1): sharing a user id across rosters is not
+    // Sharing a user id across rosters is not
     // enough. When the rosters disagree on the person's roles, only the roles
     // EVERY roster grants may be offered, or the write is refused per case
     // with 23514 after the batch has partly landed.
@@ -935,7 +981,31 @@ describe("bulk action bar", () => {
       expect(within(coordinatorSelect).getByRole("option", { name: "Ben Cho" })).toBeInTheDocument();
     });
 
-    // Codex round 1 on  (P2): a fully successful run writes its ledger
+    // #15811: a page may say that people were told only when the server said so.
+    // Today's database answers nothing (null).
+    it.each([
+      ["nobody, when the server answers nothing", () => null, "The people on these issues were not told automatically. Tell them, and the workers, yourself.", null],
+      ["the people, and names the case whose member was not told",
+        (id) => ({ steward: "told", member: id === "c1" ? "told" : "not_told" }), "Told in Union Ground about these issues: the committee member and the worker.", "Not told: the worker. Tell them yourself."],
+    ])("says after a batch assignment who was told: %s", async (_label, answer, line, notTold) => {
+      const api = {
+        assignCase: vi.fn((id) => Promise.resolve(answer(id))),
+        loadAssignmentCandidates: vi.fn().mockResolvedValue([{ userId: "u-ben", fullName: "Ben Cho", roles: ["steward"] }]),
+      };
+      render(<CaseBulkActions rows={CH_ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
+        onSelectionChange={() => {}} api={api} t={t} />);
+      fireEvent.click(screen.getByRole("button", { name: t("caseBulk.assign") }));
+      const steward = await screen.findByLabelText(t("coordinator.assignmentSteward"));
+      await within(steward).findByRole("option", { name: "Ben Cho" });
+      fireEvent.change(steward, { target: { value: "u-ben" } });
+      fireEvent.click(document.querySelector(".case-bulk__confirm input"));
+      fireEvent.click(screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 2 }) }));
+      expect(await screen.findByText(line)).toBeInTheDocument();
+      expect(screen.queryAllByRole("listitem").map((item) => item.textContent).filter((text) => text.includes("Not told")))
+        .toEqual(notTold ? [expect.stringContaining(notTold)] : []);
+    });
+
+    // #2319: a fully successful run writes its ledger
     // and then clears the selection; the ledger is the product of that run and
     // must survive the clear, not vanish with the picker state.
     it("keeps the success ledger after the run itself clears the selection", async () => {
@@ -949,7 +1019,7 @@ describe("bulk action bar", () => {
       fireEvent.click(screen.getByRole("button", { name: t("caseBulk.addNote") }));
       fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Filed." } });
       fireEvent.click(screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 2 }) }));
-      const ledger = t("caseBulk.resultSummary", { done: 2, total: 2 });
+      const ledger = "Confirmed: note saved for 2 of 2 issues.";
       expect(await screen.findByText(ledger)).toBeTruthy();
       // The selection was cleared by the run itself, and the ledger it just
       // wrote is still the visible confirmation.
@@ -957,7 +1027,7 @@ describe("bulk action bar", () => {
       expect(screen.getByText(ledger)).toBeTruthy();
     });
 
-    // Codex/ (P2): the Assign roster is not on the
+    // The Assign roster is not on the
     // desk row. Closing and reopening with the same ids must reload and
     // re-intersect, or a person who lost the steward role for one selected
     // case stays offered and a later submit can update the other cases
@@ -996,7 +1066,7 @@ describe("bulk action bar", () => {
       expect(api.loadAssignmentCandidates).toHaveBeenNthCalledWith(4, "c2");
     });
 
-    // Codex/ (P1): opening Assign clears the roster and
+    // Opening Assign clears the roster and
     // starts one bounded read per selected case, but the form used to render
     // immediately with both selects on "Unassigned" and a live submit — a
     // confirm before the reads finished (or after one rejected) sent
@@ -1045,7 +1115,7 @@ describe("bulk action bar", () => {
       expect(api.assignCase).not.toHaveBeenCalled();
     });
 
-    // Codex/ (P2): the candidates RPC caps each case's
+    // The candidates RPC caps each case's
     // roster at 200 rows. When a case's page comes back AT the cap it may be
     // truncated, and a person past the cut there is indistinguishable from a
     // person the case would refuse — the count check would silently drop
@@ -1095,8 +1165,8 @@ describe("bulk action bar", () => {
     });
   });
 
-  // The ledger sentence is "{done} of {total} issues updated." — the bar used
-  // to hand it the failure count, so the total rendered as an empty string.
+  // The bar used to hand the ledger the failure count, so the batch total
+  // rendered as an empty string.
   it("names the batch total in the result ledger, not the failure count", async () => {
     const api = { addCaseNote: vi.fn().mockResolvedValue({}) };
     render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
@@ -1104,7 +1174,7 @@ describe("bulk action bar", () => {
     fireEvent.click(screen.getByRole("button", { name: t("caseBulk.addNote") }));
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Filed." } });
     fireEvent.click(screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 2 }) }));
-    expect(await screen.findByText(t("caseBulk.resultSummary", { done: 2, total: 2 }))).toBeTruthy();
+    expect(await screen.findByText("Confirmed: note saved for 2 of 2 issues.")).toBeTruthy();
     expect(screen.queryByText(/of {2}cases/)).toBeNull();
   });
 
@@ -1252,7 +1322,10 @@ describe("bulk action bar", () => {
       expect(sql).not.toContain("drop function");
 
       const contract = JSON.parse(readFileSync(resolve(process.cwd(), "scripts/db-contract.json"), "utf8"));
-      const entry = contract.functions.find((candidate) => candidate.sig === "public.assign_member_case(p_case_id uuid, p_steward uuid, p_coordinator uuid)");
+      const wrapper = contract.functions.find((candidate) => candidate.sig === "public.assign_member_case(p_case_id uuid, p_steward uuid, p_coordinator uuid)");
+      expect(wrapper.bodyContains).toContain("private.assign_member_case_implementation(");
+      const entry = contract.functions.find((candidate) => candidate.sig.startsWith("private.assign_member_case_implementation("));
+      expect(entry.exec).toBe("");
       expect(entry.bodyContains).toContain("00000000-0000-0000-0000-000000000000");
       expect(entry.bodyContains).toContain("elsif p_steward = unchanged then");
       expect(entry.bodyContains).toContain("steward_label := null");
@@ -1280,6 +1353,44 @@ describe("bulk action bar", () => {
       expect(screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 1 }) })).toBeDisabled();
       expect(api.assignCase).not.toHaveBeenCalled();
     });
+  });
+
+  it("ships the advance-step panel and refusal summary in English and Spanish", () => {
+    for (const key of ["caseBulk.advanceOutcome", "caseBulk.advanceOutcomeHelp", "caseBulk.advanceSuccessSummary", "caseBulk.advanceResultSummary", "caseBulk.stepRefused"]) {
+      expect(catalogue.en[key]).toBeTruthy();
+      expect(catalogue.es[key]).toBeTruthy();
+      expect(catalogue.es[key]).not.toBe(catalogue.en[key]);
+    }
+    expect(catalogue.en["caseBulk.advanceResultSummary"]
+      .replace("{done}", "2").replace("{total}", "3").replace("{refused}", "1"))
+      .toBe("2 of 3 advanced, 1 refused:");
+    expect(catalogue.es["caseBulk.advanceResultSummary"]
+      .replace("{done}", "2").replace("{total}", "3").replace("{refused}", "1"))
+      .toBe("2 de 3 avanzaron; 1 rechazados:");
+  });
+
+  it("lets a retry through while the reload after a partial per-case run is still running", async () => {
+    const api = {
+      addCaseNote: vi.fn()
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new Error("Issue is restricted"))
+        .mockResolvedValue({}),
+    };
+    let finishReload;
+    const onDone = vi.fn(() => new Promise((resolve) => { finishReload = resolve; }));
+    render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
+      onSelectionChange={() => {}} api={api} t={t} onDone={onDone} />);
+    fireEvent.click(screen.getByRole("button", { name: t("caseBulk.addNote") }));
+    fireEvent.change(screen.getByLabelText(catalogue.en["caseNotes.staffNoteLabel"]), { target: { value: "Checked in" } });
+    fireEvent.click(screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 2 }) }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    // The batch is over and the controls read ready, so they must act ready:
+    // the reload is not part of the write and holds no lock.
+    const apply = screen.getByRole("button", { name: t("caseBulk.applyToCount", { count: 2 }) });
+    expect(apply).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(apply);
+    await waitFor(() => expect(api.addCaseNote).toHaveBeenCalledTimes(4));
+    finishReload();
   });
 });
 
@@ -1338,7 +1449,7 @@ describe("a refused bulk action explains itself in the coordinator's language", 
     [DENIED]: "rpcError.notPermitted",
     [CONFLICT]: "rpcError.conflict",
   };
-  const LABELS = /Update cases|Assign case|Add case note|Advance case step|Apply macro|Record case export/;
+  const LABELS = /Update issues|Assign issue|Add issue note|Advance case step|Apply macro|Record case export/;
 
   // MemberApiError's own shape (src/lib/memberApi.js): the English label and
   // the driver sentence fused into `message`, with the machine-readable
@@ -1381,54 +1492,208 @@ describe("a refused bulk action explains itself in the coordinator's language", 
   it.each(["en", "es"])("%s: a refused batch status change reads the catalogue, not the driver", async (lang) => {
     const translate = translatorFor(lang);
     const logged = quietConsole();
-    const api = { bulkUpdateCases: vi.fn().mockRejectedValue(refusal("Update cases", DENIED)) };
-    render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
-      onSelectionChange={() => {}} api={api} t={translate} />);
+    const api = { bulkUpdateCases: vi.fn().mockRejectedValue(refusal("Update issues", DENIED)) };
+    render(<LanguageProvider lang={lang}><CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
+      onSelectionChange={() => {}} api={api} t={translate} /></LanguageProvider>);
     fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.setStatus") }));
     fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: 2 }) }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(translate(KEY[DENIED])));
+    expect(await screen.findByRole("alert")).toHaveTextContent(lang === "es"
+      ? "No pudimos confirmar el cambio de estado. Recarga la lista de asuntos y revisa los estados antes de volver a intentarlo."
+      : "We couldn’t confirm the status change. Reload the issue list and check the statuses before trying again.");
     assertSealed(logged, DENIED);
     expectReported("batch_status", DENIED);
   });
 
-  it.each(["en", "es"])("%s: a refused assign names every case in catalogue copy", async (lang) => {
+  describe.each(["en", "es"])("batch status outcomes in %s", (lang) => {
+    const en = "We couldn’t confirm the status change. Reload the issue list and check the statuses before trying again.";
+    const es = "No pudimos confirmar el cambio de estado. Recarga la lista de asuntos y revisa los estados antes de volver a intentarlo.";
+    it.each([
+      [0, "", "Failed to fetch", en, es],
+      [429, "", "Too Many Requests", en, es],
+      [503, "PGRST000", "Database unavailable", en, es],
+      [403, "42501", "mfa required", "Verify your sign-in before changing these issue statuses.", "Verifica tu inicio de sesión antes de cambiar el estado de estos asuntos."],
+      [500, "P0002", "case selection is not authorized", "This selection isn’t available for a status change. Reload the issue list and select again.", "No se puede cambiar el estado de los asuntos seleccionados. Recarga la lista de asuntos y vuelve a seleccionarlos."],
+      [409, "PT409", "case status changed", "A selected issue’s status changed. Reload the issue list before trying again.", "Cambió el estado de un asunto seleccionado. Recarga la lista de asuntos antes de volver a intentarlo."],
+      [400, "22023", "invalid status", "The status change wasn’t accepted. Reload the issue list before trying again.", "No se aceptó el cambio de estado. Recarga la lista de asuntos antes de volver a intentarlo."],
+      [403, "42501", "Practice only", en, es, "shared-demo-account"],
+      [500, "42500", "Practice only", en, es, "shared-demo-practice-only"],
+    ])("reports HTTP %s (%s: %s) without clearing the selection or retrying", async (status, code, message, english, spanish, hint) => {
+      const translate = translatorFor(lang);
+      const rpc = vi.fn().mockResolvedValue({ data: null, status, error: { code, message, hint } });
+      const api = { bulkUpdateCases: (...args) => bulkUpdateCaseworkCases({ rpc }, ...args) };
+      const onSelectionChange = vi.fn();
+      const onDone = vi.fn();
+      render(<LanguageProvider lang={lang}><CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
+        onSelectionChange={onSelectionChange} api={api} t={translate} onDone={onDone} /></LanguageProvider>);
+      fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.setStatus") }));
+      fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: 2 }) }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(lang === "es" ? spanish : english);
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("casework_bulk_update_cases", expect.objectContaining({ p_case_ids: ["c1", "c2"], p_next_status: "resolved" }));
+      expect(onSelectionChange).not.toHaveBeenCalled();
+      expect(onDone).not.toHaveBeenCalled();
+    });
+
+    it("separates a confirmed save from a failed refresh", async () => {
+      const translate = translatorFor(lang);
+      const api = { bulkUpdateCases: vi.fn().mockResolvedValue(2) };
+      const onDone = vi.fn().mockRejectedValue(new Error("refresh failed"));
+      render(<LanguageProvider lang={lang}><CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
+        onSelectionChange={vi.fn()} api={api} t={translate} onDone={onDone} /></LanguageProvider>);
+      fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.setStatus") }));
+      fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: 2 }) }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(lang === "es"
+        ? "Se guardaron los estados, pero no se pudo actualizar la lista de asuntos. Recarga la lista para ver los cambios."
+        : "The statuses were saved, but the issue list couldn’t refresh. Reload the list to see the changes.");
+      expect(api.bulkUpdateCases).toHaveBeenCalledOnce();
+      expect(onDone).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each(["en", "es"])("%s: bulk assignment separates confirmed, refused and unconfirmed issues", async (lang) => {
     const translate = translatorFor(lang);
     const logged = quietConsole();
+    // These are individual PostgREST replies; a transport failure can arrive
+    // after the database committed, and the void success can be a no-op.
+    const outcomes = [
+      [204],
+      [0, "", "TypeError: Failed to fetch"],
+      [429, "", "Too many requests"],
+      [503, "", "Upstream unavailable"],
+      [403, DENIED, "coordinator role and MFA required"],
+      [404, "P0002", "case not found"],
+      [400, CHECK, "steward is outside case scope or lacks role"],
+      [400, CHECK, "coordinator is outside case scope or lacks role"],
+      [400, CHECK, DRIVER[CHECK]],
+    ];
+    const rows = outcomes.map((_, index) => ({ ...ROWS[0], id: `c${index}`, reference: `GR-${index}` }));
+    const selection = rows.map(({ id }) => id);
+    const rpc = vi.fn();
+    for (const [status, code, message] of outcomes) {
+      rpc.mockResolvedValueOnce({ status, data: null, error: message ? { code, message } : null });
+    }
+    rpc.mockRejectedValueOnce(new Error("The account changed before this was sent."));
+    rows.push({ ...ROWS[0], id: "c9", reference: "GR-9" });
+    selection.push("c9");
     const api = {
-      assignCase: vi.fn().mockRejectedValue(refusal("Assign case", CHECK)),
+      assignCase: (id, assignment) => assignMemberCase({ rpc }, id, assignment),
       loadAssignmentCandidates: vi.fn().mockResolvedValue([
         { userId: "u-ben", fullName: "Ben Cho", roles: ["steward"] },
       ]),
     };
-    const { container } = render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
-      onSelectionChange={() => {}} api={api} t={translate} />);
+    const onSelectionChange = vi.fn();
+    const onDone = vi.fn();
+    const { container } = render(<LanguageProvider lang={lang}>
+      <CaseBulkActions rows={rows} visibleIds={selection} selection={selection}
+        onSelectionChange={onSelectionChange} api={api} t={translate} onDone={onDone} />
+    </LanguageProvider>);
     fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.assign") }));
     const stewardSelect = await screen.findByLabelText(translate("coordinator.assignmentSteward"));
     await within(stewardSelect).findByRole("option", { name: "Ben Cho" });
     fireEvent.change(stewardSelect, { target: { value: "u-ben" } });
     fireEvent.click(container.querySelector(".case-bulk__confirm input[type='checkbox']"));
-    fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: 2 }) }));
-    await waitFor(() => expect(api.assignCase).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(ledgerRows()).toEqual([
-      `GR-1 — ${translate(KEY[CHECK])}`,
-      `GR-2 — ${translate(KEY[CHECK])}`,
-    ]));
+    fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: selection.length }) }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    const [summary, unconfirmed, access, missing, assignee] = lang === "es" ? [
+      "Asignación confirmada en 1 de 10 asuntos.",
+      "No pudimos confirmar la asignación. Revisa este asunto antes de volver a intentarlo.",
+      "Necesitas acceso para asignar asuntos y verificación en dos pasos. No se guardó la asignación.",
+      "Este asunto no está disponible para asignarlo. No se guardó la asignación.",
+      "Una de las personas elegidas está fuera del alcance de este asunto o no tiene el rol seleccionado. No se guardó la asignación.",
+    ] : [
+      "Assignment confirmed for 1 of 10 issues.",
+      "We couldn't confirm the assignment. Check this issue before trying again.",
+      "You need issue assignment access and two-step verification. The assignment wasn't saved.",
+      "This issue is unavailable for assignment. The assignment wasn't saved.",
+      "A selected person is outside this issue's scope or does not hold the selected role. The assignment wasn't saved.",
+    ];
+    expect(ledgerRows()).toEqual([unconfirmed, unconfirmed, unconfirmed, access, missing, assignee, assignee, unconfirmed, unconfirmed]
+      .map((message, index) => `GR-${index + 1} — ${message}`));
+    expect(screen.getByRole("status")).toHaveTextContent(summary);
+    expect(rpc).toHaveBeenCalledTimes(selection.length);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(stewardSelect).toHaveValue("u-ben");
     assertSealed(logged, CHECK);
-    expectReported("assign", CHECK);
+    for (const [, code, message] of outcomes.slice(1)) {
+      expect(document.body.textContent).not.toContain(message);
+      expect(logged.join("\n")).not.toContain(message);
+      expectReported("assign", code);
+    }
+    expect(captureSanitizedDiagnostic).toHaveBeenCalledWith({
+      kind: "case_bulk_action_failure", resource: "assign", code: undefined, name: "Error",
+    });
   });
 
-  it.each(["en", "es"])("%s: a refused note reads the catalogue conflict sentence", async (lang) => {
+  const noteCopy = {
+    en: {
+      summary: "Confirmed: note saved for 1 of 7 issues.",
+      unconfirmed: "We couldn't confirm this note was saved. Check this issue before trying again.",
+      access: "You need campaign lead access and a verified sign-in. The note wasn't saved.",
+      unavailable: "This issue is unavailable for adding a note. The note wasn't saved.",
+      length: "Enter a note with 1 to 4,000 characters. The note wasn't saved.",
+    },
+    es: {
+      summary: "Confirmado: nota guardada en 1 de 7 asuntos.",
+      unconfirmed: "No pudimos confirmar si se guardó la nota. Revisa este asunto antes de volver a intentarlo.",
+      access: "Necesitas acceso de líder de campaña y un inicio de sesión verificado. No se guardó la nota.",
+      unavailable: "No se puede añadir una nota a este asunto. No se guardó la nota.",
+      length: "Escribe una nota de 1 a 4000 caracteres. No se guardó la nota.",
+    },
+  };
+
+  it.each(["en", "es"])("%s: bulk notes separate saved, refused and unconfirmed issues", async (lang) => {
     const translate = translatorFor(lang);
     const logged = quietConsole();
-    const api = { addCaseNote: vi.fn().mockRejectedValue(refusal("Add issue note", CONFLICT)) };
-    render(<CaseBulkActions rows={ROWS} visibleIds={["c1"]} selection={["c1"]}
-      onSelectionChange={() => {}} api={api} t={translate} />);
+    const outcomes = [
+      [200], [0, "", "TypeError: Failed to fetch"], [429, "", "Too many requests"],
+      [503, "", "Upstream unavailable"], [403, DENIED, "coordinator role required"],
+      [403, DENIED, "case unavailable"], [400, "22023", "case unavailable"],
+    ];
+    const rows = outcomes.map((_, index) => ({ ...ROWS[0], id: `c${index}`, reference: `GR-${index}` }));
+    const selection = rows.map(({ id }) => id);
+    const saved = [];
+    const rpc = vi.fn(async (name, params) => {
+      expect(name).toBe("coordinator_add_case_note");
+      expect(params.p_body).toBe("Checked in");
+      const index = selection.indexOf(params.p_case_id);
+      const [status, code, message] = outcomes[index];
+      if (index < 2) saved.push(params.p_case_id);
+      return { status, data: status === 200 ? { id: "note-1" } : null, error: message ? { code, message } : null };
+    });
+    const api = { addCaseNote: (id, body) => coordinatorAddCaseNote({ rpc }, id, body) };
+    const onSelectionChange = vi.fn();
+    render(<LanguageProvider lang={lang}><CaseBulkActions rows={rows} visibleIds={selection} selection={selection}
+      onSelectionChange={onSelectionChange} api={api} t={translate} /></LanguageProvider>);
     fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.addNote") }));
-    fireEvent.change(screen.getByLabelText(translate("caseNotes.staffNoteLabel")), { target: { value: "Checked in" } });
+    const note = screen.getByLabelText(translate("caseNotes.staffNoteLabel"));
+    fireEvent.change(note, { target: { value: "Checked in" } });
+    fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: selection.length }) }));
+    const { summary, unconfirmed, access, unavailable } = noteCopy[lang];
+    await waitFor(() => expect(ledgerRows()).toEqual([unconfirmed, unconfirmed, unconfirmed, access, unavailable, unavailable]
+      .map((message, index) => `GR-${index + 1} — ${message}`)));
+    expect(screen.getByRole("status")).toHaveTextContent(summary);
+    expect(saved).toEqual(["c0", "c1"]);
+    expect(note).toHaveValue("Checked in");
+    // The issue that has the note is done; the others stay selected.
+    expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith(selection.slice(1));
+    for (const [, code, message] of outcomes.slice(1)) {
+      expect(document.body.textContent).not.toContain(message);
+      expect(logged.join("\n")).not.toContain(message);
+      expectReported("note", code);
+    }
+  });
+
+  it.each(["en", "es"])("%s: bulk notes describe the server's empty-note refusal", async (lang) => {
+    const translate = translatorFor(lang);
+    const rpc = vi.fn().mockResolvedValue({ status: 400, error: { code: "22023", message: "note must be 1-4000 characters" } });
+    const api = { addCaseNote: (id, body) => coordinatorAddCaseNote({ rpc }, id, body) };
+    render(<LanguageProvider lang={lang}><CaseBulkActions rows={ROWS} visibleIds={["c1"]} selection={["c1"]}
+      onSelectionChange={() => {}} api={api} t={translate} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.addNote") }));
+    fireEvent.change(screen.getByLabelText(translate("caseNotes.staffNoteLabel")), { target: { value: "  " } });
     fireEvent.click(screen.getByRole("button", { name: translate("caseBulk.applyToCount", { count: 1 }) }));
-    await waitFor(() => expect(ledgerRows()).toEqual([`GR-1 — ${translate(KEY[CONFLICT])}`]));
-    assertSealed(logged, CONFLICT);
-    expectReported("note", CONFLICT);
+    await waitFor(() => expect(ledgerRows()).toEqual([`GR-1 — ${noteCopy[lang].length}`]));
+    expect(rpc).toHaveBeenCalledWith("coordinator_add_case_note", { p_case_id: "c1", p_body: "" });
+    expectReported("note", "22023");
   });
 
   it.each(["en", "es"])("%s: a refused macro reads the catalogue, not the refused table", async (lang) => {
@@ -1436,7 +1701,7 @@ describe("a refused bulk action explains itself in the coordinator's language", 
     const logged = quietConsole();
     const api = {
       applyMacro: vi.fn().mockRejectedValue(refusal("Apply macro", DENIED)),
-      listMacros: vi.fn().mockResolvedValue([{ id: "m1", name: "Escalate", active: true, actions: [{ kind: "add_note" }] }]),
+      listMacros: vi.fn().mockResolvedValue([{ id: "m1", name: "Escalate", active: true, actions: [{ kind: "add_note", body: "Filed today." }] }]),
     };
     render(<CaseBulkActions rows={ROWS} visibleIds={["c1", "c2"]} selection={["c1", "c2"]}
       onSelectionChange={() => {}} api={api} t={translate} />);

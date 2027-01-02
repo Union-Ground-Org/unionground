@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { TextInput } from '../../components/Text';
 
-import { Body, Button, Heading } from '../../components/ui';
+import { ActionsWithDock } from '../../components/KeyboardActionDock';
+import { useKeyboardRevealBlocks } from '../../components/keyboardRevealBlocks';
+import { Body, Button, Heading, Notice } from '../../components/ui';
 import type { NativeUiKey } from '../../lib/nativeUiCopy';
 import { useNativeUi } from '../../lib/useNativeUi';
-import { CosignRefusal, inviteCosigner, normalCosignerEmail, type CosignerStatus, type FormCosigner } from '../../services/formCosigners';
+import { CosignInviteSignInError, CosignRefusal, inviteCosigner, normalCosignerEmail, type CosignerStatus, type FormCosigner } from '../../services/formCosigners';
 import { haptics } from '../../services/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../../theme/tokens';
@@ -23,7 +25,7 @@ export const COSIGNER_STATUS_TEXT: Record<CosignerStatus, NativeUiKey> = {
 };
 
 // The server's refusals of invite_cosigner, never worded as a connection
-// problem (gate stage 169).
+// problem.
 const INVITE_REFUSAL_TEXT: Record<CosignRefusal['reason'], NativeUiKey> = {
   self: 'You can’t invite yourself to co-sign.',
   answered: 'This worker answered already. You can ask them again later.',
@@ -32,6 +34,11 @@ const INVITE_REFUSAL_TEXT: Record<CosignRefusal['reason'], NativeUiKey> = {
   'not-open': 'This issue report can’t take co-signers right now.',
   'not-withdrawable': 'This issue report can’t take co-signers right now.',
   refused: 'The invitation was not sent for this issue report.',
+};
+
+const INVITE_SIGN_IN_TEXT: Record<CosignInviteSignInError['reason'], NativeUiKey> = {
+  'not-sent': 'We couldn’t verify your sign-in on this device. The co-sign invitation wasn’t sent. Try again.',
+  'sign-in': 'The service couldn’t verify your sign-in. Sign in again to send the co-sign invitation.',
 };
 
 export function LiveFormCosigners({ formID, ownerID, cosigners, busy, onChanged }: {
@@ -44,6 +51,7 @@ export function LiveFormCosigners({ formID, ownerID, cosigners, busy, onChanged 
 }) {
   const theme = useTheme();
   const { t } = useNativeUi();
+  const inviteReveal = useKeyboardRevealBlocks()('form-cosigner-invite', { dock: true });
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<NativeUiKey | null>(null);
@@ -62,12 +70,16 @@ export function LiveFormCosigners({ formID, ownerID, cosigners, busy, onChanged 
       setEmail('');
       onChanged();
     } catch (error) {
-      setProblem(error instanceof CosignRefusal ? INVITE_REFUSAL_TEXT[error.reason] : 'The invitation was not sent. Check your connection and try again.');
+      setProblem(error instanceof CosignInviteSignInError
+        ? INVITE_SIGN_IN_TEXT[error.reason]
+        : error instanceof CosignRefusal ? INVITE_REFUSAL_TEXT[error.reason]
+          : 'We couldn’t confirm that the co-sign invitation was sent. Reopen Forms to check the co-signer list before trying again.');
     } finally {
       setSending(false);
     }
   }
 
+  const problemNotice = problem ? <Notice accessibilityRole="alert">{t(problem)}</Notice> : null;
   return (
     <View style={styles.section}>
       <Heading level={2}>{t('Co-signers')}</Heading>
@@ -76,8 +88,9 @@ export function LiveFormCosigners({ formID, ownerID, cosigners, busy, onChanged 
       {formID && cosigners.length === 0 ? <Body muted>{t('No co-signers yet.')}</Body> : null}
       {cosigners.map((cosigner) => <Body key={cosigner.id}>{`${cosigner.email} · ${t(COSIGNER_STATUS_TEXT[cosigner.status])}`}</Body>)}
       {formID ? (
-        <>
+        <View {...inviteReveal.block} style={styles.section}>
           <TextInput
+            {...inviteReveal.field}
             accessibilityLabel={t('Worker email')}
             autoCapitalize="none"
             autoComplete="email"
@@ -86,19 +99,18 @@ export function LiveFormCosigners({ formID, ownerID, cosigners, busy, onChanged 
             keyboardAppearance={theme.appearance}
             selectionColor={theme.primary}
             value={email}
+            editable={!sending}
             onChangeText={setEmail}
             placeholder={t('name@email.org')}
             placeholderTextColor={theme.quietForeground}
             style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.foreground }]}
           />
-          <Button label={sending ? t('Sending…') : t('Send invite')} variant="secondary" disabled={busy || sending || !email.trim()} onPress={() => { void invite(); }} />
-        </>
-      ) : null}
-      {problem ? (
-        <View accessibilityLiveRegion="polite" accessibilityRole="alert">
-          <Body>{t(problem)}</Body>
+          <ActionsWithDock reveal={inviteReveal} notice={problemNotice}>
+            <Button label={sending ? t('Sending…') : t('Send invite')} variant="secondary" busy={sending} disabled={busy || sending || !email.trim()} disabledReason={busy ? t('Wait for the current action to finish.') : t('Enter an email address to send the invite.')} onPress={() => { void invite(); }} />
+          </ActionsWithDock>
+          {!inviteReveal.docked ? problemNotice : null}
         </View>
-      ) : null}
+      ) : problemNotice}
     </View>
   );
 }

@@ -3,10 +3,13 @@ import { Redirect, Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, StyleSheet, View, type AppStateStatus } from 'react-native';
 import { Text, TextInput } from '../src/components/Text';
+import { ActionsWithDock } from '../src/components/KeyboardActionDock';
+import { useScreenKeyboardRevealBlocks } from '../src/components/keyboardRevealBlocks';
 
 import { PinnedHeaderScreen } from '../src/components/PinnedHeader';
 import { Body, Button, Card, Heading, Screen, StateMessage } from '../src/components/ui';
 import { queueAccessibilityAnnouncement } from '../src/lib/announce';
+import { DEMO_ATTACHMENT_PRACTICE } from '../src/lib/demoAttachmentPractice';
 import { explicitLiveStaffHat } from '../src/lib/hatFunctions';
 import {
   acknowledgePendingSharedAttachmentUpload,
@@ -39,18 +42,34 @@ import { minimumTouchTarget, radii, spacing } from '../src/theme/tokens';
 
 import { typeface } from '../src/theme/typeface';
 import { useBusinessOperation, useBusinessRequestOwner } from '../src/lib/useBusinessWriter';
+import { nativeCatalogLabel } from '../src/lib/nativeUiCopy';
 import { useNativeUi } from '../src/lib/useNativeUi';
+import { neutralCaseLine } from '../src/lib/caseStepLabels';
+import { searchFinds } from '../../../src/lib/nameSearch.js';
+import { useOrganizationCaseTypes } from '../src/services/organizationCaseTypes';
+
+const EARLIER_UPLOAD_GUIDANCE = 'Resolve the earlier upload before sharing another file.';
+const RESHARE_UPLOAD_GUIDANCE = 'Share the item to Union Ground again before retrying.';
+
 export default function ShareIntakeScreen() {
-  const { session } = useApp();
+  const { session, sharedDemoVisit } = useApp();
   const owner = useBusinessRequestOwner();
-  return <OwnedShareIntakeScreen key={`${session?.user.id ?? 'signed-out'}:${owner.workspace}`} />;
+  return <OwnedShareIntakeScreen key={`${session?.user.id ?? 'signed-out'}:${owner.workspace}:${sharedDemoVisit?.key ?? 'ordinary'}`} practice={Boolean(sharedDemoVisit)} />;
 }
 
-function OwnedShareIntakeScreen() {
-  const { catalogLabel, t } = useNativeUi();
+function OwnedShareIntakeScreen({ practice }: { practice: boolean }) {
+  const { catalogLabel, language, t } = useNativeUi();
+  const { block, relay } = useScreenKeyboardRevealBlocks();
+  const destinationReveal = block('confirm-share-destination', { dock: true });
+  const practiceCopy = DEMO_ATTACHMENT_PRACTICE[language];
   const router = useRouter();
   const theme = useTheme();
   const { authorizedRoles, locked, mode, privacyCovered, signOut, session } = useApp();
+  // #9496: a member's own case names its type the organization's way.
+  const caseTypes = useOrganizationCaseTypes(useApp());
+  const targetTitle = useCallback((target: AuthorizedShareTarget) => (target.neutralTitle
+    ? neutralCaseLine(target, catalogLabel, { catalog: caseTypes, language })
+    : target.title), [caseTypes, catalogLabel, language]);
   const [pending, setPendingState] = useState<PendingSharedAttachment | null>(null);
   const pendingRef = useRef<PendingSharedAttachment | null>(null);
   const committed = useRef(false);
@@ -71,8 +90,19 @@ function OwnedShareIntakeScreen() {
   const [targets, setTargets] = useState<AuthorizedShareTarget[] | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  // #15531: the share service's failures arrive as English sentences; they are
+  // kept as written and looked up where they are drawn or spoken.
   const [loadingError, setLoadingError] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const loadingErrorText = loadingError === null ? null : catalogLabel(loadingError);
+  const [uploadFeedback, setUploadError] = useState<string | {
+    message: string; registrationFailure?: string; markerCleanupPending?: boolean;
+  } | null>(null);
+  const feedbackDetails = typeof uploadFeedback === 'object' ? uploadFeedback : null;
+  const uploadError = typeof uploadFeedback === 'string' ? uploadFeedback : feedbackDetails?.message ?? null;
+  const uploadErrorText = uploadError === null ? null : catalogLabel(uploadError);
+  const registrationReason = feedbackDetails?.registrationFailure ? catalogLabel(feedbackDetails.registrationFailure) : null;
+  const markerCleanupPending = feedbackDetails?.markerCleanupPending === true;
+  const [practiceComplete, setPracticeComplete] = useState(false);
   const [cleanupRequired, setCleanupRequired] = useState(false);
   const [remoteCleanupUnconfirmed, setRemoteCleanupUnconfirmed] = useState(false);
   const [retryRequiresReshare, setRetryRequiresReshare] = useState(false);
@@ -133,14 +163,16 @@ function OwnedShareIntakeScreen() {
     setRemoteCleanupUnconfirmed(false);
     setRetryRequiresReshare(false);
     setCurrentPending(null);
-    const message = 'Shared attachment uploaded securely.';
+    const message = t('Shared attachment uploaded securely.');
     queueAccessibilityAnnouncement(message);
     void haptics.success();
+    // #13579 area 3: Chapter tasks is no longer a screen; a task's file
+    // lands on that task's own screen (#13580).
     router.replace((operation.target.kind === 'case'
       ? `/issue/${operation.target.id}`
-      : '/feature/tasks') as never);
+      : `/task/${encodeURIComponent(operation.target.id)}`) as never);
     return true;
-  }, [router, setCurrentPending]);
+  }, [router, setCurrentPending, t]);
 
   const observeUploadOperation = useCallback(async (operation: PendingSharedAttachmentUploadOperation) => {
     if (observedUploadID.current === operation.attachmentID) return;
@@ -160,6 +192,7 @@ function OwnedShareIntakeScreen() {
 
       let error = settlement.error;
       const cleanupOnly = error.code === 'cleanup';
+      let cleanupPending = error.markerCleanupPending;
       let reshareAllowed = shareUploadAllowsReshare(error);
       if (reshareAllowed) {
         try {
@@ -169,6 +202,7 @@ function OwnedShareIntakeScreen() {
         } catch (cleanupFailure) {
           reshareAllowed = false;
           recoveryBlocked.current = true;
+          cleanupPending = true;
           error = cleanupFailure instanceof ShareIntakeError
             ? cleanupFailure
             : new ShareIntakeError(
@@ -189,10 +223,11 @@ function OwnedShareIntakeScreen() {
       setReauthRequired(error.reauthRequired);
       const message = cleanupOnly || !reshareAllowed
         ? error.message
-        : 'The upload could not be completed. Share the item to Union Ground again before retrying.';
-      setUploadError(message);
+        : t('The upload could not be completed. Share the item to Union Ground again before retrying.');
+      const registrationFailure = settlement.error.registrationFailure;
+      setUploadError(registrationFailure || cleanupPending ? { message, registrationFailure, markerCleanupPending: cleanupPending } : message);
       void haptics.warning();
-  }, [completePresentedUpload, setCurrentPending, uploadPresentationGate]);
+  }, [completePresentedUpload, setCurrentPending, t, uploadPresentationGate]);
 
   const abandon = useCallback(async (message?: string) => {
     if (busy || !mounted.current) return;
@@ -208,7 +243,7 @@ function OwnedShareIntakeScreen() {
         ? error.message
         : 'The local staged copy could not be cleared. Keep Union Ground open and try again.';
       if (loadingError === cleanupMessage) {
-        queueAccessibilityAnnouncement(cleanupMessage);
+        queueAccessibilityAnnouncement(nativeCatalogLabel(language, cleanupMessage));
       }
       setLoadingError(cleanupMessage);
       return;
@@ -228,7 +263,7 @@ function OwnedShareIntakeScreen() {
     router.replace('/(tabs)/home' as never);
     });
   // runOperation's lock and setter stay stable for this user/workspace key.
-  }, [busy, loadingError, router, setCurrentPending]);
+  }, [busy, language, loadingError, router, setCurrentPending]);
 
   useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -267,7 +302,7 @@ function OwnedShareIntakeScreen() {
     if (mode !== 'authenticated' || locked || privacyCovered || !foregroundReady || interrupted.current) return;
     if (busy || !loadRequested) return;
     setLoadRequested(false);
-    const activeUpload = getPendingSharedAttachmentUpload(session?.user.id);
+    const activeUpload = practice ? null : getPendingSharedAttachmentUpload(session?.user.id);
     if (activeUpload && recoveredUpload.current?.attachmentID !== activeUpload.attachmentID) {
       void runOperation(true, async () => observeUploadOperation(activeUpload));
       return;
@@ -295,7 +330,8 @@ function OwnedShareIntakeScreen() {
       try {
         if (await writer.check() !== 'current') throw new Error(t('The shared item could not be refreshed. Try again when your connection returns.'));
         if (!mounted.current || generation !== loadGeneration.current) return;
-        const recovery = await readPendingSharedAttachmentUploadRecovery(captureSessionWriter(session));
+        // Opening a demo share must not resume or confirm an old remote upload.
+        const recovery = practice ? null : await readPendingSharedAttachmentUploadRecovery(captureSessionWriter(session));
         if (generation !== loadGeneration.current) return;
         recoveryChecked = true;
         recoveryBlocked.current = recovery !== null;
@@ -310,14 +346,14 @@ function OwnedShareIntakeScreen() {
             setReauthRequired(true);
             setRemoteCleanupUnconfirmed(true);
             setTargets([]);
-            setLoadingError('Verify it is you to finish checking the interrupted attachment upload. Nothing has been attached.');
+            setLoadingError(t('Verify it is you to finish checking the interrupted attachment upload. Nothing has been attached.'));
             return;
           }
           if (recovered.status === 'uncertain') {
             uploadAttempted.current = true;
             setRemoteCleanupUnconfirmed(true);
             setTargets([]);
-            setLoadingError('An interrupted attachment upload is still being reconciled. No new upload is permitted until its exact result is known.');
+            setLoadingError(t('An interrupted attachment upload is still being reconciled. No new upload is permitted until its exact result is known.'));
             return;
           }
           if (recovered.status === 'uploaded') {
@@ -332,10 +368,10 @@ function OwnedShareIntakeScreen() {
             // The rollback is already proven, so sharing is unblocked; the
             // worker is still told the file was refused rather than silently
             // finding nothing attached.
-            setUploadError('This file was rejected by the safety check and was not attached.');
+            setUploadError(t('This file was rejected by the safety check and was not attached.'));
           }
           if (recovered.status === 'cleanup-queued') {
-            setUploadError('This file was not attached. Its temporary upload is being removed.');
+            setUploadError(t('This file was not attached. Its temporary upload is being removed.'));
           }
           recoveredUpload.current = null;
           recoveryBlocked.current = false;
@@ -366,12 +402,20 @@ function OwnedShareIntakeScreen() {
           }
           return;
         }
+        if (practice && practiceComplete) {
+          // Keep the receipt on a foreground return unless another file arrived.
+          if (!nextPending) {
+            committed.current = true;
+            return;
+          }
+          setPracticeComplete(false);
+        }
         setCurrentPending(nextPending);
         setTargets(nextTargets);
-        if (!nextPending) setLoadingError('That shared item is no longer available. Share it to Union Ground again.');
+        if (!nextPending) setLoadingError(t('That shared item is no longer available. Share it to Union Ground again.'));
       } catch (error) {
         if (generation !== loadGeneration.current) return;
-        let message = error instanceof Error ? error.message : 'The shared item could not be loaded securely.';
+        let message = error instanceof Error ? error.message : t('The shared item could not be loaded securely.');
         if (error instanceof ShareIntakeError && error.code === 'cleanup' && recoveredUpload.current) {
           uploadCompleted.current = true;
           setCleanupRequired(true);
@@ -379,7 +423,11 @@ function OwnedShareIntakeScreen() {
           setTargets([]);
           return;
         }
-        if (!recoveryChecked) {
+        if (practice) {
+          // Keep a staged share available for Refresh. Leave staged-file
+          // cleanup to the existing screen and foreground lifecycle.
+          setPracticeComplete(false);
+        } else if (!recoveryChecked) {
           setRemoteCleanupUnconfirmed(true);
         } else {
           try {
@@ -387,7 +435,7 @@ function OwnedShareIntakeScreen() {
             if (!mounted.current || generation !== loadGeneration.current) return;
             committed.current = true;
           } catch (cleanupFailure) {
-            message = cleanupFailure instanceof Error ? cleanupFailure.message : 'The local staged copy could not be cleared.';
+            message = cleanupFailure instanceof Error ? cleanupFailure.message : t('The local staged copy could not be cleared.');
           }
         }
         if (generation !== loadGeneration.current) return;
@@ -397,7 +445,7 @@ function OwnedShareIntakeScreen() {
         recoveryInFlight.current = Math.max(0, recoveryInFlight.current - 1);
       }
     });
-  }, [busy, completePresentedUpload, foregroundEpoch, foregroundReady, liveStaffHat, loadRequested, locked, mode, observeUploadOperation, privacyCovered, router, runOperation, setCurrentPending, uploadPresentationGate]);
+  }, [busy, completePresentedUpload, foregroundEpoch, foregroundReady, liveStaffHat, loadRequested, locked, mode, observeUploadOperation, practice, practiceComplete, privacyCovered, router, runOperation, setCurrentPending, uploadPresentationGate]);
 
   useEffect(() => {
     function observeAppState(state: AppStateStatus | null) {
@@ -420,7 +468,7 @@ function OwnedShareIntakeScreen() {
               setForegroundEpoch((current) => current + 1);
             }).catch((error: unknown) => {
               if (!mounted.current || interruptedCleanupBoundary.current !== cleanupBoundary) return;
-              setLoadingError(error instanceof Error ? error.message : 'The local staged copy could not be cleared.');
+              setLoadingError(error instanceof Error ? error.message : t('The local staged copy could not be cleared.'));
             });
             return;
           }
@@ -435,7 +483,7 @@ function OwnedShareIntakeScreen() {
       uploadPresentationGate.setReady(false);
       if (!leavingForeground || committed.current) return;
       if (getPendingSharedAttachmentUpload(session?.user.id) || recoveryInFlight.current || recoveryBlocked.current) return;
-      const message = 'The shared item was discarded when Union Ground left the foreground. Share it again when you are ready.';
+      const message = t('The shared item was discarded when Union Ground left the foreground. Share it again when you are ready.');
       const current = pendingRef.current;
       const lifecycleCleanupBoundary = captureSecureShareCleanupBoundary();
       interruptedCleanupBoundary.current = lifecycleCleanupBoundary;
@@ -480,23 +528,58 @@ function OwnedShareIntakeScreen() {
   }, [uploadPresentationGate]);
 
   const filteredTargets = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
-    if (!normalized) return targets ?? [];
     return (targets ?? []).filter((target) => (
-      `${target.label} ${target.title} ${target.meta}`.toLocaleLowerCase().includes(normalized)
+      searchFinds(query, `${target.label} ${target.title} ${targetTitle(target)} ${t(target.meta)}`)
     ));
-  }, [query, targets]);
+  }, [query, targets, t, targetTitle]);
   const selected = targets?.find((target) => targetKey(target) === selectedKey) ?? null;
-  const uploadErrorGuidance = cleanupRequired
-    ? 'The upload is complete. Retry only local cleanup; Union Ground will not upload the file again.'
-    : remoteCleanupUnconfirmed
-      ? 'Upload is blocked until you return to the record and confirm its current attachment list.'
-      : 'Share the item to Union Ground again before retrying.';
-  const uploadErrorBody = uploadError ? withDistinctGuidance(uploadError, uploadErrorGuidance) : null;
+  const earlierUploadBlocked = uploadError === EARLIER_UPLOAD_GUIDANCE;
+  const uploadErrorGuidance = practice ? '' : cleanupRequired
+    ? t('The upload is complete. Retry only local cleanup; Union Ground will not upload the file again.')
+    : t(RESHARE_UPLOAD_GUIDANCE);
+  const uploadErrorBody = registrationReason ? withDistinctGuidance(registrationReason, t(RESHARE_UPLOAD_GUIDANCE))
+    : uploadErrorText ? withDistinctGuidance(uploadErrorText, uploadErrorGuidance) : null;
+  const checkUploadGuidance = t(markerCleanupPending
+    ? 'The file was not attached. This phone could not clear its recovery record. Check recovery again before sharing another copy.'
+    : 'Before sharing the file again, return to the issue or task and check its attachments.');
+  const checkUploadBody = registrationReason ? withDistinctGuidance(registrationReason, checkUploadGuidance) : checkUploadGuidance;
+  const recoveryButtonLabel = t(busy ? 'Checking…' : markerCleanupPending ? 'Check recovery again' : 'Check exact upload again');
+  const destinationNotice = remoteCleanupUnconfirmed ? (
+    <StateMessage compact title={t(earlierUploadBlocked ? 'Earlier upload still pending' : markerCleanupPending ? 'Attachment needs attention' : 'Upload not confirmed')}
+      body={earlierUploadBlocked ? t(EARLIER_UPLOAD_GUIDANCE) : checkUploadBody} />
+  ) : uploadErrorBody ? <StateMessage compact title={t('Attachment needs attention')} body={uploadErrorBody} /> : null;
+  // #17019: said only while the list shows something to choose. An empty list, and one that could not be read, have words of their own.
+  const chooseReason = !busy && !selected && filteredTargets.length ? t('Choose a destination first.') : undefined;
+  const uploadLabel = practice
+    ? busy ? practiceCopy.clearing : uploadError ? practiceCopy.retryCleanup : t('Upload attachment')
+    : busy ? t(cleanupRequired ? 'Clearing local copy…' : 'Uploading securely…')
+    : cleanupRequired ? t('Try local cleanup again')
+    : t(retryRequiresReshare ? 'Discard and share again' : 'Upload attachment');
 
   async function upload() {
     if (!mounted.current || busy) return;
     await runOperation(true, async () => {
+    if (practice) {
+      if (!pending || !selected || !safeToPresentUpload || uploadAttempted.current) return;
+      const generation = loadGeneration.current;
+      uploadAttempted.current = true;
+      setUploadError(null);
+      try {
+        await discardPendingSharedAttachment(pending.token);
+      } catch {
+        if (!mounted.current || generation !== loadGeneration.current) return;
+        uploadAttempted.current = false;
+        setUploadError(practiceCopy.cleanup);
+        return;
+      }
+      if (!mounted.current || generation !== loadGeneration.current) return;
+      committed.current = true;
+      setCurrentPending(null);
+      setPracticeComplete(true);
+      void haptics.success();
+      return;
+    }
+
     const activeUpload = getPendingSharedAttachmentUpload(session?.user.id);
     if (cleanupRequired) {
       const completion = activeUpload ?? recoveredUpload.current;
@@ -521,8 +604,9 @@ function OwnedShareIntakeScreen() {
     setUploadError(null);
     setReauthRequired(false);
     uploadAttempted.current = true;
+    let operation: PendingSharedAttachmentUploadOperation | undefined;
     try {
-      const operation = beginPendingSharedAttachmentUpload(
+      operation = beginPendingSharedAttachmentUpload(
         { kind: selected.kind, id: selected.id },
         pending.token,
         captureSessionWriter(session),
@@ -533,12 +617,18 @@ function OwnedShareIntakeScreen() {
       if (!reshareAllowed) recoveryBlocked.current = true;
       setRemoteCleanupUnconfirmed(!reshareAllowed);
       setRetryRequiresReshare(reshareAllowed);
-      const message = reshareAllowed
-        ? 'The upload could not be completed. Share the item to Union Ground again before retrying.'
-        : error instanceof Error
-          ? error.message
-          : 'The upload state could not be confirmed. Refresh the record before sharing again.';
-      setUploadError(message);
+      const earlierUploadPending = !operation && error instanceof ShareIntakeError && error.code === 'remote-cleanup';
+      const message = earlierUploadPending
+        ? EARLIER_UPLOAD_GUIDANCE
+        : reshareAllowed
+          ? t('The upload could not be completed. Share the item to Union Ground again before retrying.')
+          : error instanceof Error
+            ? error.message
+            : t('The upload state could not be confirmed. Refresh the record before sharing again.');
+      const shareError = error instanceof ShareIntakeError ? error : null;
+      setUploadError(shareError?.registrationFailure || shareError?.markerCleanupPending ? {
+        message, registrationFailure: shareError.registrationFailure, markerCleanupPending: shareError.markerCleanupPending,
+      } : message);
       void haptics.warning();
     }
     });
@@ -549,69 +639,75 @@ function OwnedShareIntakeScreen() {
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
-      <PinnedHeaderScreen title="Save attachment" onBack={() => { void abandon(); }}>
+      <PinnedHeaderScreen language={language} title={t('Save attachment')} onBack={() => { void abandon(); }}>
         <Screen>
+          {relay}
           <Heading>{catalogLabel("Save shared attachment")}</Heading>
-          <Body muted>Choose one record you can currently access. Nothing uploads until you confirm.</Body>
+          <Body muted>{t('Choose one record you can currently access. Nothing uploads until you confirm.')}</Body>
 
           {mode === 'booting' || locked || privacyCovered ? (
-            <StateMessage title="Checking authorization" body="Verifying the shared item and current record access." />
+            <StateMessage title={t('Checking authorization')} body={t('Verifying the shared item and current record access.')} />
+          ) : practiceComplete ? (
+            <StateMessage title={practiceCopy.title} body={practiceCopy.complete}
+              action={<Button label={practiceCopy.done} onPress={() => { router.replace('/(tabs)/home' as never); }} />} />
           ) : reauthRequired ? (
             <StateMessage
-              title="Verify it is you"
-              body={uploadError ?? loadingError ?? 'Your secure session expired before this file could be checked. Nothing was attached.'}
+              title={t('Verify it is you')}
+              body={uploadErrorText ?? loadingErrorText ?? t('Your secure session expired before this file could be checked. Nothing was attached.')}
               action={(
                 <View style={styles.actions}>
-                  <Button label="Verify and continue" onPress={() => {
+                  <Button label={t('Verify and continue')} onPress={() => {
                     router.push({
                       pathname: '/mfa-challenge',
                       params: { forceReverify: '1', resume: 'share-intake' },
                     });
                   }} />
-                  <Button label="Sign out instead" variant="secondary" disabled={busy} onPress={() => { void signOut(); }} testID="native-security-sign-out" />
+                  <Button label={t('Sign out instead')} variant="secondary" disabled={busy} onPress={() => { void signOut(); }} testID="native-security-sign-out" />
                 </View>
               )}
             />
           ) : cleanupRequired && recoveredUpload.current && !pending ? (
             <StateMessage
-              title="Attachment uploaded"
-              body={uploadError ?? 'The protected recovery marker still needs cleanup before this upload can close.'}
-              action={<Button label="Try protected cleanup again" busy={busy} onPress={() => { void upload(); }} />}
+              title={t('Attachment uploaded')}
+              body={uploadErrorText ?? t('The protected recovery marker still needs cleanup before this upload can close.')}
+              action={<Button label={t('Try protected cleanup again')} busy={busy} onPress={() => { void upload(); }} />}
             />
           ) : remoteCleanupUnconfirmed && recoveredUpload.current && !pending ? (
             <StateMessage
-              title="Checking interrupted upload"
-              body={loadingError ?? 'No new upload is permitted until the exact prior result is known.'}
-              action={<Button label={busy ? t('Checking…') : 'Check exact upload again'} disabled={busy} onPress={() => {
+              title={t(markerCleanupPending ? 'Attachment needs attention' : 'Checking interrupted upload')}
+              body={loadingErrorText ?? (registrationReason || markerCleanupPending ? checkUploadBody : t('No new upload is permitted until the exact prior result is known.'))}
+              action={<Button label={recoveryButtonLabel} disabled={busy} onPress={() => {
                 setLoadingError(null);
                 setTargets(null);
                 setForegroundEpoch((current) => current + 1);
               }} />}
             />
           ) : targets === null && !loadingError ? (
-            <StateMessage title="Checking authorization" body="Verifying the shared item and current record access." />
+            <StateMessage title={t('Checking authorization')} body={t('Verifying the shared item and current record access.')} />
           ) : loadingError || !pending ? (
             <StateMessage
-              title="Shared item unavailable"
-              body={loadingError ?? 'Share the document or image to Union Ground again.'}
-              action={<View style={styles.actions}><Button label="Return home" disabled={busy} onPress={() => { void abandon(); }} /><Button label={busy ? t('Refreshing shared item…') : t('Refresh shared item')} disabled={busy} onPress={() => { setForegroundEpoch(current => current + 1); }} /></View>}
+              title={t('Shared item unavailable')}
+              body={loadingErrorText ?? t('Share the document or image to Union Ground again.')}
+              action={<View style={styles.actions}><Button label={t('Return home')} disabled={busy} onPress={() => { void abandon(); }} /><Button label={busy ? t('Refreshing shared item…') : t('Refresh shared item')} disabled={busy} onPress={() => { setForegroundEpoch(current => current + 1); }} /></View>}
             />
           ) : (
             <>
               <Card>
-                <Text style={[styles.eyebrow, { color: theme.primary }]}>READY FOR REVIEW</Text>
+                <Text style={[styles.eyebrow, { color: theme.primary }]}>{t('READY FOR REVIEW')}</Text>
                 <Heading level={3}>{pending.candidate.filename}</Heading>
                 <Body muted>{formatMime(pending.candidate.mimeType)} · {formatBytes(pending.candidate.sizeBytes)}</Body>
-                <Body muted>Local staging expires within five minutes and is deleted if this screen closes or leaves the foreground.</Body>
+                <Body muted>{t('Local staging expires within five minutes and is deleted if this screen closes or leaves the foreground.')}</Body>
               </Card>
 
-              <Heading level={2}>Authorized destination</Heading>
+              <Heading level={2}>{t('Authorized destination')}</Heading>
+              <View {...destinationReveal.block} style={styles.destination}>
               <TextInput
-                accessibilityLabel="Filter authorized attachment destinations"
+                {...destinationReveal.field}
+                accessibilityLabel={t('Filter authorized attachment destinations')}
                 autoCapitalize="none"
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Filter issues and tasks"
+                placeholder={t('Filter issues and tasks')}
                 placeholderTextColor={theme.quietForeground}
                 style={[styles.input, { color: theme.foreground, backgroundColor: theme.input, borderColor: theme.border }]}
               />
@@ -635,9 +731,9 @@ function OwnedShareIntakeScreen() {
                     ]}
                   >
                     <View style={styles.targetCopy}>
-                      <Text style={[styles.targetLabel, { color: theme.primary }]}>{target.label} · {target.kind === 'case' ? 'ISSUE' : 'TASK'}</Text>
-                      <Text style={[styles.targetTitle, { color: theme.cardForeground }]}>{target.title}</Text>
-                      <Body muted>{target.meta}</Body>
+                      <Text style={[styles.targetLabel, { color: theme.primary }]}>{target.label} · {target.kind === 'case' ? t('ISSUE') : t('TASK')}</Text>
+                      <Text style={[styles.targetTitle, { color: theme.cardForeground }]}>{targetTitle(target)}</Text>
+                      <Body muted>{t(target.meta)}</Body>
                     </View>
                     <View style={[styles.radio, { borderColor: checked ? theme.primary : theme.border }]}>
                       {checked ? <View style={[styles.radioFill, { backgroundColor: theme.primary }]} /> : null}
@@ -646,17 +742,23 @@ function OwnedShareIntakeScreen() {
                 );
               }) : (
                 <StateMessage
-                  title={targets?.length ? 'No matching destinations' : 'No writable destinations'}
+                  title={targets?.length ? t('No matching destinations') : t('No writable destinations')}
                   body={targets?.length
-                    ? 'Clear the filter to restore your authorized list.'
-                    : 'Your current account has no issue or task that accepts this attachment.'}
+                    ? t('Clear the filter to restore your authorized list.')
+                    : t('Your current account has no issue or task that accepts this attachment.')}
                 />
               )}
 
-              {uploadErrorBody ? <StateMessage compact title="Attachment needs attention" body={uploadErrorBody} /> : null}
-              <View style={styles.actions}>
-                <Button label={busy ? (cleanupRequired ? 'Clearing local copy…' : 'Uploading securely…') : cleanupRequired ? 'Try local cleanup again' : remoteCleanupUnconfirmed ? 'Refresh record before retry' : retryRequiresReshare ? 'Discard and share again' : 'Upload attachment'} disabled={busy || !selected || remoteCleanupUnconfirmed} onPress={retryRequiresReshare ? () => { void abandon(); } : () => { void upload(); }} />
-                <Button label="Discard" variant="secondary" disabled={busy} onPress={() => { void abandon(); }} />
+              {destinationReveal.docked ? null : destinationNotice}
+              {/* The docked row scrolls sideways: there the reason goes above it, so it never pushes Discard out of sight. */}
+              <ActionsWithDock reveal={destinationReveal} style={styles.actions}
+                notice={destinationNotice || chooseReason ? <>{destinationNotice}{chooseReason ? <Body muted>{chooseReason}</Body> : null}</> : null}>
+                {!remoteCleanupUnconfirmed ? (
+                  <Button label={uploadLabel} disabled={busy || !selected} disabledReason={chooseReason}
+                    disabledReasonInline={destinationReveal.docked ? false : 'always'} onPress={retryRequiresReshare ? () => { void abandon(); } : () => { void upload(); }} />
+                ) : null}
+                <Button label={t('Discard')} variant="secondary" disabled={busy} onPress={() => { void abandon(); }} />
+              </ActionsWithDock>
               </View>
             </>
           )}
@@ -687,6 +789,7 @@ function formatMime(mime: string) {
 }
 
 const styles = StyleSheet.create({
+  destination: { gap: spacing.md },
   eyebrow: { fontSize: 12, lineHeight: 17, ...typeface.controlStrong, letterSpacing: 0.5 },
   input: { minHeight: minimumTouchTarget, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.md, fontSize: 16, lineHeight: 22 },
   target: { minHeight: minimumTouchTarget, borderWidth: 1, borderRadius: radii.md, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },

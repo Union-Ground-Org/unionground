@@ -1,0 +1,14 @@
+/* In a panel, "Recent" (and "Cancelled, still ahead") is a section label on
+   the head's edge in the head's weight, not plain text on the card border. */
+.cwk-panel > .mappt-recent-head { padding: 0 20px; color: var(--ink); font-weight: 700; }
+@media (max-width: 900px) { .cwk-panel > .mappt-recent-head { padding-inline: 16px; } }
+/* On a wide desk an upcoming appointment's actions
+   sit in one row at the card's right, beside the name and date lines, instead
+   of a row of their own under the date. */
+@media (min-width: 720px) {
+  .mappt-desk-row > .cwk-row__main { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sg-space-s16); align-items: center; }
+  .mappt-desk-row > .cwk-row__main > :not(.cwk-actions) { grid-column: 1; }
+  .mappt-desk-row > .cwk-row__main > .cwk-actions { grid-column: 2; grid-row: 1 / span 2; justify-content: flex-end; margin-top: 0; }
+}
+/* The private note's button stands clear of the date line above it. */
+.cwk-row__main > .cwk-booking-note { margin-top: var(--sg-space-s8); }

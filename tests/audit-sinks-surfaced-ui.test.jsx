@@ -10,6 +10,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { migrationFiles } from "./helpers/migration.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import {
   AUDIT_EVENT_TYPES,
   AUDIT_SINK_KINDS,
@@ -65,6 +66,91 @@ function panel(props = {}, lang = "en") {
 }
 
 describe("audit sink panel controls", () => {
+  it.each([
+    ["en", "Kind", { case_updated: "Issue updated", note_added: "Issue note added", contact_logged: "Issue contact logged", outcome_recorded: "Issue outcome recorded" }],
+    ["es", "Tipo", { case_updated: "Se actualizó el asunto", note_added: "Se agregó una nota al asunto", contact_logged: "Se registró un contacto del asunto", outcome_recorded: "Se registró el resultado del asunto" }],
+  ])("labels Coordinator case changes in rows and filter options in %s", (lang, kindLabel, labels) => {
+    const source = "coordinator_case_audit";
+    const kinds = AUDIT_SINK_KINDS[source];
+    const events = kinds.map((kind, id) => projectAuditSinkRow(source, {
+      id, kind, organizationId: ORG_A, entityId: CASE, actorUserId: ACTOR, createdAt: "2026-09-01T08:00:00.000Z",
+    }));
+    const onFilterChange = vi.fn();
+    panel({ events, filters: { source }, onFilterChange }, lang);
+    const filter = screen.getByLabelText(kindLabel);
+    expect(Object.keys(labels)).toEqual(kinds);
+    for (const kind of kinds) {
+      const label = labels[kind];
+      expect(within(filter).getByRole("option", { name: label })).toHaveValue(kind);
+      expect(screen.getByText((text) => text.includes(` · ${label} — `))).toBeInTheDocument();
+    }
+    fireEvent.change(filter, { target: { value: "note_added" } });
+    expect(onFilterChange).toHaveBeenCalledWith({ source, kind: "note_added" });
+  });
+
+  it.each([
+    ["en", "Kind", ["Invitation created", "Invitation sent", "Invitation delivery failed", "Invitation resent", "Invitation revoked", "Invitation acceptance started", "Invitation accepted", "Invitation expired", "New invitation requested", "New invitation accepted", "Role removed from invitation"]],
+    ["es", "Tipo", ["Se creó la invitación", "Se envió la invitación", "No se pudo enviar la invitación", "Se reenvió la invitación", "Se revocó la invitación", "Se inició la aceptación", "Se aceptó la invitación", "Venció la invitación", "Se solicitó una nueva invitación", "Se aceptó una nueva invitación", "Se quitó el rol de la invitación"]],
+  ])("shows member invitation kinds and projected event names in %s", (lang, kindLabel, labels) => {
+    const source = "member_invitation_audit";
+    const kinds = AUDIT_SINK_KINDS[source];
+    const events = kinds.map((kind, id) => projectAuditSinkRow(source, {
+      id, kind, organizationId: ORG_A, entityId: MEMBER, actorUserId: ACTOR, createdAt: "2026-09-01T08:00:00.000Z",
+    }));
+    const onFilterChange = vi.fn();
+    panel({ events, filters: { source }, onFilterChange }, lang);
+    const filter = screen.getByLabelText(kindLabel);
+    expect(labels).toHaveLength(kinds.length);
+    for (const [index, label] of labels.entries()) {
+      expect(within(filter).getByRole("option", { name: label })).toHaveValue(kinds[index]);
+      expect(screen.getByText((text) => text.includes(` · ${label} — `))).toBeInTheDocument();
+    }
+    fireEvent.change(filter, { target: { value: "invite_delivery_failed" } });
+    expect(onFilterChange).toHaveBeenCalledWith({ source, kind: "invite_delivery_failed" });
+  });
+
+  it.each([
+    ["en", "Kind", { submitted: "Submitted", approved: "Approved", changes_requested: "Changes requested" }],
+    ["es", "Tipo", { submitted: "Enviado", approved: "Aprobado", changes_requested: "Cambios solicitados" }],
+  ])("shows automation review kinds and projected event names in %s", (lang, kindLabel, labels) => {
+    const source = "organization_automation_definition_reviews";
+    const kinds = AUDIT_SINK_KINDS[source];
+    const events = kinds.map((kind, id) => projectAuditSinkRow(source, {
+      id, kind, organizationId: ORG_A, entityId: MEMBER, actorUserId: ACTOR, createdAt: "2026-09-01T08:00:00.000Z",
+    }));
+    const onFilterChange = vi.fn();
+    panel({ events, filters: { source }, onFilterChange }, lang);
+    const filter = screen.getByLabelText(kindLabel);
+    expect(Object.keys(labels).sort()).toEqual([...kinds].sort());
+    for (const [kind, label] of Object.entries(labels)) {
+      expect(within(filter).getByRole("option", { name: label })).toHaveValue(kind);
+      expect(screen.getByText((text) => text.includes(` · ${label} — `))).toBeInTheDocument();
+    }
+    fireEvent.change(filter, { target: { value: "changes_requested" } });
+    expect(onFilterChange).toHaveBeenCalledWith({ source, kind: "changes_requested" });
+  });
+
+  it.each([
+    ["en", "Kind", { assigned: "Issue assigned", reassigned: "Issue reassigned", unassigned: "Issue assignment removed" }],
+    ["es", "Tipo", { assigned: "Se asignó el asunto", reassigned: "Se reasignó el asunto", unassigned: "Se quitó la asignación del asunto" }],
+  ])("shows case assignment kinds and projected event names in %s", (lang, kindLabel, labels) => {
+    const source = "member_case_assignment_audit";
+    const kinds = AUDIT_SINK_KINDS[source];
+    const events = kinds.map((kind, id) => projectAuditSinkRow(source, {
+      id, kind, organizationId: ORG_A, entityId: CASE, actorUserId: ACTOR, createdAt: "2026-09-01T08:00:00.000Z",
+    }));
+    const onFilterChange = vi.fn();
+    panel({ events, filters: { source }, onFilterChange }, lang);
+    const filter = screen.getByLabelText(kindLabel);
+    expect(Object.keys(labels).sort()).toEqual([...kinds].sort());
+    for (const [kind, label] of Object.entries(labels)) {
+      expect(within(filter).getByRole("option", { name: label })).toHaveValue(kind);
+      expect(screen.getByText((text) => text.includes(` · ${label} — `))).toBeInTheDocument();
+    }
+    fireEvent.change(filter, { target: { value: "unassigned" } });
+    expect(onFilterChange).toHaveBeenCalledWith({ source, kind: "unassigned" });
+  });
+
   it("offers every previously dormant sink alongside the ledger", () => {
     panel();
     const source = screen.getByLabelText("Source");
@@ -77,6 +163,34 @@ describe("audit sink panel controls", () => {
     expect(screen.getByRole("option", { name: "Automation definition reviews" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Issue assignments" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Issue work events" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Kind", "Alert acknowledged", "Checklist item changed", "Issue assigned"],
+    ["es", "Tipo", "Se confirmó la recepción de la alerta", "Se cambió un elemento de la lista de verificación", "Se asignó el asunto"],
+  ])("labels Issue work events in the filter and rows in %s", (lang, kindLabel, alertLabel, checklistLabel, assignmentLabel) => {
+    const source = "casework_audit_events";
+    const kinds = AUDIT_SINK_KINDS[source];
+    const events = kinds.map((kind, id) => projectAuditSinkRow(source, {
+      id, kind, organizationId: ORG_A, entityId: CASE, actorUserId: ACTOR, createdAt: "2026-09-01T08:00:00.000Z",
+    }));
+    const onFilterChange = vi.fn();
+    panel({ events, filters: { source }, onFilterChange }, lang);
+    const filter = screen.getByLabelText(kindLabel);
+    expect(within(filter).getByRole("option", { name: alertLabel })).toHaveValue("alert_acknowledged");
+    expect(within(filter).getByRole("option", { name: checklistLabel })).toHaveValue("checklist_item_changed");
+    expect(within(filter).getByRole("option", { name: assignmentLabel })).toHaveValue("case_assigned");
+
+    const options = within(filter).getAllByRole("option").slice(1);
+    expect(options.map((option) => option.value)).toEqual(kinds);
+    for (const option of options) {
+      const label = option.textContent;
+      expect(label).toBeTruthy();
+      expect(label).not.toBe(option.value.replaceAll("_", " "));
+      expect(screen.getByText((text) => text.includes(` · ${label} — `))).toBeInTheDocument();
+    }
+    fireEvent.change(filter, { target: { value: "alert_acknowledged" } });
+    expect(onFilterChange).toHaveBeenCalledWith({ source, kind: "alert_acknowledged" });
   });
 
   it("drops ledger-only filters when a sink is selected and refuses a sink kind on the ledger", () => {
@@ -113,18 +227,22 @@ describe("audit sink panel controls", () => {
     });
   });
 
+  // Record 15136: a day starts and ends in the organization's time zone (here
+  // the New York fallback before a group's zone is delivered).
   it("turns the date controls into a whole-day bounded range and flags an inverted one", () => {
     const onFilterChange = vi.fn();
     const { unmount } = panel({ filters: { source: "coordinator_case_audit" }, onFilterChange });
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-09-01" } });
     expect(onFilterChange).toHaveBeenLastCalledWith({
       source: "coordinator_case_audit",
-      since: "2026-09-01T00:00:00.000Z",
+      sinceDay: "2026-09-01",
+      since: "2026-09-01T04:00:00.000Z",
     });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-09-02" } });
     expect(onFilterChange).toHaveBeenLastCalledWith({
       source: "coordinator_case_audit",
-      until: "2026-09-02T23:59:59.999Z",
+      untilDay: "2026-09-02",
+      until: "2026-09-03T03:59:59.999Z",
     });
     expect(screen.queryByRole("alert")).toBeNull();
     unmount();
@@ -137,6 +255,86 @@ describe("audit sink panel controls", () => {
       },
     });
     expect(screen.getByRole("alert")).toHaveTextContent("The end date comes before the start date.");
+  });
+
+  // Record 15162: a day starts where the database says it does, even where
+  // clocks fall back at midnight, and the chosen day stays in the box when the
+  // organization's zone arrives after the choice.
+  const zoned = (timeZone, props) => render(
+    <LanguageProvider lang="en">
+      <GroupTimeZonesProvider value={{ zones: { released: true, organization: { timeZone }, chapters: [], units: [] } }}>
+        <AuditLogPanel state="ready" events={[]} filters={{}} {...props} />
+      </GroupTimeZonesProvider>
+    </LanguageProvider>,
+  );
+
+  it("starts a day at its first midnight where the clocks fall back at midnight", () => {
+    const onFilterChange = vi.fn();
+    zoned("America/Havana", { filters: { source: "coordinator_case_audit" }, onFilterChange });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", sinceDay: "2026-11-01", since: "2026-11-01T04:00:00.000Z" });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-10-31" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", untilDay: "2026-10-31", until: "2026-11-01T03:59:59.999Z" });
+  });
+
+  // Record 15172: Apia skipped December 30, 2011 (December 29 at UTC-10 was
+  // followed by December 31 at UTC+14), so that day's bounds start where
+  // December 31 begins, and the days around it keep their own.
+  it("bounds a day the zone skipped by the next day it has, for From and To", () => {
+    const shown = vi.fn();
+    const { unmount } = zoned("Pacific/Apia", {
+      filters: { source: "coordinator_case_audit", sinceDay: "2011-12-30", since: "2011-12-30T10:00:00.000Z" },
+      onFilterChange: shown,
+    });
+    expect(screen.getByLabelText("From")).toHaveValue("2011-12-30");
+    for (const [change] of shown.mock.calls) expect(change.since).toBe("2011-12-30T10:00:00.000Z");
+    unmount();
+
+    const onFilterChange = vi.fn();
+    zoned("Pacific/Apia", { filters: { source: "coordinator_case_audit" }, onFilterChange });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2011-12-30" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", sinceDay: "2011-12-30", since: "2011-12-30T10:00:00.000Z" });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2011-12-29" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", sinceDay: "2011-12-29", since: "2011-12-29T10:00:00.000Z" });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2011-12-29" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", untilDay: "2011-12-29", until: "2011-12-30T09:59:59.999Z" });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2011-12-30" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", untilDay: "2011-12-30", until: "2011-12-30T09:59:59.999Z" });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2011-12-31" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", untilDay: "2011-12-31", until: "2011-12-31T09:59:59.999Z" });
+  });
+
+  it("never steps an unreadable date forward into a bound", () => {
+    const onFilterChange = vi.fn();
+    zoned("Pacific/Apia", { filters: { source: "coordinator_case_audit", sinceDay: "2011-02-30", untilDay: "2011-02-30" }, onFilterChange });
+    for (const [change] of onFilterChange.mock.calls) {
+      expect(change.since ?? null).toBeNull();
+      expect(change.until ?? null).toBeNull();
+    }
+  });
+
+  it("keeps whole-day bounds across a spring-forward day", () => {
+    const onFilterChange = vi.fn();
+    zoned("America/New_York", { filters: { source: "coordinator_case_audit" }, onFilterChange });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-03-08" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", sinceDay: "2026-03-08", since: "2026-03-08T05:00:00.000Z" });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-03-08" } });
+    expect(onFilterChange).toHaveBeenLastCalledWith({ source: "coordinator_case_audit", untilDay: "2026-03-08", until: "2026-03-09T03:59:59.999Z" });
+  });
+
+  it("keeps the chosen day and moves its bounds when the group's zone arrives later", () => {
+    const onFilterChange = vi.fn();
+    zoned("America/Chicago", {
+      filters: { source: "coordinator_case_audit", sinceDay: "2026-09-01", since: "2026-09-01T04:00:00.000Z" },
+      onFilterChange,
+    });
+    expect(screen.getByLabelText("From")).toHaveValue("2026-09-01");
+    expect(onFilterChange).toHaveBeenLastCalledWith({
+      source: "coordinator_case_audit",
+      sinceDay: "2026-09-01",
+      since: "2026-09-01T05:00:00.000Z",
+      until: undefined,
+    });
   });
 
   it("names the source of each rendered row without printing a translation key", () => {
@@ -164,7 +362,7 @@ describe("audit sink panel controls", () => {
       }],
     });
     expect(screen.getByText(/Campaign lead issue changes ·/)).toBeInTheDocument();
-    expect(screen.getByText(/member admin audit ·/)).toBeInTheDocument();
+    expect(screen.getByText(/Admin activity ·/)).toBeInTheDocument();
     expect(screen.queryByText(/operations\.audit\.source\./)).toBeNull();
   });
 
@@ -299,9 +497,11 @@ describe("audit sink projection", () => {
     // 30 since SEC-UG-CASEWORK-DEADLINES-ALERTS-INSERT-MISSING-EVENT-ROW-20260920
     // named deadline creation; 31 since REQ-UG-GRIEVANCE-PROCEDURE-STARTER-
     // TEMPLATE-20261001 audits loading the starter procedure; 32 since
-    // REQ-UG-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006
-    // audits a case rename.
-    expect(AUDIT_SINK_KINDS.casework_audit_events).toHaveLength(32);
+    // REQ-UNIONGROUND-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006
+    // audits a case rename; 35 since REQ-UNIONGROUND-EMPLOYER-INFORMATION-
+    // REQUESTS-20261218 (#14674) audits a request logged, answered or withdrawn;
+    // 36 since #15840 audits the last move of a case taken back.
+    expect(AUDIT_SINK_KINDS.casework_audit_events).toHaveLength(36);
     expect(isAuditSinkKind("casework_audit_events", "pattern_reviewed")).toBe(true);
     expect(isAuditSinkKind("casework_audit_events", "macro_saved")).toBe(true);
     expect(isAuditSinkKind("casework_audit_events", "invite_sent")).toBe(false);
@@ -326,7 +526,7 @@ describe("audit sink projection", () => {
       const body = named?.[1] ?? inline?.[1];
       if (body) latest = [...body.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
     }
-    expect(latest.length, "casework_audit_events CHECK members").toBeGreaterThan(0);
+    expect(latest.length, "casework_audit_events CHECK workers").toBeGreaterThan(0);
     const projected = Object.keys(CASEWORK_AUDIT_EVENT_PROJECTION);
     for (const kind of latest) {
       expect(projected, `projection missing CHECK member ${kind}`).toContain(kind);

@@ -73,7 +73,7 @@ live('steward Pulse People server privacy', () => {
   it('persists the default-on self preference, masks every steward score read, and refuses another member update', async () => fixture(async ({ client, org, as, events, member, steward, read }) => {
     await events(member);
     await client.query('insert into public.organization_role_grants(organization_id,user_id,role) values ($1,$2,$3)', [org, steward.id, 'steward']);
-    // #8589 round 1: committed data gives every steward grant its migration carry-over; the analytics roster follows it.
+    // #8589: committed data gives every steward grant its migration carry-over; the analytics roster follows it.
     await migrateLegacyStewardFixtures(client);
     const workspace = async () => (await client.query('select public.get_organization_analytics_workspace() as value')).rows[0].value;
     await as(steward);

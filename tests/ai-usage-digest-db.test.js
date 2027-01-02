@@ -4,7 +4,7 @@
 // the privacy floor that cannot be lowered below the live analytics floor,
 // staff-only reads, the switch making the behavior inert server-side, and the
 // guarded Compass wording write, and the round-1 privacy repair
-// (OPS-UG-AI-USAGE-DIGEST-PRIVACY-REVIEW-20261010, owner default Q53 = A):
+// (OPS-UG-AI-USAGE-DIGEST-PRIVACY-REVIEW-20261010):
 // no view, section or role figure, and check-ins under their own people floor.
 // Fixture rows are written by the table owner inside one rolled-back
 // transaction.
@@ -86,7 +86,7 @@ describe("usage digest migration (static)", () => {
     // F5: a week a stored bucket already published counts as published.
     expect(code).toContain("where (counted.people >= 25 or counted.stored)");
     expect(code).toContain("array['actors', 'checkins']");
-    // Round 2 (Sol 6.1 P0): a rewritten digest gets a new id, so a wording
+    // Round 2: a rewritten digest gets a new id, so a wording
     // save authorized against the old payload matches no row.
     expect(code).toContain("update private.analytics_usage_digests d\nset id = extensions.gen_random_uuid(),");
     expect(code).toMatch(/ai_status = 'not_requested',\s+ai_summary = null,/);
@@ -367,7 +367,7 @@ live("usage digest on an owned disposable database", () => {
 
   it("never offers a window that partially overlaps another window, whatever day a release runs", async () => {
     const windows = async (period, now) => (await db.query(
-      "select bucket_start, bucket_end from private.usage_digest_windows($1, $2::timestamptz) order by bucket_start",
+      "select bucket_start, bucket_end from private.usage_digest_windows($1, ($2::timestamptz at time zone 'America/New_York')::date) order by bucket_start",
       [period, now],
     )).rows.map((row) => [day(row.bucket_start), day(row.bucket_end)]);
     const seen = [];
@@ -463,7 +463,7 @@ live("usage digest on an owned disposable database", () => {
     expect(alone).toMatchObject({ suppressed: true, actors: null, checkins: null });
   });
 
-  // Round-3 P3-2: a digest generated while the wording switch was off stored
+  // A digest generated while the wording switch was off stored
   // not_requested, and the read used to wait for the next generation window --
   // on the fixed grid up to four weeks for a monthly digest.
   it("offers wording for a digest generated before the wording switch was turned on", async () => {

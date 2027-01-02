@@ -8,6 +8,8 @@ import {
   readProviderSecrets,
 } from "./_lib/calendarOAuth.js";
 import { json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
+import { scheduleMailDispatchAlert } from "./_lib/scheduledMailDispatchAlerts.js";
 import {
   CALENDAR_FREEBUSY_QUERY_URLS,
   CALENDAR_IMPORT_URLS,
@@ -120,23 +122,25 @@ async function markSyncAttempt(backend, row, deadlineAt) {
   );
 }
 
-async function markConnectionError(backend, row) {
+async function markConnectionError(backend, row, deadlineAt) {
   await supabaseRpc(
     backend.url,
     backend.serviceRoleKey,
     backend.serviceRoleKey,
     "mark_calendar_connection_error",
     { p_steward: row.stewardId, p_provider: row.provider },
+    { timeoutMs: remainingRequestMs(deadlineAt, 8_000) },
   );
 }
 
-async function markConnectionRevoked(backend, row) {
+async function markConnectionRevoked(backend, row, deadlineAt) {
   await supabaseRpc(
     backend.url,
     backend.serviceRoleKey,
     backend.serviceRoleKey,
     "mark_calendar_connection_revoked",
     { p_steward: row.stewardId, p_provider: row.provider },
+    { timeoutMs: remainingRequestMs(deadlineAt, 8_000) },
   );
 }
 
@@ -284,14 +288,32 @@ export default async function handler(request, response) {
     json(response, cron.status, cronRefusalBody(cron, { ok: false }));
     return;
   }
-  if (requireEnv([backend.url, backend.serviceRoleKey], () => json(response, 503, { ok: false, error: "not_configured" }))) {
+  const alert = (reason) => {
+    if (request.method === "GET") scheduleMailDispatchAlert("calendar-sync", reason, backend.surface);
+  };
+  if (requireEnv([backend.url, backend.serviceRoleKey], () => {
+    alert("backend-unavailable");
+    return json(response, 503, { ok: false, error: "not_configured" });
+  })) {
     return;
   }
 
   const env = process.env;
+  const recordTick = request.method === "GET"
+    && env.VERCEL_ENV === "production" && backend.surface === "saas";
+  const settleRun = recordTick
+    ? await beginOptionalScheduledRun(backend, "record_calendar_sync_run", (status) => logSafe("run_record_unconfirmed", { status }))
+    : null;
+  const finishRun = async (failure = null) => {
+    if (failure) alert(failure);
+    if (!settleRun) return;
+    const recorded = await settleRun(failure ? "failed" : "completed");
+    if (!recorded && !failure) alert("sync-run-unconfirmed");
+  };
   const status = publicOAuthStatus(env, backend.surface);
   const anyConfigured = status.providers.google.configured || status.providers.microsoft.configured;
   if (!anyConfigured) {
+    await finishRun();
     json(response, 200, { ok: true, synced: 0, skipped: "activation_unset" });
     return;
   }
@@ -304,9 +326,12 @@ export default async function handler(request, response) {
       backend.serviceRoleKey,
       "list_steward_calendar_oauth_tokens",
       {},
+      { timeoutMs: remainingRequestMs(requestDeadlineAt, 8_000) },
     );
+    if (recordTick && !Array.isArray(tokens)) throw new Error("unreadable_calendar_connections");
   } catch {
     logSafe("list_failed");
+    await finishRun("calendar-list-unavailable");
     json(response, 502, { ok: false, error: "list_failed" });
     return;
   }
@@ -317,6 +342,7 @@ export default async function handler(request, response) {
   // later connection. Fail closed until the forward migration is applied.
   if (rows.length > 1 && !hasPersistentFairnessCursor(rows)) {
     logSafe("fairness_cursor_unavailable", { rows: rows.length });
+    await finishRun("calendar-cursor-unavailable");
     json(response, 503, { ok: false, error: "fairness_cursor_unavailable" });
     return;
   }
@@ -350,7 +376,7 @@ export default async function handler(request, response) {
     if (!refreshToken) {
       logSafe("row_failed", { provider: row.provider, reason: "unwrap_failed" });
       try {
-        await markConnectionError(backend, row);
+        await markConnectionError(backend, row, cleanupDeadlineAt);
       } catch {
         logSafe("error_state_failed", { provider: row.provider });
       }
@@ -375,6 +401,7 @@ export default async function handler(request, response) {
             p_refresh_token_ciphertext: nextCiphertext,
             p_scopes: refreshed.scopes || row.scopes || "",
           },
+          { timeoutMs: remainingRequestMs(requestDeadlineAt, 8_000) },
         );
       }
       const payload = await fetchFreeBusy(
@@ -388,6 +415,7 @@ export default async function handler(request, response) {
         backend.serviceRoleKey,
         "set_calendar_busy",
         { p_steward: row.stewardId, p_provider: row.provider, p_windows: parsed.windows },
+        { timeoutMs: remainingRequestMs(requestDeadlineAt, 8_000) },
       );
       // Import only when the originally consented token envelope records an
       // event-read scope. A refresh response must not silently broaden an
@@ -405,6 +433,7 @@ export default async function handler(request, response) {
               backend.serviceRoleKey,
               "clear_calendar_import_events",
               { p_steward: row.stewardId, p_provider: row.provider },
+              { timeoutMs: remainingRequestMs(requestDeadlineAt, 8_000) },
             );
             logSafe("event_import_capacity_exceeded", { provider: row.provider });
           } else {
@@ -420,6 +449,7 @@ export default async function handler(request, response) {
                 p_window_end: isoPlusDays(60, runNowIso),
                 p_events: imported.events,
               },
+              { timeoutMs: remainingRequestMs(requestDeadlineAt, 8_000) },
             );
           }
         } catch (error) {
@@ -471,7 +501,7 @@ export default async function handler(request, response) {
       if (isRevokedGrantError(error)) {
         logSafe("row_revoked", { provider: row.provider, reason: error.providerError });
         try {
-          await markConnectionRevoked(backend, row);
+          await markConnectionRevoked(backend, row, cleanupDeadlineAt);
           revoked += 1;
           continue;
         } catch {
@@ -480,7 +510,7 @@ export default async function handler(request, response) {
       }
       logSafe("row_failed", { provider: row.provider, reason: error?.message || "sync_failed" });
       try {
-        await markConnectionError(backend, row);
+        await markConnectionError(backend, row, cleanupDeadlineAt);
       } catch {
         logSafe("error_state_failed", { provider: row.provider });
       }
@@ -488,6 +518,7 @@ export default async function handler(request, response) {
     }
   }
 
+  await finishRun(failed > 0 || eventImportFailed > 0 ? "sync-incomplete" : null);
   json(response, (failed > 0 && synced === 0) || eventImportFailed > 0 ? 207 : 200, {
     ok: failed === 0 && eventImportFailed === 0,
     synced,

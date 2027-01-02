@@ -34,7 +34,7 @@ export function HelpCrumbs({ onOpenHome = null, trail = [] }) {
 
 // The prototype's switch row: the whole row is the switch, its label the
 // bold line and its description the muted one.
-export function HelpSwitchRow({ id, label, sub = null, checked, disabled = false, pending = false, busy = false, onToggle }) {
+export function HelpSwitchRow({ id, label, sub = null, checked, pending = false, busy = false, onToggle }) {
   return (
     <BusyButton
       type="button"
@@ -44,7 +44,6 @@ export function HelpSwitchRow({ id, label, sub = null, checked, disabled = false
       aria-labelledby={`${id}-label`}
       aria-describedby={sub ? `${id}-sub` : undefined}
       aria-busy={busy || undefined}
-      disabled={disabled}
       pending={pending || busy}
       onClick={onToggle}
     >

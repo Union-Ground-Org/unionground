@@ -16,10 +16,10 @@ const NONE: PeerConversationsState = { items: [], failed: false };
 // active and the device is connected, at once on return
 // to the foreground or on reconnect, on a manual refresh (reloadKey), and
 // after a send from the conversation screen. A failed read keeps the last good
-// list. `scope` is taskDiscussionScope(...): a list is shown only for the
+// list. `scope` is peerConversationScope(...): a list is shown only for the
 // person, organization and chapter it was read for, and a read still in flight
 // for an old scope is dropped. Nothing is written to device storage.
-export function usePeerConversations(scope: string | null, reloadKey: number, pollIntervalMs: number, connected = true): PeerConversationsState {
+export function usePeerConversations(scope: string | null, reloadKey: number, pollIntervalMs: number, connected = true): PeerConversationsState & { pending: boolean } {
   const [state, setState] = useState<PeerConversationsState & { scope: string | null }>({ scope: null, ...NONE });
   useEffect(() => {
     if (scope === null) {
@@ -34,7 +34,7 @@ export function usePeerConversations(scope: string | null, reloadKey: number, po
     // AppProvider can ignore a staged/native auth event and keep this scope.
     // Retire its socket, not Main's poll. After retirement, only reads whose
     // session still belongs to this scope may run or publish.
-    const [userID] = JSON.parse(scope) as [string, string | null, string];
+    const [userID] = JSON.parse(scope) as [string, string | null, string | null];
     const ownsScope = async () => {
       if (!socketRetired) return true;
       try {
@@ -96,7 +96,19 @@ export function usePeerConversations(scope: string | null, reloadKey: number, po
       }
       syncNotices();
     });
-    const unsubscribe = subscribePeerConversations(load);
+    const unsubscribe = subscribePeerConversations((mark) => {
+      if (!current || (mark && mark.userID !== userID)) return;
+      // Never let a list requested before the write undo a landed mark.
+      // Keep the confirmed count if the subsequent refresh fails.
+      if (mark) {
+        activityGeneration += 1;
+        setState((previous) => previous.scope !== scope ? previous : {
+          ...previous,
+          items: previous.items.map((item) => item.id !== mark.conversationID ? item : { ...item, unreadCount: mark.unreadCount }),
+        });
+      }
+      load();
+    });
     return () => {
       current = false;
       stop();
@@ -106,5 +118,6 @@ export function usePeerConversations(scope: string | null, reloadKey: number, po
       notices.remove();
     };
   }, [scope, reloadKey, pollIntervalMs, connected]);
-  return scope !== null && state.scope === scope ? state : NONE;
+  const pending = scope !== null && state.scope !== scope;
+  return { ...(scope !== null && state.scope === scope ? state : NONE), pending };
 }

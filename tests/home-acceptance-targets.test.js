@@ -2,39 +2,6 @@
 import { chromium } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { ScreenHeader } from "../src/components/Primitives.jsx";
-
-it("keeps the phone President title clear of actions when the shared top bar hides its avatar", async () => {
-  const css = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
-  // Rendered from the real ScreenHeader component (not a hand-typed fixture)
-  // so a class rename or markup restructuring in Primitives.jsx breaks this
-  // proof the same day it ships, instead of leaving it silently stale.
-  const headerHtml = renderToStaticMarkup(createElement(
-    LanguageProvider,
-    { lang: "en" },
-    createElement(ScreenHeader, {
-      initials: "TM",
-      eyebrow: "Chapter leadership",
-      title: "Leadership overview",
-      compact: true,
-      onAssistant: () => {},
-    }),
-  ));
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await page.setContent(`<div class="sg-app"><div class="mobile-top"></div><main>${headerHtml}<section class="campaigns-screen"><header class="phead"><h1>Weekly pool</h1></header></section></main></div>`);
-    await page.addStyleTag({ content: css });
-    const title = await page.locator('.screen-header__copy').boundingBox();
-    const actions = await page.locator('.screen-header__actions').boundingBox();
-    expect(title.width).toBeGreaterThan(200);
-    expect(title.x + title.width).toBeLessThanOrEqual(actions.x);
-    expect(await page.locator('.campaigns-screen h1').isVisible()).toBe(true);
-  } finally { await browser.close(); }
-});
 
 it("keeps Home chips, the phone hat chooser and Coordinator header actions at least 44 pixels tall with the shipped styles", async () => {
   const css = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NotificationsDialog } from "../../src/components/Dialogs.jsx";
-import { ScreenHeader } from "../../src/components/Primitives.jsx";
 import { LanguageProvider } from "../../src/lib/LanguageContext.jsx";
 import { loadLanguage } from "../../src/lib/i18n.js";
 import "../../src/sg-tokens.css";
@@ -29,7 +28,8 @@ function Fixture() {
   const [open, setOpen] = useState(false);
   if (SettingsView) return <LanguageProvider lang={lang}><main id="main-content" className="sg-app" data-workspace-theme="union-ground"><SettingsView data={{ member: { initials: "TF" }, roles: [] }} lang={lang} onLoadSessions={loadSessions} /></main></LanguageProvider>;
   return <LanguageProvider lang={lang}><main id="main-content" className="sg-app" data-workspace-theme="union-ground" tabIndex={-1}>
-    <ScreenHeader title="Tamarack notification fixture" notifications={notifications.filter((item) => !item.read_at).length} onNotifications={() => setOpen(true)} />
+    <h1>Tamarack notification fixture</h1>
+    <button type="button" onClick={() => setOpen(true)}>Notifications ({notifications.filter((item) => !item.read_at).length} unread)</button>
     <p>Fictional browser fixture. Changes stay in this page.</p>
     {open && <NotificationsDialog notifications={notifications} onClose={() => setOpen(false)} onReadAll={() => setNotifications((current) => current.map((item) => ({ ...item, read_at: "2026-11-08T17:00:00Z" })))} />}
   </main></LanguageProvider>;

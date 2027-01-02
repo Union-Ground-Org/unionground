@@ -1,7 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TodayView, greetingKeyForHour } from "../src/views/TodayView.jsx";
+import AltNowPage from "../src/alt/AltNowPage.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 
 // UX-UG-PHONE-HOME-GREETS-AFTERNOON-AT-EVERY-HOUR-20260920. The phone Home
@@ -39,7 +41,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("phone Home greeting follows the member's clock", () => {
+describe("phone Home greeting follows the worker's clock", () => {
   for (const { hour, en, es } of CASES) {
     for (const [lang, expected] of [["en", en], ["es", es]]) {
       it(`greets ${expected} at ${String(hour).padStart(2, "0")}:30 in ${lang}`, () => {
@@ -63,6 +65,52 @@ describe("phone Home greeting follows the member's clock", () => {
     const heading = screen.getByRole("heading", { level: 1, name: /Good morning, Darnell/ });
     expect(heading.textContent).toContain("👋");
     expect(document.querySelector(".home-date").textContent).toContain("June 16");
+  });
+});
+
+describe("Fern Home date", () => {
+  it("keeps the device day just after midnight in the classic shell", () => {
+    vi.setSystemTime(at(0));
+    render(<LanguageProvider lang="en"><TodayView data={fallbackData} fern /></LanguageProvider>);
+    const heading = screen.getByRole("heading", { level: 1, name: "Good morning, Darnell" });
+    expect(heading.closest("header")).toHaveTextContent("Tuesday, June 16");
+  });
+
+  it("uses the released group time zone for classic Home date and greeting", () => {
+    const chapterId = fallbackData.member.chapterId;
+    const zones = normalizeGroupTimeZones({
+      released: true,
+      organization: { timeZone: "America/New_York" },
+      chapters: [{ chapterId, timeZone: "America/Los_Angeles" }],
+    });
+    // 2026-06-16T06:30:00Z is Monday, June 15 at 11:30 PM PDT (evening).
+    vi.setSystemTime(new Date("2026-06-16T06:30:00Z"));
+    render(<LanguageProvider lang="en"><GroupTimeZonesProvider value={{ zones }}>
+      <TodayView data={fallbackData} fern />
+    </GroupTimeZonesProvider></LanguageProvider>);
+    const heading = screen.getByRole("heading", { level: 1, name: "Good evening, Darnell" });
+    expect(heading.closest("header")).toHaveTextContent("Monday, June 15");
+  });
+
+  it.each([
+    ["the selected campaign's day", "2026-06-16T06:30:00Z", "America/Los_Angeles", null],
+    ["the worker's unit day over the selected campaign's day", "2026-06-16T06:30:00Z", "America/Denver", "America/Los_Angeles"],
+    ["the held Eastern day before group zones load", "2026-06-16T03:30:00Z", null, null],
+  ])("shows %s in the alternate shell", (_label, now, chapterZone, unitZone) => {
+    const chapterId = fallbackData.member.chapterId;
+    const zones = chapterZone ? normalizeGroupTimeZones({
+      released: true,
+      organization: { timeZone: "America/New_York" },
+      chapters: [{ chapterId, timeZone: chapterZone }],
+      memberClock: unitZone ? { chapterId, timeZone: unitZone } : undefined,
+    }) : null;
+    vi.setSystemTime(new Date(now));
+    render(<LanguageProvider lang="en"><GroupTimeZonesProvider value={{ zones }}>
+      <AltNowPage data={fallbackData} fern />
+    </GroupTimeZonesProvider></LanguageProvider>);
+
+    const heading = screen.getByRole("heading", { level: 1, name: "Welcome back, Darnell" });
+    expect(heading.closest("header")).toHaveTextContent("Monday, June 15");
   });
 });
 

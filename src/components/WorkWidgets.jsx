@@ -1,8 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { countKey } from "../lib/i18n.js";
+import { caseTypeLabel } from "../lib/caseRowLine.js";
+import { formatGroupTimestampRange } from "../lib/easternTimestamp.js"; // fixed-zone: legacy file name; this export reads the group's zone
 import { WORK_WIDGET_KEYS } from "../lib/mobileNav.js";
+import { messageWords } from "../features/messaging/sharedChart.js";
 
-// The member Work card's widget panels (owner spec, 2026-08-07): live
+// The member Work card's widget panels: live
 // preview cards instead of a static link list. Every widget is a real
 // backed destination — the header opens the same route the retired list
 // row did, and the preview rows come straight from the loaded data the
@@ -38,18 +42,21 @@ function isUpcomingAppointment(appt, now) {
 // the destination accepts a focus deep-link (messages, cases, forms — the
 // same contract the search results use) the row carries one and opens its
 // exact item; the other widgets' rows open the area, same as the header.
-function widgetPreview(key, data, t) {
+function widgetPreview(key, data, t, lang) {
   if (key === "messages") {
     const rows = (data.conversations ?? []).slice(0, 5).map((thread) => ({
       id: thread.id,
       primary: thread.sender,
-      secondary: thread.preview,
+      secondary: messageWords(thread.preview, t),
       meta: thread.dateLabel,
       dot: (thread.unread ?? 0) > 0,
       focus: { view: "messages", conversationId: thread.id },
     }));
-    const unread = (data.conversations ?? []).reduce((sum, thread) => sum + (thread.unread ?? 0), 0);
-    return { rows, badge: unread > 0 ? t("workwidgets.unread", { count: unread }) : null };
+    const unreadStewardMessages = (data.conversations ?? []).reduce((sum, thread) => sum + (thread.unread ?? 0), 0);
+    const badge = unreadStewardMessages > 0
+      ? t(unreadStewardMessages === 1 ? "workwidgets.stewardUnreadOne" : "workwidgets.stewardUnread", { count: unreadStewardMessages })
+      : null;
+    return { rows, badge };
   }
   if (key === "appointments") {
     const now = Date.now();
@@ -64,7 +71,7 @@ function widgetPreview(key, data, t) {
     return {
       rows: upcoming.map((appt) => ({
         id: appt.id,
-        primary: `${appt.dateLabel} · ${appt.timeLabel}`,
+        primary: formatGroupTimestampRange(appt.startsAt, appt.endsAt, lang, appt.timeZone),
         secondary: appt.stewardName,
       })),
     };
@@ -72,8 +79,8 @@ function widgetPreview(key, data, t) {
   if (key === "cases") {
     const open = (data.cases ?? []).filter((item) => item.status === "active");
     return {
-      rows: open.slice(0, 3).map((item) => ({ id: item.id, primary: item.title, secondary: item.type, focus: { view: "cases", caseId: item.id } })),
-      badge: open.length > 0 ? t("workwidgets.open", { count: open.length }) : null,
+      rows: open.slice(0, 3).map((item) => ({ id: item.id, primary: item.title, secondary: caseTypeLabel(item.type, t), focus: { view: "cases", caseId: item.id } })),
+      badge: open.length > 0 ? t(countKey("workwidgets.open", open.length), { count: open.length }) : null,
     };
   }
   if (key === "forms") {
@@ -109,7 +116,7 @@ function widgetPreview(key, data, t) {
 }
 
 export function WorkWidgets({ data, order = WORK_WIDGET_KEYS, onOrderChange, onNavigate }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const gridRef = useRef(null);
   const [dragKey, setDragKey] = useState(null);
   const [dragOrder, setDragOrder] = useState(null);
@@ -249,7 +256,7 @@ export function WorkWidgets({ data, order = WORK_WIDGET_KEYS, onOrderChange, onN
         const meta = WIDGET_META[key];
         if (!meta) return null;
         const title = t(meta.labelKey);
-        const { rows, badge } = widgetPreview(key, data, t);
+        const { rows, badge } = widgetPreview(key, data, t, lang);
         return (
           <article
             key={key}
@@ -264,7 +271,7 @@ export function WorkWidgets({ data, order = WORK_WIDGET_KEYS, onOrderChange, onN
               >
                 <span className="workwidget__icon" aria-hidden="true">{meta.icon}</span>
                 <span className="workwidget__title">{title}</span>
-                {badge && <span className="workwidget__badge">{badge}</span>}
+                {badge && <>{" "}<span className="workwidget__badge">{badge}</span></>}
                 <span className="workwidget__chev" aria-hidden="true">›</span>
               </button>
               <button

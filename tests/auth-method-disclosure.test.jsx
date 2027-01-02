@@ -18,8 +18,7 @@ describe("sign-in method disclosure", () => {
     fireEvent.change(container.querySelector('input[name="email"]'), { target: { value: "member@example.invalid" } });
     fireEvent.change(container.querySelector('input[name="password"]'), { target: { value: "wrong-password" } });
     fireEvent.submit(container.querySelector("form"));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(catalogue[lang]["auth.passwordFailed"]);
+    const alert = await screen.findByText(catalogue[lang]["auth.passwordFailed"], { selector: '[role="alert"]' });
     const nextLink = Array.from(container.querySelectorAll("a")).find(link =>
       alert.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(nextLink).toHaveAttribute("href", "/reset-password");

@@ -192,7 +192,7 @@ describe("chapter connection scoring", () => {
   });
 
   it("adjusts geographic scale using only published country/state/metro facts", () => {
-    const otherMetro = profile("one", { location: { country: "US", state: "MA", metro: "Worcester" } });
+    const otherMetro = profile("one", { location: { country: "US", state: "MA", metro: "Harborview" } });
     const atScale = (locationScale) => ranked([otherMetro], { weights: weights({ location: 100 }), locationScale }).results[0].score;
     expect(atScale("metro")).toBe(0.5);
     expect(atScale("state")).toBe(1);

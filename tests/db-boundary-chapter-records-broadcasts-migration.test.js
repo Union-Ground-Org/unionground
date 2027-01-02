@@ -56,7 +56,7 @@ describe("reserved migration placement", () => {
     // Inventing a tenant for the orphan rows would satisfy "every broadcast
     // carries an organization" by manufacturing a fictional organization,
     // which the repository tenancy contract forbids outright.
-    expect(code).not.toMatch(/update\s+public\.(chapters|member_broadcasts)\s+set[\s\S]{0,120}organization_id\s*=/i);
+    expect(code).not.toMatch(/update\s+public\.(Campaigns|member_broadcasts)\s+set[\s\S]{0,120}organization_id\s*=/i);
     expect(code).not.toMatch(/insert\s+into\s+public\.organizations/i);
   });
 });
@@ -156,7 +156,7 @@ describe("contact-record predicate", () => {
     expect(body("private.chapter_record_publication")).toContain("set search_path = ''");
   });
 
-  it("keeps the chapter-record predicate on the caller's selected chapter", () => {
+  it("keeps the chapter-record predicate on the caller's selected campaign", () => {
     const member = body("private.can_read_chapter_member_record");
     expect(member).toContain("p_chapter_id is distinct from (select private.current_member_chapter())");
     expect(member).toContain("m.status = 'active'");
@@ -434,14 +434,14 @@ describe("denied() requires the expected SQLSTATE", () => {
       { code: "42501" },
     );
     const { seen } = await probe(
-      "a chapter steward cannot publish an organization audience without an org-wide hat",
+      "a campaign steward cannot publish an organization audience without an org-wide hat",
       error,
       { code: "42501", message: "organization-wide steward role required" },
       "select public.publish_member_broadcast('Proof org denied', 'Denied', 'en', 'organization')",
     );
     expect(seen).toEqual([
       {
-        label: "a chapter steward cannot publish an organization audience without an org-wide hat",
+        label: "a campaign steward cannot publish an organization audience without an org-wide hat",
         ok: false,
         detail: 'expected SQLSTATE 42501 mentioning "organization-wide steward role required", got "permission denied for function publish_member_broadcast"',
         rolledBack: true,

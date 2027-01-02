@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from 'react-native';
+import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from 'react-native';
 import { Text } from './Text';
 
 import {
@@ -13,6 +13,7 @@ import {
   type FlowParts,
 } from '../lib/numberFlow';
 import { useReduceMotion } from '../lib/reduceMotion';
+import { useTextScale } from '../lib/textScale';
 
 // Native counterpart of @number-flow/react (owner request 2026-09-13, after
 // 21st.dev barvian/activity-with-number-flow): every digit of a stat is a
@@ -58,7 +59,7 @@ export function NumberFlow({
   decorative?: boolean;
 }) {
   const reduceMotion = useReduceMotion();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   const parts = useMemo(() => flowParts(value), [value]);
   if (!parts || reduceMotion || !canFlowAtFontScale(fontScale)) {
     return (

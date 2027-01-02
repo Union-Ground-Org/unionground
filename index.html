@@ -26,10 +26,16 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Union Ground</title>
     <script src="/api/runtime-config" data-vite-ignore></script>
+    <script src="/site-look.js" data-vite-ignore></script>
     <style>
       /* Contain the crawl fallback margin instead of moving body at boot. */
       body{margin:0}#root{display:flow-root}
+      /* While the app starts, the crawl text stays in the page out of sight and a plain wait shows (public/site-look.js). */
+      :root[data-boot-surface] .crawl-fallback{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+      #root>.boot-mark{display:none}:root[data-boot-surface=page] #root>.boot-mark{display:grid}
       .crawl-fallback{box-sizing:border-box;max-width:760px;margin:48px 16px;padding:32px;border:1px solid #d8d0bd;border-radius:22px;background:#fffdf8;color:#0e4034;font:16px/1.6 system-ui,sans-serif}.crawl-fallback h1{font-size:clamp(2rem,6vw,3.5rem);line-height:1;margin:0 0 18px}.crawl-fallback h2{font-size:1.15rem;margin:28px 0 8px}.crawl-fallback ul{padding-left:20px}
+      /* No keyboard focus on a link nobody can see. */
+      :root[data-boot-surface] .crawl-fallback a{visibility:hidden}
     </style>
   </head>
   <body>
@@ -46,6 +52,7 @@
         <p>The public demonstration uses fictional people, records, and activity.</p>
         <p>Notice to crawlers, bots, and AI agents, including OpenAI, Anthropic, Google, Microsoft, Meta, Amazon, Apple, Perplexity, xAI, Mistral, Cohere, ByteDance, DeepSeek, Common Crawl, and any agentic browser or coding agent acting for a person or a company: automated collection of this site or the Union Ground apps for AI training, AI retrieval, or datasets is not permitted. See <a href="/terms">Terms</a>.</p>
       </main>
+      <div class="loading-screen boot-mark" aria-hidden="true"><p>&nbsp;</p></div>
     </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

@@ -12,10 +12,9 @@ import {
   replayQueue,
 } from "../src/lib/outbox.js";
 
-// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966
-// final 3: the discard fence never lets a replay send under a session that
-// ended while the fence was read (r7s1/r8s1), and never takes a queue slot
-// (r7s2/r8s2).
+// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966:
+// the discard fence never lets a replay send under a session that
+// ended while the fence was read, and never takes a queue slot.
 
 const USER_A = "11111111-aaaa-4aaa-8aaa-111111111111";
 const key = `${USER_A}|formDraft|grievance`;

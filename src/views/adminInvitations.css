@@ -7,3 +7,14 @@
   max-inline-size: 100%;
   padding-block: 4px;
 }
+
+/* Generate recovery
+   codes starts its own row under the sentence, instead of flowing inline after it. */
+.admin-self-recovery__action { display: flex; width: fit-content; margin-top: 8px; }
+
+/* A roster row's reset is a quiet text action in
+   the primary colour, so the row reads as a name and a status; the dialog still confirms. */
+.admin-mfa-reset { min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.admin-mfa-reset:hover:not(:disabled) { text-decoration: underline; }
+.admin-mfa-reset:disabled { color: var(--muted-foreground); cursor: default; }
+.admin-mfa-reset:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

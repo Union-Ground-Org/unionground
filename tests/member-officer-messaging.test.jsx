@@ -16,7 +16,6 @@ import {
   CONVERSATION_KINDS,
   PRIVACY_STATEMENT_KEYS,
   VISIBILITY_KEYS,
-  conversationAudience,
   conversationVisibility,
   privacyStatements,
 } from "../src/features/messaging/visibility.js";
@@ -49,14 +48,14 @@ function started(officerId, body, { id = `peer-${officerId}`, name = "Ruthie Cal
   };
 }
 
-function messages({ lang = "en", startOfficer = vi.fn(async (id, body) => started(id, body)), onStartConversation = vi.fn(), focus = null, load = async () => LEADERSHIP, desktop = true, memberId = "member-1", conversations = [], alt = false, onPeerContactChange = vi.fn() } = {}) {
+function messages({ lang = "en", startOfficer = vi.fn(async (id, body) => started(id, body)), onStartConversation = vi.fn(), focus = null, load = async () => LEADERSHIP, desktop = true, memberId = "member-1", conversations = [], alt = false, onPeerContactChange = vi.fn(), contact = peerContact } = {}) {
   const officerDirectoryApi = { load: vi.fn(load) };
   const peerContactApi = { request: vi.fn(), respond: vi.fn(), send: vi.fn() };
   render(
     <LanguageProvider lang={lang}>
       <MessagesView
         alt={alt}
-        data={{ member: { id: memberId }, conversations, broadcasts: [], product: { spaces: [], documents: [] }, peerContact }}
+        data={{ member: { id: memberId }, conversations, broadcasts: [], product: { spaces: [], documents: [] }, peerContact: contact }}
         desktop={desktop}
         focus={focus}
         onSendMessage={vi.fn().mockResolvedValue({})}
@@ -137,9 +136,6 @@ describe("one source for who can read what", () => {
     expect(conversationVisibility(tEn, { kind: "personal", name: " Ruthie Calloway " }))
       .toBe("A conversation with one officer or worker: only you and Ruthie Calloway can read it. Committee members, other officers and your employer cannot.");
     expect(conversationVisibility(tEn, { kind: "personal", name: "  " })).toContain("only you and the other person can read it");
-    expect(conversationAudience(tEn, { kind: "steward" })).toBe("You and your campaign's committee members can read it");
-    expect(conversationAudience(tEs, { kind: "personal", name: "Ruthie" })).toBe("Solo la pueden leer tú y Ruthie");
-    expect(conversationAudience(tEn, { kind: "personal" })).toBe("Only you and the other person can read it");
   });
 
   it.each([["en", tEn], ["es", tEs]])("lists every statement on the Privacy page in %s, none of them blaming the union", (_lang, tr) => {
@@ -189,7 +185,7 @@ describe("officer contact helpers", () => {
     expect(mergeOfficerConversation(workspace, { conversation: { id: "peer-x" } }).conversations[0]).toMatchObject({ id: "peer-x", peerName: "", messages: [] });
   });
 
-  // #9189 round 1 (r1s1/r2s2): an officer or cross-chapter send the server
+  // #9189: an officer or cross-chapter send the server
   // accepted into a closed conversation re-opened it, so the thread shows the
   // composer again instead of the closed note.
   it("marks a conversation open when a send into it succeeded, and leaves the state alone without a message", () => {
@@ -229,6 +225,29 @@ describe("officer contact API", () => {
 });
 
 describe("Write to an officer in Messages", () => {
+
+  // Staff of a chapter reach each other with a contact
+  // code and consent. The officer list now says so, where a colleague is missed.
+  it.each([
+    ["en", "Write to an officer", "Not on this list?", "Send a contact request", "Coworker contact", "Another coworker's contact code"],
+    ["es", "Escribir a un cargo", "¿No está en esta lista?", "Enviar una solicitud de contacto", tEs("inbox.peerTitle"), tEs("inbox.peerOtherCode")],
+  ])("leads from the list to a contact request for a colleague who is not on it, in %s", async (lang, open, title, send, contacts, code) => {
+    messages({ lang, contact: { ...peerContact, canRequest: true } });
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    const others = within(await screen.findByRole("dialog")).getByRole("region", { name: title });
+    expect(others).toHaveTextContent(t(lang, "officerContact.othersBody"));
+    fireEvent.click(within(others).getByRole("button", { name: send }));
+    const dialog = await screen.findByRole("dialog", { name: contacts });
+    expect(within(dialog).getByLabelText(code)).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("offers no contact request to a person who cannot send one", async () => {
+    messages();
+    fireEvent.click(screen.getByRole("button", { name: "Write to an officer" }));
+    await within(await screen.findByRole("dialog")).findByRole("list", { name: "Choose who to write to" });
+    expect(screen.queryByText("Not on this list?")).toBeNull();
+  });
 
   it("keeps one operation ID when the first message's reply is lost", async () => {
     const { startOfficer } = messages({
@@ -292,7 +311,7 @@ describe("Write to an officer in Messages", () => {
     await waitFor(() => expect(startOfficer).toHaveBeenCalledWith("u-sam", "Necesito ayuda con mi horario", expect.any(String)));
   });
 
-  it("never folds a start the session guard superseded into the inbox (gate r1s1)", async () => {
+  it("never folds a start the session guard superseded into the inbox", async () => {
     // App's memberOperation.run resolves a superseded start to undefined.
     const { startOfficer, onPeerContactChange } = messages({ startOfficer: vi.fn(async () => undefined), memberId: "member-superseded" });
     fireEvent.click(screen.getByRole("button", { name: "Write to an officer" }));
@@ -305,8 +324,8 @@ describe("Write to an officer in Messages", () => {
     expect(onPeerContactChange).not.toHaveBeenCalled();
   });
 
-  it("closes an open thread when an officer is chosen so the form shows in the narrow alternate shell (gate r1s2)", async () => {
-    const conversation = { id: "c-1", sender: "Chapter Steward", initials: "CS", preview: "Hi", dateLabel: "Now", unread: 0, messages: [] };
+  it("closes an open thread when an officer is chosen so the form shows in the narrow alternate shell", async () => {
+    const conversation = { id: "c-1", sender: "Campaign committee member", initials: "CS", preview: "Hi", dateLabel: "Now", unread: 0, messages: [] };
     // The selection the narrow alternate shell hides the list behind is shared
     // state; the classic desktop view shows it plainly.
     window.history.replaceState({}, "", "/m/messages?conversation=c-1");
@@ -357,7 +376,7 @@ describe("Who runs this campaign", () => {
     expect(onMessageOfficer).toHaveBeenCalledWith(expect.objectContaining({ id: "u-ruthie", name: "Ruthie Calloway" }));
   });
 
-  it("lets a listed administrator share contact details, and not a role the server does not list (Sol final P2)", async () => {
+  it("lets a listed administrator share contact details, and not a role the server does not list", async () => {
     const api = { load: vi.fn(async () => ({ shareEmail: false, sharePhone: false, contactEmail: null, contactPhone: null })), save: vi.fn() };
     const ruthie = { member: { id: "u-ruthie", fullName: "Ruthie Calloway", initials: "RC", chapterName: "Main Floor" }, roles: ["admin"], metrics: {}, cases: [], events: [], forms: [], product: { spaces: [] } };
     settings({ data: ruthie, chapterLeadershipApi: { load: async () => LEADERSHIP }, stewardContactApi: api });
@@ -375,7 +394,7 @@ describe("Who runs this campaign", () => {
     expect(screen.queryByText(tEn("settings.contactSharingBody"))).toBeNull();
   });
 
-  it("offers contact sharing to an officer known only by a display title, once the server lists them (gate r1s3)", async () => {
+  it("offers contact sharing to an officer known only by a display title, once the server lists them", async () => {
     const api = { load: vi.fn(async () => ({ shareEmail: false, sharePhone: false, contactEmail: null, contactPhone: null })), save: vi.fn() };
     settings({
       data: { member: { id: "u-sam", fullName: "Samuel Adeyemi", initials: "SA", chapterName: "Main Floor" }, roles: [], metrics: {}, cases: [], events: [], forms: [], product: { spaces: [] } },
@@ -385,12 +404,12 @@ describe("Who runs this campaign", () => {
     expect(await screen.findByText(tEn("settings.contactSharingBody"))).toBeInTheDocument();
     cleanup();
     // A plain member, not on the list, gets no editor.
-    settings({ chapterLeadershipApi: { load: async () => LEADERSHIP }, stewardContactApi: api });
+    settings({ data: { member: { id: "u-plain", fullName: "plain worker", initials: "PM", chapterName: "Main Floor" }, roles: [], metrics: {}, cases: [], events: [], forms: [], product: { spaces: [] } }, chapterLeadershipApi: { load: async () => LEADERSHIP }, stewardContactApi: api });
     await screen.findByRole("heading", { name: "Who runs this campaign" });
     expect(screen.queryByText(tEn("settings.contactSharingBody"))).toBeNull();
   });
 
-  it("offers that editor on a Privacy page opened directly, where the Profile card is not mounted (gate r2s2)", async () => {
+  it("offers that editor on a Privacy page opened directly, where the Profile card is not mounted", async () => {
     window.history.replaceState({}, "", "/m/settings/privacy");
     const api = { load: vi.fn(async () => ({ shareEmail: false, sharePhone: false, contactEmail: null, contactPhone: null })), save: vi.fn() };
     const leadership = { load: vi.fn(async () => LEADERSHIP) };

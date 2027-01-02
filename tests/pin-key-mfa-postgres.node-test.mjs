@@ -117,6 +117,10 @@ test('UV key registry, hook, staff/chart boundaries and revocation on disposable
     create table public.member_chapter_memberships(user_id uuid,chapter_id text,status text);
     create table public.organization_role_grants(organization_id uuid,user_id uuid,role text);
     create table public.member_role_chapters(user_id uuid,chapter_id text,role text);
+    -- No acting terms in this isolated key fixture. The mobile scope reader
+    -- sees just the permanent branch of the effective chapter roles.
+    create view private.effective_chapter_roles as
+      select user_id,role,chapter_id from public.member_role_chapters;
     create table private.member_pin_sessions(session_id uuid,user_id uuid);
     create table private.pulse_saved_charts(id uuid,owner_id uuid,organization_id uuid,chapter_id text,deleted_at timestamptz,pinned boolean,created_at timestamptz);
     create function private.organization_feature_enabled(uuid,text) returns boolean language sql as $$select true$$;

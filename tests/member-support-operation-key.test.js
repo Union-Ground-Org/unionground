@@ -1,3 +1,4 @@
+import { checklist, resolved, sentAlert, wire } from "./helpers/emergencyResolveFixture";
 import { describe, expect, it, vi } from "vitest";
 
 import { createMemberSupportAdapter } from "../src/features/memberSupport/adapter.js";
@@ -24,7 +25,10 @@ function ledgerClient(ledger) {
     async rpc(name, args) {
       const { p_idempotency_key: key, ...fields } = args;
       try {
-        return { data: await ledger.perform(key, { name, ...fields }), error: null };
+        const data = await ledger.perform(key, { name, ...fields });
+        if (name === wire.resolve) return resolved;
+        if (name === "alert_member_emergency_steward") return { data: sentAlert, error: null };
+        return { data, error: null };
       } catch (error) {
         return { data: null, error };
       }
@@ -49,7 +53,29 @@ describe("member support writes keep their operation key across retries", () => 
     expect(new Set(ledger.keys).size).toBe(1);
   });
 
-  // a review note P3-1 (#9042): only a reversal that succeeded retires a
+  // #15831: the words and their key wait together. The database keeps one row per
+  // key and answers a repeat with that row, whatever became of it.
+  it("asks anew when the lost accommodation request was stored and withdrawn or denied meanwhile, and only then", async () => {
+    const rows = new Map();
+    let lose = true;
+    const client = { async rpc(name, { p_idempotency_key: key }) {
+      if (name !== "create_member_accommodation_request") throw new Error(name);
+      if (!rows.has(key)) rows.set(key, { id: key, status: "submitted" });
+      if (lose) { lose = false; return { data: null, error: new TypeError("Failed to fetch") }; }
+      return { data: { ...rows.get(key) }, error: null };
+    } };
+    const request = { requestType: "schedule", description: "Later start" };
+    for (const [became, stored] of [["submitted", 1], ["under_review", 1], ["withdrawn", 2], ["denied", 2], ["approved", 1]]) {
+      rows.clear(); lose = true;
+      const adapter = createMemberSupportAdapter(client, { randomUUID: uuids() });
+      await expect(adapter.createAccommodation(member, request)).rejects.toThrow("Failed to fetch");
+      [...rows.values()][0].status = became;
+      const answer = await adapter.createAccommodation(member, request);
+      expect([became, rows.size, answer.status]).toEqual([became, stored, stored === 2 ? "submitted" : became]);
+    }
+  });
+
+  // Ledger 168, #9042: only a reversal that succeeded retires a
   // kept key, and only the write it reversed. The client routes reads and the
   // keyless handoff decisions past the ledger, which stands in for the
   // keyed writes.
@@ -129,7 +155,7 @@ describe("member support writes keep their operation key across retries", () => 
     const adapter = createMemberSupportAdapter(ledgerClient(ledger), { randomUUID: uuids() });
     ledger.loseNextResponses(1);
     await expect(adapter.alertEmergencySteward(member, alert)).rejects.toThrow();
-    await adapter.resolveEmergencyChecklist(member, "checklist-1");
+    await adapter.resolveEmergencyChecklist(member, checklist, wire.a);
     await adapter.alertEmergencySteward(member, alert);
     const alertKeys = ledger.effects.filter(({ payload }) => payload.name === "alert_member_emergency_steward").map(({ key }) => key);
     expect(alertKeys).toHaveLength(2);

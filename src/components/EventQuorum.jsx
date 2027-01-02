@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BusyButton, BusyInput } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "../lib/loadDeadline.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // REQ-UG-MEETING-QUORUM-COUNTS-20261030: a meeting's quorum and the
 // members checked in toward it, shown to staff and members alike. The read
@@ -41,6 +43,11 @@ export function nextQuorumBoundary(events, now = Date.now()) {
 // re-checked at least daily instead.
 const MAX_WAKE_MS = 24 * HOUR_MS;
 
+// Tooling ledger 838: a count read that hangs instead of failing ends at this
+// deadline and is treated as a failed refresh, so the shown count is marked as
+// possibly out of date instead of passing for a current one.
+export const QUORUM_READ_DEADLINE_MS = SHELL_LOAD_DEADLINE_MS;
+
 export function useEventQuorum(load, events) {
   const [byId, setById] = useState(() => new Map());
   const [clock, setClock] = useState(0);
@@ -60,7 +67,7 @@ export function useEventQuorum(load, events) {
     let next;
     let failed = false;
     try {
-      next = await load(requested);
+      next = await withLoadDeadline(() => load(requested), QUORUM_READ_DEADLINE_MS);
     } catch {
       failed = true;
     }
@@ -118,10 +125,10 @@ export function QuorumLine({ status, className = "" }) {
   const { t } = useLang();
   if (!status || !Number.isInteger(status.quorum)) return null;
   const vars = { present: status.checkedIn, quorum: status.quorum };
-  return <p className={className} role="status" aria-live="polite">
+  return <SpokenMessage className={className}>
     {t(status.checkedIn >= status.quorum ? "eventQuorum.reached" : "eventQuorum.count", vars)}
     {status.stale ? <>{". "}{t("eventQuorum.stale")}</> : null}
-  </p>;
+  </SpokenMessage>;
 }
 
 // Staff only: set or clear the quorum of one meeting.
@@ -134,6 +141,7 @@ export function QuorumEditor({ event, quorum = null, onSave, pending = false }) 
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   // A newly read quorum replaces the draft in the same render, so the field
   // never shows a stale figure next to the count line (an effect lagged a
   // task behind it).
@@ -154,9 +162,14 @@ export function QuorumEditor({ event, quorum = null, onSave, pending = false }) 
   async function saveNow(submitEvent) {
     submitEvent.preventDefault();
     if (busy || !valid || !changed) return;
-    setBusy(true); setError("");
+    const form = submitEvent.currentTarget;
+    setBusy(true); setError(""); setSaved("");
     try {
-      await onSave(event.id, number);
+      await onSave(event.id, number, (key) => {
+        if (!form.isConnected || form.closest("details:not([open])")) return false;
+        setSaved(key);
+        return true;
+      });
     } catch {
       setError("eventQuorum.failed");
     } finally {
@@ -168,10 +181,11 @@ export function QuorumEditor({ event, quorum = null, onSave, pending = false }) 
     <label className="xus-field" htmlFor={inputId}><span>{t("eventQuorum.label")}</span></label>
     <BusyInput id={inputId} className="xus-input" type="number" inputMode="numeric" min="1" max="100000" step="1" value={value}
       aria-invalid={!valid || undefined} aria-describedby={`${inputId}-help`} pending={busy || pending}
-      onChange={(change) => setValue(change.target.value)} />
+      onChange={(change) => { setValue(change.target.value); setSaved(""); }} />
     <small className="xus-note" id={`${inputId}-help`}>{t(valid ? "eventQuorum.help" : "eventQuorum.invalid")}</small>
     {error && <p className="xus-note xus-note--error" role="alert">{t(error)}</p>}
-    <BusyButton type="submit" className="xus-btn" pending={busy || pending} disabled={!valid || !changed}
+    <BusyButton type="submit" className="xus-btn" pending={busy || pending} disabled={!valid || !changed} disabledReason={valid ? t("admin.eventNoChange") : null}
       aria-label={t("eventQuorum.saveNamed", { title: event.title })}>{t("eventQuorum.save")}</BusyButton>
+    {saved && <SpokenMessage className="xus-note xus-note--success">{t(saved)}</SpokenMessage>}
   </form>;
 }

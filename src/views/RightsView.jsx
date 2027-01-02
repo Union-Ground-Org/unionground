@@ -1,24 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { rightsLessonTopicLabel } from "../data/rightsLabels.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
-import { BookOpen, FileText, Megaphone, Scale, Search, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, BookOpen, FileText, Megaphone, Scale, Search, ShieldCheck, TriangleAlert } from "lucide-react";
 import { LearningLearnArea } from "../features/learningContent/LearningLearnArea.jsx";
 import { ContextualPulseSlot } from "../features/engagement/ContextualPulseSlot.jsx";
 import { IssueSignalBanner } from "../features/issueIntelligence/IssueSignals.jsx";
 import { RightsLawLibrary } from "../features/rightsLibrary/RightsLawLibrary.jsx";
+import { WhereToFileSection } from "../features/rightsLibrary/WhereToFileSection.jsx";
 import { RightsCommonQuestions } from "../features/rightsQuestions/RightsCommonQuestions.jsx";
-import { rightsLibraryEnabled } from "../features/rightsLibrary/rightsLawLibrary.js";
+import { rightsLibraryEnabled, whereToFileCategoryForContext, whereToFileEnabled } from "../features/rightsLibrary/rightsLawLibrary.js";
+import { PayPracticeRights } from "../features/payPracticeRights/PayPracticeRights.jsx";
+import { payPracticeCardsEnabled } from "../features/payPracticeRights/payPracticeRights.js";
+import { wageClaimDeadlinesEnabled } from "../lib/wageClaimDeadlines.js";
+import { PayAndProofLog } from "../features/payProofLog/PayAndProofLog.jsx";
+import { payProofLogEnabled } from "../features/payProofLog/payProofLog.js";
 import { Icon } from "../alt/icons.jsx";
 import { HelpCrumbs } from "../alt/help/HelpParts.jsx";
-import { useToastLifetime } from "../lib/useToastLifetime.js";
 import { CitedCompassArticle } from "../features/compass/CitedCompassArticle.jsx";
 import { compassArticleForFocus } from "../features/compass/compassSourceTarget.js";
 import "../lib/i18n/features/altHelpPagesStrings.js";
 import "../lib/i18n/features/learningContentStrings.js";
 import { BusyButton } from "../components/BusyControls.jsx";
+import { BallotRetaliationNote } from "../components/BallotRetaliationNote.jsx";
+import { useWorkspace, workspaceHref } from "../components/WorkspacePages.jsx";
+import { QA_RETALIATION_GUIDE_ID } from "../features/qa/retaliationGuide.js";
+import { PageExplainer, PageWithHelp } from "../features/pageExplainers/PageExplainer.jsx";
+import { LEARNING_EDITOR_PATH } from "../features/pageExplainers/lookup.js";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { noStewardNamed, STEWARD_PRESENCE } from "../lib/stewardConversations.js";
 import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { FernHeadingText } from "../components/FernChrome.jsx";
+import "./fern-rights.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // The Union Base prototype's Learn surface. Phone mirrors mpgLearn (in-page
 // "Learn" title, resume hero, guide rows, learning-pays card) with an in-view
@@ -37,6 +53,7 @@ const LESSON_ICONS = {
 };
 const FALLBACK_ICON = BookOpen;
 const STEWARD_FOLLOW_UP_MS = 24 * 60 * 60 * 1000;
+const EMERGENCY_CHECKLIST_PATH = "/m/support/rights";
 
 function completedCount(record) {
   return record.steps.reduce((count, _, index) => count + (record.completedSteps.includes(index) ? 1 : 0), 0);
@@ -61,8 +78,99 @@ function guideInFilter(filter, done, total) {
   return true;
 }
 
-export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, onSaveProgress, onRequestSteward, onMessageSteward = null, stewardRequests = [], stewardPresence = null, focus = null, desktop = false, learningContent = null, learningSection = null, onLearningSection = null, pulse = null, issueSignals = null }) {
+export function RightsView(props) {
+  if (!props.data.rights.bundledLessonsUnavailable) return <BundledRightsView {...props} />;
+  return <LocalRightsView {...props} />;
+}
+
+function whereToFileParamsFromLocation() {
+  try {
+    const params = new URLSearchParams(globalThis.window?.location?.search || "");
+    return {
+      open: params.get("section") === "where-to-file",
+      category: params.get("category") || null,
+    };
+  } catch {
+    return { open: false, category: null };
+  }
+}
+
+function useFilingReferral() {
+  const initialWhere = useMemo(whereToFileParamsFromLocation, []);
+  const [request, setRequest] = useState(null);
+  useEffect(() => {
+    if (!request) return;
+    const directory = document.getElementById("pay-and-proof-where-to-file");
+    directory?.focus({ preventScroll: true });
+    directory?.scrollIntoView?.({ block: "start" });
+  }, [request]);
+  return {
+    initialWhere,
+    whereCategory: request ? request.category : initialWhere.category,
+    openReferral: (category) => setRequest({ category }),
+  };
+}
+
+function LocalRightsView({ data, focus, onMessageSteward, stewardPresence, learningContent, learningSection, onLearningSection, payProofClient = null, onOpenCases = null }) {
+  const { t } = useLang();
+  const workspace = useWorkspace();
+  const heading = t("nav.knowRights");
+  const article = compassArticleForFocus(data.kbArticles, focus?.view === "rights" ? focus : null);
+  const managing = learningSection === "manage" && learningContent;
+  const canMessageSteward = onMessageSteward && !noStewardNamed(stewardPresence) && stewardPresence !== STEWARD_PRESENCE.paused;
+  // Lessons stay unavailable until a reload after an organization's country
+  // changes to the United States, while its cases already link here.
+  const { whereCategory, openReferral } = useFilingReferral();
+  const showWhereToFile = whereToFileEnabled(data.organizationConfiguration);
+  const payAndProofLog = !managing && payProofLogEnabled(data.organizationConfiguration)
+    ? <PayAndProofLog
+        packEnabled={data.organizationConfiguration?.switches?.["features.rights.evidence_pack"] === true}
+        client={payProofClient}
+        patternsEnabled={data.organizationConfiguration?.switches?.["features.intelligence.pay_practice_signals"] === true && data.organizationConfiguration?.switches?.["features.intelligence.issue_signals"] === true}
+        rangesEnabled={data.organizationConfiguration?.switches?.["features.rights.pay_offer_ranges"] === true}
+        filingEnabled={wageClaimDeadlinesEnabled(data.organizationConfiguration)}
+        onOpenCases={onOpenCases}
+        onOpenWhereToFile={showWhereToFile ? openReferral : null}
+      />
+    : null;
+  return (
+    <div className="screen learn-screen fern-rights">
+      {article && <CitedCompassArticle article={article} />}
+      <div className="fern-rights__body">
+        <header className="fern-rights__header">
+          <h1 aria-label={heading}><FernHeadingText>{heading}</FernHeadingText></h1>
+          {!managing && <>
+            <p>{t("learn.noLocalRightsLessons")}</p>
+            <p>{t("learn.askStewardWhichRulesApply")}</p>
+            {canMessageSteward && <button type="button" className="fern-rights__action" onClick={onMessageSteward}>{t("altHelpPages.messageSteward")}</button>}
+          </>}
+        </header>
+        <PageWithHelp help={managing && <PageExplainer pathname={LEARNING_EDITOR_PATH} hat={workspace?.hat || "member"} allowDeferred />}>
+          {learningContent && <LearningLearnArea {...learningContent} section={learningSection} onSection={onLearningSection} />}
+          {!managing && showWhereToFile && (
+            <WhereToFileSection focusCategory={whereCategory} onAskSteward={canMessageSteward ? onMessageSteward : null} />
+          )}
+          {payAndProofLog}
+        </PageWithHelp>
+      </div>
+    </div>
+  );
+}
+
+function BundledRightsView({ alt = false, onOpenHome = null, data, onAssistant, onSaveProgress, onRequestSteward, onMessageSteward = null, onOpenCases = null, payProofClient = null, onStartCase = null, stewardRequests = [], stewardPresence = null, focus = null, desktop = false, learningContent = null, learningSection = null, onLearningSection = null, pulse = null, issueSignals = null }) {
   const { t, lang } = useLang();
+  const viewerZone = useViewerTimeZone();
+  const workspace = useWorkspace();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const guideTitle = t("nav.knowRights");
+  const guideIntro = t("altHelpPages.rightsLede");
+  const openWorkspaceLink = (path, view) => (event) => {
+    if (!workspace || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    workspace.open(path, view);
+  };
+  const checklistLink = <a className={fern ? "fern-rights__action" : alt ? "ug-btn ug-btn-soft" : "learn-back"}
+    href={workspaceHref(EMERGENCY_CHECKLIST_PATH)} onClick={openWorkspaceLink(EMERGENCY_CHECKLIST_PATH, "memberSupport")}>{t("altHelpPages.emergencyChecklist")}</a>;
   const rights = data.rights;
   const citedArticle = compassArticleForFocus(data?.kbArticles, focus?.view === "rights" ? focus : null);
   const cited = citedArticle ? <CitedCompassArticle article={citedArticle} /> : null;
@@ -77,7 +185,8 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   const [lesson, setLesson] = useDeviceParityState("rights.lesson", rights.selected);
   const [detailOpen, setDetailOpen] = useDeviceParityState("rights.detailOpen", false);
   const [query, setQuery] = useDeviceParityState("rights.query", "");
-  const [notice, setNotice] = useState("");
+  const [copyResult, setCopyResult] = useState(null);
+  const copyAttempt = useRef(0);
   // In-flight guard: a second tap before the request lands (and the status
   // line replaces the button) would file a duplicate and re-ping every
   // steward. Plain state, not parity-synced — it tracks one network call.
@@ -85,6 +194,17 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
   const [altFilter, setAltFilter] = useState("all");
+  const [payPracticeMatchCount, setPayPracticeMatchCount] = useState(0);
+  const { initialWhere, whereCategory, openReferral } = useFilingReferral();
+  const showWhereToFile = whereToFileEnabled(data.organizationConfiguration);
+  const fernPageTitle = useRef(null);
+  const fernWalkTitle = useRef(null);
+  const fernHeadingPending = useRef(false);
+  useEffect(() => {
+    if (!fern || !fernHeadingPending.current) return;
+    fernHeadingPending.current = false;
+    fernPageTitle.current?.focus();
+  }, [fern, detailOpen, lesson]);
 
   // Search deep-link: SearchView keys lessons by their display label. On the
   // phone the walkthrough lives behind the guide list, so the deep link also
@@ -118,13 +238,18 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   // Newest row for this lesson wins; 'closed' (or nothing) returns the card to
   // the Request button, because a resolved request must never block asking
   // again.
-  const openStewardRequest = useMemo(() => {
-    const newest = (stewardRequests || [])
-      .filter((item) => item && item.lesson_id === lessonRecord.id)
-      .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))[0];
-    if (!newest) return null;
-    return newest.status === "requested" || newest.status === "acknowledged" ? newest : null;
-  }, [stewardRequests, lessonRecord.id]);
+  // A request whose notice reached nobody (stewards_notified 0) is
+  // not open: the card says so, gives the words to say, and offers the
+  // request again.
+  const newestStewardRequest = useMemo(() => (stewardRequests || [])
+    .filter((item) => item && item.lesson_id === lessonRecord.id)
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))[0] ?? null,
+  [stewardRequests, lessonRecord.id]);
+  const unreachedStewardRequest = newestStewardRequest?.status === "requested" && newestStewardRequest.stewards_notified === 0
+    ? newestStewardRequest : null;
+  const openStewardRequest = newestStewardRequest && !unreachedStewardRequest
+    && (newestStewardRequest.status === "requested" || newestStewardRequest.status === "acknowledged")
+    ? newestStewardRequest : null;
 
   const completed = useMemo(() => done.filter(Boolean).length, [done]);
   const total = done.length;
@@ -133,8 +258,9 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   const filteredRecords = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return records;
-    return records.filter((item) => [item.label, item.title, item.description].some((text) => (text || "").toLowerCase().includes(needle)));
-  }, [records, query]);
+    return records.filter((item) => [item.label, rightsLessonTopicLabel(item, t), item.title, item.description]
+      .some((text) => (text || "").toLowerCase().includes(needle)));
+  }, [records, query, t]);
 
   // Hero: the first partially-worked lesson wins ("pick up where you left
   // off"); with none in flight, the canonical selected/first guide ("start
@@ -149,9 +275,6 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   const heroDone = heroRecord.id === lessonRecord.id ? completed : completedCount(heroRecord);
   const heroStarted = heroDone > 0 && heroDone < heroRecord.steps.length;
 
-  // The prototype's toast clock (core.js UG.toast): 4.2 s, a .3s fade, gone at 320 ms.
-  const { leaving: noticeLeaving } = useToastLifetime({ notice, onExpire: () => setNotice("") });
-
   async function toggleStep(index) {
     const previous = done[index];
     const next = done.map((value, itemIndex) => (itemIndex === index ? !value : value));
@@ -163,21 +286,30 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
       if (progressLessonRef.current === lessonRecord.id) {
         setDone((current) => current.map((value, itemIndex) => (itemIndex === index ? previous : value)));
       }
-      // Say so: a checkbox that silently springs back reads as a misclick.
-      setNotice(t("rights.saveFailed"));
     } finally {
       setSavingProgress((counts) => ({ ...counts, [lessonRecord.id]: (counts[lessonRecord.id] ?? 1) - 1 }));
     }
   }
 
   async function copyScript() {
+    const attempt = ++copyAttempt.current;
+    setCopyResult(null);
+    let failed = false;
     try {
       await navigator.clipboard.writeText(lessonRecord.script);
-      setNotice(t("learn.scriptCopied"));
     } catch {
-      setNotice(t("learn.scriptCopyManual"));
+      failed = true;
     }
+    if (copyAttempt.current !== attempt) return;
+    setCopyResult({ lessonId: lessonRecord.id, script: lessonRecord.script, failed });
   }
+
+  const currentCopy = copyResult && copyResult.lessonId === lessonRecord.id && copyResult.script === lessonRecord.script ? copyResult : null;
+  const copyReceipt = currentCopy && !currentCopy.failed ? t("learn.scriptCopied") : "";
+  const copyFeedback = <>
+    <p className={copyReceipt ? "learn-say__script" : "sr-only"} aria-live="polite" aria-atomic="true">{copyReceipt}</p>
+    {currentCopy?.failed && <p className="learn-say__script" role="alert">{t("learn.scriptCopyManual")}</p>}
+  </>;
 
   function openLesson(label) {
     setLesson(label);
@@ -192,7 +324,7 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   );
 
   const progressBar = (
-    <div className="learn-track" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={completed} aria-label={t("learn.progressLabel", { lesson: lessonRecord.label })}>
+    <div className="learn-track" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={completed} aria-label={t("learn.progressLabel", { lesson: rightsLessonTopicLabel(lessonRecord, t) })}>
       <span className="learn-track__fill" style={{ width: `${pct}%` }} key={lessonRecord.id} />
     </div>
   );
@@ -200,8 +332,9 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   const stepsList = (
     <div className="learn-steps">
       {lessonRecord.steps.map((step, index) => (
-        <button type="button" className={`learn-step${done[index] ? " learn-step--done" : ""}`} aria-pressed={done[index]} onClick={() => toggleStep(index)} key={`${lessonRecord.id}-${index}`}>
-          <span className="learn-step__dot" aria-hidden="true">{done[index] ? "✓" : ""}</span>
+        <button type="button" className={`learn-step${done[index] ? " learn-step--done" : ""}`} role={fern && alt ? "checkbox" : undefined} aria-checked={fern && alt ? Boolean(done[index]) : undefined}
+          aria-pressed={fern && alt ? undefined : done[index]} onClick={() => toggleStep(index)} key={`${lessonRecord.id}-${index}`}>
+          <span className="learn-step__dot" aria-hidden="true">{done[index] ? "✓" : fern ? index + 1 : ""}</span>
           <span className="learn-step__label">{step}</span>
         </button>
       ))}
@@ -213,25 +346,30 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
       <div className="learn-say__kicker">{t("learn.sayThis")}</div>
       <p className="learn-say__script">“{lessonRecord.script}”</p>
       <button type="button" className="learn-say__copy" onClick={copyScript}>{t("learn.copyScript")}</button>
+      {copyFeedback}
     </section>
   );
 
-  // #9595: with no steward named for this reader (stewardPresence), the card
+  // With no steward named for this reader (stewardPresence), the card
   // does not promise a ping nobody would receive or offer a request nobody
   // could read; it gives the fallback and who can name a steward.
-  const noSteward = noStewardNamed(stewardPresence);
+  // "paused" means the chapter has stewards but the server says none of
+  // them can read this member's steward messages, and a request is read under
+  // the same rule (two-step sign-in, unit), so the card promises nobody either.
+  const paused = stewardPresence === STEWARD_PRESENCE.paused;
+  const noSteward = noStewardNamed(stewardPresence) || paused;
   const noChapter = stewardPresence === STEWARD_PRESENCE.noChapter;
   const onlySelf = stewardPresence === STEWARD_PRESENCE.onlySelf;
-  const noStewardTitle = t(noChapter ? "learn.noStewardNoChapter" : onlySelf ? "learn.noOtherSteward" : "learn.noSteward");
-  const noStewardFallback = t(noChapter ? "learn.noStewardFallbackNoChapter" : onlySelf ? "learn.noOtherStewardFallback" : "learn.noStewardFallback");
+  const noStewardTitle = t(paused ? "learn.stewardsCannotRead" : noChapter ? "learn.noStewardNoChapter" : onlySelf ? "learn.noOtherSteward" : "learn.noSteward");
+  const noStewardFallback = t(paused ? "learn.stewardsCannotReadFallback" : noChapter ? "learn.noStewardFallbackNoChapter" : onlySelf ? "learn.noOtherStewardFallback" : "learn.noStewardFallback");
   const requestedAt = Date.parse(openStewardRequest?.created_at);
   const requestInstant = Number.isFinite(requestedAt) ? new Date(requestedAt).toISOString() : null;
-  const sentAt = formatGroupMoment(requestInstant, lang);
+  const sentAt = formatGroupMoment(requestInstant, lang, viewerZone);
   const waitingForSteward = openStewardRequest?.status === "requested"
     && Date.now() - requestedAt >= STEWARD_FOLLOW_UP_MS;
   const requestStatus = openStewardRequest && (
-    <div role="status">
-      <strong>{t(openStewardRequest.status === "acknowledged" ? "learn.stewardOnIt" : "learn.stewardRequested")}</strong>
+    <div>
+      <SpokenMessage as="strong">{t(openStewardRequest.status === "acknowledged" ? "learn.stewardOnIt" : "learn.stewardRequested")}</SpokenMessage>
       {sentAt && <div><time dateTime={requestInstant}>{t("learn.stewardSentAt", { when: sentAt })}</time></div>}
       {waitingForSteward && <div>{t("learn.stewardWaiting")}</div>}
     </div>
@@ -239,7 +377,16 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   const followUp = waitingForSteward && onMessageSteward && (
     <button type="button" className={alt ? "ug-btn ug-btn-soft ug-btn-sm" : "learn-request-btn"} onClick={onMessageSteward}>{t("learn.stewardOpenMessages")}</button>
   );
-  const stewardCard = (cardClass) => noSteward ? (
+  // Before a member asks, the guide's own words on retaliation are
+  // one step away. Never a link from that guide to itself, and nothing where
+  // the member's guides do not hold it. The guide list's introduction already
+  // says it is not legal advice; an open guide's page does not.
+  const retaliationGuide = records.find((item) => item.id === QA_RETALIATION_GUIDE_ID && item.id !== lessonRecord.id) || null;
+  const introShown = !detailOpen || (desktop && !alt);
+  const retaliationNote = (className, openGuide = (item) => openLesson(item.label)) => (
+    <BallotRetaliationNote t={t} className={className} advice={!introShown} onOpen={retaliationGuide && (() => openGuide(retaliationGuide))} />
+  );
+  const stewardCard = (cardClass, openGuide) => noSteward ? (
     <section className={cardClass}>
       <span className="learn-steward__icon" aria-hidden="true"><Megaphone size={18} /></span>
       <span className="learn-steward__body">{t("learn.stewardLead")} <strong>{noStewardTitle}</strong> {noStewardFallback}</span>
@@ -254,7 +401,13 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
         </div>
       ) : (
         <>
-          <span className="learn-steward__body">{t("learn.stewardLead")} <strong>{t("learn.stewardStrong")}</strong> {t("learn.stewardTail")}</span>
+          {/* Before a member asks, the card says who will see the request. */}
+          <div className="learn-steward__body">
+            {unreachedStewardRequest
+              ? <SpokenMessage as="div"><strong>{t("learn.requestUnreached")}</strong> {noStewardFallback} {t("learn.requestWhoSees")}</SpokenMessage>
+              : <span>{t("learn.stewardLead")} <strong>{t("learn.stewardStrong")}</strong> {t("learn.stewardTail")} {t("learn.requestWhoSees")}</span>}
+            {retaliationNote("learn-steward__guide", openGuide)}
+          </div>
           <BusyButton type="button" className="learn-request-btn" pending={requesting} onClick={() => runBusyWrite(busyWriteRef, "steward-request", async () => {
             setRequesting(true);
             await onRequestSteward(lessonRecord.id).catch(() => {}).finally(() => setRequesting(false));
@@ -279,19 +432,65 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
     ? <LearningLearnArea {...learningContent} section={null} onSection={onLearningSection} />
     : null;
 
+  const payPracticeEnabled = payPracticeCardsEnabled(data.organizationConfiguration);
+  const hideGuideEmpty = Boolean(payPracticeEnabled && query.trim() && payPracticeMatchCount > 0);
+  const payPracticeCards = payPracticeEnabled
+    ? <PayPracticeRights onMessageSteward={onMessageSteward} onStartCase={onStartCase} noSteward={noSteward} query={query} onMatchCount={setPayPracticeMatchCount} />
+    : null;
+
   // Plain answers on cards, part-timers and visa questions
   // (REQ-UG-RIGHTS-CONTRACT-AND-LIBRARY-CONTENT-20261030). Its
   // referral line stands alone here: the page already offers one "Talk to
   // your steward" button, and a second with the same name would be noise.
   const commonQuestions = <RightsCommonQuestions />;
 
+  useEffect(() => {
+    if (!showWhereToFile || !initialWhere.open) return;
+    setDetailOpen(false);
+    const target = globalThis.document?.getElementById("pay-and-proof-where-to-file");
+    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [initialWhere.open, setDetailOpen, showWhereToFile]);
+
+  const jumpToWhereToFile = (topic) => {
+    setDetailOpen(false);
+    openReferral(whereToFileCategoryForContext(topic));
+  };
+
+  const whereToFileCardButton = showWhereToFile ? (
+    <button
+      type="button"
+      className={fern ? "fern-rights__action" : alt ? "ug-btn ug-btn-soft ug-btn-sm" : "where-to-file__jump"}
+      onClick={() => jumpToWhereToFile(lessonRecord.id || lessonRecord.label)}
+    >
+      {t("whereToFile.openFromCard")}
+    </button>
+  ) : null;
+
+  const whereToFile = showWhereToFile ? (
+    <WhereToFileSection
+      focusCategory={whereCategory}
+      onAskSteward={onMessageSteward}
+    />
+  ) : null;
+
   const lawLibrary = rightsLibraryEnabled(data.organizationConfiguration)
     ? <RightsLawLibrary onAskSteward={onMessageSteward} />
     : null;
 
-  // No sourced glossary: its content (union terms such as grievance steps
-  // and dues) is not part of Union Ground.
-  const glossary = null;
+
+  // Pay and proof log lives in Rights, invisible
+  // while features.rights.pay_and_proof_log is held or switched off.
+  const payAndProofLog = payProofLogEnabled(data.organizationConfiguration)
+    ? <PayAndProofLog
+        packEnabled={data.organizationConfiguration?.switches?.["features.rights.evidence_pack"] === true}
+        client={payProofClient}
+        patternsEnabled={data.organizationConfiguration?.switches?.["features.intelligence.pay_practice_signals"] === true && data.organizationConfiguration?.switches?.["features.intelligence.issue_signals"] === true}
+        rangesEnabled={data.organizationConfiguration?.switches?.["features.rights.pay_offer_ranges"] === true}
+        filingEnabled={wageClaimDeadlinesEnabled(data.organizationConfiguration)}
+        onOpenCases={onOpenCases}
+        onOpenWhereToFile={showWhereToFile ? openReferral : null}
+      />
+    : null;
 
   const learningPaysCard = (
     <section className="learn-pays">
@@ -302,7 +501,7 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
 
   const phone = detailOpen ? (
     <div className="learn-stack">
-      <button type="button" className="learn-back" onClick={() => setDetailOpen(false)}><span aria-hidden="true">‹</span>{t("learn.back")}</button>
+      <button type="button" className="learn-back" onClick={() => setDetailOpen(false)}><span aria-hidden="true">‹</span>{guideTitle}</button>
       <section className="learn-card learn-walk">
         <div className="learn-walk__head">
           <span className="learn-chip learn-chip--terra">{t("learn.walkChip")}</span>
@@ -315,11 +514,16 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
         <p className="learn-walk__note">{t("learn.progressNote")}</p>
       </section>
       {sayCard}
+      {whereToFileCardButton}
       {stewardCard("learn-card learn-steward")}
     </div>
   ) : (
     <div className="learn-stack">
-      <h1 className="learn-title">{t("learn.title")}</h1>
+      <header>
+        <h1 className="learn-title">{guideTitle}</h1>
+        <p className="learn-ph__sub">{guideIntro}</p>
+        {checklistLink}
+      </header>
       {searchField("")}
       <section className="learn-hero">
         <span className="learn-chip learn-chip--gold">{heroStarted ? t("learn.resumeChip") : t("learn.startChip")}</span>
@@ -343,12 +547,14 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           );
         })}
         {contractCard}
-        {!filteredRecords.length && <p className="learn-empty">{t("learn.noMatches")}</p>}
+        {!filteredRecords.length && !hideGuideEmpty && <p className="learn-empty">{t("learn.noMatches")}</p>}
       </div>
       {miniLessons}
+      {payPracticeCards}
+      {payAndProofLog}
       {commonQuestions}
+      {whereToFile}
       {lawLibrary}
-      {glossary}
       {learningPaysCard}
     </div>
   );
@@ -357,8 +563,9 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
     <div className="learn-desktop">
       <header className="learn-ph">
         <div className="learn-ph__copy">
-          <h1 className="learn-ph__title">{t("nav.knowRights")}</h1>
-          <p className="learn-ph__sub">{t("learn.desktopSub")}</p>
+          <h1 className="learn-ph__title">{guideTitle}</h1>
+          <p className="learn-ph__sub">{guideIntro}</p>
+          {checklistLink}
         </div>
         {searchField("learn-search--desktop")}
       </header>
@@ -383,24 +590,27 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           </section>
           <div className="learn-rail">
             {sayCard}
+            {whereToFileCardButton}
             {stewardCard("learn-stat learn-steward")}
           </div>
         </div>
         <div className="learn-articles">
           {filteredRecords.map((item) => (
             <button type="button" className="learn-stat learn-article" aria-pressed={lesson === item.label} onClick={() => setLesson(item.label)} key={item.id}>
-              <span className="learn-chip learn-chip--lesson">{item.label}</span>
+              <span className="learn-chip learn-chip--lesson">{rightsLessonTopicLabel(item, t)}</span>
               <span className="learn-article__title">{item.title}</span>
               <span className="learn-article__blurb">{item.description}</span>
               <span className="learn-article__read">{t("learn.read")} ›</span>
             </button>
           ))}
-          {!filteredRecords.length && <p className="learn-empty">{t("learn.noMatches")}</p>}
+          {!filteredRecords.length && !hideGuideEmpty && <p className="learn-empty">{t("learn.noMatches")}</p>}
         </div>
         {miniLessons}
+        {payPracticeCards}
+        {payAndProofLog}
         {commonQuestions}
+        {whereToFile}
         {lawLibrary}
-        {glossary}
         <div className="learn-support">
           {contractCard}
           {learningPaysCard}
@@ -411,6 +621,138 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
 
   // The manage section is its own focused page; only it mounts.
   const managing = learningSection === "manage" && learningContent;
+  // ?learning=manage shows the quotes and lessons editor in place of Rights;
+  // the editor is this page's About this page entry, and the shared mount
+  // draws nothing there.
+  const editorExplainer = <PageExplainer pathname={LEARNING_EDITOR_PATH} hat={workspace?.hat || "member"} allowDeferred />;
+
+  if (fern && !managing) {
+    const detailed = detailOpen && (alt || !desktop);
+    const heading = detailed ? lessonRecord.title : guideTitle;
+    const chooseGuide = (item) => {
+      if (alt || !desktop) {
+        if (!detailed || item.id !== lessonRecord.id) fernHeadingPending.current = true;
+        openLesson(item.label);
+      } else {
+        setLesson(item.label);
+        fernWalkTitle.current?.focus();
+      }
+    };
+    const returnToGuides = () => {
+      fernHeadingPending.current = true;
+      setDetailOpen(false);
+    };
+    const doneOf = (item) => item.id === lessonRecord.id ? completed : completedCount(item);
+    const filtered = detailed
+      ? records.filter((item) => item.id !== lessonRecord.id)
+      : alt ? filteredRecords.filter((item) => guideInFilter(altFilter, doneOf(item), item.steps.length)) : filteredRecords;
+    const otherHeading = detailed ? t("altHelpPages.rightsMoreGuides") : t("learn.guidesKicker");
+    const Extras = alt ? "section" : "div";
+    const messageButton = alt && !noSteward && onMessageSteward && !waitingForSteward && (
+      <button type="button" className="fern-rights__action" onClick={onMessageSteward}>{t("altHelpPages.messageSteward")}</button>
+    );
+    return (
+      <div className={alt ? "ug-alt-help fern-rights" : "screen learn-screen fern-rights"}>
+        {cited}
+        <div className={alt ? "ug-wrap fern-rights__body" : "fern-rights__body"}>
+          <header className="fern-rights__header">
+            {alt ? <HelpCrumbs onOpenHome={onOpenHome} trail={detailed
+              ? [{ label: guideTitle, href: "/m/rights", onOpen: returnToGuides }, { label: rightsLessonTopicLabel(lessonRecord, t) }]
+              : [{ label: guideTitle }]} /> : detailed && (
+              <button type="button" className="fern-rights__action" onClick={returnToGuides}><span aria-hidden="true">‹</span>{guideTitle}</button>
+            )}
+            <h1 ref={fernPageTitle} tabIndex={-1} aria-label={heading}><FernHeadingText>{heading}</FernHeadingText></h1>
+            {!detailed && <>
+              <p>{guideIntro}</p>
+              <div className="fern-rights__actions">
+                <button type="button" className="fern-rights__action fern-rights__action--primary" onClick={() => chooseGuide(heroRecord)}>
+                  {desktop && !alt ? t("learn.readGuide") : heroStarted ? t("learn.continue") : t("learn.startGuide")}
+                  {alt && <span className="sr-only">{": "}{heroRecord.title}</span>}
+                </button>
+                {checklistLink}
+                {alt && onAssistant && <button type="button" className="fern-rights__action" onClick={onAssistant}>{t("learn.contractTitle")}</button>}
+              </div>
+            </>}
+          </header>
+          <div className="fern-rights__extras">
+            <ContextualPulseSlot pulse={pulse} contextKey="rights.page" active className="eng-pulse-slot--inset" />
+            {issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="rights" variant="boost" />}
+          </div>
+          <div className="fern-rights__overview">
+            <section className="fern-rights__hero" aria-label={t("learn.walkChip")}>
+              <span className="fern-rights__tag"><ShieldCheck size={16} aria-hidden="true" />
+                {lessonRecord.id === heroRecord.id ? heroStarted ? t("learn.resumeChip") : t("learn.startChip") : t("learn.walkChip")}
+              </span>
+              {detailed
+                ? <h2 className="fern-rights__walk-title">{t("altHelpPages.rightsSteps")}</h2>
+                : <h2 ref={fernWalkTitle} tabIndex={-1} className="fern-rights__walk-title">{lessonRecord.title}</h2>}
+              <p>{lessonRecord.description}</p>
+              {stepsList}
+              {total > 0 && <div className="fern-rights__progress">
+                {progressBar}
+                <p>{t("learn.stepsDone", { completed, total })}</p>
+              </div>}
+              <p>{t("learn.progressNote")}</p>
+              {sayCard}
+              {!detailed && alt && (
+                <button type="button" className="fern-rights__action" onClick={() => chooseGuide(lessonRecord)}>{t("altHelpPages.rightsOpenGuide")}</button>
+              )}
+              <div className="fern-rights__contact">
+                {alt && !noSteward && <p><strong>{t(detailed ? "altHelpPages.rightsNeedSteward" : "altHelpPages.rightsMeetingNow")}</strong>
+                  {!openStewardRequest && <> {t(detailed ? "altHelpPages.rightsNeedStewardBody" : "altHelpPages.rightsMeetingNowBody")}</>}
+                </p>}
+                {stewardCard("fern-rights__steward learn-steward", chooseGuide)}
+                {whereToFileCardButton}
+                {messageButton}
+              </div>
+              {detailed && alt && <p><strong>{t("altHelpPages.rightsUseful")}</strong> {t("altHelpPages.rightsUsefulBody")}</p>}
+            </section>
+            <section className="fern-rights__guides" aria-label={otherHeading}>
+              <h2>{otherHeading}</h2>
+              {!detailed && <>
+                {searchField("")}
+                {alt && <div className="fern-rights__filters" role="group" aria-label={t("altHelpPages.rightsProgress")}>
+                  {ALT_GUIDE_FILTERS.map((key) => (
+                    <button className="fern-rights__action" type="button" aria-pressed={altFilter === key} key={key} onClick={() => setAltFilter(key)}>
+                      {t(`altHelpPages.rightsFilter_${key}`)} {filteredRecords.filter((item) => guideInFilter(key, doneOf(item), item.steps.length)).length}
+                    </button>
+                  ))}
+                </div>}
+              </>}
+              {filtered.length ? filtered.map((item) => {
+                const LessonIcon = LESSON_ICONS[item.id] || FALLBACK_ICON;
+                const card = (
+                  <button type="button" className="fern-rights__guide" key={item.id}
+                    aria-pressed={desktop && !alt ? lessonRecord.id === item.id : undefined} onClick={() => chooseGuide(item)}>
+                    <span className="fern-rights__guide-icon"><LessonIcon size={20} aria-hidden="true" /></span>
+                    <span className="fern-rights__guide-copy">
+                      <strong>{item.title}</strong>
+                      <span>{item.description}</span>
+                      {alt && <small>{rightsLessonTopicLabel(item, t)} · {t("altHelpPages.rightsStepCount", { count: item.steps.length })}</small>}
+                      {!alt && desktop && <small className="fern-rights__guide-label">{rightsLessonTopicLabel(item, t)}</small>}
+                    </span>
+                    <ArrowUpRight className="fern-rights__guide-arrow" size={17} aria-hidden="true" />
+                  </button>
+                );
+                return alt ? <h3 className="fern-rights__guide-heading" aria-label={item.title} key={item.id}>{card}</h3> : card;
+              }) : hideGuideEmpty && !detailed ? null : <p className="fern-rights__empty">{detailed ? t("altHelpPages.rightsNoOthers") : alt
+                ? <><strong>{t("altHelpPages.rightsNone")}</strong> {t("altHelpPages.rightsNoneBody")}</>
+                : t("learn.noMatches")}</p>}
+            </section>
+          </div>
+          {!detailed && <Extras className="fern-rights__extras" aria-label={alt ? t("altHelpPages.rightsMore") : undefined}>
+            {miniLessons}
+            {payPracticeCards}
+            {payAndProofLog}
+            {commonQuestions}
+            {whereToFile}
+            {lawLibrary}
+            <div className="learn-support">{contractCard}{learningPaysCard}</div>
+          </Extras>}
+        </div>
+      </div>
+    );
+  }
 
   // REQ-UG-ALT-PORT-MEMBER-PAGES-20261030: the alternate shell's Know
   // your rights (prototype pages/help.js /rights and /rights/:id) on the same
@@ -419,9 +761,9 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
   // beside the "Say this" card and the steward note, then every guide; a
   // guide opens as the prototype's guide page.
   if (alt) {
-    const crumbsHome = { label: t("altHelpPages.helpRights"), href: "/m/rights", onOpen: () => setDetailOpen(false) };
+    const crumbsHome = { label: guideTitle, href: "/m/rights", onOpen: () => setDetailOpen(false) };
     const progressFill = (
-      <div className="ug-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={completed} aria-label={t("learn.progressLabel", { lesson: lessonRecord.label })}>
+      <div className="ug-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={completed} aria-label={t("learn.progressLabel", { lesson: rightsLessonTopicLabel(lessonRecord, t) })}>
         <i style={{ width: `${pct}%` }} />
       </div>
     );
@@ -452,31 +794,40 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           <button className="ug-btn ug-btn-gold ug-btn-sm" type="button" onClick={copyScript}><Icon name="file" />{t("learn.copyScript")}</button>
           {withOpen ? <button className="ug-btn ug-btn-ghost ug-btn-sm" type="button" onClick={() => openLesson(lessonRecord.label)}>{t("altHelpPages.rightsOpenGuide")}</button> : null}
         </div>
+        {copyFeedback}
       </div>
     );
     const altRequest = noSteward ? null : openStewardRequest ? (
       <div className="ug-alt-help-status">{requestStatus}</div>
-    ) : (
+    ) : (<>
+      {/* All of it is said: what to do in the meeting now matters most. A live div loses nothing in Orca. */}
+      {unreachedStewardRequest && <SpokenMessage as="div" className="ug-alt-help-status"><strong>{t("learn.requestUnreached")}</strong> {noStewardFallback}</SpokenMessage>}
       <BusyButton type="button" className="ug-btn ug-btn-dark ug-btn-sm" pending={requesting} onClick={() => runBusyWrite(busyWriteRef, "steward-request", async () => {
         setRequesting(true);
         await onRequestSteward(lessonRecord.id).catch(() => {}).finally(() => setRequesting(false));
       })}><Icon name="megaphone" />{t("learn.request")}</BusyButton>
-    );
+    </>);
+    // Who will see the request, and the guide on retaliation, before the request.
+    const altBeforeRequest = altRequest && !openStewardRequest ? <>
+      <p className="ug-alt-help-status">{t("learn.requestWhoSees")}</p>
+      {retaliationNote("ug-alt-help-status")}
+    </> : null;
     const messageSteward = onMessageSteward && !noSteward && (followUp ||
       <button className="ug-btn ug-btn-soft ug-btn-sm" type="button" onClick={onMessageSteward}><Icon name="msg" />{t("altHelpPages.messageSteward")}</button>);
     const extras = (
       <div className="ug-legacy ug-alt-help-extras">
         {miniLessons}
+        {payPracticeCards}
+        {payAndProofLog}
         {commonQuestions}
+        {whereToFile}
         {lawLibrary}
-        {glossary}
         <div className="learn-support">
           {contractCard}
           {learningPaysCard}
         </div>
       </div>
     );
-    const toast = notice ? <div className="ug-legacy"><div className="toast" role="status" data-leaving={noticeLeaving || undefined}>{notice}</div></div> : null;
     const signals = (
       <div className="ug-wrap ug-legacy ug-alt-help-signals">
         <ContextualPulseSlot pulse={pulse} contextKey="rights.page" active={!managing} className="eng-pulse-slot--inset" />
@@ -490,7 +841,7 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           {cited}
           <section className="ug-page-hero ug-alt-help-hero"><div className="ug-wrap"><HelpCrumbs onOpenHome={onOpenHome} trail={[{ ...crumbsHome, onOpen: () => onLearningSection?.("library") }, { label: t("learningContent.library.manage") }]} /></div></section>
           {signals}
-          <div className="ug-wrap ug-legacy"><LearningLearnArea {...learningContent} section="manage" onSection={onLearningSection} /></div>
+          <div className="ug-wrap ug-legacy"><PageWithHelp help={editorExplainer}><LearningLearnArea {...learningContent} section="manage" onSection={onLearningSection} /></PageWithHelp></div>
         </div>
       );
     }
@@ -502,8 +853,8 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           {cited}
           <section className="ug-page-hero ug-alt-help-hero">
             <div className="ug-wrap">
-              <HelpCrumbs onOpenHome={onOpenHome} trail={[crumbsHome, { label: lessonRecord.label }]} />
-              <span className="ug-tag ug-t-rights">{lessonRecord.label} · {t("altHelpPages.rightsStepCount", { count: lessonRecord.steps.length })}</span>
+              <HelpCrumbs onOpenHome={onOpenHome} trail={[crumbsHome, { label: rightsLessonTopicLabel(lessonRecord, t) }]} />
+              <span className="ug-tag ug-t-rights">{rightsLessonTopicLabel(lessonRecord, t)} · {t("altHelpPages.rightsStepCount", { count: lessonRecord.steps.length })}</span>
               <h1 className="ug-alt-help-guide-h1">{lessonRecord.title}</h1>
               <p className="ug-lede">{lessonRecord.description}</p>
             </div>
@@ -519,21 +870,20 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
               <div className="ug-panel-w">
                 <h3>{t("altHelpPages.rightsNeedSteward")}</h3>
                 <p className="ug-alt-help-sub">{noSteward ? `${noStewardTitle} ${noStewardFallback}` : t("altHelpPages.rightsNeedStewardBody")}</p>
-                <div className="ug-btn-row ug-alt-help-row">{altRequest}{messageSteward}</div>
+                {altBeforeRequest}<div className="ug-btn-row ug-alt-help-row">{altRequest}{messageSteward}{whereToFileCardButton}</div>
               </div>
               <div className="ug-panel">
                 <h3>{t("altHelpPages.rightsMoreGuides")}</h3>
                 {others.length ? (
                   <ul className="ug-list">
                     {others.map((item) => (
-                      <li key={item.id}><button type="button" className="ug-li ug-alt-help-li" onClick={() => openLesson(item.label)}><span><b>{item.title}</b><span>{item.label} · {t("altHelpPages.rightsStepCount", { count: item.steps.length })}</span></span></button></li>
+                      <li key={item.id}><button type="button" className="ug-li ug-alt-help-li" onClick={() => openLesson(item.label)}><span><b>{item.title}</b><span>{rightsLessonTopicLabel(item, t)} · {t("altHelpPages.rightsStepCount", { count: item.steps.length })}</span></span></button></li>
                     ))}
                   </ul>
                 ) : <p className="ug-alt-help-sub">{t("altHelpPages.rightsNoOthers")}</p>}
               </div>
             </aside>
           </section>
-          {toast}
         </div>
       );
     }
@@ -548,12 +898,13 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
         {cited}
         <section className="ug-page-hero ug-alt-help-hero">
           <div className="ug-wrap">
-            <HelpCrumbs onOpenHome={onOpenHome} trail={[{ label: t("altHelpPages.helpRights") }]} />
-            <h1>{t("altHelpPages.rightsH1Lead")}<span className="ug-accent">{t("altHelpPages.rightsH1Accent")}</span></h1>
-            <p className="ug-lede">{t("altHelpPages.rightsLede")}</p>
+            <HelpCrumbs onOpenHome={onOpenHome} trail={[{ label: guideTitle }]} />
+            <h1>{guideTitle}</h1>
+            <p className="ug-lede">{guideIntro}</p>
             <div className="ug-btn-row ug-alt-help-cta">
               <button className="ug-btn ug-btn-dark" type="button" onClick={() => openLesson(heroRecord.label)}>{heroStarted ? t("learn.continue") : t("learn.startGuide")}<span className="ug-sr">{": "}{heroRecord.title}</span></button>
               {onAssistant ? <button className="ug-btn ug-btn-soft" type="button" onClick={onAssistant}>{t("learn.contractTitle")}</button> : null}
+              {checklistLink}
             </div>
           </div>
         </section>
@@ -565,7 +916,7 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
             <div className="ug-note ug-warn">
               <Icon name="megaphone" />
               <div><b>{t("altHelpPages.rightsMeetingNow")}</b> {noSteward ? `${noStewardTitle} ${noStewardFallback}` : !openStewardRequest && t("altHelpPages.rightsMeetingNowBody")}
-                <div className="ug-btn-row ug-alt-help-row">{altRequest}{messageSteward}</div>
+                {altBeforeRequest}<div className="ug-btn-row ug-alt-help-row">{altRequest}{messageSteward}{whereToFileCardButton}</div>
               </div>
             </div>
           </aside>
@@ -581,16 +932,15 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
           <div className="ug-grid-3 ug-alt-help-grid">
             {guides.length ? guides.map((item) => (
               <article className="ug-pg ug-alt-help-guide" aria-labelledby={`ug-guide-${item.id}`} key={item.id}>
-                <div className="ug-alt-help-head"><span className="ug-tag ug-t-rights">{item.label}</span><span>{t("altHelpPages.rightsStepCount", { count: item.steps.length })}</span></div>
+                <div className="ug-alt-help-head"><span className="ug-tag ug-t-rights">{rightsLessonTopicLabel(item, t)}</span><span>{t("altHelpPages.rightsStepCount", { count: item.steps.length })}</span></div>
                 <h3 id={`ug-guide-${item.id}`}>{item.title}</h3>
                 <p className="ug-alt-help-sub">{item.description}</p>
                 <button type="button" className="ug-link ug-alt-help-read" onClick={() => openLesson(item.label)}>{t("learn.read")}{" "}<span className="ug-sr">{item.title}</span></button>
               </article>
-            )) : <div className="ug-empty ug-alt-help-empty"><b>{t("altHelpPages.rightsNone")}</b>{t("altHelpPages.rightsNoneBody")}</div>}
+            )) : hideGuideEmpty && altFilter === "all" ? null : <div className="ug-empty ug-alt-help-empty"><b>{t("altHelpPages.rightsNone")}</b>{t("altHelpPages.rightsNoneBody")}</div>}
           </div>
         </section>
         <section className="ug-wrap ug-alt-help-more" aria-label={t("altHelpPages.rightsMore")}>{extras}</section>
-        {toast}
       </div>
     );
   }
@@ -601,9 +951,8 @@ export function RightsView({ alt = false, onOpenHome = null, data, onAssistant, 
       <ContextualPulseSlot pulse={pulse} contextKey="rights.page" active={!managing} className="eng-pulse-slot--inset" />
       {!managing && issueSignals && <IssueSignalBanner issueSignals={issueSignals} surface="rights" variant="boost" />}
       {managing
-        ? <LearningLearnArea {...learningContent} section="manage" onSection={onLearningSection} />
+        ? <PageWithHelp help={editorExplainer}><LearningLearnArea {...learningContent} section="manage" onSection={onLearningSection} /></PageWithHelp>
         : desktop ? desktopBody : phone}
-      {notice && <div className="toast" role="status" data-leaving={noticeLeaving || undefined}>{notice}</div>}
     </div>
   );
 }

@@ -1,13 +1,17 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { splitFlowValue } from "./FlowValue.jsx";
+import { formatFlowValue, splitFlowValue } from "./FlowValue.jsx";
+import { useLang } from "../lib/LanguageContext.jsx";
+import { localeFor } from "../lib/i18n/format.js";
+import { prefersReducedMotion, reducedMotionMedia, subscribeReducedMotion } from "../lib/reducedMotion.js";
+import { currentRouteVisit, motionSetShown } from "../lib/routeVisit.js";
 
-// Charts arrive once: decision 4 of the Union Ground theme (owner, November 13,
-// 2026). The first time a chart or poll result is seen its bars rise, its line
+// Charts arrive once: decision 4 of the Union Ground theme. The first time a chart or poll result is seen its bars rise, its line
 // draws across and its numbers count up, as the theme guide's charts do. It
 // never plays again on that visit (the set below lives as long as the page),
 // never on a data refresh (a chart that has arrived renders finished), and not
 // at all under reduced motion, in print, under automation or where the browser
-// cannot tell when it is seen. Every mark moves by transform, clip or opacity
+// cannot tell when it is seen. Since the motion picks of December 8, 2026 "that visit" is one stay on one page:
+// switching to another view or tab and back draws the chart again. Every mark moves by transform, clip or opacity
 // only, so nothing around a chart shifts, and the finished values stay in the
 // accessibility tree the whole time.
 //
@@ -44,15 +48,30 @@ export const ARRIVAL = Object.freeze({
   seenShare: 0.35,
 });
 
-const MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+// Arrived charts, by visit and name: a chart that has arrived on this stay
+// renders finished on a refresh, and arrives again when the reader switches
+// away and back. Only in
+// the workspace layout's layout (the workspace layout), which has the motion
+// set; elsewhere one arrival per page load. A finished arrival is noted for its
+// visit and for the page load, so turning the workspace layout's layout on or off part way
+// through a visit never replays a chart that
+// has already arrived.
 const arrived = new Set();
+const arrivalKey = (name) => (motionSetShown() ? `${currentRouteVisit()}:${name}` : `load:${name}`);
+const noteArrived = (name) => {
+  arrived.add(`${currentRouteVisit()}:${name}`);
+  arrived.add(`load:${name}`);
+};
+const firstPhase = (key) => (key && !arrived.has(key) && motionAllowed() ? "waiting" : "done");
 const ArrivalPhase = createContext("done");
+// Which arrival the phase belongs to, so a chart's numbers start again with it.
+const ArrivalKey = createContext(null);
 
 function motionAllowed() {
   const win = globalThis.window;
-  if (!win || typeof win.IntersectionObserver !== "function" || typeof win.matchMedia !== "function") return false;
+  if (!win || typeof win.IntersectionObserver !== "function" || !reducedMotionMedia(win)) return false;
   if (win.navigator?.webdriver) return false;
-  return !win.matchMedia(MOTION_QUERY).matches;
+  return !prefersReducedMotion({ fallback: true, win });
 }
 
 // Test-only: forget which charts have arrived.
@@ -67,7 +86,14 @@ export function resetChartArrivals() {
  */
 function useChartArrival(name) {
   const ref = useRef(null);
-  const [phase, setPhase] = useState(() => (name && !arrived.has(name) && motionAllowed() ? "waiting" : "done"));
+  // The phase belongs to one visit of one chart: a chart kept mounted while
+  // the reader switches tab (one component reused across tabs) starts again
+  // when its visit changes, as a remounted one does.
+  const key = name ? arrivalKey(name) : null;
+  const [state, setState] = useState(() => ({ key, phase: firstPhase(key) }));
+  if (state.key !== key) setState({ key, phase: firstPhase(key) });
+  const phase = state.key === key ? state.phase : firstPhase(key);
+  const setPhase = (next) => setState((current) => (current.key === key ? { key, phase: next } : current));
 
   useEffect(() => {
     if (phase !== "waiting") return undefined;
@@ -75,7 +101,7 @@ function useChartArrival(name) {
     if (!node) return undefined;
     const finish = (next) => {
       observer.disconnect();
-      arrived.add(name);
+      noteArrived(name);
       setPhase(next);
     };
     const observer = new IntersectionObserver((entries) => {
@@ -86,24 +112,23 @@ function useChartArrival(name) {
     observer.observe(node);
     // On paper every chart is whole, whether or not it was reached on screen.
     const print = () => finish("done");
-    const media = globalThis.window.matchMedia(MOTION_QUERY);
-    const still = () => { if (media.matches) finish("done"); };
+    const still = () => { if (prefersReducedMotion()) finish("done"); };
     globalThis.window.addEventListener("beforeprint", print);
-    media.addEventListener?.("change", still);
+    const stopStill = subscribeReducedMotion(still);
     return () => {
       observer.disconnect();
       globalThis.window.removeEventListener("beforeprint", print);
-      media.removeEventListener?.("change", still);
+      stopStill();
     };
-  }, [phase, name]);
+  }, [phase, key]); // eslint-disable-line react-hooks/exhaustive-deps -- setPhase is bound to key
 
   useEffect(() => {
     if (phase !== "playing") return undefined;
     const timer = setTimeout(() => setPhase("done"), ARRIVAL.settleMs);
     return () => clearTimeout(timer);
-  }, [phase]);
+  }, [phase, key]); // eslint-disable-line react-hooks/exhaustive-deps -- setPhase is bound to key
 
-  return { ref, phase };
+  return { ref, phase, key };
 }
 
 /**
@@ -115,11 +140,13 @@ function useChartArrival(name) {
  * inside it count up.
  */
 export function ChartArrival({ name, as = "div", children, ...props }) {
-  const { ref, phase } = useChartArrival(name);
+  const { ref, phase, key } = useChartArrival(name);
   return (
-    <ArrivalPhase.Provider value={phase}>
-      {createElement(as, { ...props, ref, "data-arrival": phase === "done" ? undefined : phase }, children)}
-    </ArrivalPhase.Provider>
+    <ArrivalKey.Provider value={key}>
+      <ArrivalPhase.Provider value={phase}>
+        {createElement(as, { ...props, ref, "data-arrival": phase === "done" ? undefined : phase }, children)}
+      </ArrivalPhase.Provider>
+    </ArrivalKey.Provider>
   );
 }
 
@@ -140,38 +167,50 @@ function countParts(value, locales) {
 const ease = (t) => 1 - (1 - t) ** 4;
 
 /**
- * A chart's number. Finished, it is the value as given. While its chart waits
+ * A chart's number. Format raw numbers in the reader's language, keeping
+ * preformatted text as supplied. While its chart waits
  * and arrives, the finished value keeps its place (transparent, still read by
  * screen readers) and a hidden copy over it counts up from zero.
  */
-export function ArrivalCount({ value, index = 0, locales = "en-US" }) {
+export function ArrivalCount({ value, index = 0, locales }) {
+  const { lang } = useLang();
+  const numberLocale = locales ?? localeFor(lang);
   const phase = useContext(ArrivalPhase);
-  const parts = useMemo(() => countParts(value, locales), [value, locales]);
+  const arrival = useContext(ArrivalKey);
+  const displayValue = useMemo(() => formatFlowValue(value, numberLocale), [value, numberLocale]);
+  const parts = useMemo(() => countParts(displayValue, numberLocale), [displayValue, numberLocale]);
   const format = useMemo(() => (parts ? new Intl.NumberFormat(parts.locales, parts.format) : null), [parts]);
-  // undefined: not started; a string: counting; null: counted.
-  const [running, setRunning] = useState(undefined);
-  const counted = useRef(false);
+  // undefined: not started; a number: counting progress; null: counted. Both
+  // belong to one arrival: a chart kept mounted into a new visit counts again,
+  // a data refresh within the visit does not.
+  const [run, setRun] = useState({ arrival, progress: undefined });
+  if (run.arrival !== arrival) setRun({ arrival, progress: undefined });
+  const progress = run.arrival === arrival ? run.progress : undefined;
+  const setProgress = (next) => setRun((current) => (current.arrival === arrival ? { arrival, progress: next } : current));
+  const canCount = Boolean(parts);
+  // The arrival this number has finished counting for.
+  const counted = useRef(undefined);
   const at = (share) => `${parts.prefix}${format.format(parts.number * share)}${parts.suffix}`;
 
   useEffect(() => {
-    if (phase !== "playing" || !parts || counted.current) return undefined;
+    if (phase !== "playing" || !canCount || counted.current === arrival) return undefined;
     const start = performance.now() + Math.min(index, ARRIVAL.staggerCap) * ARRIVAL.countStaggerMs;
     let frame = 0;
     const step = (now) => {
       const t = Math.min(1, Math.max(0, (now - start) / ARRIVAL.countMs));
-      if (t >= 1) { counted.current = true; setRunning(null); return; }
-      setRunning(`${parts.prefix}${format.format(parts.number * ease(t))}${parts.suffix}`);
+      if (t >= 1) { counted.current = arrival; setProgress(null); return; }
+      setProgress(ease(t));
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [phase, parts, format, index]);
+  }, [phase, canCount, index, arrival]); // eslint-disable-line react-hooks/exhaustive-deps -- setProgress is bound to arrival
 
-  const shown = !parts ? null : phase === "waiting" ? at(0) : phase === "playing" && running !== null ? running ?? at(0) : null;
-  if (shown == null) return value;
+  const shown = !canCount ? null : phase === "waiting" ? at(0) : phase === "playing" && progress !== null ? at(progress ?? 0) : null;
+  if (shown == null) return displayValue;
   return (
     <span className="arrive-count">
-      <span className="arrive-count__final">{value}</span>
+      <span className="arrive-count__final">{displayValue}</span>
       <span className="arrive-count__run" aria-hidden="true">{shown}</span>
     </span>
   );

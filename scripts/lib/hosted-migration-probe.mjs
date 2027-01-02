@@ -1,4 +1,4 @@
-// Ledger 370: the CLI's default search_path hides failures in the hosted
+// the CLI's default search_path hides failures in the hosted
 // runner's empty-path wrapper (notably pg_get_functiondef md5 guards over
 // composite types). The grant probe already holds exactly the ADDED files in
 // a workdir copy. Rehearse each before its real CLI apply on both cold and
@@ -15,7 +15,15 @@ const STATE_QUERY = `${lifecycle},\nst as materialized (${state} state)\nselect 
 const SESSION_SETTINGS = "set local search_path=''; set local statement_timeout='60s'";
 
 async function stateHash(client) {
+  // the materialized lifecycle walk spills its wide catalog rows
+  // at small work_mem; three such hashes share the unchanged child budget.
+  // Bound only this query's workspace; the body keeps its original setting.
+  const { rows: [settings] } = await client.query("select current_setting('work_mem') as work_mem");
+  await client.query("set local work_mem='64MB'");
   const { rows: [row] } = await client.query(STATE_QUERY);
+  await client.query("select set_config('work_mem',$1,true)", [settings.work_mem]);
+  // A failed query aborts the transaction: the outer rollback restores local
+  // settings without masking the original SQL error with a restore error.
   if (!/^[a-f0-9]{64}$/u.test(row?.state_sha256 ?? "")) throw new Error("hosted migration state hash missing");
   return row.state_sha256;
 }

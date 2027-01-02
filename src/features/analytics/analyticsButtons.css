@@ -1,0 +1,45 @@
+/* Button system B on Organization analytics (2.17; record 13528 area 8), in
+   in every look, including the workspace layout. It lives in the desk's own sheets, which load with
+   the desk, so the eager sheet does not grow. The saved-chart, digest and
+   export buttons take two ranks, the green primary and the green-edged
+   secondary, one 10px shape; a held one has the dashed disabled look.
+   Removing a saved chart is the red-edged destructive kind. The section
+   switcher (mi1-ana__tab) keeps its look. Export CSV sits on the pine header,
+   a dark band: it is the white primary, and its hover keeps the white fill
+   with the header's ring. Each rule outweighs fern-analytics-desk.css. */
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana :is(.mi1-ana__button, .pulse-button, .plane-button) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana :is(.mi1-ana__button, .pulse-button, .plane-button):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana :is(.mi1-ana__button, .pulse-button, .plane-button):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .pulse-button.pulse-button--primary:where(:not(.pulse-button--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .pulse-button.pulse-button--primary:where(:not(.pulse-button--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .pulse-button.pulse-button--primary:where(:not(.pulse-button--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .pulse-button.pulse-button--destructive {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .pulse-button.pulse-button--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .mi1-ana__head .mi1-ana__button {
+  border-color: var(--sg-button-on-dark-edge);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand);
+}
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana .mi1-ana__head .mi1-ana__button:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { background: var(--sg-light-on-primary); }
+.sg-app.sg-app:not(.sg-app--public) .mi1-ana :is(.mi1-ana__button, .pulse-button, .plane-button):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

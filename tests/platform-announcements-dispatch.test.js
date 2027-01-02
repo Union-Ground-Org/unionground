@@ -15,6 +15,15 @@ const response=()=>({setHeader:vi.fn(),status:vi.fn().mockReturnThis(),json:vi.f
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv("CRON_SECRET",CRON_SECRET);validateMutationOrigin.mockReturnValue(true);resolveSupabaseBackend.mockReturnValue({url:"https://backend.test",serviceRoleKey:"server-only",surface:"saas"});supabaseRpc.mockResolvedValue({state:"idle"});});
 afterEach(()=>{vi.unstubAllEnvs();vi.restoreAllMocks();});
 describe("bounded private announcement worker",()=>{
+  it("refuses an unsupported method before any database call",async()=>{
+    const res=response();await handler({...tick(),method:"PUT"},res);
+    expect(res.status).toHaveBeenCalledWith(405);expect(supabaseRpc).not.toHaveBeenCalled();
+  });
+  it("reports unavailable server configuration without recording or dispatching",async()=>{
+    resolveSupabaseBackend.mockReturnValue({url:"",serviceRoleKey:"",surface:"saas"});
+    vi.stubEnv("VERCEL_ENV","production");const res=response();await handler(tick(),res);
+    expect(res.status).toHaveBeenCalledWith(503);expect(supabaseRpc).not.toHaveBeenCalled();
+  });
   it("refuses a browser, forged cron and untrusted origin without contacting the database",async()=>{
     const res=response();await handler({method:"POST",headers:{}},res);
     expect(res.status).toHaveBeenCalledWith(401);expect(supabaseRpc).not.toHaveBeenCalled();
@@ -45,5 +54,38 @@ describe("bounded private announcement worker",()=>{
     supabaseRpc.mockRejectedValueOnce(new Error("content and secret"));await handler(tick(),response());
     expect(postAnnouncementAlert).toHaveBeenCalledWith("unavailable");
     supabaseRpc.mockResolvedValueOnce({state:"unrecognized-content"});await handler(tick(),response());expect(postAnnouncementAlert).toHaveBeenCalledTimes(2);
+  });
+});
+describe("product-update delivery run recording (#12637)",()=>{
+  const RECORD="record_platform_announcements_dispatch_run";
+  const writes=()=>supabaseRpc.mock.calls.filter(([, , , name])=>name===RECORD).map(([, , , , args])=>args);
+  const answer=(state,record=()=>true)=>supabaseRpc.mockImplementation(async(_url,_key,_auth,name,args)=>name===RECORD?record(args):(typeof state==="function"?state():{state}));
+  it("records nothing outside Production or for a refused call",async()=>{
+    answer("idle");vi.stubEnv("VERCEL_ENV","preview");await handler(tick(),response());
+    vi.stubEnv("VERCEL_ENV","production");await handler({method:"GET",headers:{}},response());
+    expect(writes()).toEqual([]);
+  });
+  it.each([["idle","completed",200],["complete","completed",200],["pending","completed",200],["retry","failed",502],["failed","failed",502],["unavailable","failed",502]])("records a Production %s tick as %s, with the same reply and alert",async(state,status,code)=>{
+    vi.stubEnv("VERCEL_ENV","production");answer(state==="unavailable"?()=>{throw new Error("private transport detail");}:state);
+    const res=response();await handler(tick(),res);
+    expect(res.status).toHaveBeenCalledWith(code);
+    const recorded=writes();
+    expect(recorded).toEqual([{p_run_id:expect.stringMatching(/^[a-f0-9-]{36}$/),p_status:"in_progress"},{p_run_id:recorded[0].p_run_id,p_status:status}]);
+    expect(supabaseRpc.mock.calls.map(([, , , name])=>name)).toEqual([RECORD,"dispatch_platform_announcements",RECORD]);
+    if(status==="failed")expect(postAnnouncementAlert).toHaveBeenCalledExactlyOnceWith(state);else expect(postAnnouncementAlert).not.toHaveBeenCalled();
+  });
+  it("keeps running quietly before the recorder migration is installed",async()=>{
+    vi.stubEnv("VERCEL_ENV","production");vi.spyOn(console,"error").mockImplementation(()=>{});
+    answer("idle",()=>{throw Object.assign(new Error("missing"),{status:404,code:"PGRST202"});});
+    const res=response();await handler(tick(),res);
+    expect(res.status).toHaveBeenCalledWith(200);expect(writes()).toEqual([{p_run_id:expect.any(String),p_status:"in_progress"}]);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+  it("logs a terminal record it cannot confirm and keeps the reply",async()=>{
+    vi.stubEnv("VERCEL_ENV","production");const logged=vi.spyOn(console,"error").mockImplementation(()=>{});
+    answer("idle",(args)=>args.p_status==="in_progress");
+    const res=response();await handler(tick(),res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(logged.mock.calls).toEqual([["[platform-announcements-dispatch]",{kind:"run_record_unconfirmed",status:"completed"}]]);
   });
 });

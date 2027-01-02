@@ -65,7 +65,7 @@ Binding product direction of November 12, 2026.
 - The release calendar screen lists every switch with a release time
   for a stepped-up platform operator, and its Release and Hold buttons
   change both sites the same way: each press is confirmed with a reason and
-  goes to the server route `api/release-calendar.js` (unionground.net only),
+  goes to the server route `api/release-calendar.js` (the live service only),
   never to a database from the browser. The route changes Production with the
   operator's own session, so the database's operator check decides who may
   press, then SAMPLE with SAMPLE's service key through
@@ -170,6 +170,16 @@ change it), created already held with no date.
   The settings editor read and both settings saves are refused as for a
   person who may not edit them, and a unit chosen by a stale client is
   refused.
+- Settings follow the group chain (#9491, S5, built in the database): a
+  chapter starts from the nearest group above it that sets its forms, task
+  templates or workload categories, then applies its own settings, then the
+  unit's. Officer permissions stay each chapter's own. Someone placed in a
+  department works under the settings of the unit above it. An organization
+  Admin sets a middle group's values through
+  `set_organization_group_settings`, on the website and the phones inside the
+  opened region. While the switch is held that function refuses, the read
+  answers `released: false`, the screens show nothing about it, and what is
+  stored changes nothing.
 - Held, every unit resolves to none, the chapter's own settings apply, the
   shared form, task and workload triggers stamp nothing, and a unit's stored
   settings narrow no officer permission. Stored settings are kept.
@@ -195,8 +205,52 @@ your union are built behind switches and released by hand.
 - The web pages ask through `usePublicSectionReleased(section)`
   (`src/lib/publicSections.js`): false while the read runs and after it
   fails, so a held section never shows, not even for a moment.
-- A new section is one more definition, created held by a reviewed migration,
-  and one more name in the route's and the web list.
+
+### Phone apps: widgets, shortcuts, offline guides and low data
+
+Both items were live in the phone apps with no switch; now each has one.
+
+- Two platform-only definitions carry the release times, created held with no
+  date: `features.public_pages.phone_widgets_and_shortcuts` and
+  `features.public_pages.phone_offline_and_low_data`. They sit under
+  `features.public_pages.` because the apps must read them before anyone signs
+  in, through `public.get_public_section_release_state()` with the publishable
+  key. `/api/public-sections` does not list them, so the website never sees
+  their names.
+- The apps read the state at launch and each time they come back to the
+  foreground (`apps/mobile/src/components/PhoneFeatureReleaseGate.tsx`, store
+  `apps/mobile/src/services/phoneFeatureRelease.ts`). Before the first read
+  finishes, and with no backend, both are held. A failed or stalled read (8 s
+  deadline) keeps the last good answer, and each good answer is saved on the
+  phone and restored at the next launch (up to 30 days old), so released
+  offline guides still open with no connection. Only a phone with no answer
+  at all holds after a failed read. Every screen may use a restored answer at
+  once; shortcut routing and `/offline` act only once the first read of the
+  launch has answered or failed (a separate read-finished flag, bounded by the
+  same 8 s deadline), so a saved answer from before a release or a hold never
+  decides where a cold launch goes (#13133).
+- While `phone_widgets_and_shortcuts` is held: Account shows no Home-screen
+  widgets card and no shortcuts guide; the widget gate has no scope, so counts
+  already shared are cleared and nothing is published; a home-screen icon
+  shortcut, an Android shortcut link or a Siri shortcut opens the app at its
+  start and routes nowhere (`app/os-quick-action/[id].tsx`, which waits for
+  the first read to answer or fail, so a cold launch after the release is not
+  taken for held).
+- While `phone_offline_and_low_data` is held: Account shows no Low data card
+  and no Saved guides entry (the archived drafts card stays); the low-data
+  policy reads as Off whatever the member chose, and the stored choice is kept
+  for the release; the sign-in, second-step and locked screens and the
+  unavailable union catalog show no Saved guides and notes link; `/offline`
+  reached by an old link waits for the first read to answer or fail, then
+  goes to the start.
+  Learning notes live on that screen, so notes saved in an earlier build stay
+  on the phone, unseen, until the release (signing out still removes them).
+  Network readings still flow, since connectivity is not Low data.
+- What a switch cannot reach: installed iPhone builds keep listing the widgets
+  in the widget gallery and the Siri phrases in the Shortcuts app, and Android
+  keeps its launcher shortcuts, because they are declared in the native build.
+  While held they show no counts and open the app only. Store builds made
+  before this change keep both features until they update.
 
 ### The calendar
 
@@ -212,28 +266,45 @@ Production and SAMPLE side by side. No test pins a date set that way.
 | `features.identity_providers.apple` | Apple sign-in button | `hold_identity_provider_buttons` | none yet (`infinity`) |
 | `features.identity_providers.google` | Google sign-in button | `hold_identity_provider_buttons` | none yet (`infinity`) |
 | `features.ai_assistant.field_notes_packet` | Draft a packet from field notes | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.analytics.weekly_checkin` | Weekly check-in: two confidential questions on Pulse and the chapter's rounded weekly summary, on the website and both phones. Off by default when released; it also needs the group time zones (`features.governance.group_time_zones`) released first | `weekly_checkin_client`, held from its creation | none yet (`infinity`) |
 | `features.attention.dashboard` | Attention queue on the steward desk | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.attention.guided_portal` | Attention-guided steward home (master switch) | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.attention.member_surfaces` | Attention badges in member lists | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.attention.navigation` | Attention shortcuts in the command palette | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.automation.default_recipes` | Default automation recipes | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.cases.shut_off_and_legal_threat` | Account shut off and legal threat starter case types and response flow | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
+| `features.cases.wage_claim_deadlines` | Wage, retaliation, and fair-employment filing windows and generic reminders | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
+| `features.casework.steward_lost_case` | Casework: how a closed case ended, for its Steward, and the three ways to go on after a denial | `hold_steward_lost_case`, held from its creation | none yet (`infinity`): only when both stores carry the member's notice |
 | `features.civic.watchlist` | Civic watchlist and contract calendar | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.engagement_voice.bargaining_survey_template` | Bargaining survey from the Units 8 and 10 agreement | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.engagement_voice.organization_rewards` | Organization reward catalogs; platform defaults remain available | `reward_economy_per_organization`, held from its creation | none yet (`infinity`) |
 | `features.governance.per_unit_settings` | Per-unit settings: a unit set up differently from its chapter | `per_unit_settings`, held from its creation | none yet (`infinity`) |
 | `features.guidance_onboarding.learning_period` | Learning period with undo: the offer and the start | `hold_learning_period_offer`, held from its creation | none yet (`infinity`) |
 | `features.integrations.scim` | Directory sync (SCIM), held with single sign-on | `hold_scim_directory_sync` | none yet (`infinity`) |
 | `features.intelligence.neuro_map` | Neuro Map | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.intelligence.neuro_map_auto_progress` | Neuro Map add-on: automatic topic readiness | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.intelligence.neuro_map_derived_graph` | Neuro Map add-on: derived connections | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.intelligence.pay_practice_signals` | Issue signals: pay differences and recurring wage practices | `pay_practice_signals`, held from its creation | none yet (`infinity`) |
 | `features.intelligence.weekly_digest` | Weekly issue digest | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.intelligence.weekly_digest_ai` | Weekly digest add-on: Compass summary | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.member_invitations.enabled` | Members send invitations | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.notifications.collective_action_published` | Notify members of new actions | `qa_reply_and_action_publication_notices`, held from creation | none yet (`infinity`) |
+| `features.public_pages.phone_offline_and_low_data` | Phone apps: offline guides and Low data | `hold_phone_widgets_shortcuts_offline_low_data`, held from its creation | none yet (`infinity`) |
+| `features.public_pages.phone_widgets_and_shortcuts` | Phone apps: home-screen widgets, icon shortcuts and Siri shortcuts | `hold_phone_widgets_shortcuts_offline_low_data`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.sign_in_design_2` | Sign-in page, design 2 | `public_page_section_switches`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.sign_in_design_3` | Sign-in page, design 3 | `public_page_section_switches`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.sign_in_design_4` | Sign-in page, design 4 | `public_page_section_switches`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.unions_map_3d` | Find your union, 3D map | `public_page_section_switches`, held from its creation | none yet (`infinity`) |
+| `features.release_time.period_report` | Steward release time: report of earlier pay periods | `steward_release_time_log`, held from its creation | none yet (`infinity`) |
+| `features.release_time.tracker` | Steward release time tracker | `steward_release_time_log`, held from its creation | none yet (`infinity`) |
+| `features.rights.evidence_pack` | Rights: member-selected PDF timeline and files | `member_evidence_pack`, held from its creation | none yet (`infinity`) |
+| `features.rights.pay_and_proof_log` | Rights: Pay and proof private evidence log | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
+| `features.rights.pay_offer_ranges` | Rights: anonymous pay ranges | `member_pay_offer_ranges`, held from its creation | none yet (`infinity`) |
+| `features.rights.pay_practice_cards` | Rights: Pay and proof cards (eight federal pay-practice and pay-discussion cards) | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
+| `features.rights.where_to_file` | Where to file agency and state bar referral directory under Rights → Pay and proof | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
 | `features.security.member_pin_signin` | Member PIN sign-in | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.security.sso` | Single sign-on control and switch | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.steward.workplace_issues` | Steward workplace issue tracker. Its default is on since `workplace_issue_tracker_on_by_default`, and an administrator can turn it off | `steward_workplace_issue_tracker`, held from its creation | none yet (`infinity`) |
 | `features.tasks.coop_checkoff_lists` | Member check-off lists on tasks | `hold_release_calendar_switches` | none yet (`infinity`) |
 
 Two held features had surfaces their organization switch did not hide, so the

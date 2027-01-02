@@ -26,6 +26,24 @@ function command(executable, args, { env = childEnvironment(), timeout = 180000 
   }
   return result.stdout;
 }
+// The owned proofs start their own container from the Supabase image this
+// step already loads (scripts/prepare-disposable-db-images.mjs), so they pull
+// nothing.
+export const OWNED_POSTGRES_PROOFS = Object.freeze([
+  "tests/recovered-message-reactions-postgres.node-test.mjs",
+  // #14579: the decision guide proof starts its own network-less cluster.
+  "tests/decision-guide-postgres.node-test.mjs",
+]);
+// A proof that skipped its tests, or ran none, proved nothing.
+export function provedEveryTest(tapOutput) {
+  const count = (name) => Number(tapOutput.match(new RegExp(`^# ${name} (\\d+)$`, "mu"))?.[1] ?? Number.NaN);
+  return count("pass") > 0 && count("fail") === 0 && count("skipped") === 0 && count("todo") === 0 && count("cancelled") === 0;
+}
+function nodeProof(file, options) {
+  if (!provedEveryTest(command(process.execPath, ["--test", "--test-reporter=tap", file], options))) {
+    throw new Error(`Database assurance proof ${file} skipped or ran no test`);
+  }
+}
 function git(args) { return command("git", args).trim(); }
 function cli(workdir, args) {
   return JSON.parse(command(CLI, ["--workdir", workdir, ...args, "--output-format", "json"]));
@@ -76,6 +94,7 @@ export async function main() {
   // session boundary without inheriting hosted credentials or database URLs.
   command(process.execPath, ["--test", "tests/pin-key-mfa-postgres.node-test.mjs"]);
   command(process.execPath, ["--test", "tests/event-notification-email.node-test.mjs"]);
+  for (const proof of OWNED_POSTGRES_PROOFS) nodeProof(proof);
   const migrationsSha256 = migrationDigest(join(ROOT, "supabase/migrations"));
   if (migrationsSha256 !== migrationDigest(join(workdir, "supabase/migrations"))) throw new Error("Disposable migration files differ from candidate source");
   const baseline = JSON.parse(readFileSync(join(ROOT, BASELINE), "utf8"));

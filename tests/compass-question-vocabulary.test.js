@@ -99,7 +99,6 @@ describe("reviewed rest-break and unsafe-equipment questions", () => {
       // A Cyrillic "а" is not the reviewed form, and ordinary rules refuse it.
       "Cаn I refuse to use unsafe equipment?",
       "¿Puedo negarme a usar equipo inseguro?",
-      "rest breaks probation",
     ]) expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");
   });
 
@@ -124,20 +123,20 @@ describe("reviewed rest-break and unsafe-equipment questions", () => {
 
   it("does not widen the ordinary vocabulary", () => {
     // The reviewed forms' words do not become free vocabulary for other text.
-    for (const question of ["Is equipment unsafe?", "When is probation over?", "Can I refuse overtime during training?"]) {
+    // "probation" became an ordinary topic word under #12562, so "When is
+    // probation over?" is no longer an example here.
+    for (const question of ["Is equipment unsafe?", "Can I refuse overtime during training?"]) {
       expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");
     }
   });
 
-  // Owner order "ALLOW BREAKS", November 8, 2026, 11:27 AM ET
-  // (an owner decision;
-  // BUG-UG-COMPASS-WITHHOLDS-REST-AND-MEAL-BREAK-QUESTIONS-20261108):
+  // Since November 8, 2026 (BUG-UG-COMPASS-WITHHOLDS-REST-AND-MEAL-BREAK-QUESTIONS-20261108):
   // general rest-break and meal-break questions are sent, widening the
   // October 8 reviewed forms above. Probation and training variants that
   // carry a private or unreviewed detail stay withheld as before.
-  it("sends general rest-break questions under the November 8 owner decision", () => {
+  it("sends general rest-break questions", () => {
     expect(minimizeCompassQuestion("What about rest breaks?")).toBe("What about rest breaks?");
-    for (const question of ["Do I get rest breaks during my probation?", "Do I get my two 15-minute breaks during probation?", "rest breaks probation"]) {
+    for (const question of ["Do I get rest breaks during my probation?", "Do I get my two 15-minute breaks during probation?"]) {
       expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");
     }
   });
@@ -182,7 +181,7 @@ describe("free-typed member contract questions (October 8, 2026 swarm corpus)", 
     expect(SWARM_CORPUS).toContain("Is the 2026 reopener raise retroactive to July 1 or to the ratification date?");
   });
 
-  it.each(SWARM_CORPUS)("answers instead of withholding, with the member's own wording: %s", (question) => {
+  it.each(SWARM_CORPUS)("answers instead of withholding, with the worker's own wording: %s", (question) => {
     // The two checks /api/guide applies before any dispatch. A throw here is
     // the 422 question_withheld the swarm saw on all ten questions.
     expect(minimizeCompassQuestion(question)).toBe(question);
@@ -229,14 +228,13 @@ describe("free-typed member contract questions (October 8, 2026 swarm corpus)", 
     ]) expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");
   });
 
-  it("widens the member question only, never source text", () => {
+  it("widens the worker question only, never source text", () => {
     for (const question of SWARM_CORPUS) {
       expect(() => minimizeCompassEmbeddingSource(question), question).toThrow("Compass minimization failed");
     }
   });
 });
 
-// (Grok 4.7 and Sol 6.1, October 10, 2026).
 describe("member date, year and citation forms stay bounded", () => {
   it("withholds year-shaped, impossible-date and month-name identifiers", () => {
     for (const question of [

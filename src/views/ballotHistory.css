@@ -1,0 +1,10 @@
+.ballot-history { margin-top: 12px; }
+.ballot-history :is(button) { min-height: 48px; max-width: 100%; white-space: normal; }
+.ballot-history summary { min-height: 48px; align-content: center; overflow-wrap: anywhere; cursor: pointer; }
+.ballot-history__body { display: grid; gap: 8px; margin-top: 12px; }
+.ballot-history__body > p, .ballot-history__body ul { margin: 0; }
+.ballot-history__body ul { padding-inline-start: 22px; }
+.ballot-history__body li { padding-block: 4px; }
+.ballot-history__row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; text-align: start; overflow-wrap: anywhere; }
+.ballot-history__results li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.ballot-history__pager { display: flex; flex-wrap: wrap; gap: 8px; }

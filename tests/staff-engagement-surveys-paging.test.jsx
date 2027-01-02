@@ -88,7 +88,7 @@ describe("staff engagement surveys are paged", () => {
     expect(within(filter).getByRole("button", { name: "Open 30" })).toHaveAttribute("aria-pressed", "false");
     expect(within(filter).getByRole("button", { name: "Drafts 90" })).toBeInTheDocument();
     expect(within(filter).getByRole("button", { name: "Closed 300" })).toBeInTheDocument();
-    expect(screen.getByText("Showing 20 of 420 surveys")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Showing 20 of 420 surveys")).toHaveAttribute("aria-live", "polite");
     expect(screen.getByRole("button", { name: "Show more surveys" })).toBeEnabled();
     expect(loadPage).not.toHaveBeenCalled();
   });
@@ -291,5 +291,85 @@ describe("staff engagement surveys are paged", () => {
     expect(within(filter).getByRole("button", { name: "Cerradas 300" })).toBeInTheDocument();
     expect(screen.getByText("Se muestran 20 de 420 encuestas")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mostrar más encuestas" })).toBeInTheDocument();
+  });
+
+  it("drops the cached open survey from Home after staff close it, and brings it back after reopen", async () => {
+    const { createMemberSessionLoader, ENGAGEMENT_SNAPSHOT_RESOURCE } = await import("../src/lib/memberSessionLoader.js");
+    const survey = makeSurveys(1)[0];
+    let open = true;
+    const memberClient = {
+      from: () => {
+        const query = new Proxy({}, { get: (_target, key) => (key === "then"
+          ? (resolve) => resolve({ data: [], error: null })
+          : () => query) });
+        return query;
+      },
+      rpc: async (name) => ({
+        data: name === "get_member_engagement_snapshot"
+          ? { surveys: open ? [{ id: survey.id, title: survey.title, closesAt: null, session: null }] : [] }
+          : null,
+        error: null,
+      }),
+    };
+    const loader = createMemberSessionLoader(memberClient, { id: "member-1" });
+    try {
+      expect((await loader.loadRoute("today")).organizationSurveys).toHaveLength(1);
+      vi.spyOn(engagementApi, "loadStaff").mockImplementation(async () => fakeServer([survey]).snapshot());
+      vi.spyOn(engagementApi, "loadLivePollMeetings").mockResolvedValue([]);
+      vi.spyOn(engagementApi, "closeSurvey").mockImplementation(async () => { open = false; survey.status = "closed"; return survey; });
+      vi.spyOn(engagementApi, "reopenSurvey").mockImplementation(async () => { open = true; survey.status = "open"; return survey; });
+      render(<LanguageProvider lang="en"><StaffEngagement client={client} onSnapshotChanged={() => loader.invalidateResources([ENGAGEMENT_SNAPSHOT_RESOURCE])} /></LanguageProvider>);
+      await screen.findByTestId("staff-engagement");
+      fireEvent.click(within(card(survey.id)).getByRole("button", { name: "Close", exact: true }));
+      await screen.findByRole("button", { name: "Reopen", exact: true });
+      expect((await loader.loadRoute("today")).organizationSurveys).toHaveLength(0);
+      fireEvent.click(within(card(survey.id)).getByRole("button", { name: "Reopen", exact: true }));
+      await waitFor(() => expect(engagementApi.reopenSurvey).toHaveBeenCalledTimes(1));
+      await screen.findByRole("button", { name: "Close", exact: true });
+      expect((await loader.loadRoute("today")).organizationSurveys).toHaveLength(1);
+    } finally {
+      loader.dispose();
+    }
+  });
+
+  // #8260: publishing a weekly pool
+  // question creates a survey members answer; Home must see it.
+  it("shows a weekly pool question on Home once staff publish it", async () => {
+    const { createMemberSessionLoader, ENGAGEMENT_SNAPSHOT_RESOURCE } = await import("../src/lib/memberSessionLoader.js");
+    let published = false;
+    const memberClient = {
+      from: () => {
+        const query = new Proxy({}, { get: (_target, key) => (key === "then"
+          ? (resolve) => resolve({ data: [], error: null })
+          : () => query) });
+        return query;
+      },
+      rpc: async (name) => ({
+        data: name === "get_member_engagement_snapshot"
+          ? { surveys: published ? [{ id: "weekly-survey", title: "Weekly question", closesAt: null, session: null }] : [] }
+          : null,
+        error: null,
+      }),
+    };
+    const loader = createMemberSessionLoader(memberClient, { id: "member-1" });
+    const item = { id: "weekly-1", body: "Should our meeting start earlier?", weekStart: "2026-11-09", score: 5, options: ["Yes", "No"], editorialState: "submitted" };
+    try {
+      expect((await loader.loadRoute("today")).organizationSurveys).toHaveLength(0);
+      vi.spyOn(engagementApi, "loadStaff").mockImplementation(async () => fakeServer([]).snapshot());
+      vi.spyOn(engagementApi, "loadLivePollMeetings").mockResolvedValue([]);
+      vi.spyOn(engagementApi, "loadWeeklySelection").mockImplementation(async () => ({ items: [item], policy: { enabled: false } }));
+      const publish = vi.spyOn(engagementApi, "publishWeeklyQuestion").mockImplementation(async () => {
+        published = true; item.editorialState = "published"; item.publishedSurveyId = "weekly-survey"; return item;
+      });
+      render(<LanguageProvider lang="en"><StaffEngagement client={client} onSnapshotChanged={() => loader.invalidateResources([ENGAGEMENT_SNAPSHOT_RESOURCE])} /></LanguageProvider>);
+      await screen.findByTestId("staff-engagement");
+      fireEvent.click(screen.getByRole("button", { name: "Weekly pool", exact: true }));
+      fireEvent.click(await screen.findByRole("button", { name: "Publish", exact: true }));
+      await screen.findByText("weekly-survey", { exact: false });
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect((await loader.loadRoute("today")).organizationSurveys.map((survey) => survey.id)).toEqual(["weekly-survey"]);
+    } finally {
+      loader.dispose();
+    }
   });
 });

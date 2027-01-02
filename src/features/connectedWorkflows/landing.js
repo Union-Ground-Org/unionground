@@ -135,11 +135,14 @@ async function withMarks(client, sourceKind, userId, rows) {
 }
 
 // The wire shape both message renderers already read (snake_case), plus the
-// tombstone fields. `user_id` and every other column stay behind.
+// tombstone fields and `user_id`, the conversation's member, which decides
+// whether Remove is offered. Every other column stays
+// behind.
 function messageProjection(row, reactions = []) {
   return {
     id: row.id,
     conversation_id: row.conversation_id,
+    user_id: row.user_id ?? null,
     sender_kind: row.sender_kind,
     sender_name: row.sender_name,
     body: row.body,
@@ -370,18 +373,25 @@ async function readChannelReactions(client, id) {
 }
 
 // The row shape the hub's thread dialog reads, plus the fields its message
-// actions expect. Channel posts are immutable, so there is no tombstone here.
+// actions expect. A channel post is never deleted: a removed one keeps its place
+// and carries when that was, and the dialog then draws no actions.
 export function postProjection(row, reactions = []) {
   return {
     id: row.id,
     thread_id: row.thread_id,
     author_id: row.author_id,
+    // What tells an official post, when the open thread puts a blocked person's posts away.
+    chapter_id: row.chapter_id ?? null,
+    author_role: row.author_role ?? null,
+    written_in_office: row.written_in_office ?? null,
+    written_as_staff: row.written_as_staff ?? null,
     body: row.body,
     // The post's Spanish version, shown to Spanish readers (bilingualContent.js).
     body_es: row.body_es ?? null,
     parent_post_id: row.parent_post_id ?? null,
     created_at: row.created_at,
     edited_at: row.edited_at ?? null,
+    removed_at: row.removed_at ?? null,
     deleted_at: null,
     reactions,
     saved: false,
@@ -406,7 +416,8 @@ export function postProjection(row, reactions = []) {
  *   (default 30, at most 50; 0 when the caller already holds the thread and needs
  *   only the named post).
  * @param {{ context?: (ref: {kind: string, id: string}) => Promise<{available?: boolean}> }} [options]
- * @returns {Promise<null | { thread: { id: string, space_id: string, title: string, kind: string, status: string,
+ * @returns {Promise<null | { thread: { id: string, space_id: string, chapter_id: string, created_by: string|null, case_id: string|null,
+ *                                       title_removed_at: string|null, title: string, kind: string, status: string,
  *                                       created_at: string, updated_at: string, unreadCount: number, posts: object[] },
  *                            post: object|null }>}
  *   null means unavailable; a transport failure rejects. Titles come from the
@@ -450,6 +461,11 @@ export async function loadChannelThreadLanding(client, ref = {}, options = {}) {
     thread: {
       id: thread.id,
       space_id: thread.space_id,
+      // Who may remove its title, under which rule, and where a removal is announced.
+      chapter_id: thread.chapter_id,
+      created_by: thread.created_by ?? null,
+      case_id: thread.case_id ?? null,
+      title_removed_at: thread.title_removed_at ?? null,
       title: thread.title,
       kind: thread.kind,
       status: thread.status,

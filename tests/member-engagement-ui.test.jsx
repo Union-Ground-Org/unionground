@@ -7,6 +7,9 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 function liveClient() {
   const subscription = { id: "subscription" };
   const listeners = [];
@@ -46,7 +49,7 @@ function memberSnapshot() {
         questions: [
           { id: "short", type: "text", label: "Short answer", required: true, sectionKey: "main", sectionTitle: "Basics" },
           { id: "long", type: "paragraph", label: "Long answer", sectionKey: "main" },
-          { id: "scale", type: "scale", label: "Rating", options: [{ value: 1, label: "Low" }, { value: 5, label: "High" }], sectionKey: "main" },
+          { id: "scale", type: "scale", label: "Rating", options: [{ value: 1, label: "Low" }, { value: 5, label: "High" }], scaleMinLabel: "Strongly disagree", scaleMaxLabel: "Strongly agree", sectionKey: "main" },
           { id: "checks", type: "checkbox", label: "Priorities", options: [{ value: "pay", label: "Pay" }, "Safety"], sectionKey: "main" },
           { id: "branch", type: "radio", label: "Follow up?", options: ["Yes", "No"], sectionKey: "main" },
           { id: "details", type: "paragraph", label: "Follow-up details", branchParentId: "branch", branchValue: "Yes", sectionKey: "follow", sectionTitle: "Follow up" },
@@ -100,7 +103,7 @@ beforeEach(() => {
     staffSnapshot().surveys.find((survey) => survey.id === surveyId)
   ));
   vi.spyOn(engagementApi, "loadSurveyReview").mockResolvedValue({ sessionId: "session-1", answers: [{ questionId: "q", label: "Existing prompt", type: "paragraph", value: "Short-staffed on nights" }] });
-  vi.spyOn(engagementApi, "loadSurveyReport").mockResolvedValue({ available: true, questions: [{ id: "report-q", label: "Workload", answered: 4, distribution: [{ value: "manageable", count: 3 }] }] });
+  vi.spyOn(engagementApi, "loadSurveyReport").mockResolvedValue({ available: true, questions: [{ id: "report-q", label: "Workplace log", answered: 4, distribution: [{ value: "manageable", count: 3 }] }] });
   global.fetch = vi.fn(async (url) => url === "/api/engagement-delivery?status=1"
     ? { ok: true, json: async () => ({ configured: true }) }
     : { ok: true, json: async () => ({ draft: { title: "Compass poll", description: "Drafted", options: [{ label: "Yes" }, { label: "No" }] } }) });
@@ -112,8 +115,220 @@ afterEach(() => {
 });
 
 describe("member engagement", () => {
-  // BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111 (gate
-  // r1s1 on #8260): every accepted write here tells the shell, which drops its
+  it.each([["en", "third quarter of 2026"], ["es", "tercer trimestre de 2026"]])("shows the quarter in words in %s", async (lang, period) => {
+    vi.spyOn(engagementApi, "loadMember").mockResolvedValue(memberSnapshot());
+    render(<LanguageProvider lang={lang}><MemberEngagement client={liveClient()} organizationId="test-org" /></LanguageProvider>);
+    const survey = (await screen.findByRole("heading", { name: "Quarterly voice" })).closest("form");
+    expect(within(survey).getByText(period)).toBeInTheDocument();
+    expect(within(survey).queryByText("2026-Q3")).not.toBeInTheDocument();
+  });
+
+  it.each(["en", "es"])("keeps workspace save feedback and selections beside Save in %s", async (lang) => {
+    const client = liveClient();
+    const copy = catalogue[lang];
+    const announce = vi.fn();
+    const moduleOrder = ["inbox", "surveys", "tasks", "cases"];
+    const loadMember = vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ workspace: { moduleOrder, hiddenModules: [] } });
+    engagementApi.saveWorkspace.mockRejectedValueOnce(new Error("network")).mockImplementationOnce(async () => {
+      loadMember.mockResolvedValue({ workspace: { moduleOrder, hiddenModules: ["surveys"] } });
+    });
+    render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" onNotice={announce} /></LanguageProvider>);
+    const summary = await screen.findByText(copy["engagement.member.customizeHome"]);
+    const details = summary.closest("details");
+    fireEvent.click(summary);
+    const panel = within(details);
+    const surveys = panel.getByRole("checkbox", { name: copy["engagement.member.module.surveys"] });
+    const save = panel.getByRole("button", { name: copy["engagement.member.saveWorkspace"] });
+    fireEvent.click(surveys);
+    save.focus();
+    fireEvent.click(save);
+
+    const failure = copy["engagement.workspaceSaveFailed"];
+    expect(await panel.findByRole("alert")).toHaveTextContent(failure);
+    expect(screen.getAllByText(failure)).toHaveLength(1);
+    expect(surveys).not.toBeChecked();
+    expect(save).toHaveFocus();
+
+    fireEvent.click(save);
+    const success = copy["engagement.member.workspaceSaved"];
+    expect(await panel.findByText(success)).toHaveAttribute("aria-live", "polite");
+    expect(screen.getAllByText(success)).toHaveLength(1);
+    expect(panel.queryByRole("alert")).not.toBeInTheDocument();
+    expect(surveys).not.toBeChecked();
+    expect(save).toHaveFocus();
+    expect(engagementApi.saveWorkspace.mock.calls).toEqual([
+      [client, moduleOrder, ["surveys"]],
+      [client, moduleOrder, ["surveys"]],
+    ]);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    ["en", "How was your last shift?", "Good", "Fine", "Okay"],
+    ["es", "¿Cómo estuvo tu último turno?", "Bien", "Normal", "Regular"],
+  ])("check-in deliveries in %s", (lang, question, answer, otherAnswer, refreshedOtherAnswer) => {
+    const latest = { eventId: "shift-new", promptId: "shift", question, options: [answer], shownAt: "2026-11-25T12:00:00Z" };
+    const other = { eventId: "other", promptId: "other", question, options: [otherAnswer], shownAt: "2026-11-24T12:00:00Z" };
+    const older = { ...latest, eventId: "shift-old", shownAt: "2026-11-20T12:00:00Z" };
+
+    it.each([
+      ["answering", false],
+      ["dismissing", true],
+    ])("keeps older deliveries hidden for the visit after %s", async (_action, dismiss) => {
+      const client = liveClient();
+      const loadMember = vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ pulsePrompts: [latest, other, older] });
+      const page = <LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" /></LanguageProvider>;
+      const view = render(page);
+
+      expect(await screen.findAllByRole("heading", { name: question })).toHaveLength(2);
+      const card = screen.getByRole("button", { name: answer }).closest("article");
+      expect(screen.getByRole("button", { name: otherAnswer })).toBeVisible();
+      loadMember.mockResolvedValue({ pulsePrompts: [{ ...other, options: [refreshedOtherAnswer] }, older] });
+      fireEvent.click(within(card).getByRole("button", {
+        name: dismiss ? catalogue[lang]["engagement.member.notNow"] : answer,
+      }));
+
+      expect(await screen.findByRole("button", { name: refreshedOtherAnswer })).toBeVisible();
+      expect(screen.getAllByRole("heading", { name: question })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: answer })).not.toBeInTheDocument();
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue[lang][dismiss
+        ? "engagement.member.promptDismissed" : "engagement.member.responseSaved"]);
+      expect(engagementApi.respondPulse.mock.calls).toEqual([[client, latest.eventId, dismiss ? null : answer, dismiss]]);
+
+      view.unmount();
+      render(page);
+      expect(await screen.findByRole("button", { name: answer })).toBeVisible();
+      expect(screen.getAllByRole("heading", { name: question })).toHaveLength(2);
+    });
+
+    it.each([
+      ["answering", false],
+      ["dismissing", true],
+    ])("shows an unclassified refusal on the newest check-in when %s", async (_action, dismiss) => {
+      const client = liveClient();
+      const announce = vi.fn();
+      vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ pulsePrompts: [latest, other, older] });
+      engagementApi.respondPulse.mockRejectedValueOnce(new Error("offline"));
+      render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" onNotice={announce} /></LanguageProvider>);
+
+      const card = (await screen.findByRole("button", { name: answer })).closest("article");
+      const otherCard = screen.getByRole("button", { name: otherAnswer }).closest("article");
+      const notNow = within(card).getByRole("button", { name: catalogue[lang]["engagement.member.notNow"] });
+      const control = dismiss ? notNow : within(card).getByRole("button", { name: answer });
+      control.focus();
+      fireEvent.click(control);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(catalogue[lang]["engagement.responseFailed"]);
+      expect(alert.previousElementSibling).toBe(notNow);
+      expect(card).toContainElement(alert);
+      expect(within(otherCard).queryByRole("alert")).not.toBeInTheDocument();
+      expect(control).toHaveFocus();
+      expect(control).toBeEnabled();
+      expect(announce).not.toHaveBeenCalled();
+
+      fireEvent.click(control);
+      await waitFor(() => expect(control).not.toBeInTheDocument());
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue[lang][dismiss
+        ? "engagement.member.promptDismissed" : "engagement.member.responseSaved"]);
+      const expectedCall = [client, latest.eventId, dismiss ? null : answer, dismiss];
+      expect(engagementApi.respondPulse.mock.calls).toEqual([expectedCall, expectedCall]);
+    });
+  });
+
+  describe.each([
+    ["en", "That answer isn’t one of the current choices. Reload the page before answering."],
+    ["es", "Esa respuesta no es una de las opciones actuales. Vuelve a cargar la página antes de responder."],
+  ])("quick-check refusals in %s", (lang, invalidChoice) => {
+    it("explains a choice the server no longer offers on the affected card", async () => {
+      const client = { ...liveClient(), rpc: vi.fn().mockResolvedValue({ data: null, error: { code: "22023", message: "response is not a prompt option" } }) };
+      const prompt = { eventId: "check-in", promptId: "check", question: "How was your shift?", options: ["Good"] };
+      vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ pulsePrompts: [prompt] });
+      engagementApi.respondPulse.mockRestore();
+      render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" /></LanguageProvider>);
+
+      const answer = await screen.findByRole("button", { name: "Good" });
+      const card = answer.closest("article");
+      fireEvent.click(answer);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(invalidChoice);
+      expect(card).toContainElement(alert);
+      expect(answer).toBeEnabled();
+      expect(client.rpc).toHaveBeenCalledExactlyOnceWith("respond_contextual_pulse", {
+        p_event_id: prompt.eventId, p_response: "Good", p_dismiss: false,
+      });
+    });
+
+    // Tooling ledger 1089: "not found" means this check-in is no longer open
+    // (answered or dismissed in another tab or device, deleted, or another
+    // organization's). A retry can never succeed, so the Be heard card closes
+    // and says so, as the reading-screen slot does; it never asks for a reload.
+    it.each([[false], [true]])("closes a check-in that is no longer open (dismiss %s)", async (dismiss) => {
+      // The check-in was answered elsewhere: once this response is refused, a
+      // fresh read no longer offers it.
+      let answeredElsewhere = false;
+      const client = { ...liveClient(), rpc: vi.fn(async () => { answeredElsewhere = true; return { data: null, error: { code: "P0002", message: "not found" } }; }) };
+      const prompt = { eventId: "check-in", promptId: "check", question: "How was your shift?", options: ["Good"] };
+      const loadMember = vi.spyOn(engagementApi, "loadMember").mockImplementation(async () => ({ pulsePrompts: answeredElsewhere ? [] : [prompt] }));
+      engagementApi.respondPulse.mockRestore();
+      render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" /></LanguageProvider>);
+
+      const answer = await screen.findByRole("button", { name: "Good" });
+      fireEvent.click(dismiss ? within(answer.closest("article")).getByRole("button", { name: catalogue[lang]["engagement.member.notNow"] }) : answer);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument());
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue[lang]["engagement.member.pulseClosed"]);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(loadMember).toHaveBeenCalled();
+      expect(client.rpc).toHaveBeenCalledExactlyOnceWith("respond_contextual_pulse", {
+        p_event_id: prompt.eventId, p_response: dismiss ? null : "Good", p_dismiss: dismiss,
+      });
+    });
+  });
+
+  // UX-UG-WEEKLY-QUESTION-LOST-ANSWER-CALLED-NOT-SAVED-20270101 (#16739).
+  it.each([
+    ["en", "We could not confirm that your choice was saved. You can choose again: it never counts twice.", "This quick check is no longer open. Your earlier choice may have been saved."],
+    ["es", "No pudimos confirmar que tu elección se guardó. Puedes elegir de nuevo: nunca cuenta dos veces.", "Esta consulta rápida ya no está abierta. Es posible que tu elección anterior se haya guardado."],
+  ])("does not call a choice unsaved when only the reply was lost, and never names it (%s)", async (lang, unconfirmed, closed) => {
+    const client = { ...liveClient(), rpc: vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "", message: "TypeError: Failed to fetch" } })
+      .mockResolvedValue({ data: null, error: { code: "P0002", message: "not found" } }) };
+    const prompt = { eventId: "check-in", promptId: "check", question: "How was your shift?", options: ["Good"] };
+    vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ pulsePrompts: [prompt] });
+    engagementApi.respondPulse.mockRestore();
+    render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" /></LanguageProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Good" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(unconfirmed);
+    fireEvent.click(screen.getByRole("button", { name: "Good" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument());
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(closed);
+    expect(client.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  // #12523, ledger 1089: the card closes because the page
+  // marks the prompt handled, not only because the next read drops it. A read
+  // that still returns the closed check-in (a stale or lagging snapshot) must
+  // not bring the card back.
+  it("keeps a closed check-in hidden when the next read still returns it", async () => {
+    const client = { ...liveClient(), rpc: vi.fn().mockResolvedValue({ data: null, error: { code: "P0002", message: "not found" } }) };
+    const prompt = { eventId: "check-in", promptId: "check", question: "How was your shift?", options: ["Good"] };
+    const loadMember = vi.spyOn(engagementApi, "loadMember").mockResolvedValue({ pulsePrompts: [prompt] });
+    engagementApi.respondPulse.mockRestore();
+    render(<MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Good" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument());
+    const reads = loadMember.mock.calls.length;
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(catalogue.en["engagement.member.pulseClosed"]);
+    expect(screen.queryByRole("heading", { name: "How was your shift?" })).not.toBeInTheDocument();
+    expect(client.rpc).toHaveBeenCalledOnce();
+  });
+
+  // BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111 (#8260):
+  // every accepted write here tells the shell, which drops its
   // cached snapshot so Home stops offering an answered survey.
   it("tells the shell after an accepted write and not after a refused one", async () => {
     const client = liveClient();
@@ -145,6 +360,7 @@ describe("member engagement", () => {
     await waitFor(() => expect(engagementApi.respondPulse).toHaveBeenCalledWith(client, "pulse-2", null, true));
 
     const survey = screen.getByRole("heading", { name: "Quarterly voice" }).closest("form");
+    expect(within(survey).getByRole("group", { name: "Rating" })).toHaveAccessibleDescription("Low · Strongly disagree · High · Strongly agree");
     fireEvent.change(within(survey).getByLabelText(/Short answer/), { target: { value: "Short" } });
     fireEvent.change(within(survey).getByLabelText("Long answer"), { target: { value: "Long" } });
     fireEvent.click(within(survey).getByLabelText("High"));
@@ -385,7 +601,7 @@ describe("member engagement", () => {
       phase = "closed";
       await act(async () => { await vi.advanceTimersByTimeAsync(SCHEDULED_POLL_REFRESH_MS); });
       expect(screen.queryByLabelText("Yes")).not.toBeInTheDocument();
-      expect(screen.getByText("closed")).toBeInTheDocument();
+      expect(screen.getByText("Closed")).toBeInTheDocument();
 
       const callsAfterClosed = loadMember.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(SCHEDULED_POLL_REFRESH_MS * 3); });
@@ -816,7 +1032,7 @@ function localizedSnapshot() {
   const survey = snapshot.surveys[0];
   // Answer the branch up front so both sections — and with them the section
   // stepper and its "Save and continue" control — render on first paint.
-  survey.session = { answers: { branch: "Yes" } };
+  survey.session = { answers: { branch: "Yes", short: "A completed answer" } };
   // Drop the author-supplied period key and gate title so the catalogue's own
   // fallbacks ("Quarterly survey", "Quarterly worker survey") are the ones rendered.
   delete survey.periodKey;
@@ -872,7 +1088,7 @@ describe("member engagement in Spanish", () => {
     expect(within(survey).getByRole("option", { name: "Elige una respuesta" })).toBeInTheDocument();
     expect(within(survey).getByLabelText("Sí")).toBeInTheDocument();
     expect(screen.getByText("4 votos")).toBeInTheDocument();
-    expect(screen.getByText("programada")).toBeInTheDocument();
+    expect(screen.getByText("Programada")).toBeInTheDocument();
     expect(screen.getAllByText("En vivo").length).toBe(2);
     expect(screen.getByText("Encuesta trimestral")).toBeInTheDocument();
     expect(screen.getByText("Encuesta para trabajadores")).toBeInTheDocument();
@@ -1016,7 +1232,7 @@ describe("staff engagement", () => {
     fireEvent.change(await screen.findByLabelText("Review state"), { target: { value: "resolved" } });
     await waitFor(() => expect(engagementApi.updateSurveyReview).toHaveBeenCalled());
     await clickWhenEnabled("Report");
-    expect(await screen.findByText("Workload")).toBeInTheDocument();
+    expect(await screen.findByText("Workplace log")).toBeInTheDocument();
     await clickWhenEnabled("Export JSON");
     await waitFor(() => expect(engagementApi.exportSurvey).toHaveBeenCalled());
     await clickWhenEnabled("Close");
@@ -1178,6 +1394,39 @@ describe("staff engagement", () => {
     expect(within(card("Measured poll")).queryByText(catalogue.en["engagement.attendanceWithheld"])).toBeNull();
   });
 
+  // BUG-UG-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U06-62, U04-7, U04-14):
+  // "Responses 340" beside "Audience 0", "RSVP yes 36" beside "Roster 35", and 46
+  // votes beside "Roster 0" each read as impossible; the card now says why.
+  it("says what the survey and poll totals count when they look impossible side by side", async () => {
+    const client = liveClient();
+    const snapshot = staffSnapshot();
+    const open = snapshot.surveys.find((survey) => survey.id === "open");
+    snapshot.surveys = [
+      { ...open, id: "untracked", title: "Untracked survey", coverage: { total: 0, sent: 0, engaged: 0, failed: 0 }, reviewLane: { ...open.reviewLane, responseCount: 340 }, reviews: [] },
+      { ...open, id: "measured", title: "Measured survey", reviewLane: { ...open.reviewLane, responseCount: 4 }, reviews: [] },
+    ];
+    snapshot.livePolls = [
+      { ...snapshot.livePolls[2], id: "poll-roster", title: "Roster poll", eligibility: "roster", attendance: { roster: 35, rsvpYes: 36, checkedIn: 30 } },
+      { ...snapshot.livePolls[2], id: "poll-all", title: "Everyone poll", eligibility: "organization", voteCount: 46, attendance: { roster: 0, rsvpYes: 12, checkedIn: 0 } },
+      { ...snapshot.livePolls[2], id: "poll-fits", title: "Fitting poll", eligibility: "roster", attendance: { roster: 5, rsvpYes: 3, checkedIn: 2 } },
+    ];
+    vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(snapshot);
+    render(<StaffEngagement client={client} session={{ access_token: "token" }} />);
+    await screen.findByTestId("staff-engagement");
+    const card = (title) => screen.getByRole("heading", { name: title }).closest("article");
+    const words = catalogue.en;
+
+    expect(within(card("Untracked survey")).getByText(words["engagement.coverageUntracked"])).toBeInTheDocument();
+    expect(within(card("Measured survey")).queryByText(words["engagement.coverageUntracked"])).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
+    expect(within(card("Roster poll")).getByText(words["engagement.attendanceBeyondRoster"])).toBeInTheDocument();
+    expect(within(card("Everyone poll")).getByText(words["engagement.pollOpenToAll"])).toBeInTheDocument();
+    expect(within(card("Everyone poll")).queryByText(words["engagement.roster"])).toBeNull();
+    expect(within(card("Fitting poll")).queryByText(words["engagement.attendanceBeyondRoster"])).toBeNull();
+    expect(within(card("Fitting poll")).queryByText(words["engagement.pollOpenToAll"])).toBeNull();
+  });
+
   it("runs live-poll, contextual, delivery, channel, and projector flows", async () => {
     const client = liveClient();
     vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(staffSnapshot());
@@ -1187,19 +1436,28 @@ describe("staff engagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]);
     await waitFor(() => expect(engagementApi.transitionLivePoll).toHaveBeenCalled());
+    // #12795: the staff list puts open polls first, so the first card is the open one.
     fireEvent.click(screen.getAllByRole("button", { name: "Projector view" })[0]);
-    const projector = screen.getByRole("dialog", { name: "Draft poll" });
+    const projector = screen.getByRole("dialog", { name: "Open poll" });
     const projectorClose = within(projector).getByRole("button", { name: "Close" });
     expect(projectorClose).toHaveFocus();
     fireEvent.keyDown(projector, { key: "Tab" });
     expect(projectorClose).toHaveFocus();
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Draft poll" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Open poll" })).not.toBeInTheDocument());
     expect(screen.getAllByRole("button", { name: "Projector view" })[0]).toHaveFocus();
 
     fireEvent.click(screen.getByRole("button", { name: "New live poll" }));
     const editor = screen.getByRole("heading", { name: "Author a poll" }).closest("form");
+    // #15410: Create draft says it waits for a topic, and a refused press drafts nothing.
+    const createDraft = within(editor).getByRole("button", { name: "Create draft" });
+    expect(createDraft).toHaveAttribute("aria-disabled", "true");
+    expect(createDraft).toHaveAccessibleDescription("Type what workers should decide to draft a poll.");
+    fireEvent.click(createDraft);
+    expect(within(editor).getByRole("alert")).toHaveTextContent("Type what workers should decide to draft a poll.");
+    expect(within(editor).getByLabelText("Question")).toHaveValue("");
     fireEvent.change(within(editor).getByLabelText("Draft with the Guide"), { target: { value: "Meeting choice" } });
+    expect(createDraft).not.toHaveAttribute("aria-disabled");
     fireEvent.click(within(editor).getByRole("button", { name: "Create draft" }));
     await waitFor(() => expect(within(editor).getByLabelText("Question")).toHaveValue("Compass poll"));
     fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Final question" } });
@@ -1225,13 +1483,66 @@ describe("staff engagement", () => {
     await waitFor(() => expect(engagementApi.savePulsePrompt).toHaveBeenCalledWith(client, expect.objectContaining({ eventKey: "contract.page" })));
 
     fireEvent.click(screen.getByRole("button", { name: "Delivery" }));
-    expect(await screen.findByText("configured")).toBeInTheDocument();
+    expect(await screen.findByText("Configured")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Channels" }));
-    fireEvent.change(screen.getByLabelText("Posting"), { target: { value: "staff_only" } });
-    fireEvent.blur(screen.getByLabelText("Slow mode seconds"), { target: { value: "30" } });
+    // #15863: no posting rule is offered that nothing enforces.
+    expect(screen.queryByLabelText("Posting")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Slow mode seconds")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("My notifications")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Your keyword monitor")).not.toBeInTheDocument();
+    // #12945 (U04-43): a channel card's head carries no settings glyph that
+    // suggests a control the card does not have.
+    const heads = [...document.querySelectorAll(".eng-card__head")];
+    expect(heads.length).toBeGreaterThan(0);
+    for (const head of heads) expect(head.querySelector("svg")).toBeNull();
+  });
 
+  it.each([
+    ["en", true, "Delivery", "Email delivery is set up. The service checks for messages to send every 15 minutes. Delivery history records the result for each recipient without including the message."],
+    ["en", false, "Delivery", "Email delivery isn’t set up yet. Announcements in the app still work."],
+    ["es", true, "Entregas", "El envío de correos está configurado. El servicio busca mensajes pendientes cada 15 minutos. El historial registra el resultado para cada destinatario sin incluir el mensaje."],
+    ["es", false, "Entregas", "El envío de correos aún no está configurado. Los avisos en la aplicación siguen funcionando."],
+  ])("explains email delivery in %s (set up: %s)", async (lang, configured, tab, message) => {
+    vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(staffSnapshot());
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ configured }) }));
+    render(<LanguageProvider lang={lang}><StaffEngagement client={liveClient()} session={{ access_token: "token" }} /></LanguageProvider>);
+    await screen.findByTestId("staff-engagement");
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Delivery", "Picked up for sending", "Skipped"],
+    ["es", "Entregas", "Seleccionados para el envío", "Omitidos"],
+  ])("names email delivery queue counts in %s", async (lang, tab, sending, skipped) => {
+    const snapshot = staffSnapshot();
+    const delivery = { ...snapshot.delivery, leased: 2, suppressed: 4, failed: 3 };
+    vi.spyOn(engagementApi, "loadStaff").mockResolvedValue({ ...snapshot, delivery });
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ configured: true }) }));
+    render(<LanguageProvider lang={lang}><StaffEngagement client={liveClient()} session={{ access_token: "token" }} /></LanguageProvider>);
+    await screen.findByTestId("staff-engagement");
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+
+    const sendingMetric = (await screen.findByText(sending)).parentElement;
+    const skippedMetric = screen.getByText(skipped).parentElement;
+    expect(within(sendingMetric).getByText("2")).toBeVisible();
+    expect(within(skippedMetric).getByText("4")).toBeVisible();
+  });
+
+  // Record 12881 (U04-34, U04-37): queue counts read in the viewer's numbers.
+  it.each([
+    ["en", "Delivery", "Sent", "20,176", "Picked up for sending", "1,655"],
+    ["es", "Entregas", "Enviadas", new Intl.NumberFormat("es", { useGrouping: true }).format(20176), "Seleccionados para el envío", new Intl.NumberFormat("es", { useGrouping: true }).format(1655)],
+  ])("groups the thousands in email delivery queue counts in %s", async (lang, tab, sentLabel, sent, sendingLabel, sending) => {
+    const snapshot = staffSnapshot();
+    vi.spyOn(engagementApi, "loadStaff").mockResolvedValue({ ...snapshot, delivery: { ...snapshot.delivery, sent: 20176, leased: 1655 } });
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ configured: true }) }));
+    render(<LanguageProvider lang={lang}><StaffEngagement client={liveClient()} session={{ access_token: "token" }} /></LanguageProvider>);
+    await screen.findByTestId("staff-engagement");
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    expect(within((await screen.findByText(sendingLabel)).parentElement).getByText(sending)).toBeVisible();
+    expect(within(screen.getAllByText(sentLabel).find((node) => node.parentElement?.parentElement?.classList.contains("eng-metrics")).parentElement).getByText(sent)).toBeVisible();
   });
 
   it("shows loading, then a retryable failure, on the Delivery tab instead of 'not activated'", async () => {
@@ -1244,20 +1555,20 @@ describe("staff engagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delivery" }));
 
     expect(await screen.findByText("Checking email delivery status…")).toBeInTheDocument();
-    expect(screen.getByText("checking")).toBeInTheDocument();
-    expect(screen.queryByText("not activated")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Email activation remains unset/)).not.toBeInTheDocument();
+    expect(screen.getByText("Checking")).toBeInTheDocument();
+    expect(screen.queryByText("Not activated")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Email delivery isn’t set up yet/)).not.toBeInTheDocument();
 
     await act(async () => { settle({ ok: false, json: async () => ({ error: "boom" }) }); });
     expect(await screen.findByText("Email delivery status could not be loaded. Try again in a moment.")).toBeInTheDocument();
-    expect(screen.getByText("unavailable")).toBeInTheDocument();
-    expect(screen.queryByText("not activated")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Email activation remains unset/)).not.toBeInTheDocument();
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Not activated")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Email delivery isn’t set up yet/)).not.toBeInTheDocument();
 
     global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ configured: true }) }));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("configured")).toBeInTheDocument();
-    expect(screen.getByText(/The provider webhook is active/)).toBeInTheDocument();
+    expect(await screen.findByText("Configured")).toBeInTheDocument();
+    expect(screen.getByText(/Email delivery is set up/)).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -1268,7 +1579,7 @@ describe("staff engagement", () => {
     await screen.findByTestId("staff-engagement");
     fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Projector view" })[0]);
-    await screen.findByRole("dialog", { name: "Draft poll" });
+    await screen.findByRole("dialog", { name: "Open poll" });
     const focus = vi.spyOn(HTMLButtonElement.prototype, "focus");
 
     rerender(<StaffEngagement client={client} session={{ access_token: "token" }} onNotice={vi.fn()} />);
@@ -1378,7 +1689,7 @@ describe("staff engagement", () => {
   it("sends chapterId when the Campaign eligibility option is selected", async () => {
     const client = liveClient();
     const snapshot = staffSnapshot();
-    snapshot.chapters = [{ id: "wor", name: "Worcester" }];
+    snapshot.chapters = [{ id: "wor", name: "Harborview" }];
     snapshot.members = [{ id: "member-1", name: "Alex Rivera", chapterId: "wor" }];
     vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(snapshot);
     render(<StaffEngagement client={client} session={{ access_token: "token" }} />);
@@ -1386,17 +1697,17 @@ describe("staff engagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
     fireEvent.click(screen.getByRole("button", { name: "New live poll" }));
     const editor = screen.getByRole("heading", { name: "Author a poll" }).closest("form");
-    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Chapter vote" } });
+    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "campaign vote" } });
     fireEvent.change(within(editor).getByLabelText("Eligibility"), { target: { value: "chapter" } });
     fireEvent.change(within(editor).getByLabelText("Option 1"), { target: { value: "Yes" } });
     fireEvent.change(within(editor).getByLabelText("Option 2"), { target: { value: "No" } });
     expect(within(editor).getByLabelText("Campaign")).toHaveValue("wor");
-    expect(within(editor).getByText("This poll will reach Worcester only.")).toBeInTheDocument();
+    expect(within(editor).getByText("This poll will reach Harborview only.")).toBeInTheDocument();
     fireEvent.submit(editor);
     await waitFor(() => expect(engagementApi.saveLivePoll).toHaveBeenCalledWith(client, expect.objectContaining({
       eligibility: "chapter",
       chapterId: "wor",
-      title: "Chapter vote",
+      title: "campaign vote",
     })));
   });
 
@@ -1404,8 +1715,8 @@ describe("staff engagement", () => {
     const client = liveClient();
     const snapshot = staffSnapshot();
     snapshot.chapters = [
-      { id: "wor", name: "Worcester" },
-      { id: "empty-chapter", name: "New chapter" },
+      { id: "wor", name: "Harborview" },
+      { id: "empty-chapter", name: "New campaign" },
     ];
     snapshot.members = [{ id: "member-1", name: "Alex Rivera", chapterId: "wor" }];
     vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(snapshot);
@@ -1414,25 +1725,25 @@ describe("staff engagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
     fireEvent.click(screen.getByRole("button", { name: "New live poll" }));
     const editor = screen.getByRole("heading", { name: "Author a poll" }).closest("form");
-    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Empty chapter vote" } });
+    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Empty campaign vote" } });
     fireEvent.change(within(editor).getByLabelText("Eligibility"), { target: { value: "chapter" } });
     fireEvent.change(within(editor).getByLabelText("Option 1"), { target: { value: "Yes" } });
     fireEvent.change(within(editor).getByLabelText("Option 2"), { target: { value: "No" } });
     fireEvent.change(within(editor).getByLabelText("Campaign"), { target: { value: "empty-chapter" } });
     expect(within(editor).getByLabelText("Campaign")).toHaveValue("empty-chapter");
-    expect(within(editor).getByText("This poll will reach New chapter only.")).toBeInTheDocument();
+    expect(within(editor).getByText("This poll will reach New campaign only.")).toBeInTheDocument();
     fireEvent.submit(editor);
     await waitFor(() => expect(engagementApi.saveLivePoll).toHaveBeenCalledWith(client, expect.objectContaining({
       eligibility: "chapter",
       chapterId: "empty-chapter",
-      title: "Empty chapter vote",
+      title: "Empty campaign vote",
     })));
   });
 
-  it("renders the translated refusal when a Campaign-scope poll cannot resolve a chapter", async () => {
+  it.each([["the page, while no chapter is listed", []], ["the server", [{ id: "wor", name: "Harborview" }]]])("renders the translated refusal of a Campaign-scope poll by %s", async (_, chapters) => {
     const client = liveClient();
     const snapshot = staffSnapshot();
-    snapshot.chapters = [];
+    snapshot.chapters = chapters;
     snapshot.members = [{ id: "member-1", name: "Alex Rivera", chapterId: "wor" }];
     vi.spyOn(engagementApi, "loadStaff").mockResolvedValue(snapshot);
     engagementApi.saveLivePoll.mockRejectedValueOnce(new Error("Save live poll: chapter scope requires a specific chapter"));
@@ -1441,14 +1752,18 @@ describe("staff engagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Live polls" }));
     fireEvent.click(screen.getByRole("button", { name: "New live poll" }));
     const editor = screen.getByRole("heading", { name: "Author a poll" }).closest("form");
-    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Unresolved chapter" } });
+    fireEvent.change(within(editor).getByLabelText("Question"), { target: { value: "Unresolved campaign" } });
     fireEvent.change(within(editor).getByLabelText("Eligibility"), { target: { value: "chapter" } });
     fireEvent.change(within(editor).getByLabelText("Option 1"), { target: { value: "Yes" } });
     fireEvent.change(within(editor).getByLabelText("Option 2"), { target: { value: "No" } });
-    expect(within(editor).getByText(catalogue.en["engagement.pollChapterRequired"])).toBeInTheDocument();
-    expect(within(editor).queryByLabelText("Campaign")).not.toBeInTheDocument();
+    if (chapters.length) expect(within(editor).getByLabelText("Campaign")).toHaveValue("wor");
+    else {
+      expect(within(editor).getByText(catalogue.en["engagement.pollChapterRequired"])).toBeInTheDocument();
+      expect(within(editor).queryByLabelText("Campaign")).not.toBeInTheDocument();
+    }
     fireEvent.submit(editor);
-    expect(await screen.findByRole("alert")).toHaveTextContent(catalogue.en["engagement.pollChapterRequired"]);
+    expect(await within(editor).findByRole("alert")).toHaveTextContent(catalogue.en["engagement.pollChapterRequired"]);
+    expect(engagementApi.saveLivePoll.mock.calls.map(([, poll]) => poll.chapterId)).toEqual(chapters.map((chapter) => chapter.id));
   });
 });
 
@@ -1464,6 +1779,41 @@ describe("engagement controls keep focus while their own write runs", () => {
     expect(await screen.findByTestId("member-engagement")).toBeInTheDocument();
     await expectHeldWriteFocus(engagementApi.respondPulse, screen.getByRole("button", { name: "Yes" }));
     expect(engagementApi.respondPulse).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["en", "es"])("confirms survey progress beside its buttons in %s", async (lang) => {
+    const client = liveClient();
+    const announce = vi.fn();
+    const text = (key) => catalogue[lang][`engagement.member.${key}`];
+    const receiptText = text("progressSaved");
+    vi.spyOn(engagementApi, "loadMember").mockResolvedValue(memberSnapshot());
+    render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId={ORG} onNotice={announce} /></LanguageProvider>);
+    const form = (await screen.findByRole("heading", { name: "Quarterly voice" })).closest("form");
+    const survey = within(form);
+    fireEvent.change(survey.getByLabelText(/Short answer/), { target: { value: "First shift" } });
+    fireEvent.click(survey.getByLabelText("Yes"));
+    await act(async () => fireEvent.click(survey.getByRole("button", { name: text("saveAndContinue") })));
+    const response = survey.getByLabelText("Follow-up details");
+    const save = survey.getByRole("button", { name: text("saveForLater") });
+    const receipt = await survey.findByText(receiptText);
+    expect(receipt.parentElement).toHaveAttribute("aria-live", "polite");
+    expect(receipt.parentElement.previousElementSibling).toContainElement(save);
+    expect(screen.getAllByText(receiptText)).toHaveLength(1);
+    expect(announce).not.toHaveBeenCalledWith(receiptText);
+
+    fireEvent.change(response, { target: { value: "Second shift" } });
+    expect(survey.queryByText(receiptText)).not.toBeInTheDocument();
+    save.focus();
+    await act(async () => fireEvent.click(save));
+    expect(await survey.findByText(receiptText)).toBeVisible();
+    expect(save).toHaveFocus();
+    expect(engagementApi.saveSurveySession).toHaveBeenLastCalledWith(client, "survey-open", {
+      short: "First shift", branch: "Yes", details: "Second shift",
+    });
+
+    fireEvent.click(survey.getByRole("button", { name: text("back") }));
+    expect(survey.queryByText(receiptText)).not.toBeInTheDocument();
+    expect(survey.getByLabelText(/Short answer/)).toHaveValue("First shift");
   });
 
   it("keeps Save for later focused while survey progress is saved, and saves once", async () => {

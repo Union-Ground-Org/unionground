@@ -44,13 +44,16 @@ function callback(path: string, component: string, name: string, context: Record
   if (!scope) throw new Error(component);
   visit(scope);
   if (!expression) throw new Error(name);
-  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({
+  return runInNewContext(ts.transpile(`(${expression})`, { target: ts.ScriptTarget.ES2022 }), businessHandlerContext({ setCoachingFound: () => undefined, setFound: () => undefined, setOutcome: () => undefined,
     BUSINESS_SAVED_STALE, checkBusinessContinuation, settleBusinessWrite, workspaceReads: { current: 0 }, acceptedRequests: {}, setAcceptedRequests: vi.fn(), acceptedForms: {}, refusedForms: {}, setAcceptedForms: vi.fn(), setNeedsRefresh: vi.fn(), needsRefresh: false, ...context,
   }, component)) as (...args: unknown[]) => Promise<unknown>;
 }
 
 type Case = [path: string, component: string, name: string, args: unknown[], context?: Record<string, unknown>];
 const success = async () => ({ ok: true, value: { id: 'saved' } });
+const reviewedForm = { id: 'grievance-form', memberName: 'Worker', userID: 'member', status: 'submitted', templateKey: 'grievance' };
+const shownFiling = { answers: { summary: 'Changed schedule' }, attachmentIds: [], cosignerIds: [] };
+const liveCaseScope = { current: () => true };
 const cases: Case[] = [
 ...['transition', 'sendRequest', 'requestBinding', 'shareDocument'].map((name): Case => ['./FeatureScreen.tsx', 'LivePartnersFeature', name, [{ id: 'handshake' }, 'accept'], {
     handshakes: { transition: async () => {}, request: async () => {}, shareDocument: async () => {} },
@@ -60,20 +63,36 @@ const cases: Case[] = [
     partnership: retainedDraftStub({ open: true, partnerOrgID: 'partner', title: 'Title', purpose: 'Purpose', dataScope: 'docs_only' }), requestMobileHandshake: async () => {}, ...retainedDraftHandlerNames,
   }]),
 ...['saveSnapshot', 'saveCoaching'].map((name): Case => ['./FeatureScreen.tsx', 'LiveHealthFeature', name, [], {
-    snapshotChapter: 'chapter', chapters: [{ chapterId: 'chapter', databaseDate: '2026-11-20' }], snapshotMode: 'new', measuredOn: '2026-11-20',
+    showPortfolioSummary: false, snapshotChapter: 'chapter', chapters: [{ chapterId: 'chapter', databaseDate: '2026-11-20', coaching: [] }], snapshotMode: 'new', measuredOn: '2026-11-20',
     validHealthDate: () => true, driverDraft: {}, healthDriversFromDraft: () => ({}), recordMobileHealthSnapshot: async () => {}, closeSnapshot: vi.fn(),
     coachingChapter: 'chapter', summary: 'Summary', nextAction: 'Next', attentionLevel: 'support', addMobileHealthCoaching: async () => {}, closeCoaching: vi.fn(),
     // #9240 pull request C: the held entries the screen hands its saves.
     snapshot: retainedDraftStub({ chapter: 'chapter', mode: 'new', measuredOn: '2026-11-20', drivers: {}, basis: null }), coaching: retainedDraftStub({ chapter: 'chapter', summary: 'Summary', nextAction: 'Next', attentionLevel: 'support' }), ...retainedDraftHandlerNames,
   }]),
 ['./StewardDeskSectionsScreen.tsx', 'RequestsSection', 'triage', [{ id: 'request' }, 'acknowledge'], { triageStewardRequest: async () => {} }],
-['./StewardDeskSectionsScreen.tsx', 'FormsSection', 'review', ['form', 'Worker', 'approve', null], { reviewStewardForm: async () => {}, note: '' }],
+['./StewardDeskSectionsScreen.tsx', 'FormsSection', 'review', [reviewedForm, 'approve', shownFiling], {
+    reviewStewardForm: async (_writer: unknown, formID: string, action: string, note: string, shown: unknown) => {
+      expect([formID, action, note, shown]).toEqual(['grievance-form', 'approve', '', shownFiling]);
+    },
+    note: '', setFinished: () => {},
+  }],
+['./StewardDeskSectionsScreen.tsx', 'FormsSection', 'review', [reviewedForm, 'approveCase', shownFiling], {
+    access: { capture: () => liveCaseScope }, note: '', setCaseReceipt: () => {}, setFinished: () => {},
+    approveAndOpenStaffForm: async (scope: unknown, form: typeof reviewedForm, note: string, shown: unknown) => {
+      expect([scope, form.id, note, shown]).toEqual([liveCaseScope, 'grievance-form', '', shownFiling]);
+      return { kind: 'confirmed', id: 'opened-case' };
+    },
+  }],
 ['./mi1/OrganizationIntelligenceScreens.tsx', 'CollectiveActionsScreen', 'run', ['join', async () => {}]],
 ['./mi1/OperationsHealthScreen.tsx', 'OperationsHealthScreen', 'remediate', ['job', 'run', 'acknowledge'], {
     acknowledgeMobileOperationsJob: async () => {}, isMfaRequiredRpcError: () => false,
   }],
 ['./MemberSupportScreen.tsx', 'MemberSupportScreen', 'commit', [async () => {}, 'Saved'], {
-    actor: {}, adapter: {}, settleMemberSupportCommit: async (run: () => Promise<void>) => { await run(); return { ok: true, notice: { tone: 'success', message: 'Saved' } }; },
+  // The page these saves are pressed on has loaded.
+  model: { state: 'ready', emergencyChecklists: [] },
+    answered: { confirmed: new Set(), changed: new Set() }, displayed: { current: [] },
+    alertControl: { current: false, begun: 0 }, checkControl: { current: false }, setAlerting: vi.fn(), tellOthers: vi.fn(), pageNow: { current: { state: 'ready' } },
+    actor: {}, adapter: {}, settleMemberSupportCommit: async (run: () => Promise<void>, _success: string, afterWrite: () => Promise<void>) => { await run(); await afterWrite(); return { ok: true, notice: { tone: 'success', message: 'Saved' } }; },
   }]
 ];
 
@@ -182,7 +201,7 @@ describe.each(['ios', 'android'])('part B complete operation on %s', platform =>
           // Count actual writes; the adapters keep their production-family input
           // construction and return shape from the existing continuation matrix.
           for (const [key, value] of Object.entries(extra)) {
-            if (typeof value === 'function' && /^(saveMobile|saveTaskEdits|bookMobile|sendBeHeard|requestMobile|changeCampaign|recordMobile|addMobile|triage|reviewSteward|acknowledgeMobile)/.test(key)) {
+            if (typeof value === 'function' && /^(saveMobile|saveTaskEdits|bookMobile|sendBeHeard|requestMobile|changeCampaign|recordMobile|addMobile|triage|reviewSteward|approveAndOpenStaffForm|acknowledgeMobile)/.test(key)) {
               ports[key] = async (...values: unknown[]) => { dispatch(); return (value as (...args: unknown[]) => Promise<unknown>)(...values); };
             }
           }

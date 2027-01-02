@@ -82,6 +82,8 @@ describe("MI1 analytics web wiring", () => {
       "get_organization_analytics_workspace",
       "save_organization_analytics_layout",
       "delete_organization_analytics_layout",
+      "list_archived_organization_analytics_layouts",
+      "restore_organization_analytics_layout",
       "request_organization_analytics_export",
     ]);
     expect(MI1_ANALYTICS_DATABASE_DEPENDENCIES.tables).toContain("organization_page_views");
@@ -94,16 +96,18 @@ describe("MI1 analytics web wiring", () => {
     expect(wiring).not.toContain("INTEGRATION_PROVIDER");
     expect(app).toContain("AnalyticsCoreView");
     expect(analyticsView).not.toMatch(/MemberQaView|PayToolsView|IntegrationsView|OperationsHealthView|PublicDirectoryApp/);
-    // The [organizationScope] blanking is the deliberate cross-tenant guard.
+    // The access-scope blanking is the deliberate cross-tenant guard; since
+    // #15188 it also covers a person, hat, role or chapter change.
     // PR #2156's keep-the-desk-mounted approach must not be copied here.
     expect(analyticsView).toMatch(/const organizationScope = stableScopedViewer\.organizationId \|\| null;/);
-    expect(analyticsView).toMatch(/useEffect\(\(\) => \{\s*requestSequence\.current \+= 1;\s*setModel\(null\);\s*setStatus\("loading"\);\s*\}, \[organizationScope\]\);/);
+    expect(analyticsView).toMatch(/useEffect\(\(\) => \{\s*requestSequence\.current \+= 1;\s*setModel\(null\);\s*setStatus\("loading"\);\s*\}, \[accessScope\]\);/);
+    expect(analyticsView).toMatch(/const accessScope = JSON\.stringify\(\[\s*stableScopedViewer\.userId \?\? null, organizationScope, stableScopedViewer\.chapterId \?\? null, stableScopedViewer\.selectedHat \?\? null,/);
     expect(analyticsView).toContain("Do not copy PR #2156");
 
     const desk = readFileSync("src/features/analytics/ui/AnalyticsCoreDesk.jsx", "utf8");
     const css = readFileSync("src/features/analytics/analyticsCore.css", "utf8");
     const motion = readFileSync("src/motion.css", "utf8");
-    expect(desk).toMatch(/<div className="mi1-ana__ready" data-analytics-ready-subtree="">/);
+    expect(desk).toMatch(/<div className="mi1-ana__ready" data-analytics-ready-subtree=\{isReady \? "" : undefined\}>/);
     expect(css).toMatch(/\.mi1-ana\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*16px;/);
     expect(css).toMatch(/\.mi1-ana__ready\s*\{\s*display:\s*contents;/);
     expect(css).not.toMatch(/\.mi1-ana__ready\s*\{[^}]*display:\s*flex/);
@@ -280,7 +284,7 @@ describe("MI1 analytics web wiring", () => {
       { data: null, error: { code: "42501", message: "not authorized" }, status: 403 },
       { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" }, status: 500 },
       { data: null, error: { code: "55P03", message: "lock timeout" }, status: 503 },
-      // A gateway timeout does not prove the read never started (#5639 round 1).
+      // A gateway timeout does not prove the read never started (#5639).
       { data: null, error: { message: "The upstream server is timing out" }, status: 504 },
       { data: null, error: { message: "AbortError: signal is aborted without reason", code: "" }, status: 0 },
       { data: null, error: { message: "TimeoutError: Request timed out", code: "" }, status: 0 },
@@ -295,7 +299,7 @@ describe("MI1 analytics web wiring", () => {
     expect(isTransientTransportFailure({ data: workspace, error: null, status: 200 })).toBe(false);
   });
 
-  it("skips the retry when it could not finish before the load's deadline (#5639 round 1)", async () => {
+  it("skips the retry when it could not finish before the load's deadline (#5639)", async () => {
     const tooLate = sequence(droppedByBrowser, { data: workspace, error: null, status: 200 });
     await expect(createAnalyticsWorkspaceLoader(tooLate)(null, { deadlineAt: Date.now() + 100 }))
       .resolves.toEqual({ error: "workspace_failed" });
@@ -322,7 +326,7 @@ describe("MI1 analytics web wiring", () => {
     }
   });
 
-  it("aborts the first and the retried read at the load's deadline (#5639 final round)", async () => {
+  it("aborts the first and the retried read at the load's deadline (#5639)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
       const signals = [];
@@ -388,7 +392,7 @@ describe("MI1 analytics web wiring", () => {
       .resolves.toEqual({ error: "workspace_failed" });
 
     // An answer the database delivered after the deadline keeps its meaning
-    // (#5675 round 1, r1g1): a refusal stays a refusal, a missing function
+    // (#5675): a refusal stays a refusal, a missing function
     // stays unset, a server error stays a failure.
     const past = () => ({ deadlineAt: Date.now() - 1 });
     await expect(createAnalyticsSnapshotLoader(sequence({ data: null, error: { code: "42501", message: "mfa required" }, status: 403 }))(null, past()))

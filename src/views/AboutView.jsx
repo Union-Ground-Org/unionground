@@ -1,3 +1,4 @@
+import { DocumentRelatedPages } from "../components/DocumentRelatedPages.jsx";
 import { PublicContactLine, PublicDocumentShell } from "../components/PublicDocumentShell.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { publicContact } from "../lib/publicContact.js";
@@ -13,6 +14,8 @@ const SECTIONS = [
   ["about.independence.title", "about.independence.body"],
 ];
 
+const RELATED = [["/operator", "operator.title"], ["/privacy", "legal.deletionRequest.links.privacy"], ["/contact", "contact.title"]];
+
 export function AboutView() {
   const { t } = useLang();
   usePageMetadata("/about");
@@ -26,7 +29,7 @@ export function AboutView() {
       intro={t("about.intro")}
       notice={t("legal.summaryNotice")}
       sections={sections}
-      indexSections={[...sections, contactSection]}
+      indexSections={[...sections, { id: "about-related", heading: t("legal.privacy.links.title") }, contactSection]}
     >
       <dl className="company-page__identity">
         <div><dt>{t("about.productName")}</dt><dd>Union Ground</dd></div>
@@ -39,6 +42,7 @@ export function AboutView() {
           <p>{section.body}</p>
         </section>
       ))}
+      <DocumentRelatedPages id="about-related" links={RELATED} />
       <section id={contactSection.id} className="legal-page__contact" aria-labelledby="about-contact-title">
         <h2 id="about-contact-title">{contactSection.heading}</h2>
         <PublicContactLine body={t("about.contact.body")} contact={publicContact("owner")} />

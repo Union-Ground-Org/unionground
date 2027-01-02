@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "migration": "20261221067215_vote_notices_in_portions.sql",
+  "migration_sha256": "e0cfb45c905ff5183fbe3b6a41b525d1e52b43131b27f331843b82a6c1eb5f8c",
+  "add": [
+    {
+      "child": "private.ballot_notice_progress",
+      "parent": "public.member_ballots",
+      "name": "ballot_notice_progress_ballot_id_fkey",
+      "columns": "{ballot_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

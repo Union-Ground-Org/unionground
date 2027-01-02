@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import type { NativeUiKey } from '../lib/nativeUiCopy';
 import type { NoticeAudience, NoticeLocale } from '../services/stewardDeskSections';
+import type { DecisionGuide } from '../../../../src/lib/decisionGuide.js';
 
-export type NoticeAttempt = { title: string; body: string; locale: NoticeLocale; operationKey: string; warning?: NativeUiKey };
+// #14696: guide is the exact decision guide this attempt sent (null without one).
+export type NoticeAttempt = { title: string; body: string; locale: NoticeLocale; operationKey: string; warning?: NativeUiKey; guide?: DecisionGuide | null };
 type NoticeWork = { title: string; body: string; locale: NoticeLocale; postingRole: string | null; organizationID?: string | null };
 type NoticeLogin = { userID: string; isCurrent: () => boolean };
 type HeldSend = NoticeWork & {
@@ -13,7 +15,7 @@ type HeldSend = NoticeWork & {
   attempt: NoticeAttempt | null;
   // An attempt was dispatched and its outcome is unknown. Holding an
   // operation key is not that fact: a key kept from a try that was never
-  // dispatched proves nothing was published (gate r1s2/r2s2 of #9361).
+  // dispatched proves nothing was published (#9361).
   outcomeUnknown: boolean;
   busy: boolean;
   confirmed: boolean;
@@ -102,7 +104,7 @@ export function updateNoticeSend(held: HeldSend, patch: Partial<Pick<HeldSend, '
   changed();
 }
 
-// #9417 gate r1s1/r2s1: the own-text panel (#9369) discards a notice through
+// #9417: the own-text panel (#9369) discards a notice through
 // the resume holder, so it must settle this holder too, by the exact operation
 // key the composer gave the attempt. A busy ticket is never retired here: the
 // composer's own Cancel refuses while a request is in flight, and so does the
@@ -114,6 +116,13 @@ export function noticeSendOwnTextState(userID: string, chapterID: string | null,
   if (!held || held.attempt?.operationKey !== operationKey) return null;
   return { busy: held.busy, outcomeUnknown: held.outcomeUnknown, confirmed: held.confirmed };
 }
+// Held Work restore (#11120): any held send for this account
+// and chapter, whichever notice it came from, will retire every active
+// notice draft of the chapter when it is consumed, so restore waits for it.
+export function noticeSendHeldForChapter(userID: string, chapterID: string | null): boolean {
+  return chapterID !== null && readPendingNoticeSend(`${userID}|${chapterID}`) !== null;
+}
+export { subscribe as subscribeNoticeSends };
 export function retireNoticeSendForOwnTextDiscard(userID: string, chapterID: string | null, operationKey: string | null): boolean {
   if (!operationKey || !chapterID) return true;
   const owner = `${userID}|${chapterID}`;

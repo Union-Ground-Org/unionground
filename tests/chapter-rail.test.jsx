@@ -71,7 +71,7 @@ describe("ChapterRail", () => {
     expect(screen.getAllByRole("article")).toHaveLength(20);
     expect(container.querySelector("article")).toHaveTextContent("Activity 21");
     expect(screen.queryByText("Activity 0")).not.toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: "Show all (22)" });
+    const toggle = screen.getByRole("button", { name: "Show 2 more (22 in all)" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     toggle.focus();
     fireEvent.click(toggle);
@@ -265,7 +265,7 @@ describe("ChapterRail", () => {
     expect(screen.getByRole("navigation", { name: "Campaigns" })).toHaveAttribute("data-collapsed", "true");
   });
 
-  it("ignores the retired last-state key and opens expanded only with the member's preference", () => {
+  it("ignores the retired last-state key and opens expanded only with the worker's preference", () => {
     window.localStorage.clear();
     window.localStorage.setItem("sg:member:member-1:chapter-rail:collapsed", "false");
     window.localStorage.setItem("sg:member:other:chapter-rail:expanded-by-default", "true");
@@ -307,7 +307,7 @@ describe("ChapterRail", () => {
     expect(screen.getByRole("searchbox", { name: "Filter campaigns" })).toHaveValue("");
   });
 
-  it("keeps a collapsed tooltip open across the pointer transfer from its chapter onto the popup [en/es]", () => {
+  it("keeps a collapsed tooltip open across the pointer transfer from its campaign onto the popup [en/es]", () => {
     for (const [lang, collapse, open, chapterName] of [
       ["en", "Collapse campaigns", /^Open Lakeside Library Workers\b/, "Lakeside Library Workers"],
       ["es", "Contraer campañas", /^Abrir Lakeside Library Workers\b/, "Lakeside Library Workers"],
@@ -412,7 +412,7 @@ describe("ChapterRail", () => {
     expect(tooltip).not.toHaveAttribute("data-visible");
   });
 
-  it("keeps an Escape-dismissed focused chapter hidden after the pointer visits another chapter", () => {
+  it("keeps an Escape-dismissed focused chapter hidden after the pointer visits another campaign", () => {
     vi.useFakeTimers();
     renderRail({ chapters: sampleChapters, selectedId: "ma-dmh", demo: true, memberId: null });
     fireEvent.click(screen.getByRole("button", { name: "Collapse campaigns" }));
@@ -431,7 +431,7 @@ describe("ChapterRail", () => {
     expect(dcfTooltip).not.toHaveAttribute("data-visible");
   });
 
-  it("returns the tooltip to the keyboard-focused chapter after the pointer leaves another chapter", () => {
+  it("returns the tooltip to the keyboard-focused chapter after the pointer leaves another campaign", () => {
     vi.useFakeTimers();
     renderRail({ chapters: sampleChapters, selectedId: "ma-dmh", demo: true, memberId: null });
     fireEvent.click(screen.getByRole("button", { name: "Collapse campaigns" }));
@@ -610,7 +610,7 @@ describe("ChapterRail", () => {
     }
   });
 
-  it("keeps the tooltip of a chapter the pointer still rests on after keyboard focus leaves the rail", () => {
+  it("keeps the tooltip of a campaign the pointer still rests on after keyboard focus leaves the rail", () => {
     vi.useFakeTimers();
     renderRail({ chapters: sampleChapters, selectedId: "ma-dmh", demo: true, memberId: null });
     fireEvent.click(screen.getByRole("button", { name: "Collapse campaigns" }));
@@ -701,7 +701,7 @@ describe("ChapterRail", () => {
     ]);
   });
 
-  it("clears a hidden filter before collapsing and derives the active-first stack from every chapter", () => {
+  it("clears a hidden filter before collapsing and derives the active-first stack from every campaign", () => {
     renderRail({ chapters: sampleChapters, selectedId: "ma-dcf", demo: true, memberId: null });
     const filter = screen.getByRole("searchbox", { name: "Filter campaigns" });
     fireEvent.change(filter, { target: { value: "DMH" } });
@@ -743,7 +743,7 @@ describe("ChapterRail", () => {
     expect(screen.getByRole("button", { name: "Unpin Lakeside Library Workers" })).toBeInTheDocument();
   });
 
-  it("deduplicates and restricts untrusted persisted demo pin IDs to current chapters", async () => {
+  it("deduplicates and restricts untrusted persisted demo pin IDs to current campaigns", async () => {
     window.sessionStorage.setItem(
       "sg:demo:chapter-rail:pins",
       JSON.stringify(["ma-dcf", "ma-dcf", "unknown", 4, "ma-dmh", "unknown"]),

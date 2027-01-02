@@ -2,8 +2,9 @@
 // ran at aal1 while the two-step challenge was up, failed and set the data
 // error; clearing the challenge then showed "Campaign data is unavailable" until
 // the post-challenge refresh committed.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { currentLegalVersions } from "../src/lib/legalInstruments.js";
 
 const stubs = vi.hoisted(() => ({
   loadShell: vi.fn(),
@@ -163,7 +164,8 @@ it("offers retry and sign-out when the post-enrollment member refresh fails", as
 const settle = () => act(async () => { for (let pass = 0; pass < 20; pass += 1) await Promise.resolve(); });
 
 it("goes from the challenge to loading to the app without the data-error screen", async () => {
-  window.history.replaceState({}, "", "/m");
+  window.history.replaceState({}, "", "/auth");
+  supabase.rpc.mockImplementation(async (name) => ({ data: name === "get_my_legal_acceptance_state" ? { versions: currentLegalVersions() } : null, error: null }));
   // The aal1 boot load is refused by the assurance boundary.
   stubs.loadShell.mockRejectedValue(Object.assign(new Error("permission denied"), { code: "42501" }));
   stubs.pendingCount.mockResolvedValue(0);
@@ -175,6 +177,7 @@ it("goes from the challenge to loading to the app without the data-error screen"
   const answer = await screen.findByRole("button", { name: "Answer the two-step check" });
   await settle();
   expect(stubs.loadShell).toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/auth");
 
   const before = stubs.loadShell.mock.calls.length;
   fireEvent.click(answer);
@@ -184,6 +187,7 @@ it("goes from the challenge to loading to the app without the data-error screen"
   // Between the challenge and the app: loading, never the error card.
   expect(screen.queryByRole("heading", { name: "Campaign data is unavailable" })).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("Loading Union Ground");
+  expect(window.location.pathname).toBe("/auth");
 
   await act(async () => {
     resolveRoute({ ...fallbackData, member: { ...fallbackData.member, id: session.user.id } });
@@ -191,6 +195,7 @@ it("goes from the challenge to loading to the app without the data-error screen"
   });
   expect(screen.queryByRole("heading", { name: "Campaign data is unavailable" })).toBeNull();
   expect(document.querySelector(".data-error")).toBeNull();
+  await waitFor(() => expect(window.location.pathname).toBe("/m"));
 });
 
 it("still shows the data-error screen when the refresh after the challenge fails", async () => {

@@ -11,6 +11,8 @@
 // alike (private.cw_resolve_source returns {ok:false} for both).
 
 import { isReadRefusal } from './readRefusal';
+import { positiveTaskNumber } from './taskDiscussions';
+import { compareCodeUnits, compareStamps } from './compareText';
 
 export type TaskMessage = { id: string; body: string; created_at: string; sender_id: string; recipient_id: string };
 
@@ -54,7 +56,7 @@ const memberIdPattern = /^[0-9a-f-]{36}$/i;
 // Any other failure (a read that errored, threw or timed out) is not a
 // refusal: a background refresh keeps what loaded. A permission error or a
 // refused session from any of the reads is a refusal too (isReadRefusal,
-// review P1-1 on #8798). Both carry the same
+// #8798). Both carry the same
 // message, so the screen still draws one unavailable state for a first load.
 export class TaskConversationRefused extends Error {
   constructor() { super(TASK_CONVERSATION_UNAVAILABLE); this.name = 'TaskConversationRefused'; }
@@ -75,7 +77,7 @@ function unavailable(): Error {
 export async function loadTaskConversation(
   source: TaskConversationSource | null,
   input: { taskID: string; messageID?: string; userID?: string; limit: number },
-): Promise<{ messages: TaskMessage[]; more: boolean; canReply: boolean }> {
+): Promise<{ messages: TaskMessage[]; more: boolean; canReply: boolean; taskNumber: number | null }> {
   const { taskID, messageID, userID, limit } = input;
   if (!source || !userID || !memberIdPattern.test(userID)) throw refused();
   let context: Awaited<ReturnType<TaskConversationSource['context']>>;
@@ -98,6 +100,12 @@ export async function loadTaskConversation(
   }
   const task = await source.task({ taskID });
   if (task.error) throw isReadRefusal(task.error) ? refused() : unavailable();
-  const canReply = canReplyToTask(task.data as TaskParticipants | null, userID);
-  return { messages: visible.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)), more, canReply };
+  const taskRow = task.data as (TaskParticipants & { task_number?: unknown }) | null;
+  const canReply = canReplyToTask(taskRow, userID);
+  return {
+    messages: visible.sort((a, b) => compareStamps(a.created_at, b.created_at) || compareCodeUnits(a.id, b.id)),
+    more,
+    canReply,
+    taskNumber: positiveTaskNumber(taskRow?.task_number),
+  };
 }

@@ -248,6 +248,29 @@ describe("private upload byte inspection", async () => {
     }
   });
 
+  // Ledger 738: quoted pipes are data, including a quoted sheet name.
+  it.each([
+    'SEARCH("|",Sheet2!A1)',
+    "'Pipe|Sheet'!A1+1",
+    'IF(A1="|",Sheet2!B1,0)',
+    'CONCAT("say ""|""",Sheet2!A1)',
+  ])("accepts a quoted pipe beside an ordinary sheet reference: %s", async (formula) => {
+    expect(await inspect(xlsx(formula), "sheet.xlsx", XLSX)).toMatchObject({ profile: "structure-only", mimeType: XLSX });
+  });
+
+  it.each([
+    "synthetic|'example'!A0",
+    "synthetic|'It''s a topic'!A0",
+    'synthetic|"example"!A0',
+    "synthetic|'unclosed!A0",
+  ])("still refuses real DDE separators around a quoted topic: %s", async (formula) => {
+    await expect(inspect(xlsx(formula), "sheet.xlsx", XLSX)).rejects.toThrow("private-file-archive-active-formula");
+  });
+
+  it("accepts a long pipe-only string without a DDE item separator", async () => {
+    expect(await inspect(xlsx(`LEN("${"|".repeat(32768)}")`), "sheet.xlsx", XLSX)).toMatchObject({ mimeType: XLSX });
+  });
+
   // Record #9500: the XLSX formula check must refuse every remote-call name the
   // CSV rule refuses, matched on the function name in any of the forms a
   // workbook stores it.

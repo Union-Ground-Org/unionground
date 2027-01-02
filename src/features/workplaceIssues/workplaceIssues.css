@@ -1,0 +1,40 @@
+/* The workplace issue tracker page. The list and the side
+   form share the sticky side layout (src/lib/stickySideLayout.js); colours
+   come from the theme tokens, never by eye. */
+.workplace-issues { container-type: inline-size; }
+.workplace-issues__layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 24px; align-items: start; }
+.workplace-issues__main, .workplace-issues__side { display: grid; gap: 14px; min-width: 0; }
+/* Everything in the list's card stands on the form's own inset; the line under
+   the chips still runs from edge to edge. */
+.workplace-issues__main { --workplace-issues-block: 16px; --workplace-issues-inline: 20px; padding: var(--workplace-issues-block) var(--workplace-issues-inline); }
+.workplace-issues__main > .workplace-issues__filters { margin: calc(-1 * var(--workplace-issues-block)) calc(-1 * var(--workplace-issues-inline)) 0; padding-inline: var(--workplace-issues-inline); }
+.workplace-issues__main > p { margin: 0; }
+.workplace-issues__worksite { max-width: 360px; }
+.workplace-issues__worksite select { width: 100%; padding: 10px 12px; }
+.workplace-issues__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.workplace-issues__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--ink); text-align: start; font: inherit; cursor: pointer; }
+.workplace-issues__row:hover { background: var(--muted); }
+.workplace-issues__row:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.workplace-issues__row-title { font-weight: 700; overflow-wrap: anywhere; }
+.workplace-issues__row-meta { grid-column: 1 / -1; color: var(--muted-foreground); font-size: 14px; }
+.workplace-issue-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.workplace-issue-detail__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.workplace-issue-detail__head h3 { margin: 0; overflow-wrap: anywhere; }
+.workplace-issue-detail__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.workplace-issue-detail__facts dt { font-weight: 700; }
+.workplace-issue-detail__facts dd { margin: 0; overflow-wrap: anywhere; }
+.workplace-issue-detail__text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.workplace-issue-detail__links { margin: 0; padding-inline-start: 18px; }
+.workplace-issue-detail__history ol { margin: 0; padding-inline-start: 18px; display: grid; gap: 8px; }
+.workplace-issue-detail__history p { margin: 0; }
+.workplace-issue-form__members { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.workplace-issue-form__members legend { font-weight: 700; padding: 0; }
+.workplace-issue-form__chosen, .workplace-issue-form__results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+@media (max-width: 900px) { .workplace-issues__main { --workplace-issues-block: 14px; --workplace-issues-inline: 16px; } }
+/* One column when the page itself is narrow, whatever stands beside it. */
+@container (max-width: 799px) { .workplace-issues__layout { grid-template-columns: minmax(0, 1fr); } }
+/* A fact goes under its name where the two no longer fit on one line. */
+@container (max-width: 479px) {
+  .workplace-issue-detail__facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .workplace-issue-detail__facts dd:not(:last-child) { margin-block-end: 8px; }
+}

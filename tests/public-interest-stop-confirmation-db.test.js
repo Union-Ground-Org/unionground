@@ -4,8 +4,8 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25, SINGLE-USE EMAIL CONFIRMATION). Only a live apply proves the
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921.
+// Only a live apply proves the
 // order of events: a request records a pending row and suppresses nothing; the
 // confirmation of that token writes the suppression, removes the address's
 // subscriptions and blocks a later public re-subscription; an expired token, an
@@ -115,6 +115,26 @@ live("public-interest stop confirmation (live)", () => {
       );
       expect(rows[0].result).toEqual({ accepted: true });
       expect((await state(client, KNOWN)).subscriptions).toBe(0);
+    });
+  });
+
+  // REQ-UG-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520,
+  // 20261206104200): the submission's language is read from the registry. An
+  // unlisted language gets the same answer and stores nothing; once the
+  // registry lists it (a stub row, rolled back with the case), it is stored.
+  it("takes the submission language from the language registry", async () => {
+    await withCase(async (client) => {
+      const submit = async (seed) => (await client.query(
+        "select public.submit_public_interest($1, 'Proof', 'chapter_updates', 'fr', 'public-landing', '', $2, $3) as result",
+        [UNKNOWN, hex(`network:${seed}`), hex(`email-interest:${seed}`)],
+      )).rows[0].result;
+      expect(await submit("unlisted-language")).toEqual({ accepted: true });
+      expect((await state(client, UNKNOWN)).subscriptions).toBe(0);
+      await asRole(client, "postgres");
+      await client.query("insert into private.languages (code, position) values ('fr', 3)");
+      await asRole(client, "service_role");
+      expect(await submit("listed-language")).toEqual({ accepted: true });
+      expect((await state(client, UNKNOWN)).subscriptions).toBe(1);
     });
   });
 

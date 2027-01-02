@@ -6,28 +6,47 @@ import { resolveTheme } from '../theme/tokens';
 import { rankWhatMattersNow } from '../lib/whatMattersShared';
 import type { MemberDashboard } from '../models/member';
 import type { MemberPulse } from '../services/memberPulse';
+import type { loadPulseHistory } from '../services/pulseHistory';
 import type { PulseCard } from '../lib/pulseCatalog';
+import { pulseHistoryWindow } from '../lib/pulseHistory';
 import { READ_DEADLINE_MS } from '../lib/readDeadline';
 import { memberStatisticsCards } from '../lib/memberPulse';
 
-const runtime = vi.hoisted(() => ({
+const runtime = vi.hoisted(() => ({ unfocused: false,
   appState: 'active', appStateListeners: new Set<(state: string) => void>(),
   app: { mode: 'authenticated', session: { user: { id: '10000000-0000-4000-8000-000000000001' } }, organizationID: 'org-a', dashboard: null as MemberDashboard | null, sessionRestricted: false, refresh: vi.fn(), error: null as string | null },
-  load: vi.fn(), history: vi.fn(), preference: vi.fn(), save: vi.fn(), push: vi.fn(), version: 0, listener: () => {}, refreshPoll: vi.fn(), pollChannel: null as string | null,
+  load: vi.fn(), history: vi.fn<typeof loadPulseHistory>(), preference: vi.fn(), save: vi.fn(), push: vi.fn(), version: 0, listener: () => {}, refreshPoll: vi.fn(), pollChannel: null as string | null,
   fontScale: 1,
+  savedCharts: null as null | { id: string; pinned: boolean }[],
+  chapterTerm: undefined as string | undefined,
+  layoutRpc: vi.fn(), activityRpc: vi.fn(), pollRpc: vi.fn(),
   announce: vi.fn(),
-  poll: { question: 'Meeting night', options: [{ label: 'Tuesday', votes: 14 as number | null }], mine: null as number | null },
+  poll: { question: 'Meeting night', options: [{ label: 'Tuesday', votes: 14 as number | null }, { label: 'Thursday', votes: 9 as number | null }], mine: null as number | null },
 }));
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../services/memberPulse', () => ({ loadMemberPulse: runtime.load }));
+vi.mock('../services/memberSwitches', () => ({
+  useMemberChapterLabel: (active: boolean) => active ? runtime.chapterTerm : undefined,
+}));
 vi.mock('../services/pulseHistory', () => ({ loadPulseHistory: runtime.history }));
-vi.mock('./SavedPulseCharts', () => ({ SavedChartSlot: () => null, useSavedPulseChartCount: () => 0 }));
+vi.mock('../services/supabase', () => ({ createCapturedSessionRpcClient: () => ({
+  rpc: (name: string, args: Record<string, unknown>) => name === 'get_pulse_weekly_activity'
+    ? { abortSignal: () => runtime.activityRpc(args) } : name === 'get_pulse_meeting_poll'
+      ? { abortSignal: () => runtime.pollRpc() } : runtime.layoutRpc(name, args),
+}) }));
+vi.mock('./SavedPulseCharts', () => ({
+  SavedChartSlot: ({ customize }: { customize?: { open: boolean; render: (action: null) => ReactNode } }) =>
+    customize?.open ? createElement('div', { role: 'dialog' }, customize.render(null)) : null,
+  useSavedPulseChartCount: () => 0, useSavedPulseChartWritePending: () => undefined,
+  useSavedPulseCharts: () => runtime.savedCharts, useSavedPulseChartsStatus: () => 'ready',
+}));
 vi.mock('../services/pulseOpeningPreference', () => ({ loadPulseOpening: runtime.preference, savePulseOpening: runtime.save }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => runtime.app }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => resolveTheme('union-ground') }));
 vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabContentInset: () => 24 }));
 vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => true }));
 vi.mock('../lib/announce', () => ({ useAccessibilityAnnouncementQueue: () => runtime.announce }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }: { children?: unknown }) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('../data/useChannels', () => ({ useChannelStore: () => ({
   subscribe: (listener: () => void) => { runtime.listener = listener; return () => {}; }, getVersion: () => runtime.version,
   poll: () => runtime.poll, status: () => 'ready', refresh: runtime.refreshPoll,
@@ -35,7 +54,7 @@ vi.mock('../data/useChannels', () => ({ useChannelStore: () => ({
 }) }));
 vi.mock('expo-router', async () => {
   const react = await import('react');
-  return { useRouter: () => ({ push: runtime.push }), useFocusEffect: (callback: () => (() => void) | void) => react.useEffect(callback, [callback]) };
+  return { useRouter: () => ({ push: runtime.push }), useFocusEffect: (callback: () => (() => void) | void) => react.useEffect(() => (runtime.unfocused ? undefined : callback()), [callback]) };
 });
 vi.mock('react-native', async () => {
   const { createElement: h } = await import('react');
@@ -44,6 +63,7 @@ vi.mock('react-native', async () => {
   return { AppState, View: text, Text: text, ScrollView: text,
     Modal: ({ visible, children }: { visible: boolean; children?: ReactNode }) => visible ? h('div', { role: 'dialog' }, children) : null,
     Pressable: ({ children, onPress, accessibilityLabel, accessibilityRole, accessibilityState, disabled }: { children?: ReactNode; onPress?: () => void; accessibilityLabel?: string; accessibilityRole?: string; accessibilityState?: { checked?: boolean }; disabled?: boolean }) => h('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel, ...(accessibilityRole === 'radio' ? { role: 'radio', 'aria-checked': accessibilityState?.checked } : {}) }, children),
+    Platform: { OS: 'ios' },
     StyleSheet: { create: <T,>(value: T) => value, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: runtime.fontScale ?? 1 }),
   };
 });
@@ -54,9 +74,10 @@ vi.mock('react-native-svg', async () => {
 vi.mock('../components/ui', async () => {
   const { createElement: h } = await import('react');
   const text = ({ children }: { children?: ReactNode }) => h('div', null, children);
-  return { Body: text, Heading: text, Card: text, Screen: text,
-    Button: ({ label, onPress, disabled, variant = 'primary' }: { label: string; onPress: () => void; disabled?: boolean; variant?: string }) => h('button', { onClick: onPress, disabled, 'data-variant': variant }, label),
-    StateMessage: ({ title, body, action }: { title: string; body: string; action?: ReactNode }) => h('div', null, title, body, action),
+  return { Body: text, Heading: text, Card: text, Screen: ({ children, onRefresh }: { children?: ReactNode; onRefresh?: () => void }) =>
+      h('div', null, onRefresh ? h('button', { onClick: onRefresh }, 'Pull to refresh') : null, children),
+    Button: ({ label, onPress, disabled, variant = 'primary', accessibilityLabel }: { label: string; onPress: () => void; disabled?: boolean; variant?: string; accessibilityLabel?: string }) => h('button', { onClick: onPress, disabled, 'data-variant': variant, 'aria-label': accessibilityLabel }, label),
+    StateMessage: ({ title, body, action, loading }: { title: string; body: string; action?: ReactNode; loading?: boolean }) => h('div', loading ? { 'data-loading': 'true' } : null, title, body, action),
   };
 });
 // This week's gold and quiet actions (#8926); the spring is PressableScale's own test.
@@ -78,10 +99,15 @@ vi.mock('./guideLayers/guideLayersData', () => ({ recordFeatureMark: vi.fn(async
 
 let root: Root, host: HTMLDivElement;
 const now = new Date('2026-11-01T18:40:00-05:00');
+const weeklyHistory = {
+  locked: false, privacyFloor: 25, since: '2026-11-02', complete: false,
+  series: [{ level: 'chapter', measure: 'meeting_checkins', direction: 'up',
+    points: [{ week: '2026-11-02', value: 27, recorded: true }] }],
+};
 const cases = [{ id: 'c1', reference: 'GR-1', status: 'active', step: 'Step 2', deadline: '2026-11-02' }];
-function card(id: string, number: string, category: PulseCard['category']): PulseCard { return { id, number, title: `${id} figures`, category, period: 'Today', countedFrom: 'Authorized records.', notCounted: 'Other organizations excluded.', rows: [{ label: 'Recorded', value: 12 }] }; }
+function card(id: string, category: PulseCard['category']): PulseCard { return { id, title: `${id} figures`, category, period: 'Today', countedFrom: 'Authorized records.', notCounted: 'Other organizations excluded.', rows: [{ label: 'Recorded', value: 12 }, { label: 'Pending', value: 3 }] }; }
 function result(overrides: Partial<MemberPulse> = {}): MemberPulse {
-  return { updatedAt: now, cards: [card('actions', '01', 'chapter'), card('meetings', '02', 'meetings'), card('week', '03', 'chapter'), card('outcomes', '04', 'cases')],
+  return { updatedAt: now, cards: [card('actions', 'chapter'), card('meetings', 'meetings'), card('week', 'chapter'), card('outcomes', 'cases')],
     next: rankWhatMattersNow({ cases, ballots: [], events: [], now }), nextAvailable: true, statisticsLocked: false,
     surveys: ['Scheduling'], notice: { title: 'Recorded notice', unread: 1, limited: false }, ...overrides };
 }
@@ -92,21 +118,94 @@ async function click(label: string) {
   expect(button, label).toBeTruthy(); await act(async () => { button!.click(); });
 }
 beforeEach(() => {
-  runtime.appState = 'active';
+  runtime.appState = 'active'; runtime.savedCharts = null;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   runtime.app.mode = 'authenticated'; runtime.app.session = { user: { id: '10000000-0000-4000-8000-000000000001' } }; runtime.app.organizationID = 'org-a'; runtime.app.error = null; runtime.app.sessionRestricted = false;
   runtime.app.dashboard = { member: { id: runtime.app.session.user.id, firstName: 'Fictional', fullName: 'Fictional Worker', initials: 'FM', roleLine: 'Worker', memberSince: null, chapterID: 'test-chapter', language: 'en' }, cases: [], notifications: [], conversations: [], weeklyActions: [] };
-  runtime.load.mockReset().mockResolvedValue(result()); runtime.history.mockReset().mockResolvedValue([]); runtime.preference.mockReset().mockResolvedValue({ opening: 'week', setupComplete: false });
+  runtime.load.mockReset().mockResolvedValue(result()); runtime.history.mockReset().mockResolvedValue({ cards: [], canLoadOlder: false }); runtime.preference.mockReset().mockResolvedValue({ opening: 'week', setupComplete: false });
   runtime.save.mockReset().mockImplementation(async (_user: string, opening: string) => ({ opening, setupComplete: true }));
   runtime.announce.mockClear();
+  runtime.layoutRpc.mockReset().mockResolvedValue({ data: { customized: false, options: [], entries: [] }, error: null });
+  runtime.activityRpc.mockReset(); runtime.pollRpc.mockReset();
   runtime.push.mockReset(); runtime.app.refresh.mockReset(); runtime.refreshPoll.mockReset(); runtime.version = 0;
-  runtime.pollChannel = null; runtime.fontScale = 1;
-  runtime.poll = { question: 'Meeting night', options: [{ label: 'Tuesday', votes: 14 }], mine: null };
+  runtime.pollChannel = null; runtime.fontScale = 1; runtime.chapterTerm = undefined;
+  runtime.poll = { question: 'Meeting night', options: [{ label: 'Tuesday', votes: 14 }, { label: 'Thursday', votes: 9 }], mine: null };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); expect(runtime.appStateListeners.size).toBe(0); if (vi.isFakeTimers()) expect(vi.getTimerCount()).toBe(0); vi.useRealTimers(); });
 
 describe('native worker Pulse catalogue', () => {
+  it('keeps Open campaign poll on the ready-made Meeting night poll that replaces the fixed poll', async () => {
+    const key = 'ready:meeting-night-poll';
+    runtime.layoutRpc.mockImplementation(async (name: string) => name === 'get_pulse_layout'
+      ? { data: { customized: false, options: ['fixed:poll', key], entries: [] }, error: null }
+      : { data: null, error: null });
+    runtime.pollRpc.mockResolvedValue({ data: { state: 'missing' }, error: null });
+    await render();
+    expect(host.textContent).toContain('Open campaign poll');
+    await click('Customize your Pulse');
+    await click('Add Meeting night poll to your Pulse');
+    expect(runtime.pollRpc).toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="Meeting night. Expand chart"]')).toBeNull();
+    expect(host.textContent).toContain('Meeting night poll');
+    await click('Open campaign poll'); expect(runtime.push).toHaveBeenCalledWith('/messages');
+  });
+  // #13551 item 3b (#12165).
+  it('keeps the poll card and Open campaign poll on a customized Pulse while the vote hides its results', async () => {
+    runtime.poll = { question: 'Meeting night', options: [{ label: 'Tuesday', votes: null }, { label: 'Thursday', votes: null }], mine: null };
+    runtime.layoutRpc.mockImplementation(async (name: string) => name === 'get_pulse_layout'
+      ? { data: { customized: true, options: ['fixed:week', 'fixed:poll'], entries: [{ key: 'fixed:week', pinned: false }, { key: 'fixed:poll', pinned: false }] }, error: null }
+      : { data: null, error: null });
+    await render();
+    expect(host.textContent).toContain('Results are not published for this poll yet.');
+    await click('Open campaign poll'); expect(runtime.push).toHaveBeenCalledWith('/messages');
+  });
+  it('adds, pins and removes the worker’s server-authorized Weekly activity card', async () => {
+    const key = 'ready:weekly-activity';
+    runtime.layoutRpc.mockImplementation(async (name: string) => name === 'get_pulse_layout'
+      ? { data: { customized: false, options: ['fixed:week', key], entries: [] }, error: null }
+      : { data: null, error: null });
+    runtime.activityRpc.mockResolvedValue({ data: { state: 'ready', chapterId: 'test-chapter', weekStart: '2026-10-26', granularity: 'week', total: 32 }, error: null });
+    await render();
+    expect(runtime.activityRpc).not.toHaveBeenCalled();
+    await click('Customize your Pulse');
+    await click('Add Weekly activity to your Pulse');
+    expect(runtime.activityRpc).toHaveBeenCalledWith({ p_chapter_id: 'test-chapter', p_hat: 'member' });
+    await click('Pin Weekly activity above This week');
+    expect(host.textContent?.indexOf('Weekly activity')).toBeLessThan(host.textContent!.lastIndexOf('This week'));
+    await click('Take Weekly activity off your Pulse');
+    await click('Put Weekly activity back');
+    expect(runtime.layoutRpc).toHaveBeenLastCalledWith('save_pulse_layout', expect.objectContaining({
+      p_entries: [{ key: 'fixed:week', pinned: false }, { key, pinned: true }],
+    }));
+  });
+
+  it('uses Spanish for the worker Pulse update and weekly history', async () => {
+    runtime.history.mockResolvedValue(pulseHistoryWindow(weeklyHistory));
+    await render();
+    expect(host.textContent).toContain('Meeting check-ins by week');
+    runtime.app.dashboard!.member.language = 'es';
+    await render();
+    expect(runtime.history).toHaveBeenCalledTimes(1);
+    expect.soft(host.textContent).toContain('Actualizado:');
+    expect.soft(host.textContent).toContain('Asistencia a reuniones por semana');
+    expect.soft(host.textContent).toContain('Desde la semana del 2 nov');
+    expect.soft(host.textContent).toContain('Subió respecto a la semana anterior.');
+  });
+
+  // #12782 (audit android-coordinator-020): until the screen is focused and its
+  // read starts, the Pulse said nothing at all under its title.
+  it('says the worker Pulse is loading, never a blank page, before its read starts', async () => {
+    runtime.unfocused = true;
+    try {
+      await render();
+      expect(runtime.load).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('Loading your figures');
+      // #12805 (ios-coordinator-198): the shared loading form with skeleton cards, not a bare line.
+      expect(host.querySelector('[data-loading="true"]')?.textContent).toContain('Your charts appear here once the figures arrive.');
+    } finally { runtime.unfocused = false; }
+  });
+
   it('offers Retry Pulse after an unanswered read, ignores its late reply, and recovers', async () => {
     vi.useFakeTimers();
     const late = deferred<MemberPulse>();
@@ -143,24 +242,88 @@ describe('native worker Pulse catalogue', () => {
     expect(host.textContent?.includes('1 unread notice')).toBe(unread);
   });
   it('shows stored weekly trends for the worker hat and a failed history read as unverified', async () => {
-    runtime.history.mockResolvedValue([{ id: 'history-chapter-meeting_checkins', number: 'W1', title: 'Meeting check-ins by week', category: 'meetings', period: 'Since the week of Nov 2 · ET', countedFrom: 'stored weeks.', notCounted: 'Drafts excluded.', rows: [{ label: 'Nov 2', value: 27 }], message: 'Up from the week before.' }]);
+    runtime.history.mockResolvedValue(pulseHistoryWindow(weeklyHistory));
     await render();
-    expect(runtime.history).toHaveBeenCalledWith(runtime.app.session, 'member');
+    expect(runtime.history.mock.lastCall?.slice(0, 3)).toEqual([runtime.app.session, 'member', 12]);
+    expect(runtime.history.mock.lastCall?.[3]).toBeInstanceOf(AbortSignal);
     expect(host.textContent).toContain('Meeting check-ins by week'); expect(host.textContent).toContain('Up from the week before.');
-    runtime.history.mockRejectedValue(new Error('offline')); await click('Refresh Pulse');
+    runtime.history.mockRejectedValue(new Error('offline')); await click('Pull to refresh');
     expect(host.textContent).toContain('Weekly history didn’t load'); expect(host.textContent).not.toContain('Meeting check-ins by week');
   });
-  it('keeps the live Pulse action before the optional feature guide', async () => {
-    // BUG-UG-NATIVE-FEATURE-GUIDE-MARKS-AND-PULSE-20261102.
+  it.each<['en' | 'es', string, string, string]>([
+    ['en', 'Meetings', 'Load older weeks', 'Dec 29, 2025'],
+    ['es', 'Reuniones', 'Cargar semanas anteriores', '29 dic 2025'],
+  ])('opens older meetings from a fresh authorized window and labels the year in %s', async (language, meetings, older, date) => {
+    runtime.app.dashboard!.member.language = language;
+    const points = [{ week: '2025-12-29', value: 27, recorded: true }, ...weeklyHistory.series[0]!.points];
+    runtime.history.mockResolvedValueOnce(pulseHistoryWindow({ ...weeklyHistory, canLoadOlder: true }))
+      .mockResolvedValueOnce(pulseHistoryWindow({
+        ...weeklyHistory, since: '2025-12-29', canLoadOlder: false,
+        series: [{ ...weeklyHistory.series[0], points }],
+      }));
     await render();
-    expect(host.querySelector('[data-feature-guide]')?.getAttribute('data-feature-guide')).toBe('pulse');
-    const action = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Review issue')!;
-    expect(action.compareDocumentPosition(host.querySelector('[data-feature-guide]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await click(meetings);
+    await click(older);
+    expect(runtime.history.mock.lastCall?.slice(0, 3)).toEqual([runtime.app.session, 'member', 24]);
+    expect(runtime.history.mock.lastCall?.[3]).toBeInstanceOf(AbortSignal);
+    expect(host.textContent).toContain(date);
+    expect(host.textContent).not.toContain(older);
+  });
+  // #13699: a member who pinned the weekly history card had no Load
+  // older weeks anywhere, and while older weeks loaded the card and its busy
+  // button vanished. The button rides the first history card drawn, pinned or
+  // not, and the card stays while the older weeks load.
+  it('keeps Load older weeks on a pinned history card, and the card while older weeks load', async () => {
+    const key = 'fixed:history-chapter-meeting_checkins';
+    runtime.layoutRpc.mockImplementation(async (name: string) => name === 'get_pulse_layout'
+      ? { data: { customized: true, options: ['fixed:week', key], entries: [{ key, pinned: true }, { key: 'fixed:week', pinned: false }] }, error: null }
+      : { data: null, error: null });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    runtime.history.mockResolvedValueOnce(pulseHistoryWindow({ ...weeklyHistory, canLoadOlder: true }))
+      .mockImplementationOnce(async () => { await held; return pulseHistoryWindow({ ...weeklyHistory, canLoadOlder: false }); });
+    await render();
+    expect(host.textContent).toContain('Pinned on your Pulse');
+    expect(host.textContent?.indexOf('Meeting check-ins by week')).toBeLessThan(host.textContent!.lastIndexOf('This week'));
+    await click('Load older weeks');
+    expect(runtime.history.mock.lastCall?.slice(0, 3)).toEqual([runtime.app.session, 'member', 24]);
+    expect(host.textContent).toContain('Meeting check-ins by week');
+    expect(host.textContent).toContain('Load older weeks');
+    await act(async () => { release(); await held; });
+    expect(host.textContent).toContain('Meeting check-ins by week');
+    expect(host.textContent).not.toContain('Load older weeks');
+  });
+  // Tooling ledger 1500 (a) (#13699): on a customised Pulse a history card
+  // whose recent weeks are all withheld has no rows and was dropped, so Load
+  // older weeks had no card to sit in. It stays, with its message, while older
+  // weeks can be loaded.
+  it('keeps a history card whose recent weeks are all withheld as the home of Load older weeks', async () => {
+    const key = 'fixed:history-chapter-meeting_checkins';
+    runtime.layoutRpc.mockImplementation(async (name: string) => name === 'get_pulse_layout'
+      ? { data: { customized: true, options: ['fixed:week', key], entries: [{ key: 'fixed:week', pinned: false }, { key, pinned: false }] }, error: null }
+      : { data: null, error: null });
+    const withheld = { ...weeklyHistory, canLoadOlder: true, series: [{ ...weeklyHistory.series[0], points: [{ week: '2026-11-02', value: 0, withheld: true }] }] };
+    runtime.history.mockResolvedValueOnce(pulseHistoryWindow(withheld)).mockResolvedValueOnce(pulseHistoryWindow({ ...weeklyHistory, canLoadOlder: false }));
+    await render();
+    expect(host.textContent).toContain('Meeting check-ins by week');
+    expect(host.textContent).toContain('1 week was withheld');
+    await click('Load older weeks');
+    expect(runtime.history.mock.lastCall?.slice(0, 3)).toEqual([runtime.app.session, 'member', 24]);
+    expect(host.textContent).toContain('Up from the week before.');
+    expect(host.textContent).not.toContain('Load older weeks');
+  });
+  it('places the optional Pulse guide before the charts', async () => {
+    await render();
+    const guide = host.querySelector('[data-feature-guide="pulse"]');
+    const firstChart = host.querySelector('[aria-label="actions figures. Expand chart"]');
+    expect(guide).toBeTruthy();
+    expect(firstChart).toBeTruthy();
+    expect(guide!.compareDocumentPosition(firstChart!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('uses the Home action, five expandable cards, filters, live poll and authorized links', async () => {
     await render();
-    expect(host.textContent).toContain('Updated 6:40 PM ET'); expect(host.textContent).toContain('GR-1');
+    expect(host.textContent).toContain('Updated Nov 1, 2026, 6:40 PM EST'); expect(host.textContent).toContain('GR-1');
     // #8926: the most urgent item takes the screen's one gold action; every other action is secondary.
     const gold = host.querySelectorAll('[data-testid="pulse-week-gold-action"]');
     expect(gold).toHaveLength(1); expect(gold[0]!.textContent).toBe('Review issue');
@@ -172,18 +335,22 @@ describe('native worker Pulse catalogue', () => {
     await click('See all 3'); expect(host.querySelector('[aria-label="Show fewer"]')?.getAttribute('aria-expanded')).toBe('true');
     await click('Open surveys'); expect(runtime.push).toHaveBeenCalledWith('/feature/voting');
     await click('Open notices'); expect(runtime.push).toHaveBeenCalledWith('/messages');
+    const pollCard = host.querySelector('[aria-label="Meeting night. Expand chart"]');
+    expect(pollCard?.nextElementSibling?.textContent).toBe('Open campaign poll');
     await click('Open campaign poll'); expect(runtime.push).toHaveBeenCalledWith('/messages');
     runtime.pollChannel = 'test-poll'; await render(); await click('Open campaign poll'); expect(runtime.push).toHaveBeenCalledWith('/channel/test-poll');
-    await click('01. actions figures. Expand chart'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Other organizations excluded.');
+    await click('actions figures. Expand chart'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Other organizations excluded.');
     await click('Table view'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Recorded12');
     await click('Chart view'); await click('Close chart');
     expect(Array.from(host.querySelectorAll('[role="radio"]')).map((pill) => pill.textContent)).toEqual(['All', 'Campaign', 'Issues', 'Meetings', 'Voice']);
     await click('Issues'); expect(host.textContent).toContain('outcomes figures'); expect(host.textContent).not.toContain('actions figures');
     expect(host.querySelector('[aria-label="Issues"]')?.getAttribute('aria-checked')).toBe('true');
-    // Voice holds the campaign poll and nothing else.
+    expect(host.textContent).not.toContain('Open campaign poll');
+    // Voice holds the campaign poll and its action.
     await click('Voice'); expect(host.textContent).toContain('Meeting night'); expect(host.textContent).not.toContain('actions figures'); expect(host.textContent).not.toContain('outcomes figures');
+    expect(host.textContent).toContain('Open campaign poll');
     await click('All'); expect(host.textContent).toContain('Meeting night'); expect(host.textContent).not.toContain('Your charts');
-    await click('Refresh Pulse'); expect(runtime.app.refresh).toHaveBeenCalledWith('user-refresh'); expect(runtime.refreshPoll).toHaveBeenCalled();
+    await click('Pull to refresh'); expect(runtime.app.refresh).toHaveBeenCalledWith('user-refresh'); expect(runtime.refreshPoll).toHaveBeenCalled();
   });
   it('counts See all from the week\'s items and keeps a lone item\'s action in reach', async () => {
     // Headline only: no See all, nothing folded away.
@@ -192,23 +359,66 @@ describe('native worker Pulse catalogue', () => {
     // A headline that is a survey is counted once, among the surveys: two surveys and the notices make See all 3.
     const surveys = [{ id: 's1', title: 'Seasonal check-in', closesAt: null, answered: false }, { id: 's2', title: 'Overtime', closesAt: null, answered: false }];
     runtime.load.mockResolvedValue(result({ next: rankWhatMattersNow({ cases: [], ballots: [], events: [], surveys, notices: [], now }), surveys: ['Seasonal check-in', 'Overtime'], notice: { title: 'Crew meeting moved', unread: 2, limited: true } }));
-    await click('Refresh Pulse');
-    expect(host.textContent).toContain('2 surveys to answer · Seasonal check-in'); expect(host.textContent).toContain('2 unread notices among your latest twenty · Crew meeting moved');
+    await click('Pull to refresh');
+    expect(host.textContent).toContain('2 surveys to answer · Seasonal check-in'); expect(host.textContent).toContain('At least 2 unread notices · Crew meeting moved');
     await click('See all 3'); await click('Open notices'); expect(runtime.push).toHaveBeenCalledWith('/messages');
     await click('Show fewer'); expect(host.textContent).not.toContain('Open notices');
     // Only a survey and no headline action: its action stays on the card.
-    runtime.load.mockResolvedValue(result({ next: null, nextAvailable: false, surveys: ['Overtime'], notice: null })); await click('Refresh Pulse');
+    runtime.load.mockResolvedValue(result({ next: null, nextAvailable: false, surveys: ['Overtime'], notice: null })); await click('Pull to refresh');
     expect(host.textContent).not.toContain('See all'); expect(host.querySelectorAll('[data-testid="pulse-week-gold-action"]')).toHaveLength(0);
     await click('Open surveys'); expect(runtime.push).toHaveBeenLastCalledWith('/feature/voting');
   });
+  // Tooling ledger 1496 (#13685): an unpinned saved chart that the
+  // Chapter filter hides does not keep the shared frame off the header.
+  it('shows the shared frame once under a category filter that hides an unpinned saved chart', async () => {
+    runtime.savedCharts = [{ id: 'saved-loose', pinned: false }];
+    await render();
+    await click('Campaign');
+    const leaves = (text: string) => Array.from(host.querySelectorAll('*')).filter((element) => element.children.length === 0 && element.textContent === text);
+    expect(leaves('Today')).toHaveLength(1);
+    const card = host.querySelector('[aria-label="actions figures. Expand chart"]');
+    expect(card?.textContent).not.toContain('Today');
+  });
+
+  it('uses the configured campaign term in the intro, filter, and poll action', async () => {
+    runtime.chapterTerm = 'Shop';
+    runtime.poll.question = 'Campaign meeting night';
+    runtime.pollChannel = 'test-poll';
+    await render();
+    expect(host.textContent).toContain('Your shop and your own participation');
+    expect(host.querySelector('[role="radio"][aria-label="Shop"]')?.textContent).toBe('Shop');
+    await click('Shop');
+    expect(host.querySelector('[aria-label="Shop"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(host.textContent).toContain('actions figures');
+    expect(host.textContent).not.toContain('outcomes figures');
+    await click('Voice');
+    expect(host.textContent).toContain('Campaign meeting night');
+    await click('Open shop poll');
+    expect(runtime.push).toHaveBeenCalledWith('/channel/test-poll');
+  });
+
+  it('reverts to default campaign wording when the current session becomes restricted', async () => {
+    runtime.chapterTerm = 'Shop';
+    await render();
+    expect(host.textContent).toContain('Your shop and your own participation');
+    runtime.app.sessionRestricted = true;
+    await render();
+    expect(host.textContent).toContain('Your campaign and your own participation');
+    expect(host.querySelector('[role="radio"][aria-label="Campaign"]')?.textContent).toBe('Campaign');
+    expect(host.textContent).toContain('Open campaign poll');
+    expect(host.querySelector('[aria-label="Shop"]')).toBeNull();
+    expect(host.textContent).not.toContain('Open shop poll');
+  });
+
   it('reads the worker Pulse in Spanish from the native catalogue', async () => {
+    runtime.chapterTerm = 'Shop';
     runtime.app.dashboard = { ...runtime.app.dashboard!, member: { ...runtime.app.dashboard!.member, language: 'es' } };
     await render();
     expect(runtime.load.mock.calls[0]![3]).toBe('es');
     expect(Array.from(host.querySelectorAll('[role="radio"]')).map((pill) => pill.textContent)).toEqual(['Todo', 'Campaña', 'Asuntos', 'Reuniones', 'Voz']);
-    expect(host.textContent).toContain('Esta semana'); expect(host.textContent).toContain('Ver los 3'); expect(host.textContent).toContain('toca para ampliar ›');
-    expect(host.textContent).toContain('1 encuesta por responder · Scheduling'); expect(host.textContent).toContain('Actualizar Pulso');
-    await click('01. actions figures. Ampliar gráfico'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Lo que esto no cuenta');
+    expect(host.textContent).toContain('Esta semana'); expect(host.textContent).toContain('Ver los 3'); expect(host.textContent).toContain('Toca para ampliar ›');
+    expect(host.textContent).toContain('1 encuesta por responder · Scheduling'); expect(host.textContent).toContain('Abrir encuesta de la campaña');
+    await click('actions figures. Ampliar gráfico'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Lo que esto no cuenta');
   });
   it('opens charts first on each mount while keeping This week reachable', async () => {
     runtime.preference.mockResolvedValue({ opening: 'charts', setupComplete: true }); await render();
@@ -216,13 +426,13 @@ describe('native worker Pulse catalogue', () => {
     await click('Show This week'); expect(host.textContent).toContain('GR-1'); await click('Hide This week'); expect(host.textContent).not.toContain('GR-1');
   });
   it('withdraws hidden poll totals from an already open expand sheet', async () => {
-    await render(); await click('05. Meeting night. Expand chart'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Tuesday14');
+    await render(); await click('Meeting night. Expand chart'); expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Tuesday14');
     await act(async () => { runtime.poll.options[0]!.votes = null; runtime.version++; runtime.listener(); });
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('not published');
     expect(host.querySelector('[role="dialog"]')?.textContent).not.toContain('Tuesday14');
   });
   it('makes Your charts conditional on actual supplied saved charts', async () => {
-    const saved = card('saved', '06', 'chapter'); await render(createElement(MemberPulseScreen, { customCards: [saved] }));
+    const saved = card('saved', 'chapter'); await render(createElement(MemberPulseScreen, { customCards: [saved] }));
     await click('Your charts'); expect(host.textContent).toContain('saved figures'); expect(host.textContent).not.toContain('actions figures');
   });
   it('retries failures and never calls an unverified next action caught up', async () => {
@@ -243,10 +453,14 @@ describe('native worker Pulse catalogue', () => {
     runtime.app.mode = 'authenticated'; runtime.preference.mockRejectedValueOnce(new Error('storage')); await render();
     expect(host.textContent).toContain('Opening choice unavailable'); await click('Retry opening choice');
   });
+  it('reads nothing before the session settles', async () => {
+    runtime.app.mode = 'booting'; await render(); expect(runtime.load).not.toHaveBeenCalled();
+    runtime.app.mode = 'authenticated'; await render(); expect(runtime.load).toHaveBeenCalledTimes(1);
+  });
   it('keeps Pulse and an open chart through a conversation poll, and reloads when its own records change', async () => {
     // BUG-UG-MEMBER-PULSE-RESETS-ON-CONVERSATION-POLL-20261102
     await render(); expect(runtime.load).toHaveBeenCalledTimes(1);
-    await click('01. actions figures. Expand chart');
+    await click('actions figures. Expand chart');
     const polled = { ...runtime.app.dashboard!, conversations: [] };
     runtime.app.dashboard = polled; await render();
     runtime.app.dashboard = { ...polled, conversations: [] }; await render();
@@ -273,16 +487,16 @@ describe('card 01 as the Pulse design\'s Mock A draws it (#8926)', () => {
     const theme = resolveTheme('union-ground');
     runtime.load.mockResolvedValue(result({ cards: memberStatisticsCards(statistics, 'open') }));
     await render();
-    const card = host.querySelector('[aria-label="01. Workers taking action. 148 in October. Expand chart"]');
+    const card = host.querySelector('[aria-label="Workers taking action. 148 in October. Expand chart"]');
     expect(card).toBeTruthy();
-    for (const words of ['Workers taking action', 'actions by month · 12 months', '148', 'October', 'actions', 'this month', 'tap to expand ›']) expect(card!.textContent).toContain(words);
+    for (const words of ['Workers taking action', 'actions by month · 12 months', '148', 'October', 'actions', 'this month', 'Tap to expand ›']) expect(card!.textContent).toContain(words);
     // The floor the server returned (25 here), never a fixed number.
     expect(card!.textContent).toContain('Published only when every month counts at least 25 people.');
     const columns = Array.from(card!.querySelectorAll('[data-column]')).map((column) => column.getAttribute('data-column'));
     expect(columns).toEqual([...Array(11).fill(theme.chartSeries1), theme.foreground]);
     // The columns carry the months; the card lists no month under them.
     expect(card!.textContent).not.toContain('2026-10'); expect(card!.textContent).not.toContain('October 2026');
-    await click('01. Workers taking action. 148 in October. Expand chart'); await click('Table view');
+    await click('Workers taking action. 148 in October. Expand chart'); await click('Table view');
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('November 202562');
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('October 2026148');
   });
@@ -297,7 +511,7 @@ describe('card 01 as the Pulse design\'s Mock A draws it (#8926)', () => {
     runtime.fontScale = 2; await act(async () => root.unmount()); root = createRoot(host);
     expect(await besideTitle()).toBe(false);
   });
-  // #8945 review: with no floor from the server (a locked gate makes no
+  // #8945: with no floor from the server (a locked gate makes no
   // statistics call; a failed read; a missing or invalid floor) the cards name
   // no number and carry no privacy sentence.
   const noFloor: [string, unknown, 'open' | 'locked' | 'error', string][] = [
@@ -309,7 +523,7 @@ describe('card 01 as the Pulse design\'s Mock A draws it (#8926)', () => {
   it.each(noFloor)('names no privacy number when the read is %s, in English', async (_state, value, gate, line) => {
     runtime.load.mockResolvedValue(result({ cards: memberStatisticsCards(value, gate) }));
     await render();
-    for (const label of ['01. Workers taking action. Expand chart', '04. How issues end. Expand chart']) {
+    for (const label of ['Workers taking action. Expand chart', 'How issues end. Expand chart']) {
       const card = host.querySelector(`[aria-label="${label}"]`);
       expect(card, label).toBeTruthy();
       expect(card!.textContent).toContain(line);
@@ -321,7 +535,7 @@ describe('card 01 as the Pulse design\'s Mock A draws it (#8926)', () => {
     runtime.app.dashboard = { ...runtime.app.dashboard!, member: { ...runtime.app.dashboard!.member, language: 'es' } };
     runtime.load.mockResolvedValue(result({ cards: memberStatisticsCards(value, gate, 'es') }));
     await render();
-    for (const label of ['01. Trabajadores que actúan. Ampliar gráfico', '04. Cómo terminan los asuntos. Ampliar gráfico']) {
+    for (const label of ['Trabajadores que actúan. Ampliar gráfico', 'Cómo terminan los asuntos. Ampliar gráfico']) {
       const card = host.querySelector(`[aria-label="${label}"]`);
       expect(card, label).toBeTruthy();
       expect(card!.textContent).toMatch(gate === 'locked' ? /encuesta trimestral/ : /No se cargaron/);
@@ -333,7 +547,7 @@ describe('card 01 as the Pulse design\'s Mock A draws it (#8926)', () => {
     runtime.app.dashboard = { ...runtime.app.dashboard!, member: { ...runtime.app.dashboard!.member, language: 'es' } };
     runtime.load.mockResolvedValue(result({ cards: memberStatisticsCards({ ...statistics, privacyFloor: 40 }, 'open', 'es') }));
     await render();
-    const card = host.querySelector('[aria-label="01. Trabajadores que actúan. 148 en Octubre. Ampliar gráfico"]');
+    const card = host.querySelector('[aria-label="Trabajadores que actúan. 148 en Octubre. Ampliar gráfico"]');
     expect(card).toBeTruthy();
     expect(card!.textContent).toContain('Se publica solo cuando cada mes cuenta al menos 40 personas.');
     expect(card!.textContent).toContain('acciones por mes · 12 meses'); expect(card!.textContent).toContain('este mes');
@@ -459,7 +673,7 @@ describe('Pulse Account opening choice', () => {
   });
 });
 
-describe('R1 r2s1: Pulse collapsed summaries name the effective fallback honestly', () => {
+describe('Pulse collapsed summaries name the effective fallback honestly', () => {
   const languages: Array<'en' | 'es'> = ['en', 'es'];
   it.each(languages)('names the fallback while checking a saved charts choice in %s', async language => {
     runtime.app.dashboard!.member.language = language;
@@ -507,7 +721,7 @@ describe('About Home in Account', () => {
     expect(host.textContent).not.toContain("See your next step and what's new.");
     await click('About Home, Show Home guide');
     expect(host.textContent).toContain("See your next step and what's new.");
-    expect(host.textContent).toContain('Ask the committee for help with a problem at work.');
+    expect(host.textContent).toContain('Ask the committee member for help with a problem at work.');
     expect(host.textContent).toContain("Never post a coworker's health, discipline or personal details.");
     await click('Got it');
     expect(recordFeatureMark).toHaveBeenCalledWith(runtime.app.session.user.id, 'got', 'home', expect.any(Number));

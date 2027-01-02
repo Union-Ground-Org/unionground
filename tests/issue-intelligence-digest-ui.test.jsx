@@ -3,6 +3,7 @@ import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyW
 import { describe, expect, it, vi } from "vitest";
 import { IssueSignalsStaffPanel } from "../src/features/issueIntelligence/IssueSignals.jsx";
 import { normalizeWeeklyDigests } from "../src/features/issueIntelligence/model.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 const digest = {
   id: "00000000-0000-4000-8000-0000000000d1",
@@ -36,6 +37,25 @@ describe("weekly digest normalization", () => {
 });
 
 describe("weekly digest panel", () => {
+  it.each([
+    ["en", "Pattern visible across emergency rights checklists.", "Emergency rights checklists"],
+    ["es", "Patrón visible en listas de derechos de emergencia.", "Listas de derechos de emergencia"],
+  ])("names checklist evidence in the issue signal and weekly digest in %s", async (lang, evidenceReason, sourceLabel) => {
+    const family = "retaliation_protected_activity_pressure";
+    const signal = { family, evidenceFamilies: ["kyr"] };
+    const checklistDigest = { ...digest, family, evidence: { evidenceFamilies: ["kyr"], kyr: "few" } };
+    const client = clientFor({ enabled: true, digests: [checklistDigest] }, { enabled: true, viewer: "staff", signals: [signal] });
+    const { container } = render(<LanguageProvider lang={lang}><IssueSignalsStaffPanel issueSignals={{ client }} hat="steward" /></LanguageProvider>);
+    const reason = await screen.findByText(/^(Pattern visible across|Patrón visible en)/);
+    const source = await waitFor(() => {
+      const label = container.querySelector(".issue-bands li span");
+      expect(label).toBeInTheDocument();
+      return label;
+    });
+    expect.soft(reason).toHaveTextContent(evidenceReason);
+    expect(source).toHaveTextContent(sourceLabel);
+  });
+
   it("shows the stored digest with bands and recommendations, then adds a Guide summary", async () => {
     const client = clientFor({ enabled: true, digests: [digest] });
     const requestDigestSummary = vi.fn(async () => ({ digest: { ...digest, ai: { status: "enriched", summary: { summary: "Workplace policy questions rose across Q&A and messages.", recommendations: ["Publish a short explainer"], caution: null } } } }));

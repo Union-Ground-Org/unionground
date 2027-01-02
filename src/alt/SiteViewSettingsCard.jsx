@@ -11,16 +11,17 @@ export function SiteViewSettingsCard({ siteView }) {
   const titleId = useId();
   const bodyId = useId();
   if (!siteView) return null;
-  const { alt, onChange } = siteView;
+  const { alt, onChange, switchRef } = siteView;
   return (
     <section className="setin-card site-view-card" aria-labelledby={titleId}>
       <div className="setin-card__head">
-        <h3 id={titleId}>{t("altShell.siteViewTitle")}</h3>
+        <h2 id={titleId}>{t("altShell.siteViewTitle")}</h2>
         <p id={bodyId}>{t(alt ? "altShell.siteViewBodyAlt" : "altShell.siteViewBodyClassic")}</p>
       </div>
       <div className="setin-row">
         <div className="setin-row__text">
-          <button type="button" className="dialog-secondary site-view-switch" aria-describedby={bodyId} onClick={() => onChange(!alt)}>
+          <button ref={switchRef} type="button" className="dialog-secondary site-view-switch" aria-describedby={bodyId}
+            onClick={(event) => onChange(!alt, document.activeElement === event.currentTarget)}>
             {t(alt ? "altShell.switchToClassic" : "altShell.switchToAlt")}
           </button>
         </div>

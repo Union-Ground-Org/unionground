@@ -153,7 +153,7 @@ describe("the scan surface keeps its steward-only gate", () => {
 });
 
 describe("cancellation is a soft state", () => {
-  it("adds both columns and joins them to the member column grant", () => {
+  it("adds both columns and joins them to the worker column grant", () => {
     expect(live).toContain("add column cancelled_at timestamptz");
     expect(live).toContain("add column cancelled_reason text");
     expect(sql).toContain(
@@ -172,7 +172,7 @@ describe("cancellation is a soft state", () => {
     for (const fn of ["public.rsvp_to_event(", "public.check_in_to_event(", "public.request_event_checkin_token("]) {
       const body = fnBody(sql, fn);
       expect(body, `${fn} must read the cancelled flag`).toContain("cancelled_at");
-      expect(body, `${fn} must refuse a cancelled event`).toContain("if ev.cancelled_at is not null then");
+      expect(body, `${fn} must refuse a cancelled meeting`).toContain("if ev.cancelled_at is not null then");
       expect(body, `${fn} must carry the event_cancelled token`).toMatch(
         /raise exception[^;]*detail = 'event_cancelled'/,
       );

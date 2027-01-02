@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { deviceDateTime } from './evidenceTimestamp';
-import { monthBuckets } from './monthBuckets';
+import { groupMoment } from './evidenceTimestamp';
+import { monthBarShare, monthBuckets, monthLabelSizes, monthSeries } from './monthBuckets';
+import { pulseScaleTop } from './pulseCatalog';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -38,7 +39,7 @@ describe('Contributions month groups', () => {
       const month = expected[zone]![occurredAt]!;
       // The ledger row and month bucket both use the phone's existing clock.
       const displayMonth = labels['en-US'][month].slice(0, 3);
-      const stamp = deviceDateTime(occurredAt, 'en-US');
+      const stamp = groupMoment(occurredAt, zone, 'en-US');
       expect(stamp?.startsWith(`${displayMonth} `)).toBe(true);
       expect(rewardMonths([{ occurredAt, points: 10 }], locale)).toEqual([{ key: month, label: labels[locale][month], count: 1, total: 10 }]);
     }
@@ -66,5 +67,61 @@ describe('Workload month groups', () => {
       { key: '2026-11', label: 'November 2026', count: 1, total: 3 },
       { key: '2026-10', label: 'October 2026', count: 1, total: 2 },
     ]);
+  });
+});
+
+// #12813: the Rewards chart's twelve months, a quiet month a zero.
+describe('monthSeries', () => {
+  const bucket = (key: string, total: number) => ({ key, label: key, count: 1, total });
+  const september = new Date(2026, 8, 15);
+
+  it('runs twelve months up to the current month, oldest first, with quiet months as zero', () => {
+    const series = monthSeries([bucket('2026-07', 20), bucket('2026-05', 5), bucket('unknown', 99)], 12, 'en-US', september);
+    expect(series).toHaveLength(12);
+    expect(series[0]).toMatchObject({ key: '2025-10', label: 'Oct', year: '2025', spoken: 'October 2025', total: 0 });
+    // Ledger 1478: the two quiet months since the newest entry are drawn as zero.
+    expect(series.slice(-3)).toMatchObject([
+      { key: '2026-07', total: 20 }, { key: '2026-08', total: 0 }, { key: '2026-09', label: 'Sep', year: null, spoken: 'September 2026', total: 0 },
+    ]);
+    expect(series.find((point) => point.key === '2026-05')?.total).toBe(5);
+    // The year is drawn under the first column and under January only.
+    expect(series.filter((point) => point.year).map((point) => `${point.label} ${point.year}`)).toEqual(['Oct 2025', 'Jan 2026']);
+  });
+
+  it('ends at a later entry month, crosses a year end, and is empty with no dated month', () => {
+    expect(monthSeries([bucket('2027-01', 3)], 3, 'en-US', september).map((point) => point.key)).toEqual(['2026-11', '2026-12', '2027-01']);
+    expect(monthSeries([bucket('2026-12', 3)], 3, 'es', new Date(2027, 1, 1)).map((point) => point.spoken)).toEqual(['diciembre de 2026', 'enero de 2027', 'febrero de 2027']);
+    expect(monthSeries([bucket('unknown', 4)], 12, 'en-US', september)).toEqual([]);
+  });
+});
+
+// Ledger 1478: a column's height against the chart's own scale.
+describe('monthBarShare', () => {
+  it('draws each month against the pulse scale top, a negative month as no bar', () => {
+    const totals = [0, 12, 40, -5];
+    const top = pulseScaleTop(totals.map((total) => Math.max(0, total)));
+    expect(top).toBeGreaterThan(40);
+    expect(totals.map((total) => monthBarShare(total, top))).toEqual([0, 12 / top, 40 / top, 0]);
+    expect(monthBarShare(90, 50)).toBe(1);
+    expect(monthBarShare(10, 0)).toBe(0);
+  });
+});
+
+// The iPhone Duo's cover gives a month 21 points, and cut "2026" to "20…".
+describe('monthLabelSizes', () => {
+  it('keeps the months at their size there and shrinks the year to its column', () => {
+    const { month, year } = monthLabelSizes(21.4, 10, 1);
+    expect(month).toBe(10);
+    expect(year).toBeLessThan(9);
+    expect(year * 2.4).toBeLessThanOrEqual(21.4);
+  });
+
+  it('grows with the text size only as far as a column holds', () => {
+    expect(monthLabelSizes(33, 10, 1.353)).toEqual({ month: 13.53, year: 13.2 });
+    expect(monthLabelSizes(21.4, 10, 3.571).month).toBeLessThan(10.5);
+  });
+
+  it('draws the plain size until the columns are measured', () => {
+    expect(monthLabelSizes(-2.75, 10, 3.571)).toEqual({ month: 10, year: 10 });
   });
 });

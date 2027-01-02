@@ -46,7 +46,7 @@ describe("admin activity, ledger names and goal breakdown (static)", () => {
     expect(goal).toContain("perform private.member_pin_require_full_session();");
     expect(goal).toContain("private.has_organization_role(org, array['admin'])");
     expect(goal).toContain("case when detail.details_visibility = 'admins' then nullif(pg_catalog.btrim(detail.shift), '') end");
-    // Platform organizations stay private and former members' details never count (gate r1).
+    // Platform organizations stay private and former members' details never count.
     expect(goal).toContain("if not private.organization_is_union(org) then");
     expect(goal).toContain("membership.status = 'active'");
     expect(sql).toContain("'public.list_failed_login_operations_inbox(text,integer)'::regprocedure");
@@ -212,24 +212,69 @@ live("admin activity, ledger names and goal breakdown on a disposable database",
       const breakdown = await as(admin, "select public.get_digital_action_goal_breakdown($1) as v", [actionId]);
       expect(breakdown.ok, breakdown.message).toBe(true);
       expect(breakdown.value).toMatchObject({ actionId, title: "Card count", targetCount: 221, participantCount: 4 });
-      expect(breakdown.value.byShift).toEqual([{ label: "Night", count: 2 }, { label: null, count: 2 }]);
-      expect(breakdown.value.byClassification).toEqual([{ label: "Loader", count: 1 }, { label: "Picker", count: 1 }, { label: null, count: 2 }]);
+      expect(breakdown.value.byShift).toEqual([{ label: "Night", count: null, suppressed: true }, { label: null, count: null, suppressed: true }]);
+      expect(breakdown.value.byClassification).toEqual([{ label: "Loader", count: null, suppressed: true }, { label: "Picker", count: null, suppressed: true }, { label: null, count: null, suppressed: true }]);
       expect(JSON.stringify(breakdown.value)).not.toMatch(/Signer|Day/);
 
-      // A former member's later profile changes never reach this organization (gate r1).
+      // A former member's later profile changes never reach this organization.
       await client.query("update public.member_chapter_memberships set status='revoked', revoked_at=now() where user_id=$1", [signers[1]]);
       await client.query("update public.organization_memberships set status='revoked', revoked_at=now() where user_id=$1 and organization_id=$2", [signers[1], t.orgA]);
       await client.query("update public.member_profile_details set shift='Night B', classification='Driver' where user_id=$1", [signers[1]]);
       const after = await as(admin, "select public.get_digital_action_goal_breakdown($1) as v", [actionId]);
       expect(after.ok, after.message).toBe(true);
       expect(after.value.participantCount).toBe(4);
-      expect(after.value.byShift).toEqual([{ label: "Night", count: 1 }, { label: null, count: 3 }]);
+      expect(after.value.byShift).toEqual([{ label: "Night", count: null, suppressed: true }, { label: null, count: null, suppressed: true }]);
       expect(JSON.stringify(after.value)).not.toMatch(/Night B|Driver/);
 
       // A signer is refused; another organization's administrator cannot find it.
       expect(await as(signers[0], "select public.get_digital_action_goal_breakdown($1) as v", [actionId])).toMatchObject({ ok: false, code: "42501" });
       const foreignAdmin = await person(t, t.other, { organization: t.orgB, admin: true });
       expect(await as(foreignAdmin, "select public.get_digital_action_goal_breakdown($1) as v", [actionId])).toMatchObject({ ok: false, code: "P0002" });
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  it("enforces the 25-person floor at 24, 25 and 26 without flooring the joined total (#13865)", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const admin = await person(t, t.main, { admin: true });
+      const actionId = randomUUID();
+      await client.query(`insert into public.digital_actions(id,organization_id,action_kind,title,summary,status,target_count,published_at,created_by,updated_by)
+        values ($1,$2,'petition','Fictional floor proof','Fictional goal','published',100,now(),$3,$3)`, [actionId, t.orgA, admin]);
+      const read = async () => {
+        const result = await as(admin, "select public.get_digital_action_goal_breakdown($1) as v", [actionId]);
+        expect(result.ok, result.message).toBe(true);
+        return result.value;
+      };
+      expect(await read()).toMatchObject({ participantCount: 0, byShift: [], byClassification: [] });
+      const signers = [];
+      for (let index = 0; index < 26; index += 1) {
+        const signer = await person(t, t.main);
+        signers.push(signer);
+        await client.query("insert into public.member_profile_details(user_id,shift,classification,details_visibility) values ($1,'Night','Driver','admins')", [signer]);
+        await client.query("insert into public.digital_action_participants(organization_id,action_id,user_id,participation_kind) values ($1,$2,$3,'signature')", [t.orgA, actionId, signer]);
+        if (index >= 23) {
+          const value = await read();
+          const count = index + 1;
+          expect(value.participantCount).toBe(count);
+          expect(value.byShift).toEqual([{ label: "Night", count: count < 25 ? null : count, suppressed: count < 25 }]);
+          expect(value.byClassification).toEqual([{ label: "Driver", count: count < 25 ? null : count, suppressed: count < 25 }]);
+        }
+      }
+      // One small shift with a visible 25-person peer would be recoverable
+      // from the exact joined total. Withhold both shifts, not classification.
+      await client.query("update public.member_profile_details set shift='Day' where user_id=$1", [signers[0]]);
+      const mixed = await read();
+      expect(mixed.participantCount).toBe(26);
+      expect(mixed.byShift).toEqual([{ label: "Day", count: null, suppressed: true }, { label: "Night", count: null, suppressed: true }]);
+      expect(mixed.byClassification).toEqual([{ label: "Driver", count: 26, suppressed: false }]);
+
+      // The separate member-facing join/withdraw RPC retains its exact count.
+      const withdrawal = await as(signers[0], "select public.toggle_digital_action_participation($1,'signature',false) as v", [actionId]);
+      expect(withdrawal.ok, withdrawal.message).toBe(true);
+      expect(withdrawal.value).toMatchObject({ participantCount: 25, joined: false });
     } finally {
       await client.query("rollback");
     }

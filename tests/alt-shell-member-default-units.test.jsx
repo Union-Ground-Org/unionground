@@ -146,13 +146,14 @@ describe("SiteViewSettingsCard", () => {
     const { rerender } = render(inLanguage("en", <SiteViewSettingsCard siteView={{ alt: false, onChange }} />));
     expect(screen.getByRole("heading", { name: "Site view" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try the new view" }));
-    expect(onChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).toHaveBeenLastCalledWith(true, false);
     rerender(inLanguage("es", <SiteViewSettingsCard siteView={{ alt: true, onChange }} />));
     expect(screen.getByRole("heading", { name: "Vista del sitio" })).toBeInTheDocument();
     const back = screen.getByRole("button", { name: "Cambiar a la vista clásica" });
     expect(back).toHaveAccessibleDescription(/Estás usando la vista nueva/);
+    back.focus();
     fireEvent.click(back);
-    expect(onChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).toHaveBeenLastCalledWith(false, true);
   });
 });
 
@@ -195,5 +196,9 @@ describe("strings and targets", () => {
     const shell = readFileSync("src/alt/styles/shell.css", "utf8");
     expect(shell).toMatch(/\.ugalt \.ug-side-foot \.ug-shell-switch,\s*\.ugalt \.ug-ftr \.ug-ftr-switch \{ min-height: 52px; \}/);
     expect(readFileSync("src/styles.css", "utf8")).toMatch(/\.site-view-switch \{ min-height: 52px; \}/);
+  });
+
+  it("hides the sign-in card's mark tile under the panel's own title (#12792)", () => {
+    expect(readFileSync("src/alt/styles/shell.css", "utf8")).toContain(".ugalt .ug-signin .auth-card > .iac-brand { display: none; }");
   });
 });

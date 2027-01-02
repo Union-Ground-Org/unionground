@@ -2,5 +2,5 @@
 // Escape fixture text so names with punctuation remain literal locators.
 export function caseListOpenerName({ memberName, reference }) {
   const prefix = `${memberName} ${reference}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${prefix}(?: —|$)`);
+  return new RegExp(`^${prefix}(?: |$)`);
 }

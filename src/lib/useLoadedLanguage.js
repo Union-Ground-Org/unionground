@@ -16,11 +16,12 @@ const FALLBACK_LANGUAGE = "en";
 // inside loadLanguage) settles on English; asking for the language again
 // retries: a new `attempt` (the shell advances it on every language selection,
 // including a repeat of the failed one) starts a fresh load. `pending` is true
-// only while the requested catalogue is in flight.
-export function useLoadedLanguage(requested, load = loadLanguage, attempt = 0) {
-  const [shown, setShown] = useState(() => (languageLoaded(requested) ? requested : FALLBACK_LANGUAGE));
+// only while the requested catalogue is in flight. A signed-out page passes the
+// public pair, loadPublicLanguage and publicLanguageLoaded.
+export function useLoadedLanguage(requested, load = loadLanguage, attempt = 0, loaded = languageLoaded) {
+  const [shown, setShown] = useState(() => (loaded(requested) ? requested : FALLBACK_LANGUAGE));
   const [failed, setFailed] = useState(null);
-  const ready = languageLoaded(requested);
+  const ready = loaded(requested);
   useEffect(() => {
     if (ready) return undefined;
     let current = true;

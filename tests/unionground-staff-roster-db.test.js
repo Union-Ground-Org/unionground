@@ -1,5 +1,5 @@
 // @vitest-environment node
-// D2 (owner decision, 2026-10-15): Organizers are staff. They appear on the
+// D2: Organizers are staff. They appear on the
 // staff roster and in the admin role counts, and they keep the staff two-step
 // sign-in requirement: without a second factor an Organizer is told to enroll
 // and holds no usable hat. Rolled back against the owned disposable stack.

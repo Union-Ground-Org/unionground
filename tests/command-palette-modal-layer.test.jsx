@@ -16,6 +16,9 @@ import { engagementApi } from "../src/features/engagement/api.js";
 import { WorkstreamSettings } from "../src/views/WorkstreamSettings.jsx";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 keepKeyboardShortcutsOn();
 
 // A11Y-UG-COMMAND-PALETTE-DIALOG-LAYER-AND-KEY-SCOPE-20261013 (P10-03):
@@ -44,12 +47,12 @@ function Shell({ initialDialog = false }) {
     <LanguageProvider lang="en">
       <div className="sg-app">
         <a className="skip-link" href="#main-content">Skip</a>
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
         <div className="sg-shell-body">
           <main id="main-content" tabIndex={-1}>Page</main>
           {dialogOpen && (
-            <Dialog title="Edit case" onClose={() => setDialogOpen(false)}>
-              <label>Case note<input /></label>
+            <Dialog title="Edit issue" onClose={() => setDialogOpen(false)}>
+              <label>Issue note<input /></label>
             </Dialog>
           )}
         </div>
@@ -61,8 +64,8 @@ function Shell({ initialDialog = false }) {
 describe("command palette in the shared modal layer stack", () => {
   it("opens above a Dialog, isolates the Dialog, and restores its draft and focus on Escape", async () => {
     render(<Shell initialDialog />);
-    const dialog = screen.getByRole("dialog", { name: "Edit case" });
-    const field = screen.getByRole("textbox", { name: "Case note" });
+    const dialog = screen.getByRole("dialog", { name: "Edit issue" });
+    const field = screen.getByRole("textbox", { name: "Issue note" });
     fireEvent.change(field, { target: { value: "Draft grievance note" } });
     field.focus();
 
@@ -97,14 +100,14 @@ describe("command palette in the shared modal layer stack", () => {
     act(() => openDialog());
     // findByRole only matches once the palette's live isolation has released
     // the shell branch that now holds the newer Dialog.
-    const dialog = await screen.findByRole("dialog", { name: "Edit case" });
+    const dialog = await screen.findByRole("dialog", { name: "Edit issue" });
     await waitFor(() => expect(isolated(palette)).toBe(true));
     expect(isolated(dialog)).toBe(false);
 
     // The Dialog is the newer modal layer, so Escape closes it first.
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.transitionEnd(dialog.closest(".sg-detail-layer"));
-    expect(screen.queryByRole("dialog", { name: "Edit case" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit issue" })).not.toBeInTheDocument();
     await waitFor(() => expect(isolated(palette)).toBe(false));
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -160,7 +163,7 @@ describe("command palette in the shared modal layer stack", () => {
           onPreviewMerge={vi.fn()}
           onMerge={vi.fn()}
         />
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -182,11 +185,11 @@ describe("command palette in the shared modal layer stack", () => {
           onDeleteTask={vi.fn()}
           onSendTaskMessage={vi.fn()}
         />
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Translate bargaining pulse" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive task" }));
     const confirm = screen.getByRole("alertdialog");
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Escape" });
@@ -217,7 +220,7 @@ describe("command palette in the shared modal layer stack", () => {
     render(
       <LanguageProvider lang="en">
         <StaffEngagement client={{ channel: vi.fn(), removeChannel: vi.fn() }} session={{ access_token: "token" }} />
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     await screen.findByTestId("staff-engagement");
@@ -343,7 +346,7 @@ describe("command palette in the shared modal layer stack", () => {
       return (
         <LanguageProvider lang="en">
           <div className="sg-app">
-            <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+            <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
             <div className="sg-shell-body">
               <main id="main-content" tabIndex={-1}>Page</main>
               {taskOpen && <><ReturnedTask /><FocusProbe /></>}
@@ -386,7 +389,7 @@ describe("command palette in the shared modal layer stack", () => {
     render(
       <LanguageProvider lang="en">
         <div className="sg-app">
-          <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+          <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
           <div className="sg-shell-body">{overlay(onClose)}</div>
         </div>
       </LanguageProvider>,
@@ -425,13 +428,13 @@ describe("command palette in the shared modal layer stack", () => {
           onPreviewMerge={vi.fn()}
           onMerge={vi.fn()}
         />
-        <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />
+        <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />
       </LanguageProvider>,
     );
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const combobox = await screen.findByRole("combobox");
     fireEvent.change(combobox, { target: { value: "zzz" } });
-    const status = screen.getByRole("status");
+    const status = screen.getByText(SPOKEN);
     // A browser moves focus to body on mousedown over non-focusable text
     // unless the palette prevents it.
     expect(fireEvent.mouseDown(status)).toBe(false);

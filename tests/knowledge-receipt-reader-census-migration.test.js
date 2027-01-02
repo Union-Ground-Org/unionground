@@ -5,7 +5,7 @@ import { loadMigrationSql } from "./helpers/migration.js";
 // Offline pins for the receipt-reader census that 20260906028000 records in its
 // header.
 //
-// WHY THIS FILE EXISTS. The round-2 review of PR #1609 required an audit of
+// WHY THIS FILE EXISTS. PR #1609 required an audit of
 // "every other receipt reader that could return knowledge content". The first
 // draft of that audit was produced by scanning migration files and undercounted
 // the readers (it attributed a receipt read inside set_case_restriction to the

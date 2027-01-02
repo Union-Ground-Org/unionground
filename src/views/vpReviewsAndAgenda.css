@@ -1,0 +1,26 @@
+/* The President's pages. Loaded only with the President view.
+   "President reviews" is titled at the section size in every theme
+   (the workspace layout already drew it this size; Union Ground drew a 13px caption).
+   U04-R2-19: a review row leads with the case in semibold, then its
+   reference and reviewer as muted metadata.
+   An agenda summary stops at a readable measure instead of
+   running about 130 characters across the card: 38em is about 75 average
+   characters (ch measures the wide "0" and would allow about 110). */
+.vp-review-history .xus-cardttl { font-size: clamp(16px, 2vw, 22px); }
+.vp-review-history .vp-review__case { font-weight: 600; color: var(--ink); }
+.vp-review-history .vp-review__meta { margin: 2px 0 0; color: var(--sec); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.vp-agenda-card .vp-agenda-card__summary { max-width: 38em; }
+/* The agenda row's date tile, month over day. */
+.vp-agenda-card .vp-agenda-date { display: grid; place-items: center; align-content: center; flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; background: var(--green-soft); color: var(--green-text); line-height: 1; }
+.vp-agenda-card .vp-agenda-date small { font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.vp-agenda-card .vp-agenda-date b { margin-top: 2px; font-family: var(--display); font-size: 17px; font-weight: 800; }
+
+/* The reviewed chip reads at 12 px, not the shared 11 px
+   chip size; moved here from the eager sheet with the President view. */
+.vp-reviewed-chip { flex: 0 0 auto; align-self: center; font-size: 12px; }
+
+/* The lines under "Cases past deadline": how many are left to review, and the
+   review just saved. The title takes focus after a save, by script only. */
+.vp-attention-card .vp-attention-card__more { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.4; }
+.vp-attention-card .vp-attention-card__saved { margin: 4px 0 0; color: var(--green-text); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.vp-attention-card .vp-attention-card__saved:empty { margin: 0; }

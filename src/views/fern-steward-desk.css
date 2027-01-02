@@ -1,0 +1,183 @@
+.fern-desk-summary,
+.fern-desk-signals,
+.fern-desk-steps { min-inline-size: 0; }
+
+.fern-desk-summary__scope {
+  margin: 0 0 12px;
+  color: var(--sg-light-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fern-desk-summary__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+/* The value
+   was pinned to the tile's foot, so a tile with no caption ("Member profiles
+   you can see") set its number about 20px lower than its neighbours'. Each
+   value now starts under its label, so the numbers share one line. */
+.fern-desk-summary__tile {
+  display: flex;
+  min-inline-size: 0;
+  min-block-size: 130px;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 12px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  padding: 16px;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.fern-desk-summary__tile:first-child {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.fern-desk-summary__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fern-desk-summary__tile svg { flex: none; }
+.fern-desk-summary__tile dd { display: grid; gap: 4px; margin: 0; }
+.fern-desk-summary__tile strong {
+  font-size: clamp(24px, 3.5vw, 36px);
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+/* The one dark
+   tile is the page's hero figure, so its number is the largest in the row
+   (from --sg-type-size-title on phones to --sg-type-size-hero on wide screens),
+   reading as the headline rather than a selection. */
+.fern-desk-summary__tile:first-child strong { font-size: clamp(var(--sg-type-size-title), 5vw, var(--sg-type-size-hero)); }
+.fern-desk-summary__tile dd > span { font-size: 12px; }
+
+.fern-desk-signals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.fern-desk-signals:empty { display: none; }
+.fern-desk-signals > .issue-panel,
+.fern-desk-signals > .cs-panel {
+  background: var(--sg-light-card);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-desk-signals .cs-item { background: var(--sg-light-card-2); }
+.fern-desk-signals .cs-severity--critical {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+.fern-desk-signals .cs-severity--high {
+  background: var(--sg-light-due-soft);
+  color: var(--sg-light-due);
+}
+
+.fern-desk-steps {
+  margin: 14px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  padding: 16px;
+  background: var(--sg-light-card-2);
+  color: var(--sg-light-ink);
+}
+.fern-desk-steps__caption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.fern-desk-steps__caption h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.fern-desk-steps__caption > span { font-size: 12px; color: var(--sg-light-ink-2); }
+.fern-desk-steps__bars { display: grid; gap: 9px; margin: 12px 0 0; padding: 0; list-style: none; }
+.fern-desk-steps__bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(2ch, auto);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fern-desk-steps__bars strong { text-align: end; font-variant-numeric: tabular-nums; }
+/* A pill, not --sg-radius-round (50%), which drew each bar as an ellipse. */
+.fern-desk-steps__track {
+  block-size: 18px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint-2);
+}
+.fern-desk-steps__fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.cwk-screen--fern .cwk-btn--green { background: var(--sg-light-brand-2); color: var(--sg-light-on-primary); }
+.cwk-screen--fern .cwk-btn--green:hover:not(:disabled, [aria-disabled="true"]) { background: var(--sg-light-brand-deep); }
+/* On Forms review the Review "button" is a label
+   inside the row's own button, so it darkens while the row is pointed at or
+   focused, not only under the pointer itself. Colour only. */
+.cwk-screen--fern .cwk-row--review .cwk-btn--green { transition: background-color var(--sg-motion-duration-default) var(--sg-motion-ease-standard); }
+.cwk-screen--fern .cwk-row--review:is(:hover, :focus-visible) .cwk-btn--green { background: var(--sg-light-brand-deep); }
+.cwk-screen--fern .cwk-request .cwk-av {
+  border-radius: var(--sg-radius-round);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.cwk-screen--fern :is(.cwk-chip, .cs-severity) { letter-spacing: normal; text-transform: none; }
+
+.cwk-screen--fern :is(.cwk-btn, .cwk-iconbtn, .cwk-toolbar__search, .cwk-request__open, .case-list__control, .dialog-primary, .cs-button, .issue-toggle, .issue-link):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+}
+/* These edge-to-edge controls sit on light surfaces inside clipped panels.
+   Filled actions use the outside ring above. */
+.cwk-screen--fern :is(.cwk-row--tap, .case-list__open, .case-list__sort, .case-board-card__handle, .case-board-card__open):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: -3px;
+}
+.cwk-screen--fern .cwk-compass :is(button, a[href]):focus-visible {
+  outline-color: var(--sg-light-accent-on-dark);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fern-desk-summary__tile { animation: fern-desk-rise 400ms cubic-bezier(.22, 1, .36, 1) both; }
+  .fern-desk-summary__tile:nth-child(2) { animation-delay: 35ms; }
+  .fern-desk-summary__tile:nth-child(3) { animation-delay: 70ms; }
+  .fern-desk-summary__tile:nth-child(4) { animation-delay: 105ms; }
+}
+@keyframes fern-desk-rise {
+  from { opacity: .65; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* On a wide desk, Issue intelligence
+   is its own column beside Attention and What to do next, and stays in view
+   while they scroll (src/lib/stickySideLayout.js) instead of ending above an
+   830px hole. */
+@media (min-width: 1100px) {
+  .fern-desk-signals[data-sticky-side-layout]:has(> .issue-panel + .cs-panel + .cs-panel) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fern-desk-signals[data-sticky-side-layout]:not([data-side-fit="stack"]):has(> .issue-panel + .cs-panel + .cs-panel) > .issue-panel {
+    grid-row: span 2;
+  }
+}

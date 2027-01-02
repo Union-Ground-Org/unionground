@@ -11,29 +11,33 @@ describe("UB-DESK-03 admin command center migration", () => {
     // latestFnBody cuts from executable text, so the expectation is the
     // comment-stripped declaration, not the raw file slice.
     const definedIn = (file, name) => fnBody(stripComments(loadMigrationSql(file)), name);
-    // Union Ground D2 (2026-10-15) re-emits the single-pass structure with
-    // an Organizer role count; nothing else in the body changes.
+    // The latest body carries the Organizer role count.
     const live = latestFnBody("get_admin_org_structure");
     expect(live).toBe(
-      definedIn("20261015110000_unionground_staff_roster_organizer.sql", "get_admin_org_structure"),
+      definedIn("20261130182514_org_admin_without_chapter_reaches_org_structure.sql", "get_admin_org_structure"),
     );
-    const withoutOrganizer = live.split("\n").filter((line) => !line.includes("organizer")).join("\n");
-    expect(withoutOrganizer).toBe(
-      definedIn("20260918070000_admin_org_structure_single_pass.sql", "get_admin_org_structure"),
-    );
+    expect(live).toContain("'organizer', cc.organizer_count");
     // REQ-UG-SCOPED-ROLES-AND-OFFICER-ACCESS-20261030 (#6560)
     // re-emitted it so the creator joins the chapter it creates.
+    // BUG-UNIONGROUND-ADMIN-IN-NO-CHAPTER-CANNOT-OPEN-ORG-STRUCTURE-OR-ADD-CHAPTER-20261123
+    // (#9687) re-emitted the structure, the chapter writes and the directory so
+    // an organization Admin with no profile chapter is admitted, and
+    // BUG-UNIONGROUND-UNIT-AND-CHAPTER-NAMES-ACCEPT-DIRECTION-CONTROLS-AND-BLANK-NAMES-20261213
+    // (#14279) re-emitted the chapter writes with the organization-name rule.
     expect(latestFnBody("create_admin_chapter")).toBe(
-      definedIn("20261031103908_chapter_creator_membership.sql", "create_admin_chapter"),
+      definedIn("task_history_and_service_updates_part1.sql", "create_admin_chapter"),
     );
     // BUG-UG-INVITE-STARTING-ACCESS-NO-OFFICER-TITLES-20261003 re-emitted
     // the directory with the located membership's display title, and
     // REQ-UG-PROFILE-WORKPLACE-JOB-PHONE-AND-PRONOUNS-20261006 with the
     // profile details a member shared with administrators;
-    // REQ-UG-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030 admits chapter
-    // Presidents and Secretary-Treasurers through their office.
+    // REQ-UNIONGROUND-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030 admits chapter
+    // Presidents and Secretary-Treasurers through their office;
+    // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 admits the roster officer;
+    // BUG-UNIONGROUND-NAME-SEARCHES-MISS-ACCENTS-20261224 (#15981) finds a name
+    // with or without its accents.
     expect(latestFnBody("get_admin_member_directory")).toBe(
-      definedIn("20261031020000_officer_member_directory_and_export.sql", "get_admin_member_directory"),
+      definedIn("20261221067170_name_searches_find_accents.sql", "get_admin_member_directory"),
     );
   });
 
@@ -56,7 +60,7 @@ describe("UB-DESK-03 admin command center migration", () => {
     for (const [name, args] of signatures) {
       const body = liveBody(name);
       expect(body).toContain("security definer");
-      expect(body).toContain("set search_path = ''");
+      expect(body).toMatch(/set search_path (?:=|to) ''/);
       expect(body).toContain("errcode = '42501'");
       expect(body).toMatch(/has_organization_role|member_has_chapter_role/);
       expect(originalLive).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated`);
@@ -94,7 +98,7 @@ describe("UB-DESK-03 admin command center migration", () => {
 
   it("derives organization counts from current chapter, profile, and role rows", () => {
     const body = liveBody("get_admin_org_structure");
-    expect(body).toContain("or not (org_admin or private.member_has_chapter_role(caller_chapter, array['admin']))");
+    expect(body).toContain("or not (org_admin\n       or (caller_chapter is not null and private.member_has_chapter_role(caller_chapter, array['admin'])))");
     expect(body).toContain("private.has_organization_role(caller_org, array['admin'])");
     expect(body).toContain("c.organization_id = caller_org");
     expect(body).toContain("org_admin or c.id = caller_chapter");

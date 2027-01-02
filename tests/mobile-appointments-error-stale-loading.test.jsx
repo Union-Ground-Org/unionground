@@ -23,6 +23,12 @@ const mock = vi.hoisted(() => ({
   },
 }));
 
+// The history line's chevron (#12816) uses the phone icon set, which the root suite cannot load.
+// The alert lines wait for the page in front; the root tests have no router package.
+vi.mock("expo-router/build/react-navigation/core/NavigationContext", async () => ({ NavigationContext: (await import("react")).createContext(null) }));
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+vi.mock('expo-crypto', () => ({ randomUUID: () => '00000000-0000-4000-8000-000000000001' }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock('react-native', () => ({
   Pressable: ({ children, onPress, accessibilityLabel }) => {
     const content = typeof children === 'function' ? children({ pressed: false }) : children;
@@ -135,5 +141,5 @@ it('keeps Loading one-on-ones visible when a calendar export fails during a pend
 it('authenticated FeatureScreen still mounts the live appointments surface', () => {
   const feature = readFileSync('apps/mobile/src/features/FeatureScreen.tsx', 'utf8');
   expect(feature).toContain("import { LiveAppointmentsFeature } from './LiveAppointmentsFeature';");
-  expect(feature).toContain("if (featureKey === 'appointments') return <LiveAppointmentsFeature />;");
+  expect(feature).toContain("if (featureKey === 'appointments') return <LiveAppointmentsFeature key={partnerScope} />;");
 });

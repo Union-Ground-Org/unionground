@@ -32,7 +32,7 @@ describe("AltWorkHero", () => {
   it("draws the crumbs and title with no dark switch, in both languages", () => {
     const onOpenHome = vi.fn();
     const { rerender } = render(<LanguageProvider lang="en"><AltWorkHero onOpenHome={onOpenHome} /></LanguageProvider>);
-    expect(screen.getByRole("heading", { level: 1, name: "Work" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Tasks" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Now" }));
     expect(onOpenHome).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /dark mode/i })).toBeNull();
@@ -45,16 +45,17 @@ describe("AltWorkHero", () => {
 describe("Work under the alternate shell (demo fixtures)", () => {
   it("frames the Tasks tool in the prototype's hero and stays light with no dark switch", async () => {
     primeDemoHat("steward");
-    // view=tasks: Work opens on the case board (#6534); this suite covers Tasks.
-    window.history.replaceState({}, "", "/m/tasks?demo=1&shell=alt&view=tasks");
+    window.history.replaceState({}, "", "/m/tasks?demo=1&shell=alt");
     render(<App />);
     // Under the alternate shell the Tasks header (.phead) is display:none
     // (work.css), so the hero's h1 is the page's only visible first-level
     // heading; jsdom applies no CSS, so the query is scoped to the hero.
     await waitFor(() => expect(document.querySelector(".ug-work-hero")).not.toBeNull(), { timeout: runnerTimeout(20_000) });
-    expect(within(document.querySelector(".ug-work-hero")).getByRole("heading", { level: 1, name: "Work" })).toBeInTheDocument();
+    expect(within(document.querySelector(".ug-work-hero")).getByRole("heading", { level: 1, name: "Campaign duty" })).toBeInTheDocument();
     await waitFor(() => expect(document.querySelector(".ug-work-page .kan-views")).not.toBeNull());
-    expect(document.querySelector(".ug-work-page .tasks-screen > .phead h1")?.textContent).toBe("Work");
+    expect(document.querySelectorAll(".ug-work-page .kan-views")).toHaveLength(1);
+    expect(document.querySelector(".ug-work-page .ug-cd-views")).toBeNull();
+    expect(document.querySelector(".ug-work-page .tasks-screen > .phead h1")?.textContent).toBe("Campaign duty");
     expect(document.querySelector(".sg-app")).not.toHaveClass("ug-work-dark");
     expect(document.querySelector(".ug-work-dark")).toBeNull();
     expect(screen.queryByRole("button", { name: /dark mode/i })).toBeNull();

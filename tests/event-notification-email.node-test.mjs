@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { fnBody } from "./helpers/migration.js";
-import { foreignKeyCatalogueSql, normalizeForeignKeyRow } from "../scripts/account-case-graph-inventory.mjs";
+import { foreignKeyCatalogueSql, normalizeForeignKeyRow, readAccountCaseGraphFks } from "../scripts/account-case-graph-inventory.mjs";
 
 const image = "postgres@sha256:a3b7f434b2dc57ce85a67e171163eb8ab1a1ebcb39d27484661f26b1dfbe30d6";
 const sql = readFileSync(new URL("../supabase/migrations/20261007023000_authorized_event_notification_email.sql", import.meta.url), "utf8");
@@ -146,7 +146,7 @@ test("event email requires live source authorization and the exact delivery leas
     await t.test("the retained source FK inventory equals its installed catalog", async () => {
       const catalog = (await client.query(foreignKeyCatalogueSql)).rows.map(normalizeForeignKeyRow)
         .filter((entry) => entry.child === "private.member_notification_event_sources");
-      const expected = JSON.parse(readFileSync(new URL("../scripts/account-case-graph-fks.json", import.meta.url), "utf8"))
+      const expected = readAccountCaseGraphFks()
         .foreign_keys.filter((entry) => entry.child === "private.member_notification_event_sources");
       assert.deepEqual(catalog, expected);
       assert.equal((await client.query("select count(*)::integer count from private.account_lifecycle_trigger_review where table_name='member_notification_event_sources'")).rows[0].count, 2);

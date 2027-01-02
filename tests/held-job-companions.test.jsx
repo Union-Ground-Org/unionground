@@ -1,8 +1,8 @@
 // Sunday release sweep, signed-in finding 1.
 //
 // The admin Job health list named three background jobs that serve held
-// switches ("Single sign-on identity link sweep", "Learning period end",
-// "Weekly issue digest"). A held switch is one the admin settings list leaves
+// switches ("Check single sign-on account links", "Close learning periods when they end",
+// "Send the weekly issue summary"). A held switch is one the admin settings list leaves
 // out (docs/contracts/staged-feature-releases.md), and a job that serves only
 // a held switch leaves the Job health list with it (JOB_ACTS_BESIDE in
 // src/lib/heldSettingCompanions.js). Every product job has a row there, so a
@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PRODUCT_JOBS } from "../src/features/operations/jobRegistry.js";
 import { JOB_ACTS_BESIDE, withoutJobsBesideHeldSwitches } from "../src/lib/heldSettingCompanions.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { buildMi1FeatureActor } from "../src/lib/mi1FeatureWiring.js";
 import { OperationsHealthView } from "../src/views/OperationsHealthView.jsx";
 import { AdminView } from "../src/views/AdminView.jsx";
@@ -22,6 +23,7 @@ import { RELEASE_CALENDAR_HELD_KEYS } from "./helpers/release-calendar-holds.js"
 const HELD_JOBS = {
   "issue-intelligence-weekly-digest": ["features.intelligence.weekly_digest"],
   "learning-period-end-tick": ["features.guidance_onboarding.learning_period"],
+  "weekly-checkin-tick": ["features.analytics.weekly_checkin"],
 };
 
 const chain = migrationFiles().map(({ sql }) => stripComments(sql)).join("\n");
@@ -31,7 +33,7 @@ describe("every product job says which switches it serves", () => {
     expect(Object.keys(JOB_ACTS_BESIDE).sort()).toEqual(PRODUCT_JOBS.map((job) => job.jobName).sort());
   });
 
-  it("ties the two shipped jobs to their switches, and no other job to any", () => {
+  it("ties the jobs that serve one feature to its switches, and no other job to any", () => {
     const tied = Object.fromEntries(Object.entries(JOB_ACTS_BESIDE).filter(([, keys]) => keys.length > 0));
     expect(tied).toEqual(HELD_JOBS);
   });
@@ -105,17 +107,20 @@ function renderDesk(heldScope) {
     return { data: [] };
   });
   const session = buildMi1FeatureActor({ userId: "admin-a", organizationId: ORG, roles: ["admin"], mfaSatisfied: true, selectedHat: "admin" });
-  render(<LanguageProvider lang="en"><OperationsHealthView session={session} client={{ rpc }} heldScope={heldScope} /></LanguageProvider>);
+  render(<LanguageProvider lang="en"><WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+    <OperationsHealthView session={session} client={{ rpc }} heldScope={heldScope} />
+  </WorkspaceThemeContext.Provider></LanguageProvider>);
 }
 
 describe("the Job health desk", () => {
   it("names no held feature to an organization admin, even when its job is failing", async () => {
     renderDesk({ listedSettingKeys: new Set(["features.security.mfa_required"]), platformOperator: false });
     const panel = await screen.findByRole("heading", { name: "Background job health" }).then((heading) => heading.closest("article"));
-    await within(panel).findByText(/Notification dispatch/);
+    await within(panel).findByText(/Send notifications/);
     expect(within(panel).queryByText(/Single sign-on/)).not.toBeInTheDocument();
-    expect(within(panel).queryByText(/Learning period end/)).not.toBeInTheDocument();
-    expect(within(panel).queryByText(/Weekly issue digest/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Close learning periods when they end/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Send the weekly issue summary/)).not.toBeInTheDocument();
+    expect(panel.querySelector(".fern-operations-figures [data-tone='danger']")).toBeNull();
   });
 
 });
@@ -153,7 +158,7 @@ describe("the Admin desk's Job health page", () => {
     );
     await waitFor(() => expect(document.getElementById("admin-job-health")).not.toBeNull());
     const panel = within(document.getElementById("admin-job-health"));
-    await panel.findByText(/Notification dispatch/);
+    await panel.findByText(/Send notifications/);
     return panel;
   }
 

@@ -38,13 +38,28 @@ export async function withdrawMobileLeadershipClaim(writer: MobileSessionWriter,
   await businessRpc(writer, GOVERNANCE_RPC_NAMES.withdraw, { p_claim_id: claimID });
 }
 
-// Soft: without the governance migration, or on any refusal, ballots render
-// exactly as before.
-export async function loadMobileOfficerRemovalDetails(ballotIDs: string[]): Promise<Map<string, OfficerRemovalDetail>> {
-  if (ballotIDs.length === 0) return new Map();
-  try {
-    return normalizeOfficerRemovalDetails(await rpc(GOVERNANCE_RPC_NAMES.removalDetails, { p_ballot_ids: ballotIDs.slice(0, 200) }));
-  } catch {
-    return new Map();
+export async function loadMobileOfficerRemovalDetails(
+  ballotIDs: string[],
+  archive?: Pick<MobileSessionWriter, 'client' | 'isCurrent'>,
+): Promise<Map<string, OfficerRemovalDetail>> {
+  if (!ballotIDs.length) return new Map();
+  const pageSize = 200;
+  if (!archive) {
+    // The existing live read is optional when governance is unavailable.
+    try {
+      return normalizeOfficerRemovalDetails(await rpc(GOVERNANCE_RPC_NAMES.removalDetails, { p_ballot_ids: ballotIDs.slice(0, pageSize) }));
+    } catch {
+      return new Map();
+    }
   }
+  const details = new Map<string, OfficerRemovalDetail>();
+  const client = await archive.client();
+  for (let start = 0; start < ballotIDs.length; start += pageSize) {
+    const { data, error }: { data: unknown; error: unknown } = await client.rpc(GOVERNANCE_RPC_NAMES.removalDetails, {
+      p_ballot_ids: ballotIDs.slice(start, start + pageSize),
+    });
+    if (error) throw error;
+    for (const [id, item] of normalizeOfficerRemovalDetails(data)) details.set(id, item);
+  }
+  return await archive.isCurrent() ? details : new Map();
 }

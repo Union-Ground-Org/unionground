@@ -11,6 +11,7 @@
 // host, and no hosted database address in any served file.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { RUNTIME_CONFIG_NAME } from "../../src/lib/runtimeConfigName.js";
 
 export const DEMO_DEPLOY_CONFIG_URL = new URL("../../config/demo-deploy.json", import.meta.url);
 
@@ -22,7 +23,7 @@ export function readDemoDeployConfig() {
 // configured, so the browser never looks for a backend. These are the exact
 // bytes the hand recipe served; the product answers the same path from a
 // function, which must never run on the demo's origin.
-export const DEMO_RUNTIME_CONFIG = 'globalThis.__UNIONGROUND_RUNTIME_CONFIG__=Object.freeze({schema:1,surface:"demo",configured:false});\n';
+export const DEMO_RUNTIME_CONFIG = `globalThis.${RUNTIME_CONFIG_NAME}=Object.freeze({schema:1,surface:"demo",configured:false});\n`;
 
 export const DEMO_ROUTES = Object.freeze([
   { src: "/api/runtime-config", headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } },

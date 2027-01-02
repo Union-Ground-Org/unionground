@@ -22,7 +22,7 @@ const WRITERS = {
 const BUTTON_LABELS = ["hub.newSpace", "hub.newThread", "hub.reply", "hub.submit", "hub.save", "hub.sendRequest"];
 
 function confirmationKey(writer) {
-  const call = new RegExp(`return mutate\\(memberMutationResources\\("${writer}"\\), [^\\n]*?, tr\\("([^"]+)"\\)\\);`).exec(app);
+  const call = new RegExp(`return mutate\\(memberMutationResources\\("${writer}"\\), [^\\n]*?, tr\\("([^"]+)"\\)(?:, [^\\n]*)?\\);`).exec(app);
   return call?.[1] ?? null;
 }
 

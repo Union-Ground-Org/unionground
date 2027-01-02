@@ -3,17 +3,20 @@ import { BusyButton, BusyFieldset } from "./BusyControls.jsx";
 import { Check, ChevronRight, Lock, LogOut, Settings, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { PhotoEditor } from "../features/profilePhoto/PhotoEditor.jsx";
 import { useOrganizationName } from "../lib/organizationName.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { rpcErrorKeyStrict, rpcErrorTextAtRender } from "../lib/rpcErrorText.js";
 import { SourceTaskAction } from "./SourceTaskAction.jsx";
 import { Switch } from "./Surfaces.jsx";
+import { notificationPresentation } from "../lib/notificationBody.js";
 import { notificationDestination } from "../lib/notificationDestinations.js";
 import { celebrate } from "../lib/celebrate.js";
 import { useChapterRailExpandedByDefault } from "../lib/chapterRailPreference.js";
-import "../lib/i18n/features/fixtureNotificationsStrings.js";
-import { fixtureNotificationsCatalogue } from "../lib/i18n/fixtureNotifications.js";
-import { formatEasternTimestamp } from "../lib/easternTimestamp.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
+import { ballotMaxSelections } from "../lib/campaignOptions.js";
+import SpokenMessage from "./SpokenMessage.jsx";
 import { useModalDialog } from "./useModalDialog.js";
 
 // Union Ground's lockable dialog. ./Dialog.jsx has no busy
@@ -64,47 +67,65 @@ export function Dialog({
   return (
     <div className="dialog-backdrop" role="presentation" onMouseDown={onBackdropMouseDown}>
       <section ref={dialogRef} className={`app-dialog ${wide ? "app-dialog--wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={describedBy} aria-busy={busy || undefined} tabIndex={-1}>
-        <header><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2 id={titleId}>{title}</h2></div><BusyButton type="button" aria-label={t("dialogs.close")} onClick={requestClose} pending={busy} disabled={locked}><X size={20} /></BusyButton></header>
+        <header><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2 id={titleId}>{title}</h2></div>{/* blocked-control: the dialog that locks itself says in its body that the last save is unanswered, above its Try again */}
+          <BusyButton type="button" aria-label={t("dialogs.close")} onClick={requestClose} pending={busy} disabled={locked}><X size={20} /></BusyButton></header>
         <div className="app-dialog__body">{children}</div>
       </section>
     </div>
   );
 }
 
-export function ChoiceDialog({ item, onClose, onSubmit }) {
+export function ChoiceDialog({ item, onClose, onSubmit, sharedVoteNotice = null }) {
   const busyWriteRef = useRef(new Set());
   const { t } = useLang();
+  const answerId = useId();
+  // A ballot can let each voter choose up to maxSelections options.
+  const maxPicks = item.kind === "ballot" ? ballotMaxSelections(item) : 1;
+  const multi = maxPicks > 1;
+  const reviewPicks = multi && Array.isArray(item.selectedOptions) ? item.selectedOptions : [];
+  const reviewingBallot = item.kind === "ballot" && (multi ? reviewPicks.length > 0 : Boolean(item.selectedOption));
+  const reviewOption = reviewingBallot && !multi && item.options?.find((option) => option.id === item.selectedOption);
+  const reviewOptions = multi ? (item.options || []).filter((option) => reviewPicks.includes(option.id)) : [];
   const [selected, setSelected] = useDeviceParityState(`choice.${item.id}.selected`, item.selectedOption || "");
+  const [picked, setPicked] = useDeviceParityState(`choice.${item.id}.picked`, []);
+  const pickedNow = (Array.isArray(picked) ? picked : []).filter((id) => item.options?.some((option) => option.id === id)).slice(0, maxPicks);
+  const atLimit = multi && pickedNow.length >= maxPicks;
+  const togglePick = (id) => setPicked(pickedNow.includes(id) ? pickedNow.filter((pick) => pick !== id) : atLimit ? pickedNow : [...pickedNow, id]);
+  const submittedOption = multi
+    ? (reviewingBallot ? (reviewOptions.length === reviewPicks.length ? reviewPicks : []) : pickedNow)
+    : reviewingBallot ? reviewOption?.id : selected;
+  const hasSubmission = Array.isArray(submittedOption) ? submittedOption.length > 0 : Boolean(submittedOption);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [failed, setFailed] = useState(false);
   // "closed" or "already-recorded": a final server refusal, never a retry.
   const [refused, setRefused] = useState(null);
   const [done, setDone] = useDeviceParityState(`choice.${item.id}.done`, false);
-  // A freshly tapped option is authoritative over a stale persisted draft for
-  // the same item: parity state survives across dialog opens, so without this
-  // sync an earlier selection could win over the option the member just
-  // tapped. Seeding happens only on mount, hence the effect.
+  // A tapped pulse answer supersedes its persisted draft. Ballot reviews
+  // submit the displayed option directly, independent of the draft.
   useEffect(() => {
-    if (item.selectedOption) setSelected(item.selectedOption);
-  }, [item.selectedOption, setSelected]);
+    if (!reviewingBallot && item.selectedOption) setSelected(item.selectedOption);
+  }, [item.selectedOption, reviewingBallot, setSelected]);
   // Ballot votes are FINAL (20260808230000): a ballot that already holds a
   // receipt must never re-offer the form — there is no server row to update,
   // and a second submit would only bounce off the already-recorded refusal.
   const ballotCast = item.kind === "ballot" && Boolean(item.receiptCode);
+  // A pulse's body is its question: it heads and names the answers;
+  // the generic prompt stays only for a pulse that has none.
+  const pulseQuestion = item.kind === "pulse" && typeof item.body === "string" ? item.body.trim() : "";
   async function submit(event) {
     return prepareBusyWrite(busyWriteRef, "busy", () => {
       event.preventDefault();
       // A double-fired ballot submit would bounce off the server's final-vote
       // guard, but each pass still costs a round trip — and the busy latch is
       // what keeps the pulse path from double-logging its action.
-      if (!selected || submitting.current || done || ballotCast || refused) return;
+      if (!hasSubmission || submitting.current || done || ballotCast || refused) return;
       return async (releaseBusyWrite) => {
       submitting.current = true;
       setBusy(true);
       setFailed(false);
       try {
-        const result = await onSubmit(selected);
+        const result = await onSubmit(submittedOption);
         // Closed campaigns and already-recorded ballots come back as a tagged
         // refusal: final, so the dialog says so instead of offering a retry.
         if (result?.refused) { setRefused(result.refused); { releaseBusyWrite(); return; } }
@@ -137,41 +158,51 @@ export function ChoiceDialog({ item, onClose, onSubmit }) {
     return () => clearTimeout(timer);
   }, [done]);
   return (
-    <Dialog eyebrow={item.kind === "ballot" ? t("dialogs.ballotEyebrow") : t("dialogs.pulseEyebrow")} title={item.title} onClose={onClose} busy={busy}>
+    <Dialog eyebrow={item.kind === "ballot" ? t("dialogs.ballotEyebrow") : t("dialogs.pulseEyebrow")} title={item.title} onClose={onClose} busy={busy} describedBy={reviewingBallot && !done && !refused && !ballotCast ? answerId : undefined}>
       {done ? (
-        <div className="pulse-done" role="status">
+        <div className="pulse-done">
           <span className="pulse-done__seal"><span className="pulse-done__ring" /><span className="pulse-done__ring pulse-done__ring--late" /><Check size={34} aria-hidden="true" /></span>
-          <strong>{t("dialogs.pulseDoneTitle")}</strong>
+          <SpokenMessage as="strong">{t("dialogs.pulseDoneTitle")}</SpokenMessage>
           <p>{t("dialogs.pulseDoneBody")}</p>
         </div>
       ) : refused ? (
         // Final refusal: the page notice is behind this modal, so the dialog
         // states the outcome itself and offers no retry.
         <div className="choice-form" role="alert">
-          <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {t(refused === "closed" ? "toast.itemClosed" : "toast.voteAlreadyRecorded")}</p>
+          <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {refused === "closed" ? t("toast.itemClosed") : sharedVoteNotice || t("toast.voteAlreadyRecorded")}</p>
         </div>
       ) : ballotCast ? (
         // Already voted: the receipt is the only state the client holds (the
         // choice itself is stored unlinkably), so the dialog states finality
         // rather than re-rendering options it cannot mark.
-        <div className="choice-form" role="status">
-          <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {t("dialogs.ballotFinalNote")}</p>
-        </div>
+        <SpokenMessage as="div" className="choice-form">
+          <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {sharedVoteNotice || t("dialogs.ballotFinalNote")}</p>
+        </SpokenMessage>
       ) : (
       <form className="choice-form" onSubmit={submit} aria-busy={busy}>
-        <BusyFieldset pending={busy}><legend>{item.kind === "ballot" ? t("dialogs.ballotPrompt") : t("dialogs.pulsePrompt")}</legend>{item.options.map((option) => (
+        {reviewingBallot ? (
+          multi
+            ? <p id={answerId}>{reviewOptions.length === reviewPicks.length ? t("dialogs.ballotAnswers", { answers: reviewOptions.map((option) => option.label).join(", ") }) : t("dialogs.ballotAnswerUnavailable")}</p>
+            : <p id={answerId}>{reviewOption ? t("dialogs.ballotAnswer", { answer: reviewOption.label }) : t("dialogs.ballotAnswerUnavailable")}</p>
+        ) : multi ? <BusyFieldset pending={busy}><legend>{t("dialogs.ballotPromptMany", { count: maxPicks })}</legend>{item.options.map((option) => (
+          <label key={option.id} className={pickedNow.includes(option.id) ? "selected" : ""}>
+            <input type="checkbox" name="choice" value={option.id} checked={pickedNow.includes(option.id)} disabled={atLimit && !pickedNow.includes(option.id)} onChange={() => togglePick(option.id)} />
+            <span>{pickedNow.includes(option.id) && <Check size={16} />}</span><strong>{option.label}</strong>
+          </label>
+        ))}{atLimit && <SpokenMessage className="choice-anon-note">{t("dialogs.ballotPicksFull", { count: maxPicks })}</SpokenMessage>}</BusyFieldset> : <BusyFieldset pending={busy}><legend className={pulseQuestion ? "choice-question" : undefined}>{pulseQuestion || (item.kind === "ballot" ? t("dialogs.ballotPrompt") : t("dialogs.pulsePrompt"))}</legend>{item.options.map((option) => (
           <label key={option.id} className={selected === option.id ? "selected" : ""}>
             <input type="radio" name="choice" value={option.id} checked={selected === option.id} onChange={() => setSelected(option.id)} />
             <span>{selected === option.id && <Check size={16} />}</span><strong>{option.label}</strong>
           </label>
-        ))}</BusyFieldset>
+        ))}</BusyFieldset>}
         {/* Pulses reassure about answer anonymity; ballots state finality —
             the vote is stored unlinkably and cannot be changed once cast. */}
         {item.kind === "ballot"
           ? <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {t("dialogs.ballotFinalNote")}</p>
           : <p className="choice-anon-note"><Lock size={14} aria-hidden="true" /> {t("dialogs.pulseAnonNote")}</p>}
         {failed && <p className="form-error" role="alert">{t("dialogs.choiceUnconfirmed")}</p>}
-        <BusyButton className="dialog-primary" pending={busy} disabled={!selected}>{busy ? t("dialogs.saving") : item.kind === "ballot" ? t("dialogs.submitVote") : t("dialogs.submitAnswer")}</BusyButton>
+        <BusyButton className="dialog-primary" pending={busy} disabledReason={t(reviewingBallot ? "dialogs.ballotChooseAnother" : "dialogs.chooseFirst")} disabled={!hasSubmission}>{busy ? t("dialogs.saving") : item.kind === "ballot" ? t("dialogs.submitVote") : t("dialogs.submitAnswer")}</BusyButton>
+        {reviewingBallot && <BusyButton type="button" className="dialog-secondary" pending={busy} onClick={onClose}>{t("dialogs.ballotChangeAnswer")}</BusyButton>}
       </form>
       )}
     </Dialog>
@@ -180,7 +211,7 @@ export function ChoiceDialog({ item, onClose, onSubmit }) {
 
 // `chapterRailOwner` ({ memberId, demo }) is set only where the desktop
 // chapter rail is drawn; it adds the rail's expanded-by-default switch.
-export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, onSignOut, signingOut = false, onSettings, onLanguage, chapterRailOwner = null }) {
+export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, onSignOut, signingOut = false, onSettings, onLanguage, chapterRailOwner = null, practiceOnly = false }) {
   const busyWriteRef = useRef(new Set());
   const editHeadingId = useId();
   const { t, lang } = useLang();
@@ -258,11 +289,11 @@ export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, o
           Profile button opens, in the Settings list's row style, rather than
           buttons trailing the member-card form where a phone screen cut them
           off. No handler, no row: the demo has no session to sign out of, and
-          an exit-the-demo affordance is gone by owner decision (2026-07-28). */}
+          an exit-the-demo affordance is gone (2026-07-28). */}
       {(onSettings || onSignOut) && <section className="morehub-list profile-account-menu" aria-label={t("morehub.account")}>
         {onSettings && <button className="morehub-row morehub-row--nav" type="button" onClick={onSettings}>
           <span className="morehub-row__icon" aria-hidden="true"><Settings size={19} /></span>
-          <span className="morehub-row__label">{t("dialogs.settingsLink")}</span>
+          <span className="morehub-row__label">{t("nav.settings")}</span>
           <span className="morehub-row__chev" aria-hidden="true"><ChevronRight size={18} /></span>
         </button>}
         {onSignOut && <BusyButton className="morehub-row morehub-row--nav" type="button" pending={signingOut} aria-busy={signingOut || undefined} onClick={signOut}>
@@ -273,7 +304,7 @@ export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, o
       </section>}
       {signOutError && <p className="case-files__error" role="alert">{t(signOutError)}</p>}
       {onLanguage && <section className="setin-card profile-switch-card" data-testid="profile-language" aria-busy={languageBusy || undefined}>
-        <div className="setin-card__head"><h3>{t("setin.langTitle")}</h3></div>
+        <div className="setin-card__head"><h2>{t("setin.langTitle")}</h2></div>
         <div className="setin-row setin-row--toggle">
           <span className="setin-row__text"><strong>{t("morehub.spanish")}</strong><small>{languageBusy ? t("dialogs.saving") : t("morehub.spanishSub")}</small></span>
           <Switch label={t("morehub.spanish")} checked={lang === "es"} pending={busy || languageBusy} onChange={changeLanguage} />
@@ -283,13 +314,19 @@ export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, o
           the chapter rail opens collapsed; this switch keeps it expanded on
           later loads and applies to the open rail at once. */}
       {chapterRailOwner && chapterRailPreferenceAvailable && <section className="setin-card profile-display-card profile-switch-card" data-testid="profile-chapter-rail">
-        <div className="setin-card__head"><h3>{t("chapterRail.displayTitle")}</h3></div>
+        <div className="setin-card__head"><h2>{t("chapterRail.displayTitle")}</h2></div>
         <div className="setin-row setin-row--toggle">
           <span className="setin-row__text"><strong>{t("chapterRail.keepExpanded")}</strong><small>{t("chapterRail.keepExpandedSub")}</small></span>
           <Switch label={t("chapterRail.keepExpanded")} checked={chapterRailExpanded} onChange={setChapterRailExpanded} />
         </div>
       </section>}
-      <form className="stack-form profile-edit-form" aria-labelledby={editHeadingId} onSubmit={submit}>
+      {!practiceOnly && <PhotoEditor />}
+      {practiceOnly ? (
+        <section className="stack-form profile-edit-form" aria-labelledby={editHeadingId}>
+          <h3 id={editHeadingId}>{t("dialogs.editProfile")}</h3>
+          <p className="setin-note" role="status">{t("rpcError.sharedDemoPracticeOnly")}</p>
+        </section>
+      ) : <form className="stack-form profile-edit-form" aria-labelledby={editHeadingId} onSubmit={submit}>
         <h3 id={editHeadingId}>{t("dialogs.editProfile")}</h3>
         <label>{t("dialogs.firstName")}<input name="firstName" defaultValue={member.firstName} required /></label>
         <label>{t("dialogs.fullName")}<input name="fullName" defaultValue={member.fullName} required /></label>
@@ -298,13 +335,14 @@ export function ProfileDialog({ member, cosmeticBadge = null, onClose, onSave, o
         <label>{t("dialogs.memberSince")}<input name="sinceYear" type="number" min="1900" max="2200" defaultValue={member.sinceYear ?? ""} /></label>
         {saveError && <p className="case-files__error" role="alert">{rpcErrorTextAtRender(t, saveError)}</p>}
         <BusyButton className="dialog-primary" pending={(busy) || (languageBusy)}>{busy ? t("dialogs.saving") : t("dialogs.saveProfile")}</BusyButton>
-      </form>
+      </form>}
     </Dialog>
   );
 }
 
-export function NotificationsDialog({ notifications, onClose, onReadAll, onCreateTaskFromSource = null, onOpenTask = null, onOpenDestination = null, chapterId = null }) {
-  const { t, lang } = useLang();
+export function NotificationsDialog({ notifications, onClose, onReadAll, onCreateTaskFromSource = null, onOpenTask = null, onOpenDestination = null, chapterId = null, organizationId = null, messagesLabelKey, allowsDestinationView = null }) {
+  const { t, lang, labelOverrides } = useLang();
+  const viewerZone = useViewerTimeZone(chapterId);
   const bodyRef = useRef(null);
   const readAllHadFocus = useRef(false);
   // #9466 W3b-2: the page notice is behind this window, so a refusal or a write
@@ -330,15 +368,14 @@ export function NotificationsDialog({ notifications, onClose, onReadAll, onCreat
           they read as part of the title rather than as a stray line above it. */}
       <div className="notification-list">{notifications.length === 0 && <p className="dialog-empty">{t("dialogs.notificationsEmpty")}</p>}{notifications.map((item) => (
         <article key={item.id} className={item.read_at ? "" : "unread"}>{(() => {
-          const destination = onOpenDestination ? notificationDestination(item, { chapterId }) : null;
-          const timestamp = formatEasternTimestamp(item.created_at, lang);
-          const fixturePrefix = `fixtureNotifications.${item.fixture_copy_key}`;
-          const fixtureCopy = Object.hasOwn(fixtureNotificationsCatalogue.en, `${fixturePrefix}.title`);
-          const content = <>{!item.read_at && <span className="eyebrow notification-unread">{t("inbox.unread")}</span>}<strong>{fixtureCopy ? t(`${fixturePrefix}.title`) : item.title}</strong><p>{fixtureCopy ? t(`${fixturePrefix}.body`) : item.body}</p>{timestamp ? <time dateTime={timestamp.dateTime}>{timestamp.text}</time> : <p>{t("settings.sessionUnknownDate")}</p>}</>;
+          const destination = onOpenDestination ? notificationDestination(item, { chapterId, organizationId, allowsView: allowsDestinationView }) : null;
+          const timestamp = formatGroupMoment(item.created_at, lang, viewerZone);
+          const { title, body } = notificationPresentation(item, { chapterId, lang, labelOverrides, messagesLabelKey, canOpenDestination: Boolean(destination) });
+          const content = <>{!item.read_at && <span className="eyebrow notification-unread">{t("inbox.unread")}</span>}<strong>{title}</strong>{body && <p>{body}</p>}{timestamp ? <time dateTime={new Date(item.created_at).toISOString()}>{timestamp}</time> : <p>{t("settings.sessionUnknownDate")}</p>}</>;
           return destination
             ? <button type="button" className="notification-open" onClick={() => onOpenDestination(destination, item)}>{content}</button>
-            : content;
-        })()}{onCreateTaskFromSource && <SourceTaskAction sourceKind="notification" sourceId={item.id} onCreate={onCreateTaskFromSource} onOpenTask={onOpenTask} />}</article>
+            : <div>{content}</div>;
+        })()}{onCreateTaskFromSource && <SourceTaskAction sourceKind="notification" sourceId={item.id} onCreate={onCreateTaskFromSource} onOpenTask={onOpenTask} className="source-task__button" />}</article>
       ))}</div>
       {/* onReadAll is App's mutateWithOutcome() handler: it sets the page notice,
           then resolves with the outcome or re-throws. Both are read here. */}
@@ -353,7 +390,7 @@ export function NotificationsDialog({ notifications, onClose, onReadAll, onCreat
       }}>{t("dialogs.markAllRead")}</button>}
       {hasUnread && readAllNote && (readAllNote.alert
         ? <p className="case-files__error" role="alert">{t(readAllNote.key)}</p>
-        : <p role="status">{t(readAllNote.key)}</p>)}
+        : <SpokenMessage>{t(readAllNote.key)}</SpokenMessage>)}
     </Dialog>
   );
 }

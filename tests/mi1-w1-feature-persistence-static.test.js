@@ -345,15 +345,18 @@ describe("public directory upcoming events window", () => {
       DIRECTORY_VISIBILITY_MIGRATION,
       "20261028080000_platform_organization_boundary.sql",
       findMigrationName("own_member_fictional_chapter_directory"),
+      findMigrationName("public_event_group_time_zones"),
+      findMigrationName("public_content_language_rows"),
     ]);
-    expect(last?.name).toBe(findMigrationName("own_member_fictional_chapter_directory"));
-    expect(last.body).toBe(definitions.at(-2).body.replace(
+    expect(last?.name).toBe(findMigrationName("public_content_language_rows"));
+    const historical = definitions.slice(0, -1);
+    expect(historical.at(-2).body).toBe(historical.at(-3).body.replace(
       "private.organization_visible_in_directory(r.organization_id)",
       "private.organization_chapters_visible_in_directory(r.organization_id)",
     ));
-    expect(definitions.at(-2).body.replace(/\n[ \t]*and private\.organization_is_union\(r\.organization_id\)/g, ""))
-      .toBe(definitions.at(-3).body);
-    expect(definitions.at(-3).name).toBe(DIRECTORY_VISIBILITY_MIGRATION);
+    expect(historical.at(-3).body.replace(/\n[ \t]*and private\.organization_is_union\(r\.organization_id\)/g, ""))
+      .toBe(historical.at(-4).body);
+    expect(historical.at(-4).name).toBe(DIRECTORY_VISIBILITY_MIGRATION);
     const events = namedBlock(last.body, "events");
     expect(events).toContain(DIRECTORY_UPCOMING_PREDICATE);
     expect(events).toMatch(RECENCY_PREDICATE);
@@ -379,15 +382,16 @@ describe("public directory upcoming events window", () => {
     // meeting recency bounds; the platform boundary then adds only its
     // organization-kind predicate to that landing reader. The own-member
     // exception changes only its chapter predicate, not meetings or wins.
-    const definitions = lastDefinition(SITE_CONTENT_RPC).definitions;
-    expect(site.name).toBe(findMigrationName("own_member_fictional_chapter_directory"));
-    expect(site.body).toBe(definitions.at(-2).body.replace(
+    const historical = lastDefinition(SITE_CONTENT_RPC).definitions.slice(0, -1);
+    expect(site.name).toBe(findMigrationName("public_content_language_rows"));
+    expect(historical.at(-2).name).toBe(findMigrationName("own_member_fictional_chapter_directory"));
+    expect(historical.at(-2).body).toBe(historical.at(-3).body.replace(
       "private.organization_visible_in_directory(r.organization_id)",
       "private.organization_chapters_visible_in_directory(r.organization_id)",
     ));
-    expect(definitions.at(-3).name).toBe(DIRECTORY_VISIBILITY_MIGRATION);
-    expect(definitions.at(-2).body.replace(/\n[ \t]*and private\.organization_is_union\(r\.organization_id\)/g, ""))
-      .toBe(definitions.at(-3).body);
+    expect(historical.at(-4).name).toBe(DIRECTORY_VISIBILITY_MIGRATION);
+    expect(historical.at(-3).body.replace(/\n[ \t]*and private\.organization_is_union\(r\.organization_id\)/g, ""))
+      .toBe(historical.at(-4).body);
   });
 
   it("surfaces a future meeting after historical meetings fill the old unbounded window", () => {

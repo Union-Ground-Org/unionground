@@ -15,8 +15,7 @@ grants they have.
 Every table in `public` that a change adds must grant `authenticated` and
 `service_role` explicitly. `anon` is optional, so a table that deliberately
 leaves anonymous access out passes. A table with no ACL at all, or one that
-grants neither role, fails unless it is a documented exemption (MAIN 99
-ruling, October 22, 2026, 3:42 PM ET). This is checked in the catalog of the
+grants neither role, fails unless it is a documented exemption. This is checked in the catalog of the
 disposable CI stack, not by reading migration text, so savepoints, branches
 that never run, renames, routine bodies and dynamic SQL cannot fool it.
 

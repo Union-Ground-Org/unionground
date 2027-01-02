@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FormsView } from "../src/views/FormsView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { createMemoryStore, holdQueuedEntryWhile, replayQueue } from "../src/lib/outbox.js";
 
-// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966
-// gate round 1: nothing is removed before the server answers, and nothing is
+// REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111, #8966:
+// nothing is removed before the server answers, and nothing is
 // marked from an answer that never came.
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -15,15 +15,50 @@ const key = "member-a|formDraft|grievance";
 const entry = (order, summary) => ({ k: key, userId: "member-a", kind: "formDraft", queuedAt: Date.now() + order, writeToken: `w-${order}`,
   args: { fields: { templateKey: "grievance", answers: { summary }, step: 0, formId: "grv-1" } } });
 
-function tree(memberId, forms, { onSaveDraft, onDiscardDraft }) {
+function tree(memberId, forms, { onSaveDraft, onDiscardDraft, lang = "en" }) {
   return (
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <FormsView data={{ member: { id: memberId }, forms }} onSaveDraft={onSaveDraft} onSubmit={vi.fn()} onDiscardDraft={onDiscardDraft} />
     </LanguageProvider>
   );
 }
 
-// r1s1 / r2s2: the queued offline save is held, not deleted, until the server
+describe.each(["en", "es"])("draft discard feedback (%s)", (lang) => {
+  const en = lang === "en";
+  const unconfirmed = en
+    ? "We couldn’t confirm the draft was discarded. Reload Forms and check before trying again."
+    : "No pudimos confirmar que se descartara el borrador. Recarga Formularios y compruébalo antes de volver a intentarlo.";
+  const unavailable = en
+    ? "This draft isn’t available to discard. Reload Forms to see the current list."
+    : "Este borrador no se puede descartar. Recarga Formularios para ver la lista actual.";
+  const pendingFiles = en
+    ? "Wait for attachments to finish uploading, being checked, or being removed before discarding the draft."
+    : "Espera a que termine la carga, la revisión o la eliminación de los archivos adjuntos antes de descartar el borrador.";
+  const generic = en
+    ? "The draft could not be discarded. Try again."
+    : "No se pudo descartar el borrador. Inténtalo de nuevo.";
+
+  it.each([
+    ["no reply", new TypeError("Failed to fetch"), unconfirmed],
+    ["a refused draft", { code: "22023", message: "Form: form not found" }, unavailable],
+    ["unfinished attachments", { code: "22023", message: "Form: wait for every attachment to finish" }, pendingFiles],
+    ["a rate limit", { status: 429, message: "Too Many Requests" }, generic],
+    ["a server fault", { code: "XX000", message: "Internal error" }, generic],
+  ])("explains %s beside Discard", async (_name, error, expected) => {
+    const onDiscardDraft = vi.fn().mockRejectedValue(error);
+    const onSaveDraft = vi.fn();
+    render(tree(`discard-copy-${lang}-${_name}`, [draft("grv-copy")], { onSaveDraft, onDiscardDraft, lang }));
+    fireEvent.click(screen.getByRole("button", { name: en ? "Discard draft" : "Descartar borrador" }));
+    const card = within(screen.getByRole("group", { name: en ? "Discard draft" : "Descartar borrador" }));
+    fireEvent.click(card.getByRole("button", { name: en ? "Discard" : "Descartar" }));
+    await waitFor(() => expect(card.getAllByRole("alert").map((alert) => alert.textContent)).toContain(expected));
+    expect(onDiscardDraft).toHaveBeenCalledExactlyOnceWith("grv-copy", "grievance");
+    expect(onSaveDraft).not.toHaveBeenCalled();
+    expect(card.getByRole("button", { name: en ? "Keep draft" : "Conservar borrador" })).toBeEnabled();
+  });
+});
+
+// The queued offline save is held, not deleted, until the server
 // confirms the discard.
 describe("the queued offline save around a discard", () => {
   it("puts the queued answers back when the discard is refused, and when it is superseded", async () => {
@@ -70,7 +105,7 @@ describe("the queued offline save around a discard", () => {
   });
 });
 
-// r1s3 / r2s1: Close waits while the editor's discard is pending, so a refusal
+// Close waits while the editor's discard is pending, so a refusal
 // always finds the editor mounted to give the held edits back.
 describe("closing during an editor's discard", () => {
   it("keeps Close unavailable until the discard answers, then saves the held edit after a refusal", async () => {
@@ -96,7 +131,7 @@ describe("closing during an editor's discard", () => {
   });
 });
 
-// r2s3: a superseded discard (the session guard answers undefined and deletes
+// A superseded discard (the session guard answers undefined and deletes
 // nothing) neither marks the form deleted nor fences its saves.
 describe("a superseded discard", () => {
   it("leaves the draft openable and saving, from the list and from the editor", async () => {
