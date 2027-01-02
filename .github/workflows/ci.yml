@@ -252,6 +252,14 @@ jobs:
           # the advisory audit below compares against.
           fetch-depth: 2
 
+      # As in web-tests: when main moved after the event, its base is outside this
+      # clone, and the hook lint, the type coverage and the audit compare with it.
+      - name: Fetch history when the merge commit is not built on the base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null || git fetch --no-tags --unshallow origin
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc

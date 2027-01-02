@@ -130,6 +130,12 @@ describe("ci.yml lanes", () => {
     expect(ci.jobs["conventions-and-lint"].steps[0].with["fetch-depth"]).toBe(0);
   });
 
+  it("fetches history for the phone job too when main moved after the event", () => {
+    const [checkout, fallback] = ci.jobs.mobile.steps;
+    expect(checkout.with["fetch-depth"]).toBe(2);
+    expect(fallback).toEqual(ci.jobs["web-tests"].steps[1]);
+  });
+
   it("keeps the old job's mobile check, contrast audit and build", () => {
     expect(runs(ci.jobs.mobile)).toContain("npm ci --prefix apps/mobile");
     expect(runs(ci.jobs.mobile)).toContain("npm run check --prefix apps/mobile");
