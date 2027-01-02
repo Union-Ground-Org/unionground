@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// the Display model and what My work's Display sheet offers on the one list.
+// The Display model and what My work's Display sheet offers on the one list.
 import { describe, expect, it } from 'vitest';
 
 import { normalizeDisplaySettings, sameDisplaySettings, toggleDisplayProperty } from './displaySettings';

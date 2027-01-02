@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 6 (Compass and member economics): a cited Compass
-// article, the demo Compass answer and the member economics explainer take
-// the reader's language from the shared list through the one rule in
-// bilingualContent.js. English and Spanish read as before; blank or
+// Web reads of localized records, slice 6 (Compass and member economics): a
+// cited Compass article, the demo Compass answer and the member economics
+// explainer take the reader's language from the shared list through the one
+// rule in bilingualContent.js. English and Spanish read as before; blank or
 // whitespace-only Spanish shows the English. The stub third language exists
 // only inside this test.
 import { cleanup, render, screen } from "@testing-library/react";

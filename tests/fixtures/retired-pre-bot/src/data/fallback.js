@@ -1005,7 +1005,7 @@ export const fallbackData = {
       { userId: "staff-ec", fullName: "Elena Cruz", initials: "EC", memberSince: 2024, roles: ["organizer"] },
     ],
   },
-  // REQ-UNIONGROUND-REGIONAL-REP-DEMO-PERSONA-20261218 (#14649): the Regional
+  // The Regional
   // rep desk of the in-memory demo. Central region, Pine Hollow Care Services and every
   // person here are fictional; the demo's member chapter (Harborview Care United) is
   // in the region and Eastgate Warehouse Workers is not, so its Civic stays with its own

@@ -7,12 +7,11 @@ import type { View as StandInView } from '../testing/reactNativeStandIn';
 
 type StandInViewProps = ComponentProps<typeof StandInView> & { accessibilityLiveRegion?: string };
 
-// A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
 // (#10918): the shared Notice and StateMessage relied on an Android live region
-// on a view mounted with its words already set, which Fabric drops, so
-// TalkBack heard no newly shown outcome (Home's "That couldn't be marked
-// read", a failed channel, a refused save). Both now queue their words through
-// the shared announcement queue on iOS and Android, and carry no live region.
+// on a view mounted with its words already set, which Fabric drops, so TalkBack
+// heard no newly shown outcome (Home's "That couldn't be marked read", a failed
+// channel, a refused save). Both now queue their words through the shared
+// announcement queue on iOS and Android, and carry no live region.
 vi.mock('react-native', async () => {
   const native = await import('../testing/reactNativeStandIn');
   // A live region shows as aria-live, so a test can tell it is gone.
@@ -78,8 +77,8 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('shared outcome lines on %s
     expect(spokenOn(platform)).toEqual(['Inbox. Ready']);
   });
 
-  // UX-UNIONGROUND-PHONE-SAVE-RESULTS-NOT-SAID-ALOUD-20261230: hidden views do not
-  // hold back a direct announcement, so the shared way waits for the app's cover.
+  // Hidden views do not hold back a direct announcement, so the shared way
+  // waits for the app's cover.
   it.each<[string, Partial<Parameters<typeof appCover>[0]>]>([['the lock', { locked: true }], ['the session check', { privacyCovered: true }], ['a sign-out', { signingOut: true }]])('holds a notice back under %s and says it once after it', async (_name, over) => {
     setPlatform(platform);
     const screen = (covered: boolean, words: string | null) => h(AppCoverContext.Provider, {

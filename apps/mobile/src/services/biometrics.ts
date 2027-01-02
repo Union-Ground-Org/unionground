@@ -9,7 +9,7 @@ const preferenceKey = 'org.unionground.app.biometric-lock';
 // (turning the lock on needs a biometric). On iPhone it also reads false when
 // the person has refused Union Ground's Face ID permission, while the device
 // passcode can still confirm them, so it never decides whether a lock may be
-// released (BUG-UNIONGROUND-PHONE-APP-LOCK-RELEASED-ON-FACE-ID-DENIAL-20261215).
+// released.
 export async function biometricsAvailable(): Promise<boolean> {
   const [hardware, enrolled] = await Promise.all([
     LocalAuthentication.hasHardwareAsync(),

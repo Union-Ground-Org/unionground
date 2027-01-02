@@ -219,14 +219,14 @@ export async function proveAdditionalRetainedReads(client, ids, auditId, extensi
 // Advisor, Admin and President, so each admits fewer people than reviewed.
 const RETAINED_DEFINERS = {
   public: [
-    // BUG-UNIONGROUND-CASEWORK-WRITES-SAY-NOT-SAVED-AND-DUPLICATE-ON-RETRY-20261225 (#15900, 20261221067266)
+    // (#15900, 20261221067266)
     // disposition: casework_add_management_addendum, casework_create_alert, casework_create_deadline,
     // casework_link_cases and casework_log_management_behavior stand here twice. The second version takes the key of
     // the save. It asks the same MFA and case or entry checks as the first before it looks at the key, and writes the
     // same row and the same one casework_audit_events row. The same key with the same words from the same person
     // returns the row that person saved with it and writes nothing; with anything else it is refused. So nobody reads
     // another person's row through it, and no retention or export disposition changes.
-    // BUG-UNIONGROUND-CASE-ASSIGNMENT-TELLS-NOBODY-20261224 (#15811,
+    // (#15811,
     // 20261221067221) disposition: both assign_member_case overloads (3-arg
     // and 4-arg) delegate authorization and writing to
     // private.assign_member_case_implementation, read only the single
@@ -260,7 +260,7 @@ const RETAINED_DEFINERS = {
     // export disposition changes.
     'casework_flag_retaliation_incident',
     'casework_grant_access', 'casework_link_cases', 'casework_link_cases',
-    // REQ-UNIONGROUND-EMPLOYER-INFORMATION-REQUESTS-20261218 (#14674,
+    // (#14674,
     // 20261220215000) disposition: MFA and private.casework_staff_can_access
     // gate each write on one case's information requests to the employer.
     // Each APPENDS exactly one information_request_* casework_audit_events row
@@ -278,7 +278,6 @@ const RETAINED_DEFINERS = {
     'casework_record_case_export',
     // #14674: the answer to an information request; the disposition above.
     'casework_record_information_response',
-    // REQ-UNIONGROUND-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006
     // (20261009000500) disposition: MFA and private.casework_staff_can_access
     // gate the case title update. Each real change appends one case_renamed
     // casework_audit_events row with a closed reason code and title lengths
@@ -305,7 +304,6 @@ const RETAINED_DEFINERS = {
     // disposition changes.
     'casework_set_no_deadline',
     'casework_set_reminder_status', 'casework_set_restriction', 'casework_submit_retaliation_report',
-    // REQ-UNIONGROUND-COORDINATOR-CORRECTS-DEADLINE-AND-LAST-MOVE-20261224
     // (#15840) disposition: MFA, private.casework_staff_can_access and
     // private.casework_last_move gate taking back a case's last move. It
     // APPENDS one casework_step_transitions row and one step_taken_back
@@ -317,7 +315,7 @@ const RETAINED_DEFINERS = {
     // #14674: withdrawing an information request; the disposition above.
     'casework_withdraw_information_request',
     'casework_withdraw_retaliation_report',
-    // REQ-UNIONGROUND-STEWARD-CASEWORK-GAPS-20261030 (20261030204500)
+    // (20261030204500)
     // disposition: claim_member_case puts the calling steward on an active,
     // unassigned, unrestricted case in their steward scope and APPENDS exactly
     // one member_case_assignment_audit row, the same before/after assignee
@@ -358,17 +356,16 @@ const RETAINED_DEFINERS = {
     // saved through casework_save_procedure, never a retained row image, so no
     // retention or export disposition changes.
     'load_casework_starter_procedure',
-    // REQ-UNIONGROUND-OFFICER-OFFBOARDING-AND-BULK-ROLE-CHANGES-20261218
     // (#14683, 20261220202000) disposition: offboard_member, run by an
     // organization Admin for a departing officer, only APPENDS one
-    // member_case_assignment_audit row per case whose steward or coordinator
-    // it changes (as assign_member_case does) and one 'access_revoked'
+    // member_case_assignment_audit row per case whose steward or coordinator it
+    // changes (as assign_member_case does) and one 'access_revoked'
     // casework_audit_events row per restricted-case access grant it revokes
-    // (metadata granteeUserId and operationId, as casework_revoke_access
-    // does). It reads no retained row and returns only counts, so no
-    // retention or export disposition changes.
+    // (metadata granteeUserId and operationId, as casework_revoke_access does).
+    // It reads no retained row and returns only counts, so no retention or
+    // export disposition changes.
     'offboard_member',
-    // BUG-UNIONGROUND-FORM-APPROVED-INTO-A-CASE-NOBODY-HOLDS-20261224 (#15837,
+    // (#15837,
     // 20261221067221) disposition: open_form_as_case, gated by steward role,
     // MFA and staff_can_see_user, APPENDS at most one
     // member_case_assignment_audit row when assigning the opening Steward to
@@ -376,7 +373,7 @@ const RETAINED_DEFINERS = {
     // returns only the new case id, so no retention or export disposition
     // changes.
     'open_form_as_case',
-    // REQ-UNIONGROUND-MEMBER-ADVOCACY-AUDIT-20261211 (#14158, 20261221067161)
+    // (#14158, 20261221067161)
     // disposition: save_case_handoff, when the Steward a case was offered to
     // accepts it, APPENDS exactly one member_case_assignment_audit row like
     // assign_member_case. It reads no retained row and returns only the
@@ -409,23 +406,22 @@ const RETAINED_DEFINERS = {
     // execute it.
     'assign_member_case_implementation',
     'capture_casework_record_version',
-    // REQ-UNIONGROUND-MEMBER-ADVOCACY-AUDIT-20261211 (#14158, as above):
+    // (#14158, as above):
     // case_handoff_open asks whether a case kept its Steward since an offer was
     // sent. It reads, for that one case, whether a later
     // member_case_assignment_audit row changed the Steward, returns true or
     // false, never a row, writes nothing and is revoked from every API role.
     'case_handoff_open',
-    // BUG-UNIONGROUND-CASE-OPENED-FROM-A-FORM-HAS-NO-DEADLINE-AND-NOBODY-IS-TOLD-20261228
     // (#16621): reads the decision, step and time of one case's latest
     // deadline_decided casework_audit_events row about the case itself and
-    // answers yes or no, never a row or person; it writes nothing and is revoked
-    // from every API role.
+    // answers yes or no, never a row or person; it writes nothing and is
+    // revoked from every API role.
     'case_no_deadline_applies',
-    // BUG-UNIONGROUND-GRIEVANCE-CLOSES-WITH-NOBODY-TOLD-20261228 (#16618):
-    // the reviewed body of public.casework_bulk_update_cases, moved behind it.
-    // It APPENDS one bulk_updated casework_audit_events row per case and returns
-    // a count and per-part delivery words ('told', 'not_told', 'self', 'none',
-    // 'member'), never a retained row; it is revoked from every API role.
+    // The reviewed body of public.casework_bulk_update_cases, moved behind it.
+    // It APPENDS one bulk_updated casework_audit_events row per case and
+    // returns a count and per-part delivery words ('told', 'not_told', 'self',
+    // 'none', 'member'), never a retained row; it is revoked from every API
+    // role.
     'casework_change_cases',
     // REQ-UG-RETALIATION-TIMING-DETECTOR-20261001: the timing detector and
     // its adverse-event reader read only ids, dates, categories and the
@@ -450,23 +446,22 @@ const RETAINED_DEFINERS = {
     // (never an encrypted field), writes flags and one pattern_detected audit row
     // per attached report with closed-vocabulary metadata, and returns a count.
     'casework_sweep_ulp_deadlines',
-    // REQ-UNIONGROUND-WAGE-CLAIM-DEADLINE-PROTECTION-20261214 (#14376): only
-    // APPENDS one 'deadline_created' or 'reminder_changed' casework_audit_events
-    // row (metadata {kind, dueAt, reminderSet}) when an interactive caller syncs
-    // wage/retaliation filing deadlines; reads no retained history, returns only
-    // a count, and is revoked from every client role. #15384 (20261221012000)
-    // adds one 'deadline_decided' row (metadata {decision: waived, reason}) per
-    // auto-generated state row it retires, and reads only the reason key of a
-    // waived auto row's latest deadline_decided row to decide a restore. #15633
-    // reads that key through private.casework_filing_row_decision (invoker, no
-    // client role, returns one of two words) and records a restore, or the end
-    // of a person's exemption, as a 'deadline_decided' row too (decision active,
-    // extended or applies_again, reason filing_window_restored).
-    // The minute sweep casework_sync_wage_filing_deadlines_sweep uses the same
-    // helper and names no retained table itself, so it is not listed.
+    // Only APPENDS one 'deadline_created' or 'reminder_changed'
+    // casework_audit_events row (metadata {kind, dueAt, reminderSet}) when an
+    // interactive caller syncs wage/retaliation filing deadlines; reads no
+    // retained history, returns only a count, and is revoked from every client
+    // role. #15384 (20261221012000) adds one 'deadline_decided' row (metadata
+    // {decision: waived, reason}) per auto-generated state row it retires, and
+    // reads only the reason key of a waived auto row's latest deadline_decided
+    // row to decide a restore. #15633 reads that key through
+    // private.casework_filing_row_decision (invoker, no client role, returns
+    // one of two words) and records a restore, or the end of a person's
+    // exemption, as a 'deadline_decided' row too (decision active, extended or
+    // applies_again, reason filing_window_restored). The minute sweep
+    // casework_sync_wage_filing_deadlines_sweep uses the same helper and names
+    // no retained table itself, so it is not listed.
     'casework_upsert_wage_filing_deadlines_for_case',
     'chapter_leader_active_since',
-    // REQ-UNIONGROUND-DEMO-SEED-ATTACHES-ITS-OWN-CASE-EVIDENCE-FILES-20261125
     // (#10088): the demo seed's case-graph digest and activity read every row
     // tied to one case but return only an md5 digest and, per table, the latest
     // person-action time. No row, person id or history content leaves them;
@@ -505,7 +500,7 @@ const RETAINED_DEFINERS = {
     'learning_undo_case_assignment',
     'learning_undo_case_restriction',
     'learning_undo_casework',
-    // REQ-UNIONGROUND-STEWARD-CASEWORK-GAPS-20261030 (20261030204500)
+    // (20261030204500)
     // disposition: open_member_case opens a case (the member's own through
     // create_member_case, or a steward's for a member in scope) and, when the
     // steward assigns themselves, APPENDS exactly one
@@ -515,7 +510,6 @@ const RETAINED_DEFINERS = {
     // Since 20261221067086 (#15766) this body stands behind the public function
     // of the same name and is revoked from every client role.
     'open_member_case_once',
-    // BUG-UNIONGROUND-WEB-STAFF-CASE-WRITE-CAN-LOSE-ITS-UPDATED-CASE-ACCESS-HISTORY-ENTRY-20261218
     // (#14598, 20261218174000): record_staff_case_update_from_version is the
     // after-insert trigger on private.casework_record_versions. It names
     // retained-history tables only as record_table values to match (and the
@@ -543,15 +537,13 @@ const RETAINED_DEFINERS = {
     // reads no retained row and returns no history, so no retention or export
     // disposition changes; it is revoked from every client role.
     'route_steward_email_intake',
-    // REQ-UNIONGROUND-SHUT-OFF-AND-LEGAL-THREAT-RESPONSE-20261214 (#14374):
-    // start_case_type_retaliation_clock only APPENDS one 'pattern_detected'
-    // casework_audit_events row (metadata {source, caseType, ulpWindowDays},
-    // no member content) when opening an Account shut off or Legal threat case
+    // Start_case_type_retaliation_clock only APPENDS one 'pattern_detected'
+    // casework_audit_events row (metadata {source, caseType, ulpWindowDays}, no
+    // member content) when opening an Account shut off or Legal threat case
     // starts the filing-window clock. It reads no retained row and returns no
     // history, so no retention or export disposition changes; it is revoked
     // from every client role.
     'start_case_type_retaliation_clock',
-    // REQ-UNIONGROUND-STEWARD-CASE-NOTES-AND-STEP-DEADLINES-20261030
     // (20261031010000) disposition: steward_add_case_note APPENDS one
     // member_case_updates note and exactly one 'note_added'
     // casework_audit_events row (metadata {occurredOn, by: 'steward'}, no note

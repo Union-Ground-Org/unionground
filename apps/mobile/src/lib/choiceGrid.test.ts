@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-NATIVE-CROWDED-CHOICE-ROWS-20261222 (#15403).
 import { describe, expect, it } from 'vitest';
 import { actionRowColumns, choiceGridCellWidth, choiceGridColumns, choiceMinimumWidth } from './choiceGrid';
 

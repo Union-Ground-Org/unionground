@@ -2803,7 +2803,6 @@ export class CompassPausedError extends Error {
 // reservation. That is the member's to reword, not an outage.
 export const COMPASS_QUESTION_WITHHELD_MESSAGE = "The Guide can't send that question as written. Ask it as a general organizing question, with no names and no personal health, discipline or immigration details, or try one of the suggested questions or ask the committee.";
 
-// BUG-UNIONGROUND-COMPASS-MINIMIZER-REFUSES-ORDINARY-CONTRACT-TOPIC-QUESTIONS-20261206
 // (#12562): the API names the kind of detail its minimizer withheld (a
 // category, never the member's words), so the panel says what to remove. The
 // same sentences as the website's guide.errorQuestionWithheld* copy.

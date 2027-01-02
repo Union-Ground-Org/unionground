@@ -1,7 +1,7 @@
-// BUG-UNIONGROUND-ADMIN-SAVE-WITH-A-LOST-REPLY-READS-AS-NOT-SAVED-20261224: an
-// Admin's save whose reply is lost is never called "not saved". The page reads
-// again and says what is true, or asks the person to check first. Giving and
-// removing a role is covered by tests/role-form-asks-first.test.jsx (#15806).
+// An Admin's save whose reply is lost is never called "not saved". The page
+// reads again and says what is true, or asks the person to check first. Giving
+// and removing a role is covered by tests/role-form-asks-first.test.jsx
+// (#15806).
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

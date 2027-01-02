@@ -1,11 +1,9 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-ADVISOR-MANAGES-THE-WHOLE-LOCAL-20261218 (#14661), database
-// part 4: the Chapter access panel opens to an Advisor in reach, offering only
-// Steward, Grievance coordinator and Advisor.
-// Chapter leadership keeps what it had.
-// Fictional tenants (Harbor Workers Local 7, Ridge Transit Local 9); every row
-// is rolled back.
+// Database part 4: the Chapter access panel opens to an Advisor in reach,
+// offering only Steward, Grievance coordinator and Advisor. Chapter leadership
+// keeps what it had. Fictional tenants (Harbor Workers Local 7, Ridge Transit
+// Local 9); every row is rolled back.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";

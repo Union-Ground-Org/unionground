@@ -4,9 +4,8 @@ import { describe, expect, it } from 'vitest';
 import appConfig, { CAMERA_USAGE } from '../../../app.config';
 import spanish from '../../lib/nativeUiSpanish.json';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the system
-// camera prompt names every button that opens the camera, in English and
-// Spanish, and says the check-in code is read on the phone and not saved.
+// The system camera prompt names every button that opens the camera, in English
+// and Spanish, and says the check-in code is read on the phone and not saved.
 // expo-image-picker and expo-camera both write NSCameraUsageDescription, so
 // they carry the same text, and the voice-note microphone reason is kept.
 type PluginEntry = string | [string, Record<string, unknown>?];

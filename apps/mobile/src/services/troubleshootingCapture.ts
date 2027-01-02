@@ -4,15 +4,14 @@ import type { Session } from '@supabase/supabase-js';
 import { sessionIDFromAccessToken } from '../lib/sessionLineage';
 import { nativeRandomUUID } from './nativeRandomUUID';
 
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
 // (#12625, part 4b): the phone's action trail and error reports, the same
 // shared rules as the web (src/lib/actionTrail.js). The trail is kept in
 // memory: screens opened (by screen id), failed requests and render errors. The
 // phone records no presses: it has no page-wide tap listener, and a screen
 // change already shows where the person went. A report goes to
-// public.record_client_error only while capture is on AND a signed-in sender
-// is set. Capture starts off and nothing in this part turns it on: part 5
-// reads the database switch, which stays off until the privacy release.
+// public.record_client_error only while capture is on AND a signed-in sender is
+// set. Capture starts off and nothing in this part turns it on: part 5 reads
+// the database switch, which stays off until the privacy release.
 let captureOn = false;
 type Login = { userID: string; sessionID: string; current: () => boolean };
 type Sender = (report: unknown, login: Login | null) => unknown;

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, #9520, #12604:
-// the chapter invitation screen renders one language choice
-// per entry in the one list and sends the one chosen. A stub third language
-// exists only inside this test; the shipped list stays English and Spanish.
-// The stand-in backend is the smallest part of
-// chapterInvitations.screen.test.tsx that lets the screen load and send.
+// #12604: the chapter invitation screen renders one language choice per entry
+// in the one list and sends the one chosen. A stub third language exists only
+// inside this test; the shipped list stays English and Spanish. The stand-in
+// backend is the smallest part of chapterInvitations.screen.test.tsx that lets
+// the screen load and send.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exposedNames, getExposed, press, render, type, type Rendered } from '../testing/reactNativeStandIn';

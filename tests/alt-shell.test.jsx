@@ -233,9 +233,9 @@ describe("alternate shell around the worker app (demo fixtures)", () => {
     const dots = page.querySelector(":scope > .ug-dots");
     expect(dots).toBeTruthy();
     expect(dots.getAttribute("aria-hidden")).toBe("true");
-    // REQ-UNIONGROUND-ALT-PORT-MEMBER-PAGES-20261030: the prototype's page
-    // hero stays outside the production content. The Fern month calendar
-    // lives with that content, whose own h1 stays the page's one heading.
+    // The prototype's page hero stays outside the production content. The Fern
+    // month calendar lives with that content, whose own h1 stays the page's one
+    // heading.
     expect(dots.nextElementSibling.classList.contains("ug-alt-page-hero")).toBe(true);
     expect(page.querySelector(":scope > .ug-legacy .fern-calendar .ug-cal")).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);

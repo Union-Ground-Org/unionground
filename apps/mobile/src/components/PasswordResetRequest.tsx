@@ -65,7 +65,7 @@ export function PasswordResetRequest({ initialEmail, onBack }: { initialEmail: s
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [failure, setFailure] = useState<EmailAuthFailure | null>(null);
-  // UX-UNIONGROUND-AUDIT-SIGNEDOUT-FIELD-STATES-UNCLEAR-20261207 (#12768, App
+  // (#12768, App
   // reset password): Send stays a live primary; an empty or malformed address
   // is refused at the field, which turns to its error colour with the message
   // right under it, instead of a pale disabled button and grey help text.

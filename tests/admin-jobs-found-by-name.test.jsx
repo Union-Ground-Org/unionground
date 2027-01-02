@@ -1,7 +1,7 @@
-// UX-UNIONGROUND-ADMIN-JOBS-CANNOT-BE-FOUND-BY-NAME-20261224: an Admin finds a
-// job by the word they know, in English and Spanish, and the pages say what is
-// meant: how long an invitation works, a row that was sent, a meeting's name,
-// what a web address must look like, where the usage digest is turned on.
+// An Admin finds a job by the word they know, in English and Spanish, and the
+// pages say what is meant: how long an invitation works, a row that was sent, a
+// meeting's name, what a web address must look like, where the usage digest is
+// turned on.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, preloadSignedInShell } from "../src/App.jsx";

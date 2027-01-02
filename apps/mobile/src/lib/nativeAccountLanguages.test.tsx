@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520), native
-// account: the Account language choice and the demo's saved and device
-// language read the one list. A stub third language exists only inside this test; the shipped list
-// stays English and Spanish.
+// Native account: the Account language choice and the demo's saved and device
+// language read the one list. A stub third language exists only inside this
+// test; the shipped list stays English and Spanish.
 import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

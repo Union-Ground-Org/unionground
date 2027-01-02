@@ -5,9 +5,8 @@ vi.mock('../services/supabase', () => ({ getSupabaseClient: () => null }));
 
 import { readMessageMarks } from './messageMarks';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// the saved and reminder marks are read with the conversation's
-// messages, so a message saved in an earlier visit is marked as it opens.
+// The saved and reminder marks are read with the conversation's messages, so a
+// message saved in an earlier visit is marked as it opens.
 type Row = { id: string; owner_id: string; source_kind: string; private_message_id: string | null; status?: string };
 type Call = { table: string; filters: Array<[string, string, unknown]>; limit: number };
 

@@ -680,8 +680,8 @@ describe('Guide input recovery', () => {
   });
 });
 
-// UX-UNIONGROUND-PHONE-COMPASS-HARD-TO-FIND-AND-OPEN-20261224: the swipe was
-// often not recognized, or the panel came part of the way and went back.
+// The swipe was often not recognized, or the panel came part of the way and
+// went back.
 describe('the swipe that opens Guide', () => {
   const starts = (at: { x: number; y: number }, by: { dx: number; dy: number }) => startsPan(edgePan(), WINDOW, at, by);
 

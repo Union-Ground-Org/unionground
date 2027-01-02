@@ -5,11 +5,10 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { STAFF_PLANES } from "../src/lib/staffPlanes.js";
 import { SETTINGS_PAGES, isCurrentRailRow } from "../src/lib/workspacePages.js";
 
-// BUG-UNIONGROUND-AUDIT-WEB-RAIL-CURRENT-ROW-20261207 (#12769): the owner's
-// audit of Dec 7, 2026 found the admin and president rail marking Requests on
-// every Settings page (U05-102 and 23 more), because the Requests row was
-// matched by its view (Settings) alone. One rule now: each address marks at
-// most one row, and Requests is current only on Settings > Requests.
+// The owner's audit of Dec 7, 2026 found the admin and president rail marking
+// Requests on every Settings page (U05-102 and 23 more), because the Requests
+// row was matched by its view (Settings) alone. One rule now: each address
+// marks at most one row, and Requests is current only on Settings > Requests.
 const PLANE = (key) => STAFF_PLANES.find((plane) => plane.key === key);
 const SETTINGS_ADDRESSES = SETTINGS_PAGES.map((page) => page.path).filter((path) => path !== "/m/settings/requests");
 

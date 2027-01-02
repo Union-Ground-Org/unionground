@@ -587,7 +587,6 @@ describe('channel open position', () => {
   });
 });
 
-// BUG-UNIONGROUND-ANDROID-DEMO-PILL-LABEL-CLIPPED-AT-LARGEST-TEXT-20261219 (#14949).
 describe('labelled DEMO pill text sizes on Android', () => {
   it('scales font and line height together and stops at the cap, inside the capsule', () => {
     expect(demoPillLabelSize(1)).toEqual({ fontSize: 12, lineHeight: 16 });

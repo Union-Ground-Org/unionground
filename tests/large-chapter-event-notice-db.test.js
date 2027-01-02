@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-LARGE-CHAPTER-READS-RUN-PAST-THE-TIME-LIMIT-20261224 (#15743): telling.
+// Telling.
 //
 // With outgoing mail on, an event for a chapter of 10,000 took 40 seconds and
 // then filled the lock table, so nobody was told. The migration tells everybody

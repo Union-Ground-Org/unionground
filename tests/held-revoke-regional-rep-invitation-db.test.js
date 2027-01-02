@@ -1,11 +1,10 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-UNDOING-A-HELD-INVITATION-REVOKE-FAILS-ON-REGIONAL-REP-STARTING-ACCESS-20261220
 // (#15034, line 1): 20261218239000 refuses a Regional rep starting access on
 // any open invitation but left revoked rows alone. Undoing a held revoke puts
 // the invitation back to its earlier open status, so an old invitation that
 // still carried Regional rep starting access failed with a raw 23514. The
-// migration's reset clears that starting access on held revokes, with one
-// audit row each, and the undo then restores a plain-member invitation.
+// migration's reset clears that starting access on held revokes, with one audit
+// row each, and the undo then restores a plain-member invitation.
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

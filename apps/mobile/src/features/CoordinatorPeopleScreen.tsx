@@ -118,10 +118,9 @@ function stageLabel(stage: CoordinatorPeopleStage, language: NativeLanguage): st
   return language === 'es' ? stage.es : stage.en;
 }
 
-// UX-UNIONGROUND-PHONE-SECTION-TABS-BREAK-WORDS-20261223 (#15602): the words of
-// a filter pill. Words that wrap stay inside the outline (usePillWrap), and a
-// word wider than the pill sets a smaller size instead of breaking between
-// letters.
+// The words of a filter pill. Words that wrap stay inside the outline
+// (usePillWrap), and a word wider than the pill sets a smaller size instead of
+// breaking between letters.
 function usePillWords(text: string) {
   const fit = useWordFit(true, text, styles.pillText, 'body', 'wrapped');
   const wrap = usePillWrap();

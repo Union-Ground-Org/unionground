@@ -59,7 +59,7 @@ function audit(control: string, file = 'src/SwitchFixture.tsx') {
   return spawnSync(process.execPath, [join(root, 'scripts/touch-target-audit.mjs')], { encoding: 'utf8' });
 }
 
-// UX-UNIONGROUND-AUDIT-APPS-TOUCH-TARGET-TOO-SMALL-20261207 (#12839,
+// (#12839,
 // ios-member-047, ios-steward-127): the Dec 7 audit measured Account's
 // switches at 28 pt tall on iPhone although each was styled 48 x 48. UIKit
 // keeps a UISwitch at its own size, and a tap outside it (or in a hitSlop)
@@ -201,14 +201,13 @@ describe('native switch knob', () => {
     expect(scan.status).toBe(1);
   });
 
-  // UX-UNIONGROUND-AUDIT-APPS-COMPONENT-INCONSISTENT-20261207 (#12865):
-  // one switch. Every switch passes the same colours: the border off track, the
+  // One switch. Every switch passes the same colours: the border off track, the
   // primary on track and the white knob (the Offline switch lacked the knob).
   // No switch sets ios_backgroundColor: React Native paints it as the Switch
   // view's own rounded background, and these switches are sized to the 48pt
-  // touch target, so it drew a border-coloured slab taller than the 31pt
-  // iPhone switch (#13329 final round). Since #12839 every switch is drawn by
-  // the one native Switch inside SwitchControl.
+  // touch target, so it drew a border-coloured slab taller than the 31pt iPhone
+  // switch (#13329 final round). Since #12839 every switch is drawn by the one
+  // native Switch inside SwitchControl.
   it('draws every switch with the same off track, on track and knob', () => {
     const files = spawnSync('git', ['grep', '-lE', '<Switch([[:space:]>]|$)', '--', 'src', 'app'], { cwd: mobileRoot, encoding: 'utf8' })
       .stdout.split('\n').filter((file) => file && !/\.test\.tsx?$/u.test(file));

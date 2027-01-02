@@ -110,7 +110,6 @@ describe.each<['en' | 'es', string, string, string]>([
     expect(screen!.container.textContent).not.toContain(closed);
   });
 
-  // UX-UNIONGROUND-WEEKLY-QUESTION-LOST-ANSWER-CALLED-NOT-SAVED-20270101 (#16739).
   it.each<[string, string]>([['an answer', 'Yes'], ['Not now', notNow]])('does not call %s unsaved when only the reply was lost, and never names the choice', async (_case, label) => {
     app.memberLanguage = language;
     service.respond.mockRejectedValueOnce(attachBusinessRpcProvenance({ code: '', message: 'TypeError: Network request failed' }, 0));

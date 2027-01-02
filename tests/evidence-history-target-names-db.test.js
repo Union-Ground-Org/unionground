@@ -1,5 +1,5 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U01-121):
+// (#12777, U01-121):
 // Admin > Evidence actions said "Member name unavailable" on nearly every history
 // entry, because the page could name a member only from the desk's first 25
 // alphabetical action targets. Migration 20261206104170 adds targetName to each

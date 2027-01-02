@@ -4,9 +4,8 @@ import { loadMigrationSql, fnBody } from "./helpers/migration.js";
 import { COMPASS_SOURCE_CHARS, classifiedCompassSource } from "../api/_lib/compassDocumentClassification.js";
 import { buildGuideMessages } from "../api/_lib/compassPrompts.js";
 
-// BUG-UNIONGROUND-MESH-CONTRACT-WHOLE-SECTIONS-20261210 (#13774), the Compass
-// part: whole sources up to 1,800 characters, a part marked as a part, and a
-// prompt that still fits the Compass model's 8,192-token window.
+// The Compass part: whole sources up to 1,800 characters, a part marked as a
+// part, and a prompt that still fits the Compass model's 8,192-token window.
 const sql = loadMigrationSql("compass_whole_sections");
 const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const ready = { version: "compass-document-v1", status: "ready", rule: "published-document" };

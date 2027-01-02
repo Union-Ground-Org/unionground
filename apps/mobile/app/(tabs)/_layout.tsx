@@ -59,13 +59,12 @@ import { typeface } from '../../src/theme/typeface';
 // every tab, which opens iPhone's menu of the things to add, and on My work
 // the page's strip; Android's capsule carries + as a round button whose
 // column springs up above it. Pushed screens keep their own layout.
-// UX-UNIONGROUND-NATIVE-ANDROID-TAB-BAR-OFF-PALETTE-AND-UNLABELED-TABS-20261109:
-// Android labels all five tabs, as iPhone does, and marks the selected one
-// with the palette's light green pill (dark green icon and label on it, a
-// pair the theme contrast test holds to AA) instead of the platform's stock
-// lavender, and a press ripples in the dark green focus color, which reads on
-// both the pill and the canvas. The Android prebuild mod keeps the hidden
-// bar out of React Native hit testing so Home can scroll to the edge.
+// Android labels all five tabs, as iPhone does, and marks the selected one with
+// the palette's light green pill (dark green icon and label on it, a pair the
+// theme contrast test holds to AA) instead of the platform's stock lavender,
+// and a press ripples in the dark green focus color, which reads on both the
+// pill and the canvas. The Android prebuild mod keeps the hidden bar out of
+// React Native hit testing so Home can scroll to the edge.
 export default function TabLayout() {
   const { t } = useNativeUi();
   const theme = useTheme();

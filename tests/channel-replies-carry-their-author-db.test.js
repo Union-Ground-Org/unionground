@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #16428 (UX-UNIONGROUND-PHONE-CHANNEL-POST-REMOVAL-FOLLOW-UPS-20261225),
+// #16428,
 // *_channel_replies_carry_their_author.sql: public.get_member_message_replies
 // gives the account that wrote a channel post and each reply, so the phones can
 // say why a person cannot remove their own staff reply. Private conversations

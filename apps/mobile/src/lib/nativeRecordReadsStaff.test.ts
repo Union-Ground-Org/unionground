@@ -1,9 +1,9 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, phone reads of
-// localized records, slice 2: steward desk form names and reward cosmetics
-// take the reader's language from the shared list (src/lib/languages.js)
-// through the website's rule (src/lib/bilingualContent.js). English and
-// Spanish read as before; blank or spaces-only Spanish falls back. The stub
-// third language exists only inside this test.
+// Phone reads of localized records, slice 2: steward desk form names and reward
+// cosmetics take the reader's language from the shared list
+// (src/lib/languages.js) through the website's rule
+// (src/lib/bilingualContent.js). English and Spanish read as before; blank or
+// spaces-only Spanish falls back. The stub third language exists only inside
+// this test.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stewardFormName } from '../features/stewardRowActionNames';
 import { loadMobileChapterSurveys } from '../services/chapterSurveys';

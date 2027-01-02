@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-STEWARD-DASHBOARD-DEADLINE-TILES-SKIP-CASE-DATE-20261126 (#10235)
+// (#10235)
 //
 // The Case dashboards tiles "Deadlines due in the next 7 days" and "Overdue
 // deadlines" counted casework_deadlines rows and left out the case date, so a

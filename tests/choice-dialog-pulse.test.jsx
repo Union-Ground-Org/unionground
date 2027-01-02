@@ -166,7 +166,7 @@ describe("choice dialog — pulse celebration timer survives parent rerenders", 
   });
 });
 
-// BUG-UNIONGROUND-PULSE-ANSWER-DIALOG-HIDES-THE-QUESTION-20261125 (#10083, seed
+// (#10083, seed
 // walk 28): Home's Answer opened the pulse dialog with its title, "Select the
 // best answer" and the answers, but never the question. Fictional pulse only.
 describe("choice dialog — the pulse question heads its answers (#10083)", () => {

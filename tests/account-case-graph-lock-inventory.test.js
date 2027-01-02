@@ -1213,7 +1213,7 @@ describe('case graph transaction entry inventory', () => {
         ? homeReturnMigration
         : table === 'public.casework_retaliation_flags'
         ? ulpDeadlineMigration
-        // REQ-UNIONGROUND-DELETE-ARCHIVES-INSTEAD-20261130 (#11120) re-creates
+        // A later change re-creates
         // the routing table row-key trigger with archived_by.
         : table === 'public.organization_automation_routing_rules'
         ? routingRuleArchiveMigration

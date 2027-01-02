@@ -112,8 +112,7 @@ async function pricesChain() {
     await db.query(loadMigrationSql(PRICES_MIGRATION));
 }
 
-// OPS-UNIONGROUND-GOLDEN-HOUR-COSMETIC-CATALOG-RETIRE-20261104: apply the
-// retirement on top of data the original RPCs wrote.
+// Apply the retirement on top of data the original RPCs wrote.
 describe('retiring the Golden Hour theme cosmetic over existing data, real PostgreSQL', () => {
   let database;
   beforeAll(async () => { database = await bootstrap(); }, 120_000);
@@ -336,7 +335,7 @@ describe('the desk strip rail layout cosmetic, real PostgreSQL', () => {
   });
 });
 
-// #12754 (REQ-UNIONGROUND-REWARDS-PRICED-IN-POINTS-SET-BY-EACH-ORGANIZATION-20261207):
+// #12754:
 // each organization prices its catalog in points; taking a reward spends them.
 describe('reward prices in points set by each organization, real PostgreSQL', () => {
   let database;
@@ -549,7 +548,7 @@ describe('the reward theme cosmetics, real PostgreSQL', () => {
   });
 });
 
-// #13171 (REQ-UNIONGROUND-HOME-PARTICLES-BACKGROUND-REWARD-20261208): particles
+// #13171: particles
 // are a catalog reward of a fifth kind, `background`, in the Home background
 // slot. Taken for points or granted, set and cleared like every other kind, and
 // a background choice never touches the theme or desk strip choices.

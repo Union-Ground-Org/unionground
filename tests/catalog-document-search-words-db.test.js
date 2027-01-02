@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-PUBLIC-DOCUMENT-SEARCH-FAILS-ACROSS-ALL-COUNTRIES-20261224 (#15733).
 // The public document search finds the documents that hold the words first and
 // runs the title rules only on those, and answers exactly what the former body
 // answered: a hidden word still finds nothing. The former body is the one the

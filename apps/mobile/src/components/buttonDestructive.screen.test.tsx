@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-DESTRUCTIVE-NOT-MARKED-20261207 (#12821): the one
-// destructive Button style, read from what the shared Button actually renders
-// (#12950: no source-text checks). It is quiet but marked: the card
+// The one destructive Button style, read from what the shared Button actually
+// renders (#12950: no source-text checks). It is quiet but marked: the card
 // fill, destructive words and a destructive edge. Disabled, it takes the one
 // empty dashed outline every disabled button shares (#12816), so it no longer
 // reads as a filled control (android-admin-014: Revoke membership and Remove

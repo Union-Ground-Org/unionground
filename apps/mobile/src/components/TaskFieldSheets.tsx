@@ -15,14 +15,13 @@ import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { typeface } from '../theme/typeface';
 
-// REQ-UNIONGROUND-TASKS-AND-WORK-LISTS-EDIT-IN-PLACE-20261208 (#13178): on the
-// phone, a task row's status, priority, assignee and due date each open a sheet
-// from the bottom with the same choices the website's row menu offers
+// On the phone, a task row's status, priority, assignee and due date each open
+// a sheet from the bottom with the same choices the website's row menu offers
 // (src/components/TaskInlineEdit.jsx). A change says Saving, then Saved with
 // Undo for a few seconds; a refused or failed change keeps the old value and
-// says why. One whose answer was lost may be stored (#17272): it says so and the
-// task is read again. The writes are the task screen's own RPCs, audited as there.
-// The choices open in the phone's one shared sheet (BottomSheet, #13570;
+// says why. One whose answer was lost may be stored (#17272): it says so and
+// the task is read again. The writes are the task screen's own RPCs, audited as
+// there. The choices open in the phone's one shared sheet (BottomSheet, #13570;
 // standards 3.5), and the due date is picked from the calendar (DateField).
 
 export type TaskRowField = 'status' | 'priority' | 'assignee' | 'due';

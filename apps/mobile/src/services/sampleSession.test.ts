@@ -24,8 +24,7 @@ const auth = {
   setSession: vi.fn(),
 };
 const fetchMock = vi.fn();
-// The endpoint's success shape (L177, UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-
-// RESTORED-20261107): the persona's session token pair, adopted by the
+// The endpoint's success shape (L177): the persona's session token pair, adopted by the
 // pinned Auth client.
 const minted = { accessToken: 'test-access-token', refreshToken: 'test-refresh-token' };
 const adopted = { access_token: 'test-access-token', refresh_token: 'test-refresh-token' };

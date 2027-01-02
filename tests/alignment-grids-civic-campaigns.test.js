@@ -2,10 +2,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 7: civic
-// action, campaigns, actions and events. Measured in the preview at 1440 wide
-// (Fern unless named; civic pages with their real markup and stylesheets,
-// since the local fixture has no civic data):
+// Area 7: civic action, campaigns, actions and events. Measured in the preview
+// at 1440 wide (Fern unless named; civic pages with their real markup and
+// stylesheets, since the local fixture has no civic data):
 // - Actions (U10-182, U10-192): titles of every length, and still each
 //   card's meter starts at 189 and its buttons at 281 (Union green 131 / 220);
 //   the cards share subgrid rows. U10-R2-29: the breakdown summary keeps its

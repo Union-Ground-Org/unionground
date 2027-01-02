@@ -1,7 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-ADVISOR-MANAGES-THE-WHOLE-LOCAL-20261218 (#14661), database
-// slice 1: role grants below Admin and invitations for the Advisor. An
+// Database slice 1: role grants below Admin and invitations for the Advisor. An
 // organization-wide Advisor reaches every chapter of the local, a chapter
 // Advisor their own chapter. Each gives and removes Steward, Grievance
 // coordinator and Advisor and invites with those starting roles; Admin,

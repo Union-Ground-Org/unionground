@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-WEB-LONG-LISTS-NO-PAGING-20261207 (#12795, U09-54,
+// (#12795, U09-54,
 // U09-56, U09-58, U09-60): the officer library's collections grew the page to
 // 17,000-27,000 px, each collection printing every item. Past four
 // collections the list gets a search, and each collection's items open from

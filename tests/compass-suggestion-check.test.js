@@ -1,10 +1,9 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106),
-// LEDGER-1694 and LEDGER-1698: the website and the phone apps offer a
-// suggested question only when Compass's own question path grounds it. The
-// check lives on the server (api/_lib/compassSuggestionCheck.js, /api/guide
-// mode suggestion_check) and runs the query, the read and the source rule a
-// sent question gets, so no client keeps a copy of them.
+// LEDGER-1694 and LEDGER-1698: the website and the phone apps offer a suggested
+// question only when Compass's own question path grounds it. The check lives on
+// the server (api/_lib/compassSuggestionCheck.js, /api/guide mode
+// suggestion_check) and runs the query, the read and the source rule a sent
+// question gets, so no client keeps a copy of them.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler from "../api/guide.js";

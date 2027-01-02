@@ -5,7 +5,7 @@ import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/work
 import { KanbanCalendar } from "../src/views/KanbanCalendar.jsx";
 import { labelInNameMismatches, visibleText } from "./helpers/labelInName.js";
 
-// BUG-UNIONGROUND-CALENDAR-TASK-LABEL-IN-NAME-20261213 (ledger 1740, assurance
+// (ledger 1740, assurance
 // smoke 2767): a calendar task button's name put its unit and dates between
 // the words the chip shows ("<title>, WOR-n, <dates>, <status>"), so Axe
 // failed Label in Name (WCAG 2.5.3) on every chip at 1024px. The name now

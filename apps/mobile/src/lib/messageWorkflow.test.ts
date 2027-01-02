@@ -25,7 +25,6 @@ function conversation(id: string, title: string, counterpartRole?: 'steward', st
   return { id, counterpartRole, stewardUserId, title, initials: 'CS', createdAt: '', updatedAt: '', unreadCount: 0, latestMessage: null };
 }
 
-// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209 (#13571).
 describe('Messages home in sections, with Newest first as the other layout', () => {
   const mentioned: MessageInboxItem = { key: 'channel-m', id: 'm', kind: 'channel', title: '# stewards', meta: '', preview: '', initials: null, unread: 1, timestamp: 4, fallbackTime: '' };
   const steward: MessageInboxItem = { key: 'direct-s', id: 's', kind: 'direct', title: 'Dana R.', meta: '', preview: '', initials: 'DR', unread: 0, timestamp: 0, fallbackTime: '' };

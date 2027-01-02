@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-CARDS-WITH-NO-PADDING-TEXT-TOUCHES-THE-EDGE-20261122 (#9517),
-// finding A-11, second part: the guide cards' "You can / Never / Ask" lists
+// Finding A-11, second part: the guide cards' "You can / Never / Ask" lists
 // were browser-default lists packed line against line. They now read as the
 // app's lists do (.xus-list): a gap between lines and the bullet in the app's
 // colour, with each line's text in line with its heading's text after the icon.

@@ -598,7 +598,7 @@ function NoticeComposerSession({ scope, onSent, resumeItemID = 'steward-broadcas
   const dockNotice = sendFailure ? <Body accessibilityRole="alert" style={{ color: theme.destructive }}>{sendFailure}</Body> : null;
   // #12802 (audit ios-admin-025, ios-vp-034): the form sits in a card, as the
   // Invitations form beside it does, instead of loose on the page.
-  // UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+  // (#12816,
   // ios-steward-057; controller ruling, Dec 8): Broadcasts opened on the full
   // composer, ending in a disabled send, before the steward saw what was sent.
   // Where the screen asks for it, the composer waits behind New broadcast so

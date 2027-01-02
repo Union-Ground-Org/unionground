@@ -1,8 +1,7 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520), database
-// step A: private.languages is the database's checked mirror of the one list
-// in src/lib/languages.js. It holds the same codes in the same order, and the
-// column checks and refusals that named the pair now read it.
+// Database step A: private.languages is the database's checked mirror of the
+// one list in src/lib/languages.js. It holds the same codes in the same order,
+// and the column checks and refusals that named the pair now read it.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SHIPPED_LANGUAGES } from "../src/lib/languages.js";

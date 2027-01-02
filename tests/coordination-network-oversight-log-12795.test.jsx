@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-WEB-LONG-LISTS-NO-PAGING-20261207 (#12795, U05-8,
+// (#12795, U05-8,
 // U05-17): the network oversight log drew every event as its own card, so
 // ~150 identical "Directory viewed / Access allowed" rows made the network
 // page ~14,000 px tall. Back-to-back repeats now fold into one row with a

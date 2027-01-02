@@ -319,8 +319,7 @@ export function invitationEmail(locale, link, appOrigin, names = {}) {
   const fill = (value) => value.replace(/\{organization\}|\{inviter\}/g,
     (slot) => slot === "{organization}" ? organization : inviter);
   const source = ["scim", "founder", "member"].includes(names.source) ? names.source : "administrator";
-  // A founder invitation a chapter asked for (REQ-UNIONGROUND-INVITE-AND-
-  // STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031) names that
+  // A founder invitation a chapter asked for names that
   // chapter and its standing offer, and nothing else about it.
   const partnerChapter = source === "founder" ? invitationName(names.partnerChapter) : null;
   const partnerOffer = partnerChapter ? invitationName(names.partnerOffer, { allowAt: true }) : null;

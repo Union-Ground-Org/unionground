@@ -243,8 +243,7 @@ describe("the question prompt for a question no source answers", () => {
 
 });
 
-// BUG-UNIONGROUND-COMPASS-OWN-MODEL-CITATION-PARENTHETICAL-20261208 (#13214):
-// our own trained model repeats the source line's reference after the title.
+// Our own trained model repeats the source line's reference after the title.
 describe("a reference repeated in parentheses after a cited title", () => {
   it("is removed from the answer the reader sees, in English and Spanish, with every attribution form", () => {
     expect(splitCompassAnswerSources("Article 12 (Contract · Article 12) says the employer shall not discipline without just cause.\nUsed: S1"))

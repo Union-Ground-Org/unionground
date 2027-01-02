@@ -1,8 +1,8 @@
-// BUG-UNIONGROUND-AUDIT-WEB-UNSTYLED-HTML-MODULES-20261207 (#12771), the admin
-// setup review and admin organization areas (U02-20, U02-21, U02-27, U02-28,
-// U02-160, U02-165): a disc bullet as the layout of a suggestion, a button
-// label underlined like a link, the existing chapters as a cramped disc list,
-// and the unit headcounts as bullet text. These checks fail on that version.
+// The admin setup review and admin organization areas (U02-20, U02-21, U02-27,
+// U02-28, U02-160, U02-165): a disc bullet as the layout of a suggestion, a
+// button label underlined like a link, the existing chapters as a cramped disc
+// list, and the unit headcounts as bullet text. These checks fail on that
+// version.
 import { readFileSync } from "node:fs";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";

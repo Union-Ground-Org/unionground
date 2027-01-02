@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// A11Y-UNIONGROUND-PHONE-SHEETS-FIXED-BUTTONS-LEAVE-NO-ROOM-AT-LARGE-TEXT-20261224
 // (#15926): the shared sheet's buttons at large text and the field that is
 // typed in, run on the React Native stand-in with the body's and the field's
 // place given by hand.

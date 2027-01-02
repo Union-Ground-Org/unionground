@@ -267,9 +267,9 @@ describe('reminder delivery while the list stays open', () => {
   });
 });
 
-// BUG-UNIONGROUND-PHONE-CHANNEL-REMINDERS-AND-QUESTION-QUEUE-FAILED-READ-LOOKS-EMPTY-20261125
 // (#9941, carved from #9465): when the channel staff reminders failed to load,
-// the "For channel staff" heading and its reminders vanished, as if there were none.
+// the "For channel staff" heading and its reminders vanished, as if there were
+// none.
 const CHANNEL_FAILURE_CASES: Array<[string, string, string, string]> = [
   ['en', 'For channel staff', 'Channel staff reminders could not be loaded.', 'Try again'],
   ['es', 'Para el equipo del canal', 'No se pudieron cargar los recordatorios del equipo del canal.', 'Reintentar'],
@@ -301,7 +301,7 @@ describe.each(CHANNEL_FAILURE_CASES)('a failed channel reminder read, in %s', (l
   });
 });
 
-// UX-UNIONGROUND-REMINDER-LISTS-HIDE-DELIVERY-AND-DUE-STATE-20261125 (iPhone walk row R29):
+// (iPhone walk row R29):
 // the list showed only each reminder's time, so a delivered one and one whose
 // time passed without delivery read as still to come. The state now leads the
 // same text element as the time. A personal row has no delivery time, so a

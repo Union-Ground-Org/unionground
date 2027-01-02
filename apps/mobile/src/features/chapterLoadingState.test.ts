@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// UX-UNIONGROUND-AUDIT-APPS-LOADING-STATE-20261207 (#12797), area chapter and
-// member pages (android-admin-012, android-coordinator-094, android-steward-152,
-// android-steward-143, android-admin-054, android-steward-041): Chapter
-// memberships, posted notices, invitations, Member support, appointments and
-// the notice composer opened on a bare loading headline. Each now draws the
-// shared loading form; a loader inside a section keeps to one skeleton row.
+// Area chapter and member pages (android-admin-012, android-coordinator-094,
+// android-steward-152, android-steward-143, android-admin-054,
+// android-steward-041): Chapter memberships, posted notices, invitations,
+// Member support, appointments and the notice composer opened on a bare loading
+// headline. Each now draws the shared loading form; a loader inside a section
+// keeps to one skeleton row.
 const pages: Record<string, readonly string[]> = {
   'src/features/ChapterMembershipsScreen.tsx': ['<StateMessage loading title={copy.loadingTitle} body={copy.loadingBody} />'],
   'src/features/ChapterNoticesScreen.tsx': ["<StateMessage loading title={t('Loading posted notices')}"],

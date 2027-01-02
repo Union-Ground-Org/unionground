@@ -3,11 +3,11 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
-// UX-UNIONGROUND-PHONE-SAVE-RESULTS-NOT-SAID-ALOUD-20261230: a sentence handed to
-// VoiceOver cannot be taken back when the phone locks or changes hands. So a
-// notice whose sentence has a slot for somebody's name, words or number is said
-// with other words (`spoken`), or not at all. This reads the sentences written
-// where they are drawn; one that comes through a variable needs its screen's test.
+// A sentence handed to VoiceOver cannot be taken back when the phone locks or
+// changes hands. So a notice whose sentence has a slot for somebody's name,
+// words or number is said with other words (`spoken`), or not at all. This
+// reads the sentences written where they are drawn; one that comes through a
+// variable needs its screen's test.
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const files = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
   const path = join(directory, entry.name);

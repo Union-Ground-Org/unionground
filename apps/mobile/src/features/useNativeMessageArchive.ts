@@ -13,7 +13,6 @@ import {
 import { withReadDeadline } from '../lib/readDeadline';
 import type { MemberMessage } from '../models/member';
 
-// REQ-UNIONGROUND-MESSAGES-ARCHIVE-RECENT-AND-MEMBER-ONLY-DELETE-20261206
 // (#12620): phone parity for the reader's own archive in a direct conversation.
 // Uses the same two server RPCs (get_member_message_archive_states and
 // set_member_message_archived) and the same partitioning rule
@@ -84,9 +83,8 @@ export type RedactMemberMessageResult = {
   };
 };
 
-// REQ-UNIONGROUND-MESSAGES-ARCHIVE-RECENT-AND-MEMBER-ONLY-DELETE-20261206
-// (#12620): only a member removes a message they wrote as a member in their
-// own conversation; public.redact_member_message is the server authority.
+// (#12620): only a member removes a message they wrote as a member in their own
+// conversation; public.redact_member_message is the server authority.
 export async function redactMemberMessage(
   writer: NativeMessageArchiveWriter,
   messageID: string,

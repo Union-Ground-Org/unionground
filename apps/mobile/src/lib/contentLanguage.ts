@@ -1,8 +1,7 @@
-// UX-UNIONGROUND-AUDIT-APPS-MIXED-ENGLISH-SPANISH-20261207 (#12858): members
-// write channel threads and messages in their own language, and the app
-// stores no language with them. An English reader saw Spanish-only rows in
-// the inbox with nothing saying so, which read as untranslated app text
-// (audit ios-coordinator-125, ios-steward-287, ios-vp-208, android-admin-159,
+// Members write channel threads and messages in their own language, and the app
+// stores no language with them. An English reader saw Spanish-only rows in the
+// inbox with nothing saying so, which read as untranslated app text (audit
+// ios-coordinator-125, ios-steward-287, ios-vp-208, android-admin-159,
 // android-advisor-158). The row now says the text is in Spanish. Nothing is
 // translated or hidden: chapters and members write their own Spanish.
 //

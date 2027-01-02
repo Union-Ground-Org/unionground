@@ -208,9 +208,8 @@ describe("BUG-UG-WEB-ANALYTICS-EXPORT-NOTE-NO-GUTTER-OUTRANKS-SUBTITLE-20261002"
   });
 });
 
-describe("BUG-UNIONGROUND-WEB-ANALYTICS-STAT-TILES-SHOW-ONLY-A-DASH-20261002", () => {
-  // BUG-UNIONGROUND-ANALYTICS-STEWARD-COUNT-HELD-BEHIND-MEMBER-FLOOR-20261125:
-  // the steward count has no floor of its own; only the other members do.
+describe("analytics tiles show a figure or say why there is none", () => {
+  // The steward count has no floor of its own; only the other members do.
   const stewardPrivacy = {
     en: "For privacy, this figure appears only when every campaign has at least the organization's minimum of active workers besides its committee members (25).",
     es: "Para proteger la privacidad, esta cifra solo se muestra cuando cada campaña tiene, además de sus miembros del comité, al menos el mínimo de trabajadores activos de la organización (25).",

@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446): what the review of
-// #16905 left to do before group zones are released. The reader's clock is
-// their lowest group's in the chapter they have open, never the chapter's
-// before; and a clock that is read late still counts. While group zones are
-// held every one of these reads Eastern.
+// What the review of #16905 left to do before group zones are released. The
+// reader's clock is their lowest group's in the chapter they have open, never
+// the chapter's before; and a clock that is read late still counts. While group
+// zones are held every one of these reads Eastern.
 import { readFileSync } from "node:fs";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

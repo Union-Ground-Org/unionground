@@ -15,8 +15,7 @@ export const ORG_START_SWITCH = "features.guidance_onboarding.org_start_guide";
 // their checks get done, best first. A screen is offered only when the hat
 // being worn can open it (`reachable`), so no button leads to a refusal.
 // `check` ties a screen to the check it finishes, so a milestone opens the
-// screen for its first unfinished check (REQ-UNIONGROUND-OFFICER-NOTICES-
-// WITH-READ-RECEIPTS-20261030: "An announcement" used to open events).
+// screen for its first unfinished check (: "An announcement" used to open events).
 const page = (labelKey, path, check = null) => Object.freeze({ labelKey, path, check });
 export const ORG_START_MILESTONES = Object.freeze([
   { id: "structure", titleKey: "guideEngine.org.structure", whyKey: "guideEngine.orgPage.why.structure", checks: ["chapters", "worksites"], opens: [page("guideEngine.orgPage.open.structure", "/m/admin/organization"), page("guideEngine.orgPage.open.structure", "/m/admin/configuration")] },

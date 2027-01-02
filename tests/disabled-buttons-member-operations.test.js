@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U01-130):
+// (#12834, U01-130):
 // Member operations' welcome campaign form showed a held Create campaign's
 // reason beside the button on a lower baseline (the row is a bottom-aligned
 // wrapping flex row). jsdom has no layout, so the rule is pinned.

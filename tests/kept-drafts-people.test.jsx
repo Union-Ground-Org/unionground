@@ -325,7 +325,6 @@ it.each([["en", "Update Amina Reed", "Next step", "Save update"], ["es", "Actual
   expect(await screen.findByLabelText(nextStep)).toHaveValue(amina.nextStep);
 });
 
-// UX-UNIONGROUND-UPDATE-OF-A-PERSON-ON-A-LATER-PAGE-DOES-NOT-REOPEN-20261224
 const zara = { id: "m9", name: "Zara Quill", chapter: "North", stageId: "contacted", revision: 7, nextStep: "Send the form", needsFollowUp: false };
 // As the server answers for one person: without a name.
 const record = ({ id, stageId, revision, nextStep, needsFollowUp }) => ({ id, stageId, revision, nextStep, needsFollowUp });

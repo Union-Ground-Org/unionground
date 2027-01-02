@@ -4,9 +4,8 @@ import { act, createElement as h, Fragment, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
 
-// UX-UNIONGROUND-BLOCKED-PERSONS-CHANNEL-POSTS-STILL-SHOW-20261224 (#15989): the
-// real channel screen and channel store for a reader who blocked somebody. Two
-// people share one name, so nothing here can pass by matching names.
+// The real channel screen and channel store for a reader who blocked somebody.
+// Two people share one name, so nothing here can pass by matching names.
 const backend = vi.hoisted(() => ({ client: null as unknown, blocks: { data: null as unknown, error: null as unknown }, selects: [] as string[], filters: [] as string[] }));
 const app = vi.hoisted(() => ({ language: 'en' as 'en' | 'es' }));
 const told = vi.hoisted(() => ({ screenReader: vi.fn() }));

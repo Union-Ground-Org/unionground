@@ -877,7 +877,7 @@ export function LiveBeHeardScreen() {
                 <StatusChip label={catalogLabel(beHeardStatusLabel(report.status))} />
               </View>
               <Heading level={3}>{report.title}</Heading>
-              {/* The send time Be heard has shown since REQ-UNIONGROUND-LOVABLE-AUDIT-NATIVE-FIXES-BALLOT-FIRST-20261103. */}
+              {/* The send time Be heard has shown since a later change. */}
               <Body muted>{sentMeta(report.createdAt, viewerZone, language)}</Body>
             </Card>
           ))}
@@ -1139,12 +1139,11 @@ export function LiveSearchScreen() {
 // The steward's own Workload log row sits with the desk sections (W2B).
 const STEWARD_DESK_SECTIONS = STAFF_HAT_FUNCTIONS.steward.filter((item) => item.key.startsWith('steward-') || item.key === 'events-desk' || item.key === 'workload');
 
-// TEST-UNIONGROUND-PHONE-COORDINATOR-SCREENS-DEVICE-READ-AFTER-14903-20261219
 // (#14909): at the largest text the case queue and Active cases split a case
 // reference mid-number ("GR-2026-828 / 97") and a step name mid-word
-// ("Superviso / r meeting"). The reference keeps the whole-word fit as the
-// desk card's kicker does; beside the status chip it reads only wrapped
-// layouts, as a Button label does (useWordFit 'wrapped').
+// ("Superviso / r meeting"). The reference keeps the whole-word fit as the desk
+// card's kicker does; beside the status chip it reads only wrapped layouts, as
+// a Button label does (useWordFit 'wrapped').
 function CaseReference({ text, line = 'layout' }: { text: string; line?: WordFitLine }) {
   const theme = useTheme();
   const fit = useWordFit(true, text, styles.eyebrow, 'heading', line);

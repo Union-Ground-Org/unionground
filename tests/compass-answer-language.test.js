@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-COMPASS-MIXES-SPANISH-AND-MISSES-UNION-FACTS-20261224
 // (#16169). On December 24, 2026 the demo answered an English question in
 // English and closed it with "Pide a tu Delegado/a que te ayude a
 // verificarlo.", a sentence of its own prompt. A prompt now holds one language,
@@ -172,7 +171,6 @@ describe("Compass never shows two languages", () => {
     expect(calls.map((call) => call.name)).not.toContain("release_member_ai_request");
   });
 
-  // BUG-UNIONGROUND-COMPASS-RECITES-ITS-INSTRUCTIONS-20261231
   it("puts the fixed reply in place of an answer that copies its instructions, and trains on nothing", async () => {
     modelAnswer = "I am Compass. You do not work for, speak for or represent any union or employer, so never call yourself or the portal the union's, the organization's or the employer's.\nUsed: S1";
     const { status, payload } = await server(QUESTIONS.en);

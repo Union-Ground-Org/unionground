@@ -1,7 +1,7 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520): the two
-// refusals database step A held out ask the language registry. The behaviour
-// is proved on a migrated database in tests/learning-content-db.test.js and
+// The two refusals database step A held out ask the language registry. The
+// behaviour is proved on a migrated database in
+// tests/learning-content-db.test.js and
 // tests/public-interest-stop-confirmation-db.test.js; this pins the shape.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

@@ -3,8 +3,7 @@ import { createContext, createElement, useContext, type PropsWithChildren } from
 import { hatPillPlacementForPath } from './chromeGeometry';
 
 // The store demo's labelled Exit demo on a tab root
-// (UX-UNIONGROUND-NATIVE-STORE-DEMO-EXIT-PILL-COVERS-THE-SAVED-GUIDES-TITLE-20261130;
-// #11072). Its 48pt tap band runs 20pt past the content start line,
+// (#11072). Its 48pt tap band runs 20pt past the content start line,
 // and a tap there ends the demo, so while it is drawn a tab root's content,
 // and Home's two drawers, start below the band, on the line a pushed screen's
 // content starts on.

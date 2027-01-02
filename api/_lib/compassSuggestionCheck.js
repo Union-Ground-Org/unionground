@@ -1,14 +1,13 @@
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106),
 // LEDGER-1694 and LEDGER-1698: which suggested questions Compass would ground
 // if this member sent them. Each goes through the question path's own steps:
 // the minimizer's retrieval query (a question it refuses is not offered), the
 // member's lexical read, and the rows /api/guide answers from
 // (compassGroundingSources: the organization's articles, documents and, where
-// the organization is in the US, the bundled rights lessons). A retrieval
-// with a malformed row is not grounded, as it is not answered. The check is a
-// subset of what the question path can use: hybrid recall, the public library
-// and the product guide can only add sources, so a question this check keeps
-// is grounded there too, and one it drops may still be answerable.
+// the organization is in the US, the bundled rights lessons). A retrieval with
+// a malformed row is not grounded, as it is not answered. The check is a subset
+// of what the question path can use: hybrid recall, the public library and the
+// product guide can only add sources, so a question this check keeps is
+// grounded there too, and one it drops may still be answerable.
 import { compassGroundingSources, readCompassContext, validRetrievalRow } from "./compassContext.js";
 import { compassRetrievalQuery } from "./compassPrompts.js";
 

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106) and
-// ledger 1694: someone asked an admin default, "How's org health
+// Someone asked an admin default, "How's org health
 // trending?", and the constitution question, and Compass answered "I don't
 // have a verified source". The website offers a suggestion only when Compass
 // can answer it: a figures question with "Our numbers", any other only when

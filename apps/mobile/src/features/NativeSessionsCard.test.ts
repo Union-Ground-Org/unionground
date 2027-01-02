@@ -516,10 +516,9 @@ describe('who sees the card', () => {
   });
 });
 
-// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884): the sessions are
-// plain rows on the card with a line between them, not a bordered group inside
-// the card (ios-member-190, ios-advisor-138, android-admin-183,
-// android-advisor-172, android-member-202).
+// The sessions are plain rows on the card with a line between them, not a
+// bordered group inside the card (ios-member-190, ios-advisor-138,
+// android-admin-183, android-advisor-172, android-member-202).
 describe('the sessions list on its card', () => {
   it('draws no box inside the card and a hairline between rows only', async () => {
     sessions.load.mockResolvedValue([currentRow, otherRow, { ...otherRow, handle: 'c'.repeat(64) }]);

@@ -253,7 +253,7 @@ describe("UB-DESK-03 command center UI", () => {
     expect(screen.queryByText("No workers match this directory view.")).toBeNull();
   });
 
-  // UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529, unit 3): a chapter
+  // (#9529, unit 3): a chapter
   // shows its name and region, never its machine id under the name; the id
   // stays reachable behind Technical details for CSV imports; one member reads
   // "1 active member".

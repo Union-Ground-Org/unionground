@@ -1,6 +1,5 @@
-// UX-UNIONGROUND-PHONE-COMPASS-HARD-TO-FIND-AND-OPEN-20261224: the questions the
-// phones offer about a page are ones Compass answers, by the server's own
-// rules, and every page name they send is one the server knows.
+// The questions the phones offer about a page are ones Compass answers, by the
+// server's own rules, and every page name they send is one the server knows.
 import { describe, expect, it } from "vitest";
 
 import { COMPASS_PAGE_LABELS, compassRetrievalQuery } from "../api/_lib/compassPrompts.js";

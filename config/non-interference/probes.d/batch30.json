@@ -81,7 +81,7 @@
       }
     },
     "list_member_chapter_bid_window_bids(p_window_id uuid, p_offset integer, p_limit integer)": {
-      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243) review: the members' page of one round's bids, probed on the batch 30 bid window as list_chapter_bid_window_bids is; a member of that window's chapter reaches it, another chapter's or organization's caller is refused.",
+      "reason": "The members' page of one round's bids, probed on the batch 30 bid window as list_chapter_bid_window_bids is; a member of that window's chapter reaches it, another chapter's or organization's caller is refused.",
       "arguments": {
         "p_window_id": "@b30__bid_window",
         "p_offset": 0,

@@ -613,10 +613,9 @@ function ConversationContent({ onPersonChange }: { onPersonChange: (person: Conv
     return () => onPersonChange(null);
   }, [loading, mode, onPersonChange, personName, personRole, personInitials]);
 
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // why a message did not go is spoken on both platforms (each send clears
-  // it first). The line's live region was mounted with its words, which
-  // Android drops, so TalkBack heard nothing (#10918).
+  // Why a message did not go is spoken on both platforms (each send clears it
+  // first). The line's live region was mounted with its words, which Android
+  // drops, so TalkBack heard nothing (#10918).
   const threadUnion = useMemo(() => (thread && !thread.readerIsStaff ? [thread.conversation] : []), [thread]);
   const stewardUnions = useStewardUnions(threadUnion);
   const unionNote = threadUnion[0] ? stewardUnions.note(threadUnion[0]) : null;

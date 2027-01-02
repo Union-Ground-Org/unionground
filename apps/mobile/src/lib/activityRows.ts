@@ -407,17 +407,16 @@ function localizeStaticActivityNotice(row: ActivityRow, t: NativeUiText): Activi
   return singleLine ? { ...row, title: t(singleLine[2]), body: '' } : null;
 }
 
-// UX-UNIONGROUND-AUDIT-APPS-MIXED-ENGLISH-SPANISH-20261207 (#12858): a system
-// notice is stored in its recipient's language at the time it is sent, so a
-// person who later reads in English (or a shared demo persona whose language
-// a visitor changed) keeps old notices stored in Spanish. An English reader
-// gets each known notice in English: a row whose stored kind, title and body
-// exactly equal a known notice's Spanish copy is shown with that notice's
+// A system notice is stored in its recipient's language at the time it is sent,
+// so a person who later reads in English (or a shared demo persona whose
+// language a visitor changed) keeps old notices stored in Spanish. An English
+// reader gets each known notice in English: a row whose stored kind, title and
+// body exactly equal a known notice's Spanish copy is shown with that notice's
 // English text. Matching is exact, as in the Spanish direction, so nothing a
-// person wrote is ever rewritten.
-// The Spanish that private.notification_copy stores for notices whose app
-// Spanish was later reworded (Voice became Votaciones, the appointment and
-// poll wording): rows already delivered keep the stored words.
+// person wrote is ever rewritten. The Spanish that private.notification_copy
+// stores for notices whose app Spanish was later reworded (Voice became
+// Votaciones, the appointment and poll wording): rows already delivered keep
+// the stored words.
 const storedSpanishNotices: readonly (readonly [string, string, string, string, string])[] = [
   ['cases', 'Un trabajador envió una alerta urgente', 'Abre Apoyo para trabajadores y luego Derechos de emergencia para verla.', 'A worker sent an urgent alert', 'Open Worker support, then Emergency rights, to see it.'], // committee.request.alert (#15838)
   ['appointments', 'Cita próxima', 'Tienes una cita dentro del próximo día. Abre Citas para ver los detalles.', 'One-on-one coming up', 'You have a one-on-one within the next day. Open One-on-ones for the details.'], // appointment.reminder.day

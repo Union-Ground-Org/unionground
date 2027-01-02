@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #16621 (BUG-UNIONGROUND-CASE-OPENED-FROM-A-FORM-HAS-NO-DEADLINE-AND-NOBODY-IS-TOLD-20261228):
+// #16621:
 // "What to do next" lists an open case without a running deadline for its Steward
 // and its Grievance coordinator until a date is recorded or somebody says that
 // none applies (*_closing_a_case_tells_both_and_a_missing_deadline_is_listed.sql, whose

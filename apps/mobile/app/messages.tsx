@@ -1365,9 +1365,8 @@ const styles = StyleSheet.create({
   // #15416: a '100%' basis ran the subtitle past the cover display's edge on
   // the iPhone Duo; a whole-line width keeps it inside the line.
   headerCopyWrapped: { width: '100%' },
-  // UX-UNIONGROUND-AUDIT-APPS-TYPE-SCALE-OFF-20261207 (#12859): every tab root
-  // and pushed page title is on the one page-title scale, 22/28 (ui.tsx
-  // heading1); Messages' 34 pt title outranked Pulse and Work.
+  // Every tab root and pushed page title is on the one page-title scale, 22/28
+  // (ui.tsx heading1); Messages' 34 pt title outranked Pulse and Work.
   title: { fontSize: 22, lineHeight: 28, ...typeface.heading, letterSpacing: -0.25 },
   subtitle: { fontSize: 14, lineHeight: 19, ...typeface.bodyMedium },
   // #13571: a folding section with its count.
@@ -1381,7 +1380,7 @@ const styles = StyleSheet.create({
   sectionLinkText: { fontSize: 15, lineHeight: 20, ...typeface.control, textDecorationLine: 'underline' },
   groupRule: { height: StyleSheet.hairlineWidth },
   composeButton: { width: minimumTouchTarget, height: minimumTouchTarget, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
-  // BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780, android-member-018,
+  // (#12780, android-member-018,
   // ios-member-020/021): the sideways rows ended at the page margin, so the chip or
   // item that did not fit was sliced there. They now run to the screen edges, with
   // the page margin inside their content, so the next one passes off the edge whole.
@@ -1400,8 +1399,8 @@ const styles = StyleSheet.create({
   composerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   counter: { fontSize: 12, lineHeight: 16 },
   send: { width: minimumTouchTarget, height: minimumTouchTarget, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
-  // BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780): the sideways chip row runs to the screen
-  // edges with the page margin inside its content, so a chip that does not fit passes off the edge whole.
+  // The sideways chip row runs to the screen edges with the page margin inside
+  // its content, so a chip that does not fit passes off the edge whole.
   edgeRow: { marginHorizontal: -spacing.lg },
   edgeInset: { paddingHorizontal: spacing.lg },
   filterSection: { gap: spacing.xs },

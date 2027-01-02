@@ -1,9 +1,8 @@
-// UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529):
-// the Coordination desk shows its record statuses, merge-job statuses,
-// outreach outcomes, network capabilities and activity directions as
-// sentence-case words (a chip, a table cell, an option or a part after
-// "·"), never as raw lowercase stored words. The Organization map names a
-// payroll entry as the phone does (#12292).
+// The Coordination desk shows its record statuses, merge-job statuses, outreach
+// outcomes, network capabilities and activity directions as sentence-case words
+// (a chip, a table cell, an option or a part after "·"), never as raw lowercase
+// stored words. The Organization map names a payroll entry as the phone does
+// (#12292).
 import { describe, expect, it } from "vitest";
 import { coordinationStrings as english } from "../src/lib/i18n/locales/en/coordination.js";
 import { coordinationStrings as spanish } from "../src/lib/i18n/locales/es/coordination.js";

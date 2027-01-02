@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): the
-// decision guide a member opens from a notice or a survey, on the React
+// The decision guide a member opens from a notice or a survey, on the React
 // Native stand-in. Timeline shows the whole flow; Guided walks one step at a
 // time; neither answers or sends anything; a guide that cannot be loaded or
 // shown says so.

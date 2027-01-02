@@ -325,8 +325,7 @@ describe("admin invitation endpoint", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).p_locale).toBe("xx");
   });
 
-  // REQ-UNIONGROUND-INVITATION-SUGGESTIONS-AND-ACCESS-REQUESTS-20261030: an
-  // approved member suggestion names its request; one RPC approves it and
+  // An approved member suggestion names its request; one RPC approves it and
   // creates the invitation, and the email goes out as for any invitation.
   it("approves a member suggestion and creates its invitation in one call, then delivers", async () => {
     const calls = [];
@@ -536,8 +535,7 @@ function memberFetch(calls, { user = { id: MEMBER }, userStatus = 200, session =
     expect(String(fetchMock.mock.calls[0][0])).toContain("approve_member_request_invitation");
   });
 
-  // REQ-UNIONGROUND-CHAPTER-UNITS-WORKSITES-AND-LOCAL-PROFILE-20261030: the
-  // #7663: the chosen unit is reserved atomically with the invitation.
+  // The #7663: the chosen unit is reserved atomically with the invitation.
   it("reserves the chosen unit atomically and sends nothing when reservation is refused", async () => {
     const UNIT = "6a1f2c43-1d2e-4c5b-9a8f-0b1c2d3e4f50";
     for (const refused of [false, true]) {
@@ -638,7 +636,6 @@ describe("organization admin re-invitation of a former member", () => {
     expect(out).toMatchObject({ status: 403, body: { error: "not-permitted" } });
   });
 
-  // REQ-UNIONGROUND-BLOCK-GOVERNMENT-AND-EMPLOYER-EMAIL-DOMAINS-20261102.
   it.each([
     ["an ordinary", { fullName: "New Worker", initialRole: "steward", unitId: "11111111-2222-4333-8444-555555555555" }],
     ["a roster", { fullName: "New Worker", source: "roster" }],

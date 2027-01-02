@@ -30,11 +30,10 @@ const COPY = {
 // assigned groups; the reader answers every group assigned under a held hat.
 const GROUP_DIRECTORY_HATS: ReadonlySet<string> = new Set(['steward', 'coordinator', 'advisor', 'vp']);
 
-// UX-UNIONGROUND-DEVELOPER-TEXT-REMAINING-SCREENS-20261204 (#12333): a group's
-// kind is text the organization stored (for example `department`, or the demo's
-// `Chapter / Capítulo`). The card shows it as a word in the reader's language:
-// a known kind is translated, an English / Spanish pair shows its own side, and
-// any other kind is shown as the organization wrote it.
+// A group's kind is text the organization stored (for example `department`, or
+// the demo's `Chapter / Capítulo`). The card shows it as a word in the reader's
+// language: a known kind is translated, an English / Spanish pair shows its own
+// side, and any other kind is shown as the organization wrote it.
 const GROUP_KINDS: Record<string, { en: string; es: string }> = {
   union: { en: 'Union', es: 'Sindicato' },
   local: { en: 'Local', es: 'Local' },

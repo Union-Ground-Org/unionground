@@ -1,9 +1,8 @@
-// UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529):
-// Admin -> Operational data retention speaks in plain words ("data
-// retention", "kind of data", "the Administrator role for the whole
-// organization") instead of developer words ("retention engine", "data
-// class", "admin grant", "organization-scoped", "the server refused"), and
-// it still says plainly what deletes, who may act and what a run covers.
+// Admin -> Operational data retention speaks in plain words ("data retention",
+// "kind of data", "the Administrator role for the whole organization") instead
+// of developer words ("retention engine", "data class", "admin grant",
+// "organization-scoped", "the server refused"), and it still says plainly what
+// deletes, who may act and what a run covers.
 import { describe, expect, it } from "vitest";
 import { adminStrings as english } from "../src/lib/i18n/locales/en/admin.js";
 import { adminStrings as spanish } from "../src/lib/i18n/locales/es/admin.js";

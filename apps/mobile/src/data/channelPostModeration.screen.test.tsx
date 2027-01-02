@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PHONES-REMOVE-AND-REPORT-A-CHANNEL-POST-20261225 (#16430):
 // End-to-end native screen proof on iPhone and Android, in English and Spanish,
 // at normal and largest text, covering:
 // - Report on any readable channel post (3 categories, optional note, audience

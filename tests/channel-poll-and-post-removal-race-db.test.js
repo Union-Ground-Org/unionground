@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #16428 (BUG-UNIONGROUND-POLL-SENT-WHILE-A-POST-IS-REMOVED-STAYS-BESIDE-IT-20261225):
+// #16428:
 // a poll and the removal of its post at the same moment, from two real sessions.
 // The database-wide write gate (a00_case_graph_lock on chapter_channel_polls) makes
 // the second one wait before private.enforce_channel_posting_rule reads the post, so

@@ -3,8 +3,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubPlainRequire } from '../../testing/plainRequire';
 
-// REQ-UNIONGROUND-NATIVE-CONVERSATION-NAMED-ITEM-SHARING-20261211 (#14123): the
-// two ways a task or saved form is named in a conversation on the phones.
+// The two ways a task or saved form is named in a conversation on the phones.
 // Share in a conversation reads the item again before anything is written,
 // keeps the text and the item when a send is not confirmed, and retries with
 // the same operation key, so a lost answer is never a second message. The +

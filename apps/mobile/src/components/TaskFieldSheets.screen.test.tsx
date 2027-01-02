@@ -4,9 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, type Rendered } from '../testing/reactNativeStandIn';
 import palette from '../theme/palette.json';
 
-// REQ-UNIONGROUND-TASKS-AND-WORK-LISTS-EDIT-IN-PLACE-20261208 (#13178): on the
-// phone a task row's four fields open a sheet from the bottom with the same
-// choices as the website's row menu, with Saving, Saved and Undo.
+// On the phone a task row's four fields open a sheet from the bottom with the
+// same choices as the website's row menu, with Saving, Saved and Undo.
 vi.mock('../state/AppProvider', () => ({ useApp: () => ({ mode: 'authenticated' }) }));
 vi.mock('react-native', async () => import('../testing/reactNativeStandIn'));
 // Whether the reader asked for less motion (#13756: the pressed chip's cue).

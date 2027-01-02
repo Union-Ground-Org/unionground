@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-CHAPTER-CASE-SEARCH-COUNTS-EVERY-CASE-20261224 (list #15869):
+// (list #15869):
 // the Casework hub's search of one chapter. The answers for every kind of
 // reader are compared in large-chapter-reads-db.test.js; here are the file and
 // what the website sends and does with the answer.

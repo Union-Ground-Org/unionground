@@ -10,8 +10,7 @@ export type WordFitMetrics = { fontSize: number; lineHeight?: number };
  * Where the fit reads its line's width.
  * - `layout`: every layout of the text (Body and Heading, which span their
  *   column, so their width is the line's whatever their size).
- * - `wrapped`: only a layout whose text wrapped. BUG-UNIONGROUND-NATIVE-WORDS-
- *   BREAK-MID-WORD-AT-LARGEST-TEXT-20261213 (#14316): a Button's label sits
+ * - `wrapped`: only a layout whose text wrapped. (#14316): a Button's label sits
  *   in a row only as wide as its words. Both platforms report a text that fits
  *   on one line at its own width (iOS RCTTextLayoutManager's used rect, Android
  *   TextLayoutManager's min of the desired and the available width) and a

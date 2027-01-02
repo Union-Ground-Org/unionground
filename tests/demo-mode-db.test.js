@@ -1,6 +1,5 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-ADMIN-DEMO-MODE-HIDDEN-FICTIONAL-ORGANIZATION-20261206 (#12624):
-// live proof on the disposable stack, against the complete migrated schema,
+// Live proof on the disposable stack, against the complete migrated schema,
 // that the demo organization is walled off and act-as is bounded by the
 // database:
 //   - designation, people and membership guards refuse every way a real

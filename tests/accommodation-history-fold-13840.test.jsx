@@ -1,12 +1,10 @@
-// REQ-UNIONGROUND-ACCOMMODATION-STATUS-REASON-HISTORY-AND-NOTICE-20261210
-// (#13840, Dec 10, 2026; standards 4.1 Member
-// support): a changed accommodation request carries a "History (n)" fold under
-// its reason, closed at first, the same for the member and on the staff desk.
-// Each change, newest first, reads from and to, who recorded it by role, when
-// in the reader's zone, and its reason. These rows carry no change id (a
-// database before #14122), so an older change reads "Reason given"; with ids
-// the words open through the protected reveal path
-// (accommodation-history-reasons-fold-14122.test.jsx).
+// (#13840, Dec 10, 2026; standards 4.1 Member support): a changed accommodation
+// request carries a "History (n)" fold under its reason, closed at first, the
+// same for the member and on the staff desk. Each change, newest first, reads
+// from and to, who recorded it by role, when in the reader's zone, and its
+// reason. These rows carry no change id (a database before #14122), so an older
+// change reads "Reason given"; with ids the words open through the protected
+// reveal path (accommodation-history-reasons-fold-14122.test.jsx).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemberSupportView } from "../src/views/MemberSupportView.jsx";

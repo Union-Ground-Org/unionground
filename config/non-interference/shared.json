@@ -1298,7 +1298,7 @@
       ]
     },
     "list_member_chapter_bid_windows": {
-      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): the owner opened each chapter bid round's bids and results to every active member of the chapter, so a member limited to one unit sees how many bids the round has (and, under the organization's timing, every bid) across units. Another chapter and another organization stay out.",
+      "reason": "The owner opened each chapter bid round's bids and results to every active member of the chapter, so a member limited to one unit sees how many bids the round has (and, under the organization's timing, every bid) across units. Another chapter and another organization stay out.",
       "pairs": [
         "unit"
       ],
@@ -1319,7 +1319,7 @@
       ]
     },
     "list_member_chapter_seniority": {
-      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): the owner opened the chapter seniority list to every active member of the chapter, so a member limited to one unit (or a unit steward reading as a member) sees the whole chapter's list, including members of another unit. Another chapter and another organization stay out.",
+      "reason": "The owner opened the chapter seniority list to every active member of the chapter, so a member limited to one unit (or a unit steward reading as a member) sees the whole chapter's list, including members of another unit. Another chapter and another organization stay out.",
       "pairs": [
         "unit"
       ],
@@ -1368,7 +1368,7 @@
       ]
     },
     "list_member_chapter_bid_window_bids": {
-      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243) review: the members' page of one round's bids follows the round list, so a member limited to one unit sees the round's whole bid count (and, under the organization's timing, its bids) across units. Another chapter and another organization stay out.",
+      "reason": "The members' page of one round's bids follows the round list, so a member limited to one unit sees the round's whole bid count (and, under the organization's timing, its bids) across units. Another chapter and another organization stay out.",
       "pairs": [
         "unit"
       ],

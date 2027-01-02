@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-ADMIN-MEMBERSHIP-FIGURE-AND-EXPORT-NAMES-MISSING-20261224 (#15809)
+// (#15809)
 //
 // Analytics, Statistics, Membership never filled, because the snapshot sent no
 // membership. This proves, on a disposable database with fictional people:

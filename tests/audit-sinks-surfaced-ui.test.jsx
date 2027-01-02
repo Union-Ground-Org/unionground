@@ -497,9 +497,8 @@ describe("audit sink projection", () => {
     // 30 since SEC-UG-CASEWORK-DEADLINES-ALERTS-INSERT-MISSING-EVENT-ROW-20260920
     // named deadline creation; 31 since REQ-UG-GRIEVANCE-PROCEDURE-STARTER-
     // TEMPLATE-20261001 audits loading the starter procedure; 32 since
-    // REQ-UNIONGROUND-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006
-    // audits a case rename; 35 since REQ-UNIONGROUND-EMPLOYER-INFORMATION-
-    // REQUESTS-20261218 (#14674) audits a request logged, answered or withdrawn;
+    // Audits a case rename; 35 since a later change audits a request logged,
+    // answered or withdrawn;
     // 36 since #15840 audits the last move of a case taken back.
     expect(AUDIT_SINK_KINDS.casework_audit_events).toHaveLength(36);
     expect(isAuditSinkKind("casework_audit_events", "pattern_reviewed")).toBe(true);

@@ -1,10 +1,9 @@
-// BUG-UNIONGROUND-NATIVE-CROWDED-CHOICE-ROWS-20261222 (#15403):
-// a row of three or more single-choice filters (Later, Email intake,
-// Workplace issues) split its labels a letter at a time on the iPhone Duo's
-// cover display, because four equal shares of a narrow pane leave less room
-// than one word. The row keeps one line when every label's longest word fits
-// its share, and otherwise lays the choices out two to a line (an even count)
-// or one to a line.
+// A row of three or more single-choice filters (Later, Email intake, Workplace
+// issues) split its labels a letter at a time on the iPhone Duo's cover
+// display, because four equal shares of a narrow pane leave less room than one
+// word. The row keeps one line when every label's longest word fits its share,
+// and otherwise lays the choices out two to a line (an even count) or one to a
+// line.
 import { longestWordLength } from './homeSummaryLayout';
 import { WORD_FIT_GLYPH_EM } from './wordFit';
 

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-PHONE-ANSWER-BELOW-FIXED-BUTTONS-PEOPLE-AND-NOTICES-20261225
 // (#16055): what a sheet's fixed button answers must be on the screen. The
 // places are given by hand; a phone proves the picture.
 import { act, createElement as h, useImperativeHandle, type ReactNode, type Ref } from 'react';

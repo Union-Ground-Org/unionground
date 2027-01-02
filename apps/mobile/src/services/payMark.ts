@@ -1,8 +1,8 @@
-// REQ-UNIONGROUND-PAY-SCALE-MARK-MY-STEP-20261224 (#16170): the phone's half of
-// "This is my pay". One secure-storage value per signed-in account holds the
-// grade and step the person marked in each organization. Nothing is sent to a
-// server, so no Steward, officer or administrator can read it, and sign-out
-// deletes it. A demo visit is practice: its mark stays in this run's memory.
+// The phone's half of "This is my pay". One secure-storage value per signed-in
+// account holds the grade and step the person marked in each organization.
+// Nothing is sent to a server, so no Steward, officer or administrator can read
+// it, and sign-out deletes it. A demo visit is practice: its mark stays in this
+// run's memory.
 import * as SecureStore from 'expo-secure-store';
 
 import { normalizePayMark } from '../../../../src/features/pay/mark.js';

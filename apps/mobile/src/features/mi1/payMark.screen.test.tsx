@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Button as SharedButton } from '../../components/ui';
 import { exposedElements, exposedNames, getExposed, press, render, setPlatform, type, type Rendered } from '../../testing/reactNativeStandIn';
 
-// REQ-UNIONGROUND-PAY-SCALE-MARK-MY-STEP-20261224 (#16170): a person marks the
-// published grade and step they are in and finds it first next time.
+// A person marks the published grade and step they are in and finds it first
+// next time.
 const app = vi.hoisted(() => ({ language: 'en' as 'es' | 'en' }));
 const spoken = vi.hoisted(() => [] as string[]);
 const phone = vi.hoisted(() => ({ values: new Map<string, string>(), refuse: false }));

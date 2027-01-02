@@ -2965,9 +2965,8 @@ function claimCatalogKey(byKey, catalogKey, owner, describe) {
  * id for a body it matched to a real filer) is superseded by the file number
  * and counted.
  *
- * A record with no file number takes the null-OLMS route of  (record
- * REQ-UNIONGROUND-CATALOG-DIRECTORY-LISTED-BODIES-WITHOUT-FEDERAL-FILE-
- * 20261111): a stable ug- key, never derived from or stored as a federal
+ * A record with no file number takes the null-OLMS route:
+ * a stable ug- key, never derived from or stored as a federal
  * file number, with olms_file_number and union_org_id null. The key is the one
  * the research build assigned: the ledger record's catalog_key, or else the
  * enriched record's (ug- plus ten characters). When both are present they must

@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-WEB-ONE-FAILED-REFRESH-CLOSES-PAGE-AND-LOSES-TYPED-TEXT-20261224
 // (#15812): the website reads an open Messages or Steward desk page again every
 // 30 seconds. A conversation read that gets no answer keeps the page that is
 // already drawn and says so. A first load that fails, a refused read and an

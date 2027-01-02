@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-ADVISOR-MANAGES-THE-WHOLE-LOCAL-20261218 (#14661), the website part:
-// "Roles in the local" on the Advisor desk,
-// "Your local" and one-sentence refusals that keep the
-// entry. The database parts are 20261218279000 and 20261220202500.
+// The website part: "Roles in the local" on the Advisor desk, "Your local" and
+// one-sentence refusals that keep the entry. The database parts are
+// 20261218279000 and 20261220202500.
 import { readFileSync } from "node:fs";
 import { confirmChange } from "./helpers/confirmChange.js";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -128,8 +127,7 @@ describe("Roles in the organization", () => {
     expect(advisorRoleChapters(null, { organizationWide: true })).toEqual([]);
   });
 
-  // BUG-UNIONGROUND-ADVISOR-ROLES-PAGE-OFFERS-ANOTHER-HATS-CHAPTERS-AND-ROLES-20261221:
-  // a chapter Advisor who is also an Admin of another chapter sees only the
+  // A chapter Advisor who is also an Admin of another chapter sees only the
   // selected chapter on the Advisor desk.
   it("keeps a campaign Advisor to the selected campaign", async () => {
     const read = { chapters: [

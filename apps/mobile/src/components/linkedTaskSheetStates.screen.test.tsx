@@ -1,7 +1,6 @@
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-NATIVE-IOS-EVENT-FOLLOW-UP-TASK-OPENS-NOTHING-20261117 (#9080):
-// an event's "Create follow-up task" left a task titled "Follow up on event"
+// An event's "Create follow-up task" left a task titled "Follow up on event"
 // with nobody assigned, and "Open linked task" failed as "Action not confirmed"
 // when the worn role (an organization-wide grant) could not open Chapter tasks.
 // These drive the sheet on both phones: create, then title, person and due date

@@ -7,7 +7,6 @@ import { firstChapterSetupCopy } from '../lib/chapterAdministrationCopy';
 import { noChapterYetCopy } from '../lib/noChapterYetCopy';
 import type * as LivedInService from '../services/livedIn';
 
-// BUG-UNIONGROUND-PHONE-NO-CHAPTER-SCREENS-BLAME-THE-ROLE-OR-NAME-A-CHAPTER-20261202
 // (#11708, background #9594): the event read lists only the reader's chapter's
 // events, so a person in no chapter always read "No events" and "Published
 // chapter events will appear here." with nothing about why. The mocks follow

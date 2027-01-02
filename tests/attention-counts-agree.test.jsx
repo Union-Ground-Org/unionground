@@ -1,6 +1,5 @@
-// BUG-UNIONGROUND-ATTENTION-COUNTS-CONTRADICT-THE-PAGES-THEY-OPEN-20261006:
-// a number beside a navigation label must not read as work waiting when it is
-// a count of pages, and Home must not say "nothing needs your attention" while
+// A number beside a navigation label must not read as work waiting when it is a
+// count of pages, and Home must not say "nothing needs your attention" while
 // the steward rail badge or an unanswered survey says otherwise.
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -41,7 +40,6 @@ describe("Home agrees with the attention badges", () => {
   });
 
   it("gives the steward queue line a button that opens the committee member desk", () => {
-    // UX-UNIONGROUND-GIVE-HOME-STEWARD-REQUESTS-WAITING-LINE-BUTTON-OPENS-20261013
     const onOpenStewardDesk = vi.fn();
     const { unmount } = card({ data: data({ stewardBadges: { openRequests: 1, formsInbox: 1 } }), onOpenStewardDesk });
     const region = screen.getByRole("region", { name: "What matters for you now" });
@@ -94,10 +92,9 @@ describe("Home agrees with the attention badges", () => {
   });
 });
 
-// UB-UNIONGROUND-WORKSPACE-OVERVIEW-COUNTS-AND-PAGE-MENU-20261106: the
-// directory's group headings once carried page counts ("(6 pages)"), which a
-// viewer could mistake for items waiting and which read as a site map. They now
-// carry only the group's name; opening the group lists its pages.
+// The directory's group headings once carried page counts ("(6 pages)"), which
+// a viewer could mistake for items waiting and which read as a site map. They
+// now carry only the group's name; opening the group lists its pages.
 describe("workspace directory groups carry no counts", () => {
   for (const plane of ["vp", "admin", "steward", "settings"]) {
     it(`names every ${plane} group without a count`, () => {
@@ -119,7 +116,6 @@ describe("workspace directory groups carry no counts", () => {
     });
   }
 
-  // UX-UNIONGROUND-MAKE-HOME-STEWARD-QUEUE-STATE-READ-COUNT-FIRST-20261013
   it("reads the queue count before the own-items-done statement, in both languages", () => {
     for (const [lang, own] of [["en", "Your own items are done"], ["es", "No te queda nada tuyo pendiente"]]) {
       const { unmount } = card({ data: data({ stewardBadges: { openRequests: 2, formsInbox: 1 } }) }, lang);

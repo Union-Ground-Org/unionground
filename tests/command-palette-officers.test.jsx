@@ -201,7 +201,6 @@ it("refetches the chart after the same member signs out and back in, so a rename
   expect(within(palette).queryByRole("option", { name: /Dolores Whitcombe/ })).toBeNull();
 });
 
-// PERF-UNIONGROUND-FIRST-PAINT-TRIM-PDF-LEGAL-DIRECTORY-SETBACK-COPY-20261218
 // (#14628): notice wording (setback notices included) is no longer in the
 // member shell; the palette loads it as it opens. A notice result appears in
 // the reader's language once it has loaded and is never listed in its stored

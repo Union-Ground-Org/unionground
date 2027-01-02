@@ -1,4 +1,4 @@
-// #14962 (BUG-UNIONGROUND-COMPASS-SEARCH-READS-SLASH-TITLE-AS-ONE-TOKEN-20261219):
+// #14962:
 // Compass knowledge search read a Spanish inclusive slash title such as
 // "Delegado/a" as one file-path token, so text saying "delegado" did not match
 // it. The migration folds the "/a", "/as", "/o", "/os" and "/es" endings off a

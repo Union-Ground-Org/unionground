@@ -24,8 +24,7 @@ const BORDER_WIDTH = 1;
 // stroke along any edge stays whole on screen.
 const drawnAt = (value: number, side: number) => PEN_WIDTH / 2 + (value * Math.max(0, side - 2 * BORDER_WIDTH - PEN_WIDTH)) / SIGNATURE_LIMIT;
 
-// REQ-UNIONGROUND-NATIVE-FORMS-FULL-PARITY-WITH-THE-WEBSITE-20261113 (#8699):
-// the form signature, drawn with a finger. The page stops scrolling while a
+// The form signature, drawn with a finger. The page stops scrolling while a
 // finger is down (onDrawingChange), and the strokes are kept in the server's
 // 0-1000 grid (lib/signatureStrokes) whatever the pad's size on screen. With
 // VoiceOver or TalkBack on, a double-tap and hold passes the finger through to

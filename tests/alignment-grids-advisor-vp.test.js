@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 5: Advisor
-// and President pages. Measured in the preview at 1440 wide (Fern):
+// Area 5: Advisor and President pages. Measured in the preview at 1440 wide
+// (Fern):
 // - U04-188, U04-191: VP priority titles started at x 431 after "Vote" and
 //   434 after "Pulse" (518 after "Organization survey" in the audit); every
 //   title now starts at 536, after a fixed kind column.

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), ledgers 796 and 797
-// on the phone. A New York case deadline on Nov 26 against a Kiritimati
-// (UTC+14) step due on Nov 26 there: until 10:00 AM UTC on Nov 25 the case's
-// own deadline is shown; from that instant, midnight in Kiritimati, the step
-// is, due today. A cached dashboard changes over without a reload.
+// Ledgers 796 and 797 on the phone. A New York case deadline on Nov 26 against
+// a Kiritimati (UTC+14) step due on Nov 26 there: until 10:00 AM UTC on Nov 25
+// the case's own deadline is shown; from that instant, midnight in Kiritimati,
+// the step is, due today. A cached dashboard changes over without a reload.
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

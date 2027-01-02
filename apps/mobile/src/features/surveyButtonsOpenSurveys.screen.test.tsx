@@ -4,12 +4,11 @@ import { act, createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
 
-// BUG-UNIONGROUND-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111
-// (#8209), executed on the shared stand-in (#8319): Pulse's "Open surveys"
-// and "Complete the quarterly survey" opened /feature/voice, which for a
-// signed-in member is Be heard's generic screen with no survey list. Each
-// button is pressed on the real Pulse screen, and the address it opens is run
-// through the real route table, which must reach a screen of its own.
+// (#8209), executed on the shared stand-in (#8319): Pulse's "Open surveys" and
+// "Complete the quarterly survey" opened /feature/voice, which for a signed-in
+// member is Be heard's generic screen with no survey list. Each button is
+// pressed on the real Pulse screen, and the address it opens is run through the
+// real route table, which must reach a screen of its own.
 const runtime = vi.hoisted(() => ({ push: vi.fn(), load: vi.fn(), app: {
   mode: 'authenticated', session: { user: { id: 'member-1' } }, organizationID: 'org-1', sessionRestricted: false, refresh: vi.fn(), error: null,
   dashboard: { member: { id: 'member-1', chapterID: 'chapter-1' } }, previewDesk: null, previewHat: 'member', authorizedRoles: ['member'],

@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-LARGE-UNION-PROFILES-TIME-OUT-20261223 (#15621).
 // A visitor's catalog answer is checked once per different value, not once per
 // row, and stays exactly what the former body gave: withheld document links
 // stay withheld, and a member's answer does not change. The former body is the

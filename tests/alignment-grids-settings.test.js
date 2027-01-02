@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 8:
-// Settings. Measured in the preview at 1440 wide (Fern, Member):
+// Area 8: Settings. Measured in the preview at 1440 wide (Fern, Member):
 // - U05-125 (Language): the Español switch sat at x 1297, 950px from its
 //   label; the text column is now at most 34rem and the switch sits at 909.
 // - U05-140 (Most used places): 27 pin rows ran across the 1,060px card with

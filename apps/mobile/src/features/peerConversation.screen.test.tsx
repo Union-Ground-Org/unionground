@@ -1135,13 +1135,12 @@ describe('peer conversation groups by the reader\'s day', () => {
   });
 });
 
-// REQ-UNIONGROUND-NATIVE-CONVERSATION-NAMED-ITEM-SHARING-20261211 (#14123),
-// tooling ledger 1712 (e): the peer screen's named items, end to end through
-// the screen. A card after its message for a reader who may open the item; +
-// in the field attaches a form; a confirmed send names it once under its
-// operation key and tells Messages; an unconfirmed send keeps the item with no
-// Remove and retries under the same key; a refused item says so and may be
-// removed; a refused conversation shows it closed.
+// Tooling ledger 1712 (e): the peer screen's named items, end to end through
+// the screen. A card after its message for a reader who may open the item; + in
+// the field attaches a form; a confirmed send names it once under its operation
+// key and tells Messages; an unconfirmed send keeps the item with no Remove and
+// retries under the same key; a refused item says so and may be removed; a
+// refused conversation shows it closed.
 describe('naming a task or form in a peer conversation', () => {
   const form = { kind: 'form', id: '00000000-0000-4000-8000-000000000042', title: 'Issue statement', status: 'submitted', dueOn: null, closedAt: null };
   type SendOutcome = 'ok' | 'lost' | 'item' | 'conversation';

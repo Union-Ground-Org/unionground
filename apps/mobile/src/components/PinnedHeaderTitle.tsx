@@ -25,8 +25,7 @@ import { Text } from './Text';
  * The pushed screen's painted title, beside the back control at rest. A scroll
  * surface draws it as the first thing in its content (PinnedHeaderTitle), so it
  * scrolls away with the page instead of sitting on a canvas band
- * (UX-UNIONGROUND-NATIVE-HOME-BOTTOM-BAND-CUT-PILLS-AND-TOP-EDGE-20261122,
- * unit 2). Two lines at most, then an ellipsis. The row's heading slot
+ * (unit 2). Two lines at most, then an ellipsis. The row's heading slot
  * carries its full words for a screen reader, so this copy stays out of the
  * accessibility tree.
  */

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-MEMBER-SUPPORT-AND-QA-LOSE-TYPED-TEXT-ON-LEAVE-20261225 (#16353):
 // Free-text drafts in Member support survive leaving and returning for the same
 // person, organization, chapter and hat, clear after a successful save or when
 // typed back to initial state, keep text on failed save with the cause beside
-// the button, and clear on sign-out or person, organization, chapter or hat switch.
+// the button, and clear on sign-out or person, organization, chapter or hat
+// switch.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noteResumeDraftReadFailure } from '../lib/resumeDraftHolder';

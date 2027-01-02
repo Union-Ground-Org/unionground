@@ -288,8 +288,8 @@ describe('BUG-UG-UNREAD-WIDGET-FAILS-PAST-1000-CHANNEL-POSTS-20261106', () => {
     await expect(read()).rejects.toThrow('Widget counts unavailable.');
   });
 
-  // BUG-UNIONGROUND-OWN-POSTS-COUNT-AS-UNREAD-20261111: a reply the member
-  // wrote after reading does not make its thread unread for them.
+  // A reply the member wrote after reading does not make its thread unread for
+  // them.
   it("leaves out the worker's own posts", async () => {
     (rows.chapter_thread_posts!.data as Row[]).push({ ...post('thread-9', '2026-11-06T13:00:00.000Z'), author_id: 'user-a' });
     (rows.chapter_thread_posts!.data as Row[]).push({ ...post('thread-3', '2026-11-06T13:05:00.000Z'), author_id: 'user-a' });

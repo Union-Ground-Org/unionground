@@ -90,17 +90,16 @@ async function markNoticeShownQuietly(config, authorization) {
   } catch { /* nobody is told */ }
 }
 
-// BUG-UNIONGROUND-ACCOUNT-DELETION-REQUIRES-TWO-STEP-20261016: a member with
-// no TOTP factor proves it is them by re-entering their password. The
-// grant runs for the caller's own email only, is charged to the same durable
-// throttle as sign-in, and must name the caller's own user. Its fresh session
-// carries a password claim under ten minutes old, which is what
+// A member with no TOTP factor proves it is them by re-entering their password.
+// The grant runs for the caller's own email only, is charged to the same
+// durable throttle as sign-in, and must name the caller's own user. Its fresh
+// session carries a password claim under ten minutes old, which is what
 // authorize_member_account_deletion accepts from a member with no TOTP factor;
-// a member with one still needs aal2, which a password grant never has.
-// Union Ground signs in with email and password only, so a typed password
-// that is refused or throttled ends the request: it never falls back to the
-// caller's own session, which could otherwise delete the account after the
-// confirmation it asked for failed. An empty field still sends that session.
+// a member with one still needs aal2, which a password grant never has. Union
+// Ground signs in with email and password only, so a typed password that is
+// refused or throttled ends the request: it never falls back to the caller's
+// own session, which could otherwise delete the account after the confirmation
+// it asked for failed. An empty field still sends that session.
 async function reauthenticateWithPassword(backend, request, token, password) {
   if (password.length < 10 || password.length > 256) return { status: 403, error: "reauth-failed" };
   const caller = await authenticateCaller(backend.url, backend.publishableKey, token);

@@ -10,7 +10,6 @@ import { queueAccessibilityAnnouncement } from '../lib/announce';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { ALERT_EARLIER_OPEN, ALERT_EARLIER_RESOLVED, ALERT_NOT_ARRIVED, ALERT_NOT_CONFIRMED, ALERT_REACHED_NOBODY, ALERT_SENT_UNSHOWN } from './memberSupportNotice';
 
-// UX-UNIONGROUND-NATIVE-PHONE-FORMS-KEYBOARD-COVERS-ACTION-UNDER-FIELD-20261130
 // (record 11071): iOS lifts only a focused field above the keyboard. In Member
 // support the private incident notes lift Save progress and the steward alert,
 // and the accommodation request lifts Submit request; each limit line sits
@@ -345,11 +344,10 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('Worker support keeps its b
   });
 });
 
-// UX-UNIONGROUND-NATIVE-LARGEST-TEXT-SHORT-IPHONE-ACTION-STAYS-UNDER-KEYBOARD-20261130
-// (#11092): at the largest text on a short iPhone the notes,
-// their near-limit counter and three stacked actions cannot all clear the
-// keyboard. When the page reports that, the actions dock on the keyboard; the
-// geometry of that case runs in src/components/keyboardActionDock.test.tsx.
+// (#11092): at the largest text on a short iPhone the notes, their near-limit
+// counter and three stacked actions cannot all clear the keyboard. When the
+// page reports that, the actions dock on the keyboard; the geometry of that
+// case runs in src/components/keyboardActionDock.test.tsx.
 describe.each<'ios' | 'android'>(['ios', 'android'])('Worker support docks its actions on the keyboard on %s', (platform) => {
   it.each<'en' | 'es'>(['en', 'es'])('docks Save progress, the alert and Mark alert resolved for notes with an open alert in %s', async (language) => {
     app.language = language;

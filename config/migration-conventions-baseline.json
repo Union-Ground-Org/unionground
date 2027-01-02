@@ -173,12 +173,12 @@
     {
       "migration": "20261214221500_fight_exploitation_rights_and_casework.sql",
       "table": "sensitive_evidence_log_chunks",
-      "reason": "REQ-UNIONGROUND-RECORD-IT-NOW-EVIDENCE-LOG-20261214 (#14375): temporary ciphertext chunks are reached only by the service-role client in api/sensitive-case-files.js and api/private-files.js after caller-JWT upload-target or inspection authorization. The migration deliberately revokes all privileges from PUBLIC, anon and authenticated, and scripts/db-contract.json pins empty privileges for both client roles. Service-role SELECT/INSERT/UPDATE/DELETE supports encrypted chunk upload, assembly and cleanup; granting authenticated would widen direct member access."
+      "reason": "Temporary ciphertext chunks are reached only by the service-role client in api/sensitive-case-files.js and api/private-files.js after caller-JWT upload-target or inspection authorization. The migration deliberately revokes all privileges from PUBLIC, anon and authenticated, and scripts/db-contract.json pins empty privileges for both client roles. Service-role SELECT/INSERT/UPDATE/DELETE supports encrypted chunk upload, assembly and cleanup; granting authenticated would widen direct member access."
     },
     {
       "migration": "20261218171000_civic_official_photos_and_resolver_worker.sql",
       "table": "civic_official_photos",
-      "reason": "REQ-UNIONGROUND-CIVIC-OFFICIAL-PHOTOS-SELF-HOSTED-20261217 (#14548): copies of officials' photos are read and written only by the service role (the /civic-photos route and the officer photo copy route) and the resolver worker role. The migration revokes all from public, anon and authenticated on purpose and grants service_role and civic_resolver_worker only; scripts/db-contract.json pins empty privileges for anon and authenticated. A client grant would add nothing members need, since they load photos through the site route."
+      "reason": "Copies of officials' photos are read and written only by the service role (the /civic-photos route and the officer photo copy route) and the resolver worker role. The migration revokes all from public, anon and authenticated on purpose and grants service_role and civic_resolver_worker only; scripts/db-contract.json pins empty privileges for anon and authenticated. A client grant would add nothing members need, since they load photos through the site route."
     }
   ],
   "publicTableGrantEditedExempt": [
@@ -216,11 +216,11 @@
     },
     {
       "migration": "20261202153643_member_bid_award_notices.sql",
-      "reason": "REQ-UNIONGROUND-NATIVE-SENIORITY-LIST-AND-BID-RESULTS-WITH-AWARD-NOTICE-20261201 (#11244, #11490): SAMPLE rehearsal rolled back on December 2, 2026, at 1:42 PM ET. Neither hosted database recorded this migration. The edit records the membership helper review receipt and adds the trigger's first case-graph lock call. No table creation, grant, or revoke statement changes."
+      "reason": "SAMPLE rehearsal rolled back on December 2, 2026, at 1:42 PM ET. Neither hosted database recorded this migration. The edit records the membership helper review receipt and adds the trigger's first case-graph lock call. No table creation, grant, or revoke statement changes."
     },
     {
       "migration": "20261221067238_coordinator_queue_lists_every_covered_chapter.sql",
-      "reason": "BUG-UNIONGROUND-CASE-QUEUE-HIDES-CHAPTERS-A-COORDINATOR-COVERS-WITHOUT-MEMBERSHIP-20261225 (#16459, #16514, PR #16708): neither hosted database had recorded this migration when it was looked at on December 29, 2026 (SAMPLE 8:55 PM ET, Production 8:57 PM ET; 1,403 versions, newest 20261221067237). The edit keeps three new private functions, private.notify_member, private.case_reads_for_caller and the update of the writer's lifecycle review entry. It takes out two new public functions, eight replaced functions, one dropped function and the schema reload, and rewrites the opening check and two function comments. Neither version creates or alters a table, or grants or revokes anything on one. No grant or revoke statement is added; the three function grants and the two revokes of the public functions go with them."
+      "reason": "(#16459, #16514, PR #16708): neither hosted database had recorded this migration when it was looked at on December 29, 2026 (SAMPLE 8:55 PM ET, Production 8:57 PM ET; 1,403 versions, newest 20261221067237). The edit keeps three new private functions, private.notify_member, private.case_reads_for_caller and the update of the writer's lifecycle review entry. It takes out two new public functions, eight replaced functions, one dropped function and the schema reload, and rewrites the opening check and two function comments. Neither version creates or alters a table, or grants or revokes anything on one. No grant or revoke statement is added; the three function grants and the two revokes of the public functions go with them."
     }
   ]
 }

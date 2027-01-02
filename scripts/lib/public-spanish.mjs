@@ -3,8 +3,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATIC_IMPORT, keyIsNamed, namedKeyRules, resolveImport } from "./deferred-english.mjs";
 
-// BUG-UNIONGROUND-SPANISH-PUBLIC-PAGES-LOAD-ALL-SPANISH-TEXT-20261224 (#16146):
-// a signed-out page in Spanish fetched the whole Spanish catalogue, the member
+// A signed-out page in Spanish fetched the whole Spanish catalogue, the member
 // app's words included, before it could paint. In a production build this
 // plugin fills src/lib/i18n/esPublic.js with the keys the public pages can
 // name, by the same reading of the source that splits the English catalogue

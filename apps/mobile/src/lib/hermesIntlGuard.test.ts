@@ -4,7 +4,6 @@ import { dirname, extname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-// BUG-UNIONGROUND-PHONE-ANALYTICS-CRASH-WHERE-INTL-LISTFORMAT-IS-MISSING-20261214
 // & ledger 1836: Hermes pinned in apps/mobile (v0.17.0 / React Native 0.86.3)
 // provides Intl.Collator, Intl.DateTimeFormat, Intl.NumberFormat and
 // Intl.getCanonicalLocales, but does not provide the constructors/methods

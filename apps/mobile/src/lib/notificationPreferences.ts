@@ -44,7 +44,7 @@ export type NotificationPreferences = {
   quietHoursStart: string;
   quietHoursEnd: string;
   // Empty: no zone of the person's own, so quiet hours follow their group's
-  // zone (REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 part 5). It is saved as
+  // zone (part 5). It is saved as
   // null and never shown or written as New York in its place.
   quietHoursTimezone: string;
   urgentNotificationsEnabled: boolean;

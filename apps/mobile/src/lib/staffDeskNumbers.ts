@@ -1,9 +1,8 @@
-// UX-UNIONGROUND-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108:
-// a staff role's Home summary shows that role's desk numbers instead of the
+// A staff role's Home summary shows that role's desk numbers instead of the
 // member strip ("0 Open cases" for a steward whose desk holds a dozen open
-// requests). Each role reads one existing desk
-// RPC under the same permissions as its desk; a number the read does not
-// supply stays null and is shown as a dash, never invented.
+// requests). Each role reads one existing desk RPC under the same permissions
+// as its desk; a number the read does not supply stays null and is shown as a
+// dash, never invented.
 
 import type { LiveStaffRole } from './hatFunctions';
 import type { NativeUiKey } from './nativeUiCopy';

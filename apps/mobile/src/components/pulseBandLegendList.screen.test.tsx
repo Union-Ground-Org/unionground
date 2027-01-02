@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#14614): past 1.3 times the ordinary text size the score key on Pulse
-// is a list, so its names and ranges grow with the reader's text. This mounts the real key and reads what it asks for.
+// Past 1.3 times the ordinary text size the score key on Pulse is a list, so
+// its names and ranges grow with the reader's text. This mounts the real key
+// and reads what it asks for.
 import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

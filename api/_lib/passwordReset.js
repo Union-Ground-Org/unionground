@@ -1,5 +1,5 @@
 import { languageForCopy, usDateLocale } from "./languageCopy.js";
-// Self-service password reset (REQ-UNIONGROUND-SELF-SERVICE-PASSWORD-RESET-20261006).
+// Self-service password reset.
 //
 // "by a link to the verified email, with
 // two-step enforced on recovery and staff reissue kept as the fallback."

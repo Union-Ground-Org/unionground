@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-ANDROID-TIME-PICKER-RESETS-WHILE-OPEN-20261223: on Android a refresh of the screen set an open clock back
-// to where it started, and OK then saved a time nobody chose. The stand-in below follows the library's own effect
-// (node_modules/@react-native-community/datetimepicker/src/datetimepicker.android.js, 9.1.0): an open dialog takes its
-// `value` again whenever `value`, `mode` or `onChange` changes. It is a JavaScript proof, not a device rendering.
+// On Android a refresh of the screen set an open clock back to where it
+// started, and OK then saved a time nobody chose. The stand-in below follows
+// the library's own effect
+// (node_modules/@react-native-community/datetimepicker/src/datetimepicker.android.js,
+// 9.1.0): an open dialog takes its `value` again whenever `value`, `mode` or
+// `onChange` changes. It is a JavaScript proof, not a device rendering.
 import { createRequire } from 'node:module';
 import { createElement as h, useEffect, useRef, useState, type ReactElement } from 'react';
 import { act } from 'react';

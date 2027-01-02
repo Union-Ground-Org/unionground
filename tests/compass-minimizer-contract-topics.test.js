@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-COMPASS-MINIMIZER-REFUSES-ORDINARY-CONTRACT-TOPIC-QUESTIONS-20261206 (#12562).
 //
 // compassRetrievalQuery used to refuse ordinary contract questions
 // (layoffs, probation, insurance, arbitration, sick days, parental leave, just

@@ -4,17 +4,16 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-// BUG-UNIONGROUND-NATIVE-WORDS-BREAK-MID-WORD-AT-LARGEST-TEXT-20261213 (#14316),
-// tooling ledger 1806: the sweep. Each choice below can hold a word wider than
+// Tooling ledger 1806: the sweep. Each choice below can hold a word wider than
 // its line at iOS's largest text size or Android's 200% (in English or Spanish,
 // or a name a member typed), so it fits its words and keeps the choice's pill
 // corner: the shared Button's `fitWords keepPill` (areas 2a and 2b, #14321 and
 // #14322). The learning period's "7 days" is fitted with its sibling "14 days
 // (recommended)" so the pair behaves alike (ledger 1807). A caller that drops
 // either prop breaks the word between letters or takes the card corner again.
-// Each caller is named by its file and its label expression, which line
-// numbers would not survive. The Settings phone visibility choices
-// (ProfilePhoneCard, #14315) are pinned by their own screen test.
+// Each caller is named by its file and its label expression, which line numbers
+// would not survive. The Settings phone visibility choices (ProfilePhoneCard,
+// #14315) are pinned by their own screen test.
 const mobileRoot = join(__dirname, '../..');
 
 type Fitted = { file: string; label: string; fitWords?: string; keepPill?: string };

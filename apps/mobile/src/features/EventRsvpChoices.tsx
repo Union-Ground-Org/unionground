@@ -11,8 +11,8 @@ export type EventRsvpAccessibility = { accessibilityRole?: 'button'; accessibili
 //
 // #12805 (ios-coordinator-277): at the default text size each choice keeps an
 // equal half of the row, so choosing one never widens it and shoves the other
-// aside. BUG-UNIONGROUND-NATIVE-WORDS-BREAK-MID-WORD-AT-LARGEST-TEXT-20261213
-// (#14316): a half of a 390 pt phone leaves a label 111 pt, which Spanish
+// aside.
+// A half of a 390 pt phone leaves a label 111 pt, which Spanish
 // "Seleccionado" (about 101 pt at 16 pt) fills with no room for the check, so
 // at any larger text size it broke between letters. Above the default size the
 // two choices stack, each the card's full width and still equal, and fit their

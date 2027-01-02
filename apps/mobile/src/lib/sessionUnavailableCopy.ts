@@ -1,6 +1,5 @@
 // Copy for the fail-closed screen shown when a saved session could not be
-// confirmed. Offline, the member is told the phone has no connection
-// (UX-UNIONGROUND-NATIVE-OFFLINE-START-SHOWN-AS-SECURITY-CHECK-20261018);
+// confirmed. Offline, the member is told the phone has no connection;
 // every other reason keeps the security wording. Protected data stays locked
 // in both cases.
 import type { SessionUnavailableReason } from '../services/sessionResume';

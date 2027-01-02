@@ -1,8 +1,7 @@
-// The platform operator's intake queue (REQ-UNIONGROUND-INTAKE-QUEUE-STORE-
-// INVITE-REQUESTS-AND-OPERATOR-READ-20261118): the people who asked Union
+// The platform operator's intake queue: the people who asked Union
 // Ground for updates, an invite, to join or for their union to join. An
 // invite request can be passed to an organization's administrators as an
-// invitation suggestion (REQ-UNIONGROUND-INTAKE-QUEUE-SEND-INVITATION-FROM-ROW-20261118)
+// invitation suggestion
 // : the operator never sends an invitation. The
 // browser names an action and
 // its filters; this module turns that into exactly one service-only RPC. The

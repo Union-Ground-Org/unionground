@@ -26,7 +26,7 @@ import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 
 import { typeface } from '../theme/typeface';
 // The Pulse card frame, as the Pulse design's Mock A draws it
-// (UX-UNIONGROUND-NATIVE-MEMBER-PULSE-CARDS-AS-MOCK-A-20261115), without an ordinal number:
+// without an ordinal number:
 // the title and its line, a headline
 // figure for a run of periods, columns in series green with the newest one in
 // ink, every number in ink, the privacy line and a key. The member, steward and

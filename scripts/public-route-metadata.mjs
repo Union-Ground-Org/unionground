@@ -94,9 +94,8 @@ export function publicRouteHtmlProblem(html, route, brandName = "Union Ground") 
   return null;
 }
 
-// UX-UNIONGROUND-AUDIT-SIGNEDOUT-NOT-FOUND-PAGE-20261207 (#12800): the
-// document the host serves, with a 404 status, for every address it does not
-// know. It is the app's own document, so an unknown address gets the app's
+// The document the host serves, with a 404 status, for every address it does
+// not know. It is the app's own document, so an unknown address gets the app's
 // not-found page (src/views/NotFoundView.jsx) in the site's header and footer
 // and the day's look, never a second, hand-drawn page that drifts from the
 // site. It names no canonical address and stays out of every index.

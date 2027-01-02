@@ -15,10 +15,9 @@ export function DemoMessageEchoes({ messages }: { messages?: readonly DemoPracti
   const notice = t('Practice only: kept for this demo visit, and nothing was saved.');
   const latestMessage = messages?.at(-1);
   const announcePractice = useAccessibilityAnnouncementQueue(useId());
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // each practice message is answered aloud on both platforms. The line's
-  // live region was a View flattened away on Android, so TalkBack heard
-  // nothing (#10918).
+  // Each practice message is answered aloud on both platforms. The line's live
+  // region was a View flattened away on Android, so TalkBack heard nothing
+  // (#10918).
   useEffect(() => {
     if (latestMessage) return announcePractice(notice);
   }, [announcePractice, latestMessage, notice]);

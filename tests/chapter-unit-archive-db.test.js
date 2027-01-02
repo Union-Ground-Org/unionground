@@ -1,8 +1,7 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411), line
-// "Chapter units (delete_chapter_unit)". 20261206093100 makes removing a unit
-// keep a private copy of the unit, takes it out of every view at once, and
+// Line "Chapter units (delete_chapter_unit)". 20261206093100 makes removing a
+// unit keep a private copy of the unit, takes it out of every view at once, and
 // restores only the unit under its original id: never its memberships,
 // assignments, invitation links or per-unit settings. Fictional tenants; every
 // row is rolled back.

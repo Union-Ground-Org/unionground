@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #15867 (BUG-UNIONGROUND-STEWARD-NOT-TOLD-OF-AN-ASSIGNED-CASE-20261224): the
+// #15867: the
 // member of a case is told when staff add a note to it and when it moves to
 // another step (*_case_notices_for_members_and_coordinators.sql).
 //

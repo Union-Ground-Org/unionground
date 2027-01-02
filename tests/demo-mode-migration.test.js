@@ -1,6 +1,5 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-ADMIN-DEMO-MODE-HIDDEN-FICTIONAL-ORGANIZATION-20261206 (#12624):
-// offline pins on the demo-mode migrations. The live proof is
+// Offline pins on the demo-mode migrations. The live proof is
 // tests/demo-mode-db.test.js; the live catalog is scripts/db-contract.json.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

@@ -1,8 +1,7 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531): the roster
-// officer, a chapter office that sends plain roster invitations into its own
-// chapter and reads and exports that chapter's directory, without
+// The roster officer, a chapter office that sends plain roster invitations into
+// its own chapter and reads and exports that chapter's directory, without
 // administrator access. Only organization and chapter administrators grant or
 // revoke it, from a full aal2 session with a second factor; the holder uses it
 // only from such a session. It ships behind the held switch

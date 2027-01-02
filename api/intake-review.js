@@ -9,8 +9,7 @@ import { hasQueryString, serviceRpc } from "./_lib/serviceRpc.js";
 // Union Ground for updates, an invite or to join
 // (REQ-UG-INTAKE-QUEUE-STORE-INVITE-REQUESTS-AND-OPERATOR-READ-20261118).
 // Actions: summary, list, export, status, note, and for an invite request
-// organizations, pass and passes (REQ-UNIONGROUND-INTAKE-QUEUE-SEND-
-// INVITATION-FROM-ROW-20261118: pass the request to an organization's
+// organizations, pass and passes (: pass the request to an organization's
 // administrators as an invitation suggestion). The bearer token is validated
 // by GoTrue, the session must be aal2 on an account with a verified factor (or
 // a server-issued UV key), and only then does the route call one service-only

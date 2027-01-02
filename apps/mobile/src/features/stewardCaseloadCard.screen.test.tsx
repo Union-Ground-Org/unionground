@@ -4,11 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, type Rendered } from '../testing/reactNativeStandIn';
 import type { ChapterCaseDeadline, ChapterCaseRow } from '../services/chapterCaseQueue';
 
-// REQ-UNIONGROUND-COORDINATOR-CASELOAD-BALANCING-20261218 (#14676):
-// the phone Case queue's Caseload by steward. Open and overdue cases per
+// The phone Case queue's Caseload by steward. Open and overdue cases per
 // steward of the chapter, from the queue's own active cases, the chapter's
-// average, the mark on stewards well above it, and Reassign through the
-// phone's Case assignment card with the updated_case access entry after it.
+// average, the mark on stewards well above it, and Reassign through the phone's
+// Case assignment card with the updated_case access entry after it.
 const state = vi.hoisted(() => ({
   language: 'en' as 'en' | 'es',
   mode: 'authenticated' as string,

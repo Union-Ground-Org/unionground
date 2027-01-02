@@ -845,7 +845,7 @@ describe('CI wiring', () => {
 
   // The typecheck runs TypeScript's native compiler, which reports what tsc
   // reports in about a sixth of the time
-  // (PERF-UNIONGROUND-PHONE-TYPECHECK-NATIVE-COMPILER-20261219). It is a Go
+  // It is a Go
   // binary, so Node's heap limit does not apply to it.
   it('runs the typecheck on the native compiler in both check lanes', () => {
     expect(manifest.scripts.typecheck).toBe('tsgo --noEmit');
@@ -863,7 +863,7 @@ describe('CI wiring', () => {
 
   it('runs the ratchet with no argument, so the committed baseline is enforced', () => {
     // The one Node option gives the TypeScript program heap headroom on the
-    // 8 GB CI runners (BUG-UNIONGROUND-MOBILE-TYPECHECK-RUNS-OUT-OF-HEAP-ON-CI-20261125).
+    // 8 GB CI runners.
     expect(manifest.scripts['type-coverage']).toBe('node --max-old-space-size=4096 scripts/type-coverage-ratchet.mjs');
   });
 

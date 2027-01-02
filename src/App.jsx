@@ -7793,8 +7793,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
 
   function switchHat(hat, acknowledge = null, { homePanel = "home" } = {}) {
     // On SAMPLE a persona session switches hats by signing in as that hat's
-    // Tamarack persona account (UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-RESTORED-
-    // 20261107). An organization account switches among its own held roles
+    // Tamarack persona account. An organization account switches among its own held roles
     // like any account and never swaps identity.
     const personaSwap = sampleLive && personaRouting;
     const hats = personaRouting ? DEMO_HATS : [MEMBER_HAT, ...roleDeskPlanes];

@@ -1,5 +1,4 @@
 // @vitest-environment node
-// PERF-UNIONGROUND-CATALOG-COUNTRY-SEARCH-WITHOUT-WORDS-SLOW-20261223 (#15644).
 // A directory search by country alone stops at the 1,001st key instead of
 // building every match of the country, and answers exactly what the former body
 // answered: the same rows, order, totals and pages, for a visitor and for a

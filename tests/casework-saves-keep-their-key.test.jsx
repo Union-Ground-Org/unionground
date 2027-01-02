@@ -1,6 +1,6 @@
-// BUG-UNIONGROUND-CASEWORK-WRITES-SAY-NOT-SAVED-AND-DUPLICATE-ON-RETRY-20261225 (#15900).
-// A casework entry whose answer was lost goes out again under its first key, so the
-// database stores it once; the page says that nobody can tell yet, never "not saved".
+// A casework entry whose answer was lost goes out again under its first key, so
+// the database stores it once; the page says that nobody can tell yet, never
+// "not saved".
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CaseworkOperationsPanel } from "../src/components/CaseworkOperationsPanel.jsx";

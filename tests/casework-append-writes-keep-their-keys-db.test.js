@@ -1,6 +1,5 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-CASEWORK-WRITES-SAY-NOT-SAVED-AND-DUPLICATE-ON-RETRY-20261225
 // (#15900): The six Case tools append RPCs (casework_create_deadline,
 // create_my_case_reminder, casework_create_alert,
 // casework_log_management_behavior, casework_add_management_addendum,

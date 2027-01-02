@@ -1,9 +1,9 @@
 // @vitest-environment node
-// PERF-UNIONGROUND-FIRST-PAINT-TRIM-PDF-LEGAL-DIRECTORY-SETBACK-COPY-20261218
-// (#14628): PDF layout, the pending legal directory and notice wording run
-// only when a person saves a PDF, a legal release is read or a notice is
-// drawn or searched, so they load then, not before first paint. A static import from the app document's entry (src/main.jsx) or the
-// member shell (src/App.jsx, preloaded by index.html) would put them back.
+// (#14628): PDF layout, the pending legal directory and notice wording run only
+// when a person saves a PDF, a legal release is read or a notice is drawn or
+// searched, so they load then, not before first paint. A static import from the
+// app document's entry (src/main.jsx) or the member shell (src/App.jsx,
+// preloaded by index.html) would put them back.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parse } from "@babel/parser";

@@ -1,4 +1,4 @@
-// BUG-UNIONGROUND-FORM-DATE-ANSWERS-SHOWN-RAW-20261125 (seed walk 33b): a
+// (seed walk 33b): a
 // steward opening a submitted form read the shift date as 2026-09-17, the
 // stored value. Every website place that shows a submitted form's answers now
 // writes a date answer the way the product writes dates, in the language on

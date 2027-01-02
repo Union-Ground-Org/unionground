@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411): the
-// Archived collections view in the Knowledge workspace. Staff see archived
+// The Archived collections view in the Knowledge workspace. Staff see archived
 // collections and removed links, restore one in place, and a refusal or a
 // failed read is said beside the list (never an empty list).
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";

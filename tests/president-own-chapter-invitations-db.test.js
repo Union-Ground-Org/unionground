@@ -258,8 +258,7 @@ live("President own-chapter invitations on a disposable database", () => {
     }
   });
 
-  // Design pin changed by #6561 (REQ-UNIONGROUND-INVITE-RIGHTS-AND-ACCESS-
-  // REQUESTS-20261030; Oct 29-30 swarm finding 26, MAIN ruling Oct 30, 2026):
+  // Design pin changed by #6561 (Oct 29-30 swarm finding 26, MAIN ruling Oct 30, 2026):
   // an organization-wide President invites plain members directly, with the
   // same form and limits as a chapter President. Starting access stays
   // admin-only.

@@ -516,8 +516,7 @@ describe("SAMPLE shared-persona retirement", () => {
     const chain = { on: () => chain, subscribe: () => chain, unsubscribe: () => {} };
     const client = {
       // A retained member who already accepted the current terms: the web app
-      // withholds every view from one who has not (BUG-UNIONGROUND-WEB-LEGAL-
-      // REACCEPTANCE-NOT-BLOCKING-20261018), and these cases are about Campaigns.
+      // withholds every view from one who has not, and these cases are about Campaigns.
       rpc: vi.fn(async (name) => (name === "get_my_legal_acceptance_state"
         ? { data: { versions: currentLegalVersions(), acceptedAt: null }, error: null }
         : { data: [], error: null })),

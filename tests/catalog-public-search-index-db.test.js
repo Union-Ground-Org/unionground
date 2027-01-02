@@ -1,8 +1,7 @@
 // @vitest-environment node
-// PERF-UNIONGROUND-CATALOG-PUBLIC-SEARCH-SEQUENTIAL-SCAN-20261207 (#12719).
-// The public catalog text search filters live organizations with
-// name ilike p or city ilike p or search_text ilike p. Each branch must have a
-// trigram index, so the OR can be a BitmapOr instead of a sequential scan of
+// The public catalog text search filters live organizations with name ilike p
+// or city ilike p or search_text ilike p. Each branch must have a trigram
+// index, so the OR can be a BitmapOr instead of a sequential scan of
 // private.catalog_organizations. enable_seqscan = off asks whether an index
 // path exists at all (the fixture table is small, so costs alone would pick a
 // scan). The facet index shares the live-row predicate and could otherwise

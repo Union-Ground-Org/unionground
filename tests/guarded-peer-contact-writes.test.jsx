@@ -1,12 +1,11 @@
-// BUG-UNIONGROUND-WEB-LATE-PEER-WRITE-PUBLISHES-AFTER-ACCOUNT-CHANGE-20261204
 // (#12251): a private reply, contact request, request answer or block whose
 // answer lands after the account changed must publish nothing: not into the
 // Messages peer projection (and its page-wide device-parity store), and not
 // into App's data.peerContact through onPeerContactChange. App runs each of
-// these writes under the member operation captured at the press, as it
-// already runs the first message to an officer. These open the real Messages
-// view on fixture data with the real session guard and the same wrapper App
-// uses, change the account while each answer is in flight, then let it land.
+// these writes under the member operation captured at the press, as it already
+// runs the first message to an officer. These open the real Messages view on
+// fixture data with the real session guard and the same wrapper App uses,
+// change the account while each answer is in flight, then let it land.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

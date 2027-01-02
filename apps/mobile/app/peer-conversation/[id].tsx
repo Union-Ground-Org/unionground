@@ -556,8 +556,7 @@ function usePeerBlock(conversationID: string, state: PeerConversationState | nul
 function PeerBlockPanel({ block, state, name }: { block: PeerBlock; state: PeerConversationState; name: string }) {
   const theme = useTheme();
   const { t } = useNativeUi();
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // the failed Block or Unblock is spoken on both platforms. Each attempt
+  // The failed Block or Unblock is spoken on both platforms. Each attempt
   // clears it first, so a second failure is spoken again (#10918).
   const failureText = block.failed && t(peerBlockCopy[block.failed]);
   useAlertAnnouncement(failureText);

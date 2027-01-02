@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-TYPE-SCALE-OFF-20261207 (#12859): one type ramp.
-// A page title (22/28) outranks a section or card heading (19/25), which
-// outranks a sub-heading (17/23), so a card never looks bigger than the page
-// it is on; and every tab root's title is on the page-title scale (Messages'
+// One type ramp. A page title (22/28) outranks a section or card heading
+// (19/25), which outranks a sub-heading (17/23), so a card never looks bigger
+// than the page it is on; and every tab root's title is on the page-title scale
+// (Messages'
 // 34 pt title used to dwarf Pulse and Work).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

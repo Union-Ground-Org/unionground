@@ -8,8 +8,7 @@ import { getExposed, press, render, setPlatform, type as typeText, type Rendered
 import { blurField, focusField, keyboardReveal, lastRevealedBlock, lastRevealTarget, resetKeyboardReveal, RevealPage } from '../testing/keyboardRevealStandIn';
 import type { LivedInEvent, LivedInTask, scanMobileEventCheckin } from '../services/livedIn';
 
-// UX-UNIONGROUND-NATIVE-CHAPTER-TASKS-KEYBOARD-COVERS-SAVE-CURRENT-FILTER-20261130:
-// iOS lifts only the focused field above the keyboard. On Chapter tasks each
+// IOS lifts only the focused field above the keyboard. On Chapter tasks each
 // field that has a button under it now asks the page to lift both, mounted on
 // the shared stand-in with the screen's real components.
 const load = vi.hoisted(() => ({

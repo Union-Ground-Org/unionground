@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-STEWARD-MEMBER-CONTACT-LOG-PHONES-20261219 (#14782): the
-// website's member contact log (#14668) on the phone case screen. The stand-in
-// backend answers list_member_contact_log and save_chapter_contact_log; the card
-// lists entries with who logged them, logs a contact with contact kind member,
-// says when the reader may only read, says a refusal and the shared demo's
-// practice answer in plain words, and never logs twice after a lost answer.
-// #14894 line 3: the save waits for its answer (no read deadline), and the
-// form's date and zone follow the group clock until the steward edits them.
+// The website's member contact log (#14668) on the phone case screen. The
+// stand-in backend answers list_member_contact_log and
+// save_chapter_contact_log; the card lists entries with who logged them, logs a
+// contact with contact kind member, says when the reader may only read, says a
+// refusal and the shared demo's practice answer in plain words, and never logs
+// twice after a lost answer. #14894 line 3: the save waits for its answer (no
+// read deadline), and the form's date and zone follow the group clock until the
+// steward edits them.
 import { act, createElement as h } from 'react';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

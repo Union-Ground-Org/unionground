@@ -1,4 +1,3 @@
-// DEBT-UNIONGROUND-EVERY-DATABASE-WRITE-SERIALIZED-BEHIND-TWO-GLOBAL-ADVISORY-LOCKS-20261219
 // (#14781, slice 4, ruling B): a new migration may not run a top-level UPDATE,
 // DELETE, MERGE or INSERT ... SELECT on a gated table.
 //

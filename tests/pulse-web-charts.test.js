@@ -80,8 +80,7 @@ describe("website Pulse chart specs", () => {
 
 // The server tests every cell against the organization's limit (never under
 // ten); the browser releases no aggregate group under 25 on top of that
-// (Lovable audit APP-STEWARD-07, REQ-UNIONGROUND-LOVABLE-AUDIT-WEBAPP-FIXES-
-// 20261103), on the card and in its CSV.
+// (Lovable audit APP-STEWARD-07), on the card and in its CSV.
 describe("website Pulse figures keep the floor of 25", () => {
   it("shows only rows the server cleared", () => {
     const figures = pulseChartFigures(server([{ label: "2026-09", value: 0 }, { label: "2026-10", value: "148" }]), SPEC);

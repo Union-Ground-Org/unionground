@@ -1,5 +1,4 @@
-// UX-UNIONGROUND-AUDIT-APPS-ICON-INCONSISTENT-20261207 (#12863): one icon per
-// destination, the same on every surface that offers it.
+// One icon per destination, the same on every surface that offers it.
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@expo/vector-icons', () => ({ Ionicons: { glyphMap: {} } }));

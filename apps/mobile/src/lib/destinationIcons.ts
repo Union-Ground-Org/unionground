@@ -3,7 +3,7 @@ import type { Ionicons } from '@expo/vector-icons';
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
 /**
- * UX-UNIONGROUND-AUDIT-APPS-ICON-INCONSISTENT-20261207 (#12863): one icon per
+ * One icon per
  * destination, drawn the same wherever the destination is offered: Home's
  * Most used and quick actions, the All features drawer and My union. Every
  * glyph is an Ionicons outline at one stroke weight, and no two destinations

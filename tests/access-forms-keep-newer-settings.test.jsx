@@ -1,8 +1,7 @@
-// BUG-UNIONGROUND-WHOLE-ROW-STAFF-FORMS-PUT-OLDER-VALUES-BACK-20261224 (#15730),
-// the lines that decide who may see or do something: committee edit, the
+// The lines that decide who may see or do something: committee edit, the
 // steward access settings, the Product hub's space, and both document forms.
-// Each function here replaces the whole row, as the database's does. A colleague
-// changes the row while the form is open, and then the form saves.
+// Each function here replaces the whole row, as the database's does. A
+// colleague changes the row while the form is open, and then the form saves.
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

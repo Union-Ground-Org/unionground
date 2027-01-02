@@ -1,13 +1,12 @@
 import { firstChapterSetupCopy } from './chapterAdministrationCopy';
 import type { NativeLanguage } from './nativeUiCopy';
 
-// BUG-UNIONGROUND-PHONE-NO-CHAPTER-SCREENS-BLAME-THE-ROLE-OR-NAME-A-CHAPTER-20261202
-// (#11708, background #9594): a person in no chapter was told Member
-// questions were closed to their role, and Events and Settings spoke of a
-// chapter they did not have. Every such place says the same thing: this part
-// of the app belongs to a chapter, the reader is not in one yet, and who adds
-// members to one. An administrator whose organization has no chapter at all
-// gets the first-chapter setup wording the Invitations screen already uses.
+// (#11708, background #9594): a person in no chapter was told Member questions
+// were closed to their role, and Events and Settings spoke of a chapter they
+// did not have. Every such place says the same thing: this part of the app
+// belongs to a chapter, the reader is not in one yet, and who adds members to
+// one. An administrator whose organization has no chapter at all gets the
+// first-chapter setup wording the Invitations screen already uses.
 
 export type NoChapterPlace = 'qa' | 'events' | 'sms' | 'pulse';
 

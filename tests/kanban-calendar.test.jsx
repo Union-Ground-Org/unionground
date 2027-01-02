@@ -252,7 +252,7 @@ describe("KanbanCalendar", () => {
     expect(glyph.getAttribute("data-fern-priority")).toBe(prioritySuffix ? "high" : null);
   });
 
-  // UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (B-48): every
+  // (B-48): every
   // bar started with its machine key ("TV-TRANSPORT-FACILITIES-151 Member spotlight…").
   it("leads each bar with the task's title, the key after it, in sight and in its name", () => {
     renderCalendar();
@@ -270,8 +270,7 @@ describe("KanbanCalendar", () => {
       tasks: [calendarTask({ id: "task-short", title: "Short task", taskNumber: 42 })],
     });
     const chip = screen.getByRole("button", { name: /^Short task, .+, WOR-42(, |$)/u });
-    // A key the one-day bar does not draw is spoken after its shown words
-    // (BUG-UNIONGROUND-CALENDAR-TASK-LABEL-IN-NAME-20261213).
+    // A key the one-day bar does not draw is spoken after its shown words.
     expect(chip).toHaveClass("kan-chip--short-segment");
     expect(chip.querySelector(".kan-chip__title")).toHaveTextContent("Short task");
     expect(chip.querySelector(".kan-card__key")).toBeNull();
@@ -357,7 +356,6 @@ describe("KanbanCalendar", () => {
     expect(composer.queryByText(reason)).not.toBeInTheDocument();
   });
 
-  // BUG-UNIONGROUND-CALENDAR-ITEM-TITLE-LONGER-THAN-TASK-TITLE-LIMIT-20261112
   // (#8526): the box took 180 characters while the task title check allows
   // 160, so a 161-180 character item was refused as breaking a rule.
   it("stops the quick composer title at the task title limit the database checks", () => {

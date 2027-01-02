@@ -1,10 +1,9 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-COORDINATOR-DESK-HEADER-SHOWS-COUNTS-UNDER-THE-FLOOR-20261210
 // (#13913): on a disposable migrated database, get_coordinator_kpis releases
 // open, due-this-week, in-arbitration and resolved counts only at or above the
 // organization's small-group floor (null under it, zero included, never 0),
-// releases the resolution rate only when both of its counts are released,
-// names the floor it used, and leaves byStep and byArticle as they were.
+// releases the resolution rate only when both of its counts are released, names
+// the floor it used, and leaves byStep and byArticle as they were.
 //
 // Every fixture is fictional and lives in one transaction per test that is
 // rolled back.

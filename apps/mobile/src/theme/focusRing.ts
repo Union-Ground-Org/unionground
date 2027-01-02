@@ -6,7 +6,7 @@ import { defaultThemeKey, resolveTheme } from './tokens';
 // Focus ring specification (record #14602; docs/contracts/standards-index.md section 2.4):
 //   - Single solid ring, 3dp wide with a 2dp outside offset, on light
 //     surfaces and dark bands alike, with no halo.
-//   - Dark-band gold is #F2C879 (--sg-light-accent-on-dark).
+//   - On dark bands, follows this edition's accent colour.
 //   - On light surfaces, follows the active theme's ring colour
 //     (theme.ring), Union green #0E4034 by default.
 export const FOCUS_RING_WIDTH = 3;

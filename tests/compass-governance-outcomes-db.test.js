@@ -8,9 +8,8 @@ const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 const mesh = "union-ground-mesh";
 const model = "union-ground/compass-mesh:v1";
 const fireworks = "accounts/fireworks/models/muse-spark-open";
-// FEAT-UNIONGROUND-COMPASS-RUNS-OUR-OWN-MODEL-20261208 (#13203, #13240):
-// the database tests of Compass governance that stay after the
-// Fireworks failover was retired, moved from compass-platform-failover-db.
+// The database tests of Compass governance that stay after the Fireworks
+// failover was retired, moved from compass-platform-failover-db.
 live("Compass governance, context and outcomes on a disposable database", () => {
   let c;
   let world;

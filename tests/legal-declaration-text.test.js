@@ -7,8 +7,7 @@
 //    with an interpolation variable, and the changelog passes none, so the
 //    public changelog showed a truncated key. Notes never accept slots. The
 //    Civic summary alone receives CONSENT_VERSION from both legal readers.
-//  - The staff-message edit history (REQ-UNIONGROUND-NON-MEMBER-MESSAGE-EDITS-
-//    KEEP-HISTORY-20261206, migration 20261206104000) was disclosed only in the
+//  - The staff-message edit history (migration 20261206104000) was disclosed only in the
 //    changelog and the repository data policy. The served privacy policy and
 //    retention schedule must say that earlier versions are kept, who can read
 //    them, that they are removed with the message, and that a copy of your

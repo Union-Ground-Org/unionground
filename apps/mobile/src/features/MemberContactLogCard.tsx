@@ -22,18 +22,18 @@ import { MEMBER_CONTACTS_COPY } from '../lib/memberContactsCopy';
 import { timeZoneChoices, zoneChoicesKeeping, zonePlaceLabel } from '../../../../src/lib/groupTimeZoneModel.js';
 import { formatZoneInstant, isTimeZone, UNSET_GROUP_TIME_ZONE } from '../../../../src/lib/zoneTime.js';
 
-// REQ-UNIONGROUND-STEWARD-MEMBER-CONTACT-LOG-PHONES-20261219 (#14782): the
-// website's member contact log (src/features/memberContacts/MemberContactLog.jsx,
-// #14668) on the phone case screen. One member's entries in the chapter Contact
-// Log, read with list_member_contact_log and logged with save_chapter_contact_log
-// (contact kind member). The server decides who may read and log: staff who
-// cover the member, never the member. Words are the website's catalogue, kept
-// as a phone copy (memberContactsCopy.ts) under the route catalogue budget. A
-// failed save reads the list again before offering Try again, so a retry
-// cannot log the contact twice; a refused save says why. The save has no
-// read deadline, as on the website: a timer that does not stop the request
-// could let a slow save land after the list was reread and Try again offered,
-// and a retry would then log the contact twice (#14894).
+// The website's member contact log
+// (src/features/memberContacts/MemberContactLog.jsx, #14668) on the phone case
+// screen. One member's entries in the chapter Contact Log, read with
+// list_member_contact_log and logged with save_chapter_contact_log (contact
+// kind member). The server decides who may read and log: staff who cover the
+// member, never the member. Words are the website's catalogue, kept as a phone
+// copy (memberContactsCopy.ts) under the route catalogue budget. A failed save
+// reads the list again before offering Try again, so a retry cannot log the
+// contact twice; a refused save says why. The save has no read deadline, as on
+// the website: a timer that does not stop the request could let a slow save
+// land after the list was reread and Try again offered, and a retry would then
+// log the contact twice (#14894).
 
 type Channel = ContactLogForm['channel'];
 export const CONTACT_CHANNELS: readonly Channel[] = ['phone', 'in_person', 'meeting', 'email', 'message', 'other'];

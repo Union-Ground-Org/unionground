@@ -31,9 +31,9 @@ function renderAdmin({ demo = false, organizationRoles = [] } = {}) {
 // A SpokenMessage that says something now (#17086).
 const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
-// REQ-UNIONGROUND-LOVABLE-AUDIT-WEBAPP-FIXES-20261103: the Oct 18-19 Lovable
-// audit's web-app findings, ported from Batch A's fix patterns. Status states
-// for pages that cannot show their content (APP-STEWARD-06, -12; APP-ADMIN-
+// The Oct 18-19 Lovable audit's web-app findings, ported from Batch A's fix
+// patterns. Status states for pages that cannot show their content
+// (APP-STEWARD-06, -12; APP-ADMIN-
 // 11 to -13; APP-ADVISOR-03) and the steward broadcast's confirmation with its
 // bilingual step (APP-STEWARD-11).
 

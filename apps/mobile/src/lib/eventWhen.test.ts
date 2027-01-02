@@ -32,9 +32,8 @@ describe('meeting times', () => {
     expect(label).toMatch(date);
   });
 
-  // BUG-UNIONGROUND-NATIVE-EVENT-TIME-ZONE-NAMED-TWICE-20261118 (#9138): the
-  // shared clock label already ends each clock with its zone (#7820), so the
-  // phone label names the zone once per clock, never "4:00 PM EST EST".
+  // The shared clock label already ends each clock with its zone (#7820), so
+  // the phone label names the zone once per clock, never "4:00 PM EST EST".
   const languages: Array<'en' | 'es'> = ['en', 'es'];
   it.each(languages)('names the zone once per clock (%s)', (lang) => {
     const zones = (label: string) => label.match(/\b(?:EST|EDT)\b/g) ?? [];

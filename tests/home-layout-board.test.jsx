@@ -1,4 +1,3 @@
-// REQ-UNIONGROUND-HOME-CARDS-REARRANGE-FOR-EVERYONE-RETIRE-HOMEPAGE-CUSTOMIZE-20261208
 // (#13183, area B): everyone rearranges their own Home cards on the website.
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

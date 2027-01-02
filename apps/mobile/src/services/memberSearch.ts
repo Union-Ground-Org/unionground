@@ -1,6 +1,5 @@
 // Live member search for the native apps
-// (BUG-UNIONGROUND-NATIVE-SEVEN-FEATURE-KEYS-OPEN-ONLY-THE-GENERIC-SCREEN-20261113,
-// #8630). Each source is bounded and reads under the person's row-level
+// (#8630). Each source is bounded and reads under the person's row-level
 // security. Cases come from the dashboard, and ballots use Voting's list.
 import { parseDatabaseTimestamp } from '../lib/evidenceTimestamp';
 import { loadFormTemplates, startableFormTemplates, type FormTemplate } from './memberForms';

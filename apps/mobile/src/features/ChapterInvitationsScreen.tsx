@@ -404,8 +404,7 @@ export function ChapterInvitationsScreen({ title, advisor, initialChapter, initi
   // form (picked, else the open chapter, else the first listed). The read
   // returns every chapter the officer presides over or administers, and an
   // organization-wide President presides over all of them, so the list
-  // mixed every chapter's invitations
-  // (BUG-UNIONGROUND-PHONE-INVITATIONS-LIST-HOLDS-OTHER-CHAPTERS-20261125).
+  // mixed every chapter's invitations.
   // It keeps the read's newest-first order.
   const listChapter = draft.chapterId || deskChapter;
   // #14087: count people for display, but page the original reader rows.

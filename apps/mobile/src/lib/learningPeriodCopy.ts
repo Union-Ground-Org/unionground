@@ -1,8 +1,7 @@
 import { deviceTimeZoneLabel } from './evidenceTimestamp';
 import { mobileRegionalFormatter } from './organizationRegionalFormats';
 
-// REQ-UNIONGROUND-LEARNING-PERIOD-BANNER-HISTORY-UNDO-UI-20261103 (#6947): the
-// learning period's English copy for the native app. It lives here, not in
+// The learning period's English copy for the native app. It lives here, not in
 // src/lib/i18n/learningPeriod.js, so no route reaches the web catalogue
 // (tests/mi1-member-qa-mobile-wiring.test.js holds that budget).
 // NativeLearningPeriod.test.ts fails if a line here drifts from the web

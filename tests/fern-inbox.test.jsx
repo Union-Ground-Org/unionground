@@ -86,7 +86,7 @@ it("gives Union green the Fern inbox and its filter row", () => {
   expect(filters.closest(".fern-inbox")).toBeInTheDocument();
 });
 
-// UX-UNIONGROUND-AUDIT-WEB-CONTENT-CUT-OFF-MORE-PAGES-20261208 (#13072, area
+// (#13072, area
 // "member messages", finding U09-133): the Fern inbox row cut a thread title
 // at about 120 px ("Training access · ...") while the full date kept its
 // width. The title keeps a 12rem basis in the wrapping top line, so a long date

@@ -14,8 +14,7 @@ export const darkPaletteKey = 'union-ground-dark' satisfies PaletteKey;
 export type ThemeAppearance = 'light' | 'dark';
 // The theme (promo package tokens.json) gives the light form six chart series
 // and an "other" colour but its dark form only three series (seriesDark), so
-// the dormant dark entry keeps three and the extra series are optional here
-// (UX-UNIONGROUND-NATIVE-PALETTE-INKS-AND-SIX-CHART-COLOURS-20261117).
+// the dormant dark entry keeps three and the extra series are optional here.
 // `line` is the decorative hairline; the dormant dark entry has none.
 type LightOnlyTokens = 'chartSeries4' | 'chartSeries5' | 'chartSeries6' | 'chartSeriesOther' | 'line';
 type PaletteTokens = Omit<typeof palette[typeof defaultThemeKey], LightOnlyTokens> & Partial<Pick<typeof palette[typeof defaultThemeKey], LightOnlyTokens>>;
@@ -120,7 +119,7 @@ export const minimumTouchTarget = 48;
 // so a label and its value are never squeezed at large text (#13606, ledger 1463).
 export const pairedFieldsMaxFontScale = 1.3;
 
-// Typefaces (UX-UNIONGROUND-NATIVE-ARCHIVO-AND-PUBLIC-SANS-TYPEFACES-20261115).
+// Typefaces.
 // The theme (promo package README-AI.md rule 8; kit/brand/theme/tokens.json
 // font.display and font.body; ug-theme.css) sets Archivo 800 for headings and
 // the name, and Public Sans for text (400), secondary lines and inputs (500),

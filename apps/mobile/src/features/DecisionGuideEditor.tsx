@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): the
-// steward builds a notice's decision guide in the shared sheet. Every edit is
-// handed straight to the composer's draft, so a closed sheet, a failed send or
-// a remount keeps the guide with the notice. The model is the website's
+// The steward builds a notice's decision guide in the shared sheet. Every edit
+// is handed straight to the composer's draft, so a closed sheet, a failed send
+// or a remount keeps the guide with the notice. The model is the website's
 // (src/lib/decisionGuide.js): a name, a start, steps that are actions or
 // two-path decisions, and one finish every path returns to.
 import { useEffect, useRef, useState, type RefObject } from 'react';

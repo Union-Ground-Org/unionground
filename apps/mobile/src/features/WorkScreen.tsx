@@ -377,10 +377,10 @@ export default function WorkScreen() {
         );
       })() : null}
       <StaffQuickCapture />
-      {/* REQ-UNIONGROUND-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029: guide 1
+      {/* Guide 1
           for organization-wide roles; the server decides who sees it. */}
       {(organizationRoles ?? []).length > 0 ? <NativeOrgStartGuide /> : null}
-      {/* REQ-UNIONGROUND-ONBOARDING-GUIDE-ENGINE-PORT-STEP4-20261029: guide 2
+      {/* Guide 2
           for the staff hat worn; the server confirms the role. */}
       <NativeStaffGuides />
       <DisplaySheet

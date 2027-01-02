@@ -1,5 +1,5 @@
-// REQ-UNIONGROUND-COMPONENT-KIT-APPS-20261208 (#13242): the Kit's largest-text
-// frame grows text as React Native grows it at that setting.
+// The Kit's largest-text frame grows text as React Native grows it at that
+// setting.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';

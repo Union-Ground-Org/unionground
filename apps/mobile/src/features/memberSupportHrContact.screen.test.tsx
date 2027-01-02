@@ -383,8 +383,7 @@ describe('saving a personal PDF', () => {
     expect(view!.container.textContent).toContain('We couldn’t make your copy. Try again.');
   });
 
-  // BUG-UNIONGROUND-ANDROID-SUPPORT-COPY-LOST-ACROSS-RESUME-20261219 (#14828):
-  // on a phone the resume after the picker clears protected state (`booting`)
+  // On a phone the resume after the picker clears protected state (`booting`)
   // and unmounts Member support, so the pick must outlive this screen.
   async function pickAcrossRemount(answer: (choose: (folder: unknown) => void, refuse: (error: unknown) => void) => void) {
     const button = await open('android');
@@ -589,7 +588,6 @@ it.each<['en' | 'es', boolean, string, string]>([
   expect(text).not.toMatch(/review[_ ]waiting[_ ]v2/i);
 });
 
-// BUG-UNIONGROUND-NATIVE-BE-HEARD-DISCLOSURES-AND-MEMBER-SUPPORT-STATES-SPANISH-20261126
 it.each<{
   language: 'en' | 'es';
   loading: string;
@@ -738,8 +736,6 @@ describe('Worker support save refusals', () => {
   });
 });
 
-// BUG-UNIONGROUND-NATIVE-MEMBER-SUPPORT-SUCCESS-NOTICES-SPANISH-20261125
-// BUG-UNIONGROUND-NATIVE-MEMBER-SUPPORT-PANEL-CONTROLS-SPANISH-20261125
 it.each<{
   tab: RegExp;
   action: string;
@@ -1474,7 +1470,6 @@ it.each<{
   expect.soft(unknown).toContain(expected.unknownStatus);
 });
 
-// BUG-UNIONGROUND-NATIVE-MEMBER-SUPPORT-HANDOFF-SPANISH-20261125
 it.each<{
   language: 'en' | 'es';
   tab: string;
@@ -1627,7 +1622,6 @@ it.each<['en' | 'es', string, string, string]>([
   } finally { vi.useRealTimers(); }
 });
 
-// BUG-UNIONGROUND-NATIVE-MEMBER-SUPPORT-SPANISH-20261125
 it.each<{
   language: 'en' | 'es';
   tabs: string[];
@@ -1715,7 +1709,6 @@ it('explains in Spanish when an Advisor can review handoffs', async () => {
   expect(view.container.textContent).not.toContain('Iniciar un traspaso');
 });
 
-// BUG-UNIONGROUND-NATIVE-MEMBER-SUPPORT-DISCLOSURES-AND-STATUS-SPANISH-20261126
 it.each<{ language: 'en' | 'es'; field: string; disclosure: string[]; hint: string; near: string; full: string }>([
   {
     language: 'en', field: 'Private incident notes',
@@ -1900,7 +1893,6 @@ it('shows saved mentorship notes beyond the fourth', async () => {
   for (const note of notes) expect(container.textContent).toContain(`${note.authorLabel}: ${note.body}`);
 });
 
-// A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
 // (#10918): Member support's forms dimmed their actions with no stated cause,
 // including a pairing of one member with themselves, which no visible line
 // explained. Each dimmed action now gives its reason as its hint.

@@ -89,8 +89,8 @@ describe("chapter leadership access", () => {
     expect(api.setRole).toHaveBeenCalledTimes(1);
   });
 
-  // UX-UNIONGROUND-LAST-ADMIN-REFUSALS-SAY-WHY-20261219: the chapter last-Admin
-  // guard's refusal says why and what to do, not the generic rule text.
+  // The chapter last-Admin guard's refusal says why and what to do, not the
+  // generic rule text.
   it.each([
     ["en", "Remove access"],
     ["es", "Quitar acceso"],
@@ -145,8 +145,8 @@ describe("chapter leadership access", () => {
     confirmChange();
     await waitFor(() => expect(api.setRole).toHaveBeenCalledExactlyOnceWith("ch", "organization-only", "steward", { unitId: "u" }, true));
   });
-  // REQ-UNIONGROUND-MULTI-UNIT-SETUP-GUIDE-20261109: placing a steward tells the
-  // staff guide to read the units step's facts again, once the write lands.
+  // Placing a steward tells the staff guide to read the units step's facts
+  // again, once the write lands.
   it("announces a campaign setup change after a steward is placed, and not after a refused write", async () => {
     const heard = vi.fn();
     window.addEventListener(CHAPTER_SETUP_CHANGED_EVENT, heard);

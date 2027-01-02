@@ -57,14 +57,13 @@ function bookingHoursFailure(error: unknown): NativeUiKey {
   return "We couldn't confirm your booking hours were saved. Check your saved hours before trying again.";
 }
 
-// BUG-UNIONGROUND-NATIVE-IOS-APPOINTMENTS-NO-HOURS-OR-BOOKING-20261117 (#9082):
-// a steward sets weekly booking hours from Appointments, as the website's
-// Steward desk > Appointments > Availability sheet does. What the card shows
-// is always the server's copy, read again after every save.
-// BUG-UG-NATIVE-STEWARD-DESK-APPOINTMENTS-HAS-NO-HOURS-EDITOR-20261118
-// (#9100): the steward desk's Appointments shows this same card, seeded with
-// the availability its own desk read already holds (`initial`), so both
-// screens edit and show the same saved windows.
+// A steward sets weekly booking hours from Appointments, as the website's
+// Steward desk > Appointments > Availability sheet does. What the card shows is
+// always the server's copy, read again after every save.
+// BUG-UG-NATIVE-STEWARD-DESK-APPOINTMENTS-HAS-NO-HOURS-EDITOR-20261118 (#9100):
+// the steward desk's Appointments shows this same card, seeded with the
+// availability its own desk read already holds (`initial`), so both screens
+// edit and show the same saved windows.
 export function AppointmentHoursCard({ t, initial, locale = 'en-US', regionalFormats = null }: { t: NativeUiText; initial?: DeskAvailability; locale?: string; regionalFormats?: OrganizationRegionalFormats | null }) {
   // Record 14768: hours in the reader's language and the organization's clock.
   const clockTime = (minute: number) => minuteLabel(minute, locale, regionalFormats);

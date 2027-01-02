@@ -5,14 +5,13 @@ import { minimumTouchTarget } from '../theme/tokens';
 import { NO_DOCK, useKeyboardDock, type KeyboardDock } from './keyboardDockContext';
 import { useRevealAboveKeyboard, type KeyboardReveal, type RevealTarget } from './ScreenKeyboardReveal';
 
-// UX-UNIONGROUND-NATIVE-CHAPTER-TASKS-KEYBOARD-COVERS-SAVE-CURRENT-FILTER-20261130:
-// iOS scrolls only a focused field above the keyboard, never the button under
+// IOS scrolls only a focused field above the keyboard, never the button under
 // it, so on Chapter tasks Save current filter sat behind the keyboard once
-// #10653 put the limit line and counter between the name and the button, and
-// a tap there typed a space into the name. A block is a View holding a field
-// and the action that goes with it: the field's focus lifts the whole block
-// through the page's ScreenKeyboardReveal, and the block lifts again when it
-// grows while the field is focused (a counter, a refusal, a rename's Cancel).
+// #10653 put the limit line and counter between the name and the button, and a
+// tap there typed a space into the name. A block is a View holding a field and
+// the action that goes with it: the field's focus lifts the whole block through
+// the page's ScreenKeyboardReveal, and the block lifts again when it grows
+// while the field is focused (a counter, a refusal, a rename's Cancel).
 //
 // One hook serves every block on a screen, keyed, so a list (one check-in row
 // per meeting) needs no component per row and the field stays a direct child.
@@ -23,12 +22,12 @@ import { useRevealAboveKeyboard, type KeyboardReveal, type RevealTarget } from '
 // default (#11076): it calls useScreenKeyboardRevealBlocks and renders
 // the relay it returns inside its Screen, which hands the page's reveal up.
 //
-// UX-UNIONGROUND-NATIVE-LARGEST-TEXT-SHORT-IPHONE-ACTION-STAYS-UNDER-KEYBOARD-20261130:
-// when a lift still leaves the buttons of a block that asked to dock
-// (block(key, { dock: true })) under the keyboard, the block is `docked`: it renders its actions in DockedActions, which Screen shows on
-// the keyboard's top edge, and the page then keeps only the field's last rows
-// in view above that row. A docked block stays docked until its field blurs
-// or the keyboard goes down.
+// When a lift still leaves the buttons of a block that asked to dock
+// (block(key, { dock: true })) under the keyboard, the block is `docked`: it
+// renders its actions in DockedActions, which Screen shows on the keyboard's
+// top edge, and the page then keeps only the field's last rows in view above
+// that row. A docked block stays docked until its field blurs or the keyboard
+// goes down.
 
 export type RevealFieldFocus = { ref: (node: TextInput | null) => void; onFocus: () => void; onBlur: () => void };
 export type RevealBlockProps = { ref: (node: View | null) => void; collapsable: false; onLayout: () => void };

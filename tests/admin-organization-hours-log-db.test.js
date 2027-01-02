@@ -1,6 +1,5 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-ADMIN-ORGANIZATION-WORK-HOURS-LOG-20261209 (#13641).
 //
 // Offline half: the hours log is one atomic migration; its two tables are
 // private, forced under row-level security and reachable only through its

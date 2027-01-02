@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (Refs #12411):
+// (Refs #12411):
 // organization analytics layouts are archived, listed and restored instead of
 // deleted. 20261206060000 makes delete_organization_analytics_layout set
 // archived_at, adds list_archived_organization_analytics_layouts and

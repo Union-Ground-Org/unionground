@@ -17,8 +17,7 @@ import {
   subscribeMessageLayoutPreference,
 } from './messageWorkflowPreference';
 
-// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209 (#13571):
-// the Messages layout, Sections or Newest first, kept per account on the phone.
+// The Messages layout, Sections or Newest first, kept per account on the phone.
 const layoutKey = 'org.unionground.app.messaging-workflow-v1';
 const retiredOnboardingKey = 'org.unionground.app.messaging-workflow-onboarded-v1';
 

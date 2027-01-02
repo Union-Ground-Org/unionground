@@ -1079,7 +1079,6 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('a refused Save again on an
   }
 });
 
-// A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
 // (#10918): a case write's outcome line had only a live region, which iOS does
 // not have and Android drops on a line mounted with its words, so neither
 // screen reader said whether the write was refused or saved.

@@ -1,6 +1,5 @@
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446): survey, live poll and
-// weekly question times are typed, saved and read back on the clock of the
-// chapter or organization they belong to, never the browser's.
+// Survey, live poll and weekly question times are typed, saved and read back on
+// the clock of the chapter or organization they belong to, never the browser's.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StaffEngagement } from "../src/features/engagement/StaffEngagement.jsx";

@@ -5,8 +5,7 @@ import { formatZoneInstant, groupTimeZone } from "../zoneTime.js";
 // that module and holds it to a catalogue budget.
 //
 // A full date and time with the time zone named (Lovable audit "time and
-// labels", APP-VP-04, APP-STEWARD-06, -12; REQ-UNIONGROUND-LOVABLE-AUDIT-
-// WEBAPP-FIXES-20261103): "Oct 23, 2026, 5:00 PM EDT", never a bare "5:00 PM".
+// labels", APP-VP-04, APP-STEWARD-06, -12): "Oct 23, 2026, 5:00 PM EDT", never a bare "5:00 PM".
 export const DATE_TIME_WITH_ZONE_OPTIONS = Object.freeze({
   year: "numeric", month: "short", day: "numeric",
   hour: "numeric", minute: "2-digit", timeZoneName: "short",

@@ -7,7 +7,6 @@ import { agreementRequestsCatalogue } from "../src/lib/i18n/agreementRequests.js
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
 
-// REQ-UNIONGROUND-PRESIDENT-STARTS-INTER-LOCAL-AGREEMENT-REQUEST-20261218 (#14681).
 const request = (overrides = {}) => ({
   id: "r1", chapterId: "ch-1", partnerOrgId: "u-2", partnerName: "Partner Local 22", title: "Staffing campaign",
   purpose: "Coordinate a joint staffing petition", dataScope: "docs_only", status: "pending", requestedAt: "2026-12-18T15:00:00Z",

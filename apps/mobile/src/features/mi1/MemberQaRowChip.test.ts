@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => import('../../testing/reactNativeStandIn'));
 import { mi1Styles } from './mi1Styles';
 
-// BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780, finding
+// (#12780, finding
 // ios-member-152): on the iPhone Q&A list a long question title pushed the
 // status chip past the card edge, so "Replied" showed as "Rep", "Re" or "R".
 // The title now takes the room left beside the chip and wraps there; the chip

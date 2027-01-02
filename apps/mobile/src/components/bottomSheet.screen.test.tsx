@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// the shared sheet and the Display sheet, run on the React Native stand-in.
+// The shared sheet and the Display sheet, run on the React Native stand-in.
 import { act, createElement as h, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';

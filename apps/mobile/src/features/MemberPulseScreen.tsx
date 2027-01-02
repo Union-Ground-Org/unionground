@@ -95,8 +95,7 @@ function MemberPulseContent({ customCards }: { customCards: PulseCard[] }) {
     ready: Boolean(data),
     defaultWeekOpen: weekFirst,
   });
-  // BUG-UNIONGROUND-MEMBER-PULSE-RESETS-ON-CONVERSATION-POLL-20261102: the
-  // conversation poll republishes the dashboard every 30 s with only its
+  // The conversation poll republishes the dashboard every 30 s with only its
   // conversations replaced. Pulse reads the member, cases and weekly actions,
   // so only those (or a retry) reload it; the latest dashboard is read here.
   const dashboardRef = useRef(dashboard);

@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243)
+// (#11243)
 //
 // 20261201164936 opens the chapter seniority list and bid results to the
 // chapter's members (names in the organization's chosen style, bids under its

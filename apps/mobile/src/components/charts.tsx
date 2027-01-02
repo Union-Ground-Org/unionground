@@ -111,7 +111,7 @@ export function PeriodBarChart({
   grid,
   text,
   selectedIndex = -1,
-  selectedColor = '#FFFFFF',
+  selectedColor = text,
   accessibilityLabel,
   arrivalKey,
 }: PeriodBarChartProps) {

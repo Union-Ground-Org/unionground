@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// #12797 (UX-UNIONGROUND-AUDIT-APPS-LOADING-STATE-20261207): a page still
+// #12797: a page still
 // reading its list showed only a large centred headline over a left-indented
 // caption in an empty page. The shared StateMessage now has a loading form:
 // the standard spinner and body-size words at the page margin, then still

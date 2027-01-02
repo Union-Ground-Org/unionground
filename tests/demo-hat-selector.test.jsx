@@ -165,9 +165,8 @@ describe("the role menu never stays open over the pages", () => {
   });
 });
 
-// BUG-UNIONGROUND-DEMO-ROLE-MENU-OPENS-OVER-LOADING-SCREEN-20261108: on
-// the live demo the first-entry intro opened the role menu
-// over the in-page "Loading Union Ground..." before the Home page existed.
+// On the live demo the first-entry intro opened the role menu over the in-page
+// "Loading Union Ground..." before the Home page existed.
 describe("demo role menu intro in the app shell", () => {
   it("passes the page's load state to the selector's intro", () => {
     const source = readFileSync("src/App.jsx", "utf8");

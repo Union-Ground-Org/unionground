@@ -41,11 +41,10 @@ describe("casework hub history status chip", () => {
   }
 });
 
-// BUG-UNIONGROUND-WEB-CASEWORK-HUB-RENDERS-EVERY-FORM-OPEN-20261002: the hub
-// drew every bargaining workspace with every form open (about 95,000px on
-// desktop with 50 workspaces), and the intake and case-search tools sat below
-// all of it. Tables are now compact rows that open one at a time, ten to a
-// page, under a tool index; typing survives collapsing and paging.
+// The hub drew every bargaining workspace with every form open (about 95,000px
+// on desktop with 50 workspaces), and the intake and case-search tools sat
+// below all of it. Tables are now compact rows that open one at a time, ten to
+// a page, under a tool index; typing survives collapsing and paging.
 const fiftyWorkspaces = Array.from({ length: 50 }, (_, index) => ({
   id: `ws-${index + 1}`, title: `Table ${String(index + 1).padStart(2, "0")}`, status: index === 0 ? "live" : "planning", starts_at: null,
   proposals: [{ id: `p-${index + 1}`, side: "union", title: `Proposal ${index + 1}`, body: "Initial language for the table.", status: "proposed", response_due_at: new Date(Date.now() - 3600000).toISOString() }],
@@ -296,11 +295,10 @@ describe("casework hub with many bargaining workspaces", () => {
   });
 });
 
-// BUG-UNIONGROUND-WEB-CASEWORK-HUB-TIMELINE-RAW-EVENT-TYPES-20261002, a
-// recurrence of UX-UG-CASEWORK-PANEL-CHIPS-EXPOSE-RAW-ENUMS-20260920: a
-// timeline update with no pulse printed its stored event_type (shown in caps
-// as SESSION_STATUS). Chips now carry a localized label, with the stored code
-// kept in the chip's title for operators.
+// A recurrence of UX-UG-CASEWORK-PANEL-CHIPS-EXPOSE-RAW-ENUMS-20260920: a
+// timeline update with no pulse printed its stored event_type (shown in caps as
+// SESSION_STATUS). Chips now carry a localized label, with the stored code kept
+// in the chip's title for operators.
 describe("casework hub timeline chips", () => {
   const events = [
     { id: "e-1", event_type: "session_status", pulse: null, body: "planning → live", created_at: "2026-08-28T15:00:00Z" },

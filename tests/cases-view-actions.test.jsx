@@ -567,8 +567,7 @@ describe.each(["en", "es"])("CasesView modal save refusals (%s)", (lang) => {
     await waitFor(() => expect(said()).toEqual([keys.map((key) => tr(key)).join(" ")]));
   });
 
-  // A11Y-UNIONGROUND-SHOW-REFUSED-RETALIATION-REPORT-S-ERROR-NEXT-SUBMIT-20261013:
-  // with a report listed, the old alert was the first child of the panel and
+  // With a report listed, the old alert was the first child of the panel and
   // scrolled out of view above the form that was used. It now sits inside that
   // form, directly above its button, and only for the form that was refused.
   it("shows a refused retaliation write inside the form that was used, next to its button", async () => {

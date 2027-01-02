@@ -1,5 +1,5 @@
 // A form about one member starts empty for the next one
-// (BUG-UNIONGROUND-DUES-AMOUNT-STAYS-FOR-THE-NEXT-MEMBER-20261224): what was
+// what was
 // typed for Rae must never be recorded for Sam. Each case uses two members.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

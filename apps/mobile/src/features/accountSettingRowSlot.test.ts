@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-// BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780, finding
+// (#12780, finding
 // ios-member-036): on iPhone the "Show a Refresh button" description drew as
 // one clipped line ("pull dov") beside its switch. That switch starts inside
 // the loading boundary and then renders bare, and the text kept the line

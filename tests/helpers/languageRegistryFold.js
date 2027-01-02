@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520), database
-// step A: migration 20261206104040 re-emits each function that refused any
-// language outside English and Spanish, changing only that test from
-// `x not in ('en','es')` to `not private.is_language(x)`. A test that pins a
+// Database step A: migration 20261206104040 re-emits each function that refused
+// any language outside English and Spanish, changing only that test from `x not
+// in ('en','es')` to `not private.is_language(x)`. A test that pins a
 // function's body byte for byte compares both sides through this fold, so the
 // pin still proves nothing else changed. The pair's spacing differs between
 // older migrations, so both spellings fold to one text.

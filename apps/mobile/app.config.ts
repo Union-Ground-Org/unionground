@@ -557,8 +557,7 @@ const config: MobileExpoConfig = {
     './plugins/with-local-notifications-only.js',
     './plugins/with-ios-tab-accessibility.js',
     './plugins/with-android-release-shrinking.js',
-    // The theme's typefaces, embedded in the build (UX-UNIONGROUND-NATIVE-ARCHIVO-AND-
-    // PUBLIC-SANS-TYPEFACES-20261115): static files, one per weight. iOS reads each file's
+    // The theme's typefaces, embedded in the build: static files, one per weight. iOS reads each file's
     // family name; Android gets XML font families under the same two names, so a style's
     // family and weight pick the same face on both. Sources and licences:
     // fonts/README.md. Roles: src/theme/tokens.ts typography.

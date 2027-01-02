@@ -1,11 +1,10 @@
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
-// (#12625, part 1): every phone screen carries a stable screen id that a
-// person can read out to support. A feature screen (/feature/<key>) is
-// p.<feature key>; every other screen is named for its route file under app/,
-// with route parameters dropped (p.conversation, never a conversation id).
-// Where the website shows the same page the key part matches its page id
-// (p.messages beside w.messages; src/features/pageExplainers/pageIds.js).
-// Held in memory only: nothing is stored or sent by this module.
+// (#12625, part 1): every phone screen carries a stable screen id that a person
+// can read out to support. A feature screen (/feature/<key>) is p.<feature
+// key>; every other screen is named for its route file under app/, with route
+// parameters dropped (p.conversation, never a conversation id). Where the
+// website shows the same page the key part matches its page id (p.messages
+// beside w.messages; src/features/pageExplainers/pageIds.js). Held in memory
+// only: nothing is stored or sent by this module.
 import { useState } from 'react';
 
 import { FEATURE_KEYS } from './featureCatalog';

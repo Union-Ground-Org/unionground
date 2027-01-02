@@ -10,10 +10,9 @@ import { expectPendingFocus } from "./helpers/busyWriteFocus.js";
 // A SpokenMessage that says something now (#17086).
 const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
-// REQ-UNIONGROUND-LOVABLE-AUDIT-WEBAPP-FIXES-20261103, part 2: the Lovable
-// audit's remaining web patterns (confirmations, automation subroutes that
-// name their page, dates with a year and times with a zone, counts that name
-// their scope).
+// Part 2: the Lovable audit's remaining web patterns (confirmations, automation
+// subroutes that name their page, dates with a year and times with a zone,
+// counts that name their scope).
 
 afterEach(() => {
   vi.restoreAllMocks();

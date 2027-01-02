@@ -378,8 +378,8 @@ export function readableRecordKey(value: string): string {
 
 // Every English key that shares one Spanish label, in the table's key order.
 // Built once on the first search: scanning all 5,849 entries for each drawer
-// item cost 27-67 ms per keystroke (record PERF-UNIONGROUND-PHONE-ALL-FEATURES-
-// SEARCH-SCANS-SPANISH-TABLE-PER-ITEM-20261219). The table is never changed.
+// item cost 27-67 ms per keystroke before this.
+// The table is never changed.
 let englishBySpanish: ReadonlyMap<string, readonly string[]> | null = null;
 export function englishLabelsSharingSpanish(spanish: string): readonly string[] {
   if (!englishBySpanish) {

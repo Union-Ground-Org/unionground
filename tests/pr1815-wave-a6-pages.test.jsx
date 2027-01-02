@@ -103,8 +103,7 @@ describe("FIX-UG-PAGE-STEWARD-CASEWORK-HUB-20260910", () => {
   it("names the missing hub backing instead of mounting a bare heading section", async () => {
     // Demo desks (and stewards without a chapter) carry no loadCaseworkHub:
     // the focused page must show an explicit state, not a blank plane.
-    // The audit's APP-STEWARD-12 (REQ-UNIONGROUND-LOVABLE-AUDIT-
-    // WEBAPP-FIXES-20261103): a status heading, the dependency, a direct link
+    // The audit's APP-STEWARD-12: a status heading, the dependency, a direct link
     // to the campaign-backed Committee desk, and who can fix it.
     const { unmount } = render(<LanguageProvider lang="en"><StewardView data={{ member: { initials: "SO", chapterId: "chapter-1" } }} api={stewardApi()} onNotice={() => {}} /></LanguageProvider>);
     const heading = await screen.findByRole("heading", { name: "This issue work hub isn't connected to a campaign yet" });

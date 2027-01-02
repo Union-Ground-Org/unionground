@@ -5,14 +5,13 @@ import { minimumTouchTarget, spacing } from '../theme/tokens';
 import { RevealContext, type KeyboardReveal, type RevealTarget } from './keyboardRevealContext';
 import { bringIntoViewOffset } from './ScreenKeyboardReveal';
 
-// A11Y-UNIONGROUND-PHONE-SHEETS-FIXED-BUTTONS-LEAVE-NO-ROOM-AT-LARGE-TEXT-20261224
 // (#15926): the shared BottomSheet rides above the keyboard, so its body gets
-// shorter when the keyboard arrives. Android then moves the field that is
-// typed in back into the body by itself. The iPhone does not, so a field low
-// in the form stayed under the body's edge and was typed blind. The sheet
-// offers its fields the same call a page does (Text.tsx), and moves its body
-// just far enough. A block that a card names for its page (its buttons with
-// it, keyboardRevealBlocks) stays the page's: here only the field moves.
+// shorter when the keyboard arrives. Android then moves the field that is typed
+// in back into the body by itself. The iPhone does not, so a field low in the
+// form stayed under the body's edge and was typed blind. The sheet offers its
+// fields the same call a page does (Text.tsx), and moves its body just far
+// enough. A block that a card names for its page (its buttons with it,
+// keyboardRevealBlocks) stays the page's: here only the field moves.
 
 /** Clear space kept beside a field that had to move. */
 export const SHEET_FIELD_MARGIN = spacing.sm;

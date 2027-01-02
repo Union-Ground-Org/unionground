@@ -3,9 +3,8 @@ import {
   checkinSurface, checkinSurfaceFor, closeCheckinSurface, openCheckinSurface, resetCheckinSurface, subscribeCheckinSurface, takeCameraAsk,
 } from './checkinSurface';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the open
-// station or Scan outlives the resume re-check's remount for the reader who
-// opened it, and only for that reader.
+// The open station or Scan outlives the resume re-check's remount for the
+// reader who opened it, and only for that reader.
 beforeEach(() => resetCheckinSurface());
 
 describe('check-in surface held above the route', () => {

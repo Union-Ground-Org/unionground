@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 3b: the apps
-// read each group's zone once through get_group_time_zones, set one through
-// set_group_time_zone, ask an admin to confirm the organization's zone, and
-// draw nothing while the switch is held.
+// Part 3b: the apps read each group's zone once through get_group_time_zones,
+// set one through set_group_time_zone, ask an admin to confirm the
+// organization's zone, and draw nothing while the switch is held.
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {

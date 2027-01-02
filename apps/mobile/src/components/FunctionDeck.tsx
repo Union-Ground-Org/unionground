@@ -346,7 +346,7 @@ export function FunctionDeck({
 
   return (
     <View style={{ width, height: '100%', backgroundColor: theme.muted }}>
-      {/* BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780,
+      {/* (#12780,
           ios-advisor-412, ios-coordinator-168, ios-steward-294): the list
           started below the status bar with its own clipped edge, so a
           scrolled card was cut flat under an empty band. The scroll view now

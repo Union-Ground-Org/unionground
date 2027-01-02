@@ -134,9 +134,8 @@ break breaks through
 un los las sobre dice contrato derecho dura pueden negar negarme descansos pausa
 pausas
 `.trim().split(/\s+/));
-// The last three lines joined for BUG-UNIONGROUND-COMPASS-WITHHOLDS-REST-AND-
-// MEAL-BREAK-QUESTIONS-20261108: the owner's "ALLOW BREAKS" order of
-// November 8, 2026, 11:27 AM ET, widening the October 8 decision that admitted
+// The last three lines let rest and meal break questions through,
+// widening the October 8 decision that admitted
 // rest-break questions only as exact reviewed forms. General rest-break and
 // meal-break questions pass in English and Spanish; "qué" and "cuánto" open a
 // Spanish question, so they count in any case. Every name, digit, contact,
@@ -177,7 +176,6 @@ const MEMBER_GRAMMAR_FORMS = [
 // must still be vocabulary.
 const MEMBER_PROCEDURAL_QUESTION = /^(?:what is progressive discipline|what is the discipline process|how does progressive discipline work|can i (?:bring|have) a steward (?:to|in|at|with me in|with me at) (?:a|the) (?:discipline |disciplinary |investigatory )?meeting(?: with (?:my supervisor|my manager|management))?(?: about discipline)?|do i need a note to use sick leave|can i use sick leave to care for (?:my child|my children|a family member|my family))\??$/iu;
 
-// BUG-UNIONGROUND-COMPASS-MINIMIZER-REFUSES-ORDINARY-CONTRACT-TOPIC-QUESTIONS-20261206
 // (#12562): the ordinary topics of a collective agreement, its usual article
 // titles and the words members use to ask about them, in both shipped
 // languages. Each is a topic word: none names a person, a place, a number or a
@@ -442,15 +440,14 @@ const REVIEWED_QUESTION_FORMS = new Map([
   "Can I refuse to use unsafe equipment?",
   "What are my rights if I refuse to use unsafe equipment?",
 ].map((question) => [reviewedFormKey(question), question]));
-// BUG-UNIONGROUND-COMPASS-IDENTITY-QUESTIONS-REFUSED-20261208 (#13215): a
-// member asking Compass about itself (who it is, who makes or owns it, what
+// A member asking Compass about itself (who it is, who makes or owns it, what
 // model it runs, whether it is a person or a representative, what it can do,
 // remember or keep, how it answers), plus a greeting, thanks or feedback on an
 // answer, in English and Spanish. Only these whole sentences pass, compared
 // without case and with collapsed whitespace, an optional opening "¿" and
 // closing punctuation; no word joins the general vocabulary. The forms hold no
-// slot for a person, a contact detail, a number or a case fact: the one slot
-// is an AI model family, named at most once, with an optional short version
+// slot for a person, a contact detail, a number or a case fact: the one slot is
+// an AI model family, named at most once, with an optional short version
 // ("GPT-4", "Llama 3.1"). Any other sentence, including one that only begins
 // like these, is classified by the ordinary rules.
 const COMPASS_MODEL_SLOT = "(?:gemini|gpt|chatgpt|qwen|granite|claude|llama|mistral)(?:[- ]?[0-9](?:\\.[0-9])?)?";
@@ -489,15 +486,14 @@ const COMPASS_IDENTITY_FORMS = [
   "hola", "gracias", "muchas gracias", "te lo agradezco", "buenos días", "buenas (?:tardes|noches)",
   "esa respuesta (?:fue|es|estuvo) (?:incorrecta|equivocada|mal)",
 ].map((form) => new RegExp(`^(?:${form})$`, "iu"));
-// BUG-UNIONGROUND-COMPASS-SPANISH-GRIEVANCE-QUESTION-PARITY-20261216 (#14448):
-// the Spanish equivalents of the general English questions on how to file a
+// The Spanish equivalents of the general English questions on how to file a
 // grievance and its deadline ("How do I file a grievance?", "What is the
 // deadline for filing a grievance?"), which English already sends. Only these
 // whole sentences pass, compared like the identity forms, with or without the
 // accents; no word joins any vocabulary, so "cómo" and "plazo" stay unknown
 // everywhere else. The forms hold no slot: a name, a number, a contact detail,
-// a personal situation ("por mi despido") or any other added word is
-// classified by the ordinary rules and withheld.
+// a personal situation ("por mi despido") or any other added word is classified
+// by the ordinary rules and withheld.
 const MEMBER_SPANISH_QUEJA = "(?:una|la|mi|nuestra) queja(?: formal)?";
 const MEMBER_SPANISH_GRIEVANCE_FORMS = [
   `c[óo]mo (?:puedo|podemos|debo|debemos|se puede|tengo que|tenemos que|hago para|hacemos para) presentar ${MEMBER_SPANISH_QUEJA}`,

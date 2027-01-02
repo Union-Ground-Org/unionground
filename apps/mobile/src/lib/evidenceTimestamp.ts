@@ -157,7 +157,7 @@ export function evidenceUpdatedMeta(value: unknown, timeZone: string, language: 
 }
 
 // Be heard listed each report with its raw created_at value
-// (REQ-UNIONGROUND-LOVABLE-AUDIT-NATIVE-FIXES-BALLOT-FIRST-20261103); it reads
+// it reads
 // as the same date and time as the "Updated" lines.
 export function sentMeta(value: unknown, timeZone: string, language: NativeLanguage = 'en'): string {
   const t = nativeUiText(language);

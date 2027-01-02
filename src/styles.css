@@ -3866,8 +3866,7 @@ div.kan-deprow__open { cursor: default; }
 .hub-document { display: grid; gap: 18px; }
 .hub-document > div { white-space: pre-wrap; line-height: 1.65; }
 /* The information pages share the site's one standard page width (--ug-wrap,
-   --ug-gutter in src/sg-tokens.css; UX-UNIONGROUND-WEBSITE-ONE-STANDARD-PAGE-
-   WIDTH-20261116): header, contents and footer start on the same edge as the
+   --ug-gutter in src/sg-tokens.css): header, contents and footer start on the same edge as the
    landing and sign-in pages, and the text column keeps its 760px measure. */
 .public-document-shell {
   min-height: 100dvh;

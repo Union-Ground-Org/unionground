@@ -1,5 +1,4 @@
-// Each group's time zone on the phone (REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122,
-// part 3b; docs/contracts/time-zones-per-group.md). The model is the web's
+// Each group's time zone on the phone (part 3b; docs/contracts/time-zones-per-group.md). The model is the web's
 // (src/lib/groupTimeZoneModel.js): one read through get_group_time_zones, one
 // setter through set_group_time_zone, the held answer while the switch is held.
 import {

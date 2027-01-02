@@ -146,23 +146,21 @@ async function removeFormFile(response, backend, token, fileId) {
   }
 }
 
-// REQ-UNIONGROUND-ARCHIVED-FORM-FILE-DELETE-FOR-GOOD-20261208 (#13116): the
-// filer gives up an archived file of their own draft or returned form for
-// good, so it no longer holds one of the form's 60 places. The same three
-// steps as a removal above: the member's own token requests the deletion
+// The filer gives up an archived file of their own draft or returned form for
+// good, so it no longer holds one of the form's 60 places. The same three steps
+// as a removal above: the member's own token requests the deletion
 // (request_archived_member_form_file_deletion checks the filer, the form's
 // state and that the file is archived); the service role deletes exactly the
 // object that call names, never a name from the request; finalize, as the
-// member, retires the row only once the bytes are gone. Any failure leaves
-// the request in place, so trying again finishes it, and is never reported as
-// a deletion.
-// when the request is refused, the file may already be gone
-// because an earlier attempt finished and only its reply was lost. Finalize,
-// as the member, says so ({deleted:true} for a file the caller no longer
-// holds on their own forms), and that is answered as a deletion. A failure
-// after the request step succeeded answers form-file-deletion-pending: the
-// deletion is recorded and Restore can no longer bring the file back, so the
-// clients say it started and offer Delete for good again.
+// member, retires the row only once the bytes are gone. Any failure leaves the
+// request in place, so trying again finishes it, and is never reported as a
+// deletion. when the request is refused, the file may already be gone because
+// an earlier attempt finished and only its reply was lost. Finalize, as the
+// member, says so ({deleted:true} for a file the caller no longer holds on
+// their own forms), and that is answered as a deletion. A failure after the
+// request step succeeded answers form-file-deletion-pending: the deletion is
+// recorded and Restore can no longer bring the file back, so the clients say it
+// started and offer Delete for good again.
 async function deleteArchivedFormFile(response, backend, token, fileId) {
   const client = createClient(backend.url, backend.publishableKey, {
     global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false },

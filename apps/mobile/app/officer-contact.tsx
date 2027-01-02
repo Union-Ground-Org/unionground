@@ -250,9 +250,8 @@ function FirstOfficerMessage({ officer, draft, onDraft, sending, refusal, onSend
       ? t('Your message was not sent. You have started three new conversations in the last 24 hours. Try again tomorrow, or continue a conversation you already have.')
       : refusal === 'not_started' ? t("The conversation couldn't be started. Your message is still here; try again.")
         : refusal === 'unconfirmed' ? t('We could not confirm that your message was sent. Check the conversation before sending again.') : null;
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // spoken on both platforms; each send clears it first, so a second refusal
-  // is spoken again (#10918).
+  // Spoken on both platforms; each send clears it first, so a second refusal is
+  // spoken again (#10918).
   useAlertAnnouncement(refusalText);
   return <View style={styles.form}>
     <Heading level={2}>{t('First message to {name}', { name: officer.name })}</Heading>

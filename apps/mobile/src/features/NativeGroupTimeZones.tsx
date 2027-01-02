@@ -24,9 +24,8 @@ import {
 } from '../../../../src/lib/groupTimeZoneModel.js';
 import { isTimeZone } from '../../../../src/lib/zoneTime.js';
 
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 3b: a chapter's
-// zone and each of its units' or worksites' zones on the phone's chapter
-// settings, and the organization's zone for its admin. Nothing
+// Part 3b: a chapter's zone and each of its units' or worksites' zones on the
+// phone's chapter settings, and the organization's zone for its admin. Nothing
 // draws while the switch features.governance.group_time_zones is held.
 
 type Failure = 'unknownZone' | 'notAllowed' | 'failed';

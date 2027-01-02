@@ -704,7 +704,6 @@ it.each<{ refuse: 'reports' | null; state: string }>([
   expect(text()).not.toContain('This list shows up to 50');
 });
 
-// BUG-UNIONGROUND-NATIVE-BE-HEARD-DISCLOSURES-AND-MEMBER-SUPPORT-STATES-SPANISH-20261126
 it.each<{ language: 'en' | 'es'; heading: string; disclosures: string[] }>([
   { language: 'en', heading: 'Be heard', disclosures: [BE_HEARD_READERS, BE_HEARD_RETENTION, BE_HEARD_URGENT_ROUTE] },
   {

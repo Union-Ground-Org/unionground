@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #12411 (REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204), civic line,
+// #12411, civic line,
 // second slice: an officer's delete of a hand-entered local place or local
 // official archives it. Archived rows leave every reader (client reads, the
 // members' officials view, shared places other chapters read, the officer's

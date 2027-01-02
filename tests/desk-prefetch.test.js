@@ -147,10 +147,10 @@ describe("a started read belongs to one visit (#9840)", () => {
   });
 });
 
-// BUG-UNIONGROUND-STAFF-DESK-READ-AFTER-FAILED-EARLY-READ-GETS-LEFTOVER-DEADLINE-20261125
 // (#10080, seed walk row 40): the desk's one 10 s deadline started at the take,
 // so a started read that failed late, or never landed, left the desk's own read
-// only the rest of those 10 s, and "Load failed" showed until a retry read fresh.
+// only the rest of those 10 s, and "Load failed" showed until a retry read
+// fresh.
 describe("a desk that takes a read started before it mounted (#10080)", () => {
   afterEach(() => { vi.useRealTimers(); });
   const KEY = "coordinator:full:u:o:c:en";

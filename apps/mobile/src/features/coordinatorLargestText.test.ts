@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-PHONE-GRIEVANCE-COORDINATOR-SCREENS-LARGEST-TEXT-CASELOAD-LINKS-AND-DESK-WORDS-20261219
 // (#14829, area 1): at the largest accessibility text size the escalation
 // funnel drew no step names, the Home chapter name was cut to "Alder F…", and
 // words split mid-word on the Home chapter card ("Tamarac / k County"), the
@@ -40,12 +39,11 @@ describe('Campaign lead screens at the largest text (#14829 area 1)', () => {
     expect(screens).toContain('<Body fitWords style={funnelStyles.name}>{label}</Body>');
   });
 
-  // TEST-UNIONGROUND-PHONE-COORDINATOR-SCREENS-DEVICE-READ-AFTER-14903-20261219
-  // (#14909): the iPhone read at the largest text still split words on the
-  // case queue, Active cases and Chapter notices: "GR-2026-828 / 97",
-  // "Superviso / r meeting", "Scheduli / ng", "Actualizad / o:",
-  // "Consultand / o los casos", "Avisos publicado / s" and, under an expanded
-  // steward in Caseload by steward, "GR-2026-12 / 809".
+  // (#14909): the iPhone read at the largest text still split words on the case
+  // queue, Active cases and Chapter notices: "GR-2026-828 / 97", "Superviso / r
+  // meeting", "Scheduli / ng", "Actualizad / o:", "Consultand / o los casos",
+  // "Avisos publicado / s" and, under an expanded steward in Caseload by
+  // steward, "GR-2026-12 / 809".
   it('fits issue references, issue and deadline names and the queue loading lines to whole words', () => {
     const screens = read('./LiveFeatureScreens.tsx');
     expect(screens).toContain("const fit = useWordFit(true, text, styles.eyebrow, 'heading', line);");

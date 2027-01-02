@@ -408,9 +408,9 @@ describe("admin form template editor", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // BUG-UNIONGROUND-DEMO-FORM-TEMPLATE-UNTRIMMED-ENGLISH-20261008: the demo
-  // registry must keep English trimmed. #9520 keeps missing Spanish blank
-  // so the read fallback follows the latest English across saved versions.
+  // The demo registry must keep English trimmed. #9520 keeps missing Spanish
+  // blank so the read fallback follows the latest English across saved
+  // versions.
   it("keeps Spanish blank across saved versions while English changes", async () => {
     let rows = [];
     const api = makeApi({

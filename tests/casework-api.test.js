@@ -409,7 +409,6 @@ vi.mock("../src/lib/sensitiveContentApi.js", () => ({ sensitiveContentRpc: (clie
   : client.rpc(name, args) }));
 
 describe("coordinator deadlines card API", () => {
-  // REQ-UNIONGROUND-STEWARD-CASE-STEP-DEADLINE-AND-TITLE-CONTROLS-20261006
   it("reads open procedural clocks only for the named cases, soonest first", async () => {
     const pages = [[{ id: "d-1", case_id: "case-1", kind: "response", label: "County answer due", due_at: "2026-10-16T21:00:00Z", status: "active", time_zone: "America/Denver" }], []];
     const chains = [];

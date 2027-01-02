@@ -278,7 +278,7 @@ describe("coordinator view", () => {
     else { expect(breakdown).toHaveTextContent(line); expect(screen.getAllByText(line, { exact: false })).toHaveLength(2); }
   });
 
-  // #16347 (BUG-UNIONGROUND-COORDINATOR-DUE-ROW-FALLBACK-WHEN-STEPS-FAIL-20261225):
+  // #16347:
   // when readOpenStepDeadlines fails, openStepDeadlines is null and the row
   // falls back to the case's own date; note that step deadlines did not load
   // instead of displaying the later case date as if it were the step date.

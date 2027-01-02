@@ -1,12 +1,12 @@
 import { createContext, useContext } from 'react';
 
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#16478): React Native
-// measures a view inside a Modal from the Modal's own top (measureInWindow
-// stops there), but gives the keyboard's top edge in the window. An iPhone
-// page sheet starts below the clock, so a row placed on the keyboard sat that
-// much too low: on the iPhone 14 Pro, Save chart was 59 points down, behind
-// the word suggestions. Whatever compares the two takes this off the
-// keyboard's edge first. It is 0 on a page and in a full-screen window.
+// React Native measures a view inside a Modal from the Modal's own top
+// (measureInWindow stops there), but gives the keyboard's top edge in the
+// window. An iPhone page sheet starts below the clock, so a row placed on the
+// keyboard sat that much too low: on the iPhone 14 Pro, Save chart was 59
+// points down, behind the word suggestions. Whatever compares the two takes
+// this off the keyboard's edge first. It is 0 on a page and in a full-screen
+// window.
 export const SheetTopContext = createContext(0);
 
 export function useSheetTop(): number {

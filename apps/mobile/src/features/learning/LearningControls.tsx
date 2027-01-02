@@ -1,10 +1,10 @@
 import { ReasonedPressable } from '../../components/ReasonedPressable';
-// REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: the form controls for governed
-// learning content. Every control is a semantic native primitive with a
-// visible label, an accessibility role and label, and at least a 48pt target;
-// character counters count Unicode code points, the unit the server enforces.
-// This file holds the feature's one Switch, which is never disabled: switches
-// edit a draft, and only the explicit save button waits on the server.
+// The form controls for governed learning content. Every control is a semantic
+// native primitive with a visible label, an accessibility role and label, and
+// at least a 48pt target; character counters count Unicode code points, the
+// unit the server enforces. This file holds the feature's one Switch, which is
+// never disabled: switches edit a draft, and only the explicit save button
+// waits on the server.
 
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';

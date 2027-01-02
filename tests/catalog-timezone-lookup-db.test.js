@@ -1,5 +1,5 @@
 // @vitest-environment node
-// OPS-UNIONGROUND-CATALOG-EUROPE-RESEARCH-RELEASE-20261204 (refs #12425).
+// (refs #12425).
 // The catalog timezone checks look a name up in private.iana_timezone_names
 // first and fall back to the pg_catalog.pg_timezone_names scan only when it is
 // not there. Both helpers must give the answer the scan alone gave, for every

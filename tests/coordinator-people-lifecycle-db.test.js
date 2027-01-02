@@ -209,7 +209,6 @@ live("Coordinator People on an owned disposable database", () => {
     }
   });
 
-  // BUG-UNIONGROUND-COORDINATOR-PEOPLE-LIST-CHECKS-NEED-A-PROFILE-CHAPTER-20261220
   // (#15006): the two People checks read the list's organization through the
   // staff organization, as their role checks do. A Coordinator, and a Regional
   // rep in its region, with no chapter on the profile reach the list of their
@@ -253,7 +252,6 @@ live("Coordinator People on an owned disposable database", () => {
     }
   });
 
-  // BUG-UNIONGROUND-CHAPTER-SCOPED-COORDINATOR-WITHOUT-PROFILE-CHAPTER-PEOPLE-PAGE-REFUSED-20261220
   // (#15044): a Coordinator whose role is on the list's chapter only, with no
   // chapter on the profile, gets the same answer from the list check as from
   // the person check: both admit in one organization, both refuse in two.

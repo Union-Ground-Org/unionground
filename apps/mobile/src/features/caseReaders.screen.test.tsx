@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-CASE-THAT-NOBODY-CAN-OPEN-20261224: the phone's own reads, the sentence in the filing sheet and the
-// lines on the Admin's Home. Fictional people only.
+// The phone's own reads, the sentence in the filing sheet and the lines on the
+// Admin's Home. Fictional people only.
 import { act, createElement as h } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { caseReadersCatalogue } from '../../../../src/lib/i18n/caseReaders.js';

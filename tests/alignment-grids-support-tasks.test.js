@@ -2,10 +2,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 9: Support,
-// tasks and workload. Measured in the preview at 1440 wide (Fern; Support
-// with its real markup and stylesheet, since the local fixture has no support
-// programs):
+// Area 9: Support, tasks and workload. Measured in the preview at 1440 wide
+// (Fern; Support with its real markup and stylesheet, since the local fixture
+// has no support programs):
 // - HR contact (U10-110, U10-113): Note and Save span the form (325-1051), so
 //   the two columns end together; U10-119: "Configure HR directory" now
 //   closes the page after the contact history.

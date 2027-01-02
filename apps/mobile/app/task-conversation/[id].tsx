@@ -138,8 +138,7 @@ function TaskConversation({ taskID, messageID, userID, live }: { taskID: string;
   useEffect(() => {
     // A new outcome is queued for VoiceOver and TalkBack alike, while the
     // discussion is visible; a foreground check can hide and restore it. A
-    // live region on a line mounted with its words is dropped on Android
-    // (A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129).
+    // live region on a line mounted with its words is dropped on Android.
     if (!discussionVisible || !canReply || !status || status === announcedStatus.current) return;
     return announceStatus(statusText, () => { announcedStatus.current = status; });
   }, [announceStatus, canReply, discussionVisible, status, statusText]);

@@ -1,6 +1,6 @@
-// BUG-UNIONGROUND-ANALYTICS-SHOWS-HIDDEN-FIGURES-AS-ZERO-20261224: the server
-// leaves small case groups out of the snapshot. A figure that never arrived is
-// Hidden, on the page and in the file, and is never counted as a zero.
+// The server leaves small case groups out of the snapshot. A figure that never
+// arrived is Hidden, on the page and in the file, and is never counted as a
+// zero.
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";

@@ -758,7 +758,7 @@
       }
     },
     "list_member_chapter_seniority(p_chapter_id text, p_after_date date, p_after_id uuid, p_limit integer)": {
-      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): needs the caller's own chapter and no cursor, as list_chapter_seniority does; generic arguments pass a cursor date with no cursor id, which the body refuses as invalid.",
+      "reason": "Needs the caller's own chapter and no cursor, as list_chapter_seniority does; generic arguments pass a cursor date with no cursor id, which the body refuses as invalid.",
       "arguments": {
         "p_chapter_id": "$chapterId",
         "p_after_date": null,

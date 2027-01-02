@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-MEMBER-SUPPORT-AND-QA-LOSE-TYPED-TEXT-ON-LEAVE-20261225 (#16353):
-// Free-text drafts in Q&A (question title/body, reply per question, removal reason)
-// and same-pattern phone free-text editors (AppointmentBookingCard, ConnectedTaskEditor,
-// TaskQuickAddSheet, StewardDeskSectionsScreen FormReview) survive leaving and returning
-// for the same person, organization, chapter and hat, clear on save or revert to initial,
-// keep text with cause beside the button on failure, and clear on sign-out or switch.
+// Free-text drafts in Q&A (question title/body, reply per question, removal
+// reason) and same-pattern phone free-text editors (AppointmentBookingCard,
+// ConnectedTaskEditor, TaskQuickAddSheet, StewardDeskSectionsScreen FormReview)
+// survive leaving and returning for the same person, organization, chapter and
+// hat, clear on save or revert to initial, keep text with cause beside the
+// button on failure, and clear on sign-out or switch.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type, type Rendered } from '../../testing/reactNativeStandIn';

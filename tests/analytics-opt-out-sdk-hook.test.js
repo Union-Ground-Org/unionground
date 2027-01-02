@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-// REQ-UNIONGROUND-VISIBLE-ANALYTICS-OPT-OUT-20261016: the opt-out relies on
-// the send gate over PostHog's request funnel. An SDK build without that hook
-// could not honor a later opt-out for queued events, so it is never started.
+// The opt-out relies on the send gate over PostHog's request funnel. An SDK
+// build without that hook could not honor a later opt-out for queued events, so
+// it is never started.
 const posthog = vi.hoisted(() => ({
   init: vi.fn(),
   opt_in_capturing: vi.fn(),

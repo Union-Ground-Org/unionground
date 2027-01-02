@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-PHONE-SECTION-TABS-BREAK-WORDS-20261223 (#15602) and #15614:
+// #15614:
 // the shared parts at the largest text size of each phone. The real parts are
 // drawn; a row's measured width is delivered by hand and its words are laid out
 // at their real Public Sans SemiBold widths, so "whole" means the longest word

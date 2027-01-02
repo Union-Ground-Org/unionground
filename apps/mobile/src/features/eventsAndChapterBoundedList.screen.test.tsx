@@ -6,11 +6,11 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { WindowMetrics } from '../lib/readingRegions';
 import type * as LivedInService from '../services/livedIn';
 
-// BUG-UNIONGROUND-PHONE-EVENTS-AND-CHAPTER-LISTS-EXCEED-ACCESSIBILITY-TREE-20261214 (#14400):
-// Demo Events (324 events) and Admin My chapter (434 cards) exceeded iOS's 5,000-node
-// accessibility tree cap when every item rendered at once. Each section now renders a
-// bounded initial page behind a clear English/Spanish "Show earlier" / "Show more" control
-// while keeping headings, total counts, reading order, focus order and labels unchanged.
+// Demo Events (324 events) and Admin My chapter (434 cards) exceeded iOS's
+// 5,000-node accessibility tree cap when every item rendered at once. Each
+// section now renders a bounded initial page behind a clear English/Spanish
+// "Show earlier" / "Show more" control while keeping headings, total counts,
+// reading order, focus order and labels unchanged.
 
 const backend = vi.hoisted(() => ({
   language: 'en' as 'en' | 'es',

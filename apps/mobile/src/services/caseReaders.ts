@@ -1,6 +1,5 @@
-// BUG-UNIONGROUND-CASE-THAT-NOBODY-CAN-OPEN-20261224: the website's two reads
-// (src/lib/caseReaders.js). The database decides who can open a case; a read
-// that failed is "unknown", never "somebody can".
+// The website's two reads (src/lib/caseReaders.js). The database decides who
+// can open a case; a read that failed is "unknown", never "somebody can".
 import { readChapterReaderGaps, readMyCaseReaders } from '../../../../src/lib/caseReaders.js';
 import { loadContactableOfficers } from '../lib/peerConversations';
 import { withReadDeadline } from '../lib/readDeadline';

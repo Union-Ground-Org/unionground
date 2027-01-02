@@ -186,8 +186,7 @@ function WhatMattersNowPending({ status, onRetry }: { status: Exclude<WhatMatter
   const detail = failed ? t('Your open tasks, votes, meetings, surveys and notices could not be read. Retry to check again.') : '';
   const announcement = detail ? `${line}. ${detail}` : line;
   const announceStatus = useAccessibilityAnnouncementQueue(useId());
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // a failed check is queued for VoiceOver and TalkBack alike, and the line
+  // A failed check is queued for VoiceOver and TalkBack alike, and the line
   // carries no live region, so it is heard once (#10918).
   useEffect(() => {
     if (!failed) return undefined;

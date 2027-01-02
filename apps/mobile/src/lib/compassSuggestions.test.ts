@@ -103,9 +103,8 @@ describe('Guide tenant payload boundary', () => {
   });
 });
 
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106), phone
-// half, and LEDGER-1694/1698: a starter is offered exactly when Compass's own
-// question path grounds it (the portal's suggestion check; its rules are
+// Phone half, and LEDGER-1694/1698: a starter is offered exactly when Compass's
+// own question path grounds it (the portal's suggestion check; its rules are
 // covered by tests/compass-suggestion-check.test.js at the repository root).
 describe('native Guide offers only the starters its question path grounds (#14106)', () => {
   it('offers nothing until the check answers, or when it fails', () => {

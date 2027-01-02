@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { linkParts } from "../src/components/LinkedText.jsx";
 
-// UX-UNIONGROUND-AUDIT-SIGNEDOUT-LINKS-THAT-DO-NOT-LOOK-LIKE-LINKS-20261207
 // (#12774), the Privacy area: the deletion-request address, the /join and
-// /contribute paths and the support emails were printed as plain text
-// (audit findings g2-031, g4-006, g4-007). They become links, and the
-// published wording does not change.
+// /contribute paths and the support emails were printed as plain text (audit
+// findings g2-031, g4-006, g4-007). They become links, and the published
+// wording does not change.
 describe("LinkedText", () => {
   const links = (text) => linkParts(text).filter((part) => typeof part !== "string");
 

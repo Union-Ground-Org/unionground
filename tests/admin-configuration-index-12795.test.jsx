@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-WEB-LONG-LISTS-NO-PAGING-20261207 (#12795, U01-35,
+// (#12795, U01-35,
 // U01-R2-1, U01-R2-5): 188 settings ran 22,000 px with no section index, and
 // the intelligence group listed the six chapter matching weights row by row
 // between the issue-signal switches. An index of the shown sections (with

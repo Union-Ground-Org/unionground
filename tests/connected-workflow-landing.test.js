@@ -548,8 +548,8 @@ describe("loadChannelThreadLanding", () => {
     expect(plain.thread).toMatchObject({ case_id: null, title_removed_at: null });
   });
 
-  // REQ-UNIONGROUND-SPANISH-SPACES-AND-POSTS-20261030: the Spanish version
-  // survives the projection, for the named post and the recent window.
+  // The Spanish version survives the projection, for the named post and the
+  // recent window.
   it("keeps each post's Spanish version, or null when it has none", async () => {
     const named = await loadChannelThreadLanding(channelClient(), { threadId: THREAD_1, postId: P_MID, window: 0 });
     expect(named.post).toMatchObject({ id: P_MID, body: "Middle", body_es: "Medio" });

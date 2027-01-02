@@ -131,9 +131,8 @@ describe("provisioned email and password sign-in", () => {
     expect(catalogue.es["auth.passwordRateLimited"]).toBeTruthy();
   });
 
-  // BUG-UNIONGROUND-WEB-SIGNIN-OUTAGE-SHOWN-AS-WRONG-PASSWORD-20261018: an outage
-  // is the same for every address, so the screen says it could not reach the
-  // service; a refused credential keeps the flat message.
+  // An outage is the same for every address, so the screen says it could not
+  // reach the service; a refused credential keeps the flat message.
   it("says Union Ground could not be reached for a dropped connection or a 503, and keeps the flat credential message for a 401", async () => {
     async function messageAfter(arrange, setSessionError = false) {
       arrange();

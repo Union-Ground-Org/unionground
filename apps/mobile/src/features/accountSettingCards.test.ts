@@ -1,7 +1,6 @@
-// UX-UNIONGROUND-AUDIT-APPS-GRID-LAYOUT-UNEVEN-20261207 (#12870): every setting
-// on Account sits inside a card. The Biometric re-lock and Product analytics
-// switches (ios-steward-002) and the admin's Administration row
-// (ios-admin-075) sat bare on the canvas between cards, with a full-bleed
+// Every setting on Account sits inside a card. The Biometric re-lock and
+// Product analytics switches (ios-steward-002) and the admin's Administration
+// row (ios-admin-075) sat bare on the canvas between cards, with a full-bleed
 // hairline and an icon outside the cards' inset.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

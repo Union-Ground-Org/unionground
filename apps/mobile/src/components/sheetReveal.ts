@@ -1,10 +1,9 @@
 import { createContext, useCallback, useRef, type RefObject } from 'react';
 import type { ScrollView, View } from 'react-native';
 
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#14614): a change in a
-// long sheet can shorten what stands above the place it was made, and the page
-// then jumps to its end. The sheet lends its content a way to bring a part back
-// into view; outside a sheet it does nothing.
+// A change in a long sheet can shorten what stands above the place it was made,
+// and the page then jumps to its end. The sheet lends its content a way to
+// bring a part back into view; outside a sheet it does nothing.
 export type RevealInSheet = (part: View) => void;
 export const SheetRevealContext = createContext<RevealInSheet>(() => undefined);
 

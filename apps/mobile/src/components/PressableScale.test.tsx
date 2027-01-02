@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-APP-NATIVE-PRESS-FEEDBACK-20261208 (#13210; g6-042 on
+// (#13210; g6-042 on
 // #12779): the shared press shows at once, even while JavaScript is busy. A
 // native touch-down (gesture handler, UI thread) starts the press before
 // React Native's Pressable reports anything; Pressable's press-in drives it
@@ -223,10 +223,9 @@ describe('PressableScale press feedback (#13210)', () => {
   });
 });
 
-// BUG-UNIONGROUND-IOS-PICKER-DISMISS-TOUCH-BLOCK-20261212 (#14229): the
-// manual gesture never finished by itself, so after a tap its iOS recognizer
-// stayed "possible", and a tap outside the date picker's popover then blocked
-// every later tap and scroll. It now fails once no finger is left.
+// The manual gesture never finished by itself, so after a tap its iOS
+// recognizer stayed "possible", and a tap outside the date picker's popover
+// then blocked every later tap and scroll. It now fails once no finger is left.
 describe('PressableScale gesture lifecycle (#14229)', () => {
   it('fails the gesture when the last finger lifts, and never activates or ends it', async () => {
     const redraw = await mount();
@@ -320,7 +319,6 @@ describe('the UI-thread spring', () => {
   });
 });
 
-// BUG-UNIONGROUND-ANDROID-KEYBOARD-FOCUS-RING-FAINT-20261218 (#14602):
 //   - Single solid ring, 3dp wide, 2dp outside offset, light and dark
 //     bands alike, no halo.
 //   - Dark-band gold #F2C879 (--sg-light-accent-on-dark).

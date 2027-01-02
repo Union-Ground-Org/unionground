@@ -1,5 +1,5 @@
 // @vitest-environment node
-// FEAT-UNIONGROUND-COMPASS-RUNS-OUR-OWN-MODEL-20261208 (#13203) and #13251.
+// #13251.
 // The subprocessor register is public as soon as it merges; the other legal
 // pages wait for a legal release. When the Fireworks fallback was retired on
 // December 8, 2026 (#13240) the register said so at once, and pending text

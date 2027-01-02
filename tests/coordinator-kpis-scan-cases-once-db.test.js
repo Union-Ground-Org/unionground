@@ -1,14 +1,12 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-COORDINATOR-KPIS-SCANS-CASES-ONCE-PER-ORGANIZATION-20261218
 // (#14597): public.get_coordinator_kpis bounded member_cases by
 // `c.organization_id in (select id from union_organizations)` in the same
-// statement as its chapter and grant bounds. The planner pulled that IN up
-// into a semi join and, on a low estimate for the union organizations, ran it
-// as a Nested Loop over a full sequential scan of member_cases: one scan per
-// union organization. 20261215120000 reads member_cases in a materialized
-// step joined to nothing and applies the union-organization bound to the rows
-// it kept.
+// statement as its chapter and grant bounds. The planner pulled that IN up into
+// a semi join and, on a low estimate for the union organizations, ran it as a
+// Nested Loop over a full sequential scan of member_cases: one scan per union
+// organization. 20261215120000 reads member_cases in a materialized step joined
+// to nothing and applies the union-organization bound to the rows it kept.
 //
 // The offline half pins the shape. The live half counts sequential scans of
 // member_cases inside one call (pg_stat_xact_all_tables, from the proof's own

@@ -93,13 +93,13 @@ export async function shareSupportPdf(
   }
 }
 
-// BUG-UNIONGROUND-ANDROID-SUPPORT-COPY-LOST-ACROSS-RESUME-20261219: Android's
-// folder picker backgrounds the app, and every resume clears protected state
-// (`AppProvider` sets `booting`), which unmounts the route and Member support
-// with it. A folder held in screen state was lost with no file and no message.
-// The pick lives here instead, keyed to the reader scope that started it, so
-// the remounted screen finishes the write once that same reader is eligible
-// again, or shows the failure. Only the folder handle is kept, never bytes.
+// Android's folder picker backgrounds the app, and every resume clears
+// protected state (`AppProvider` sets `booting`), which unmounts the route and
+// Member support with it. A folder held in screen state was lost with no file
+// and no message. The pick lives here instead, keyed to the reader scope that
+// started it, so the remounted screen finishes the write once that same reader
+// is eligible again, or shows the failure. Only the folder handle is kept,
+// never bytes.
 export const SUPPORT_COPY_HANDOFF_MAX_AGE_MS = 2 * 60 * 1000;
 
 export type SupportCopyHandoff =

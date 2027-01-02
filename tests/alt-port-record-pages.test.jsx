@@ -17,7 +17,7 @@ import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/work
 import { ProductHubView } from "../src/views/ProductHubView.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
-// REQ-UNIONGROUND-ALT-PORT-MEMBER-PAGES-20261030 (E2): under the alternate
+// (E2): under the alternate
 // shell My chapter, Pay tools and Contract clauses draw the prototype's
 // Chapters, Bargaining and Sources pages on the views' own live data and
 // handlers; surfaces with no backend say so; alt=false is the classic page.

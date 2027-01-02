@@ -4,7 +4,7 @@ import { ConnectedReminders } from '../src/features/connectedWorkflows/Connected
 import { connectedReminderState } from '../src/features/connectedWorkflows/actions.js';
 import { LanguageProvider } from '../src/lib/LanguageContext.jsx';
 
-// UX-UNIONGROUND-REMINDER-LISTS-HIDE-DELIVERY-AND-DUE-STATE-20261125 (iPhone walk
+// (iPhone walk
 // row R29, website twin): the reminder cards showed only a time, so a delivered
 // reminder and one whose time passed without delivery read as still to come.
 const NOW = Date.parse('2026-11-25T12:00:00Z');

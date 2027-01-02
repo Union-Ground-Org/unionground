@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-CASE-TYPES-ARE-ONE-FIXED-LIST-OF-SIX-20261122 (#9496): case
-// types are each organization's own list, so the website and the phone keep
-// one copy of the six starter keys (src/lib/caseTypes.js) and read the rest
-// from the organization's catalog. Before this slice the six were written out
-// in caseRowLine.js, pulseCharts.js and the phone's saved Pulse charts.
+// Case types are each organization's own list, so the website and the phone
+// keep one copy of the six starter keys (src/lib/caseTypes.js) and read the
+// rest from the organization's catalog. Before this slice the six were written
+// out in caseRowLine.js, pulseCharts.js and the phone's saved Pulse charts.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";

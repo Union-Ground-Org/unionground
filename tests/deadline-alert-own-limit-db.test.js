@@ -1,5 +1,5 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-DEADLINE-ALERT-DROPPED-WHEN-OTHER-NOTICES-USED-THE-HOUR-20261224 (#16132, first a line of #15900)
+// (#16132, first a line of #15900)
 //
 // A person gets at most 12 emails and pushes an hour and 50 a day over all
 // kinds. A deadline alert that comes after them is marked skipped and never

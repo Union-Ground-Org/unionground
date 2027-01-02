@@ -357,7 +357,6 @@ it.each<'en' | 'es'>(['en', 'es'])('explains vote choices before editing and at 
   expect(saves()).toHaveLength(0);
 }, 30_000);
 
-// BUG-UNIONGROUND-NATIVE-STAFF-CAMPAIGN-QUORUM-OMITS-TURNOUT-20261126
 function openBallot(id: string, fields: Partial<Row> = {}): Row {
   return {
     id, titleEn: id, titleEs: id, bodyEn: '', kind: 'ballot', scope: 'chapter',

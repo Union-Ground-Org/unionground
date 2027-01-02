@@ -128,7 +128,7 @@ live('governed learning content on an owned disposable database', () => {
     const unicode='😀';
     expect((await save({kind:'mini_lesson',title:unicode.repeat(100),body:unicode.repeat(2000),attribution:unicode.repeat(200),source:unicode.repeat(1000),rights_note:unicode.repeat(1000),review_note:unicode.repeat(1000),bullets:Array(5).fill(unicode.repeat(200)),direction:unicode.repeat(1000),topics:Array(5).fill(unicode.repeat(80)),tone:unicode.repeat(100),learning_outcome:unicode.repeat(500)})).code).toBe('');
   });
-  // REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520,
+  // (#9520,
   // 20261206104200): the payload's locale is checked against the language
   // registry by a trigger, because the IMMUTABLE CHECK function cannot read it.
   // An unlisted locale is refused the same way through the editor and on a

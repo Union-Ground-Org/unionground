@@ -179,7 +179,6 @@ it('says why a withheld chart is not drawn, and names no issue, in Spanish too',
   await act(async () => { root.unmount(); });
 });
 
-// BUG-UNIONGROUND-PHONE-ANALYTICS-CRASH-WHERE-INTL-LISTFORMAT-IS-MISSING-20261214:
 // Hermes lacks Intl.ListFormat; ParetoChart must render across every use in
 // English and Spanish without throwing into the app error boundary.
 it('renders issues, intake and survey Pareto charts when Intl.ListFormat is missing (Hermes)', async () => {

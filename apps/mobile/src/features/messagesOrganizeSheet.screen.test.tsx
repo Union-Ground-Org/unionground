@@ -13,10 +13,8 @@ import palette from '../theme/palette.json';
 
 // The real Messages screen, mounted in the stand-in. The first-visit organize
 // sheet this file was written for (#9608) is retired with the three workflows
-// (REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209,
-// #13571): Messages opens in Sections, and Newest first is chosen in the
-// shared Display sheet, opened from the Display button beside the title
-// (REQ-UNIONGROUND-MESSAGES-LAYOUT-IN-DISPLAY-SHEET-20261209, #13639).
+// (#13571): Messages opens in Sections, and Newest first is chosen in the
+// shared Display sheet, opened from the Display button beside the title.
 const port = vi.hoisted(() => ({
   app: {} as Record<string, unknown>,
   // Ledger 1183/1186: the props each Text and Body received, and the system
@@ -749,7 +747,6 @@ describe('the Messages header at the largest text size (ledger 1183)', () => {
   });
 });
 
-// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209 (#13571).
 it.each<['en' | 'es', 'sections' | 'newest', string]>([
   ['en', 'sections', 'Later'], ['en', 'newest', 'Later'],
   ['es', 'sections', 'Para después'], ['es', 'newest', 'Para después'],

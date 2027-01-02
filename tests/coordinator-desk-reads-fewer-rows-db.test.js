@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-COORDINATOR-DESK-SERVER-READS-TAKE-FOUR-SECONDS-20261125 (#10112)
+// (#10112)
 //
 // 20261125130600 makes two Coordinator desk reads do less access work without
 // changing who can read which case:

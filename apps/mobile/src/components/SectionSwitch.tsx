@@ -23,8 +23,8 @@ export type SectionSwitchOption<Key extends string> = {
 // segment is a button with a selected state inside a tab list, which VoiceOver
 // conveys (Q19, voiceoverQ19.test.ts). Beside the selection on a wide iPhone (SectionBeside), the same segments
 // stack as one column of rows, read the same way, with each label starting at
-// the leading edge. UX-UNIONGROUND-PHONE-SECTION-TABS-BREAK-WORDS-20261223
-// (#15602): no word breaks between letters ("Overvie / w", and at the ordinary
+// the leading edge.
+// No word breaks between letters ("Overvie / w", and at the ordinary
 // text size "Herramien / tas"). The labels share one size, which grows with the
 // text as far as the longest word fits its segment and goes a little under the
 // ordinary size for a word that does not fit there. Where large text cannot

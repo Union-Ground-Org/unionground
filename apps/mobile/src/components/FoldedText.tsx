@@ -7,7 +7,7 @@ import { minimumTouchTarget, spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
 import { typeface } from '../theme/typeface';
 
-// #12813 (UX-UNIONGROUND-AUDIT-APPS-PAGE-TOO-DENSE-20261207): long text on a
+// #12813: long text on a
 // list card (an event agenda, a record summary) folds to its first lines
 // behind one tap, so the list reads as a list and not as pages of prose.
 // Short text shows whole, with no control. The full words stay available to

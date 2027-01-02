@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #12411 (REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204), civic line:
+// #12411, civic line:
 // an officer's delete of a civic campaign or an official's grade archives it.
 // Archived rows leave every client read, officers of the chapter list and
 // restore them, and a restore publishes nothing (a campaign returns as a draft,

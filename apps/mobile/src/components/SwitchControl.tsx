@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-APPS-TOUCH-TARGET-TOO-SMALL-20261207 (#12839,
+// (#12839,
 // ios-member-047, ios-steward-127, android-vp-270): the app's one on/off switch.
 //
 // A native Switch cannot be made easier to tap from its own props. On iPhone

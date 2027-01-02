@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-OPEN-EMERGENCY-ALERT-STAYS-WITH-THE-STEWARDS-OF-ITS-UNION-20261224
 // (#16029): an open emergency alert — and the other Member support records that
 // name their union (accommodations, HR contacts, mentorship, support events) —
 // stays with the Stewards who cover the member in that record's own union,

@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-COMPASS-MIXES-SPANISH-AND-MISSES-UNION-FACTS-20261224
 // (#16169). Compass answers in one language: the question's. Which one is
 // decided here, in code, from the words of the question, and an answer that a
 // model wrote is held to it before anyone sees it.

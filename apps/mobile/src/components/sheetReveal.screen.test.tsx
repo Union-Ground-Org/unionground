@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#14614): where a sheet scrolls to show a part.
-// The positions are given, not laid out; a phone proves the picture.
+// Where a sheet scrolls to show a part. The positions are given, not laid out;
+// a phone proves the picture.
 import { act, createElement as h, useEffect, useImperativeHandle, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { View } from 'react-native';

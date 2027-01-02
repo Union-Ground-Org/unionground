@@ -1,5 +1,4 @@
-// BUG-UNIONGROUND-PRESIDENT-GRANT-UNCONFIRMED-AND-NOT-APPLIED-20261006: a
-// founder granted President and "never saw whether the grant stuck". The
+// A founder granted President and "never saw whether the grant stuck". The
 // access card now keeps the outcome in place, names the member and role, says
 // when the grantee will see it, and says when the staff two-step policy will
 // hold the role back (loadMemberApp gives such a grantee no staff roles).
@@ -348,8 +347,7 @@ describe("access card grant result", () => {
     await vi.waitFor(() => expect(access.getByRole("button", { name: new RegExp(`^${EN.grant}`) })).not.toBeDisabled());
   });
 
-  // REQ-UNIONGROUND-FOUNDER-SOLE-ADMIN-HANDOFF-TO-OFFICERS-20261006: the
-  // president removing the founder's Admin role needs the same in-place
+  // The president removing the founder's Admin role needs the same in-place
   // confirmation as a grant.
   it("confirms a removal in place, naming the worker and role", async () => {
     const { api } = renderAccess();

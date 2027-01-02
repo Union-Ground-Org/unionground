@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { supabaseHeaders } from "./http.js";
 import { PRIVATE_FILE_MAX_BYTES } from "./privateFileSafety.js";
 
-// union-document-contributions (REQ-UNIONGROUND-UNION-DOCUMENT-INTAKE-PAGE-
-// 20261022) is the public /contribute bucket; its targets come only from the
+// union-document-contributions is the public /contribute bucket; its targets come only from the
 // service-only authorize_union_document_file_inspection lease.
 // catalog-fillable-forms (#15482) holds blank catalog form pages; its target
 // is the digest public.get_catalog_fillable_form returned to this caller.

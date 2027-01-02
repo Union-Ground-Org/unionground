@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 8 (member data language layer): the member data
-// builders in memberApi.js and the Labs pilot worksheet work over the shared
-// language list instead of an English and Spanish pair. English and Spanish
-// read as before; the stub third language exists only inside this test.
+// Web reads of localized records, slice 8 (member data language layer): the
+// member data builders in memberApi.js and the Labs pilot worksheet work over
+// the shared language list instead of an English and Spanish pair. English and
+// Spanish read as before; the stub third language exists only inside this test.
 import { rightsLessonFallback } from "../src/data/rightsLabels.js";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

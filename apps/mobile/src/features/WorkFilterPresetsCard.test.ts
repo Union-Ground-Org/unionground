@@ -312,10 +312,9 @@ describe('native saved-filter controls with the real preference store', () => {
   });
 });
 
-// UX-UNIONGROUND-NATIVE-CHAPTER-TASKS-KEYBOARD-COVERS-SAVE-CURRENT-FILTER-20261130:
-// iOS lifts only the focused name field, so Save current filter stayed under
-// the keyboard. The field now asks the page to lift its whole block; the
-// scroll that clears the keyboard is proved in keyboardRevealBlocks.test.ts.
+// IOS lifts only the focused name field, so Save current filter stayed under
+// the keyboard. The field now asks the page to lift its whole block; the scroll
+// that clears the keyboard is proved in keyboardRevealBlocks.test.ts.
 describe('the saved-filter name keeps its Save button above the keyboard', () => {
   async function focus(label: string) { await act(async () => { control(label).focus(); }); }
   async function blur(label: string) { await act(async () => { control(label).blur(); }); }
@@ -382,9 +381,8 @@ describe('the saved-filter name keeps its Save button above the keyboard', () =>
   });
 });
 
-// UX-UNIONGROUND-NATIVE-LARGEST-TEXT-SHORT-IPHONE-ACTION-STAYS-UNDER-KEYBOARD-20261130:
-// when the page reports that lifting could not clear Save (the largest text
-// on a short iPhone, with the counter shown), Save docks on the keyboard.
+// When the page reports that lifting could not clear Save (the largest text on
+// a short iPhone, with the counter shown), Save docks on the keyboard.
 describe('the saved-filter name docks Save on the keyboard when the page cannot lift it clear', () => {
   async function focus(label: string) { await act(async () => { control(label).focus(); }); }
   async function blur(label: string) { await act(async () => { control(label).blur(); }); }

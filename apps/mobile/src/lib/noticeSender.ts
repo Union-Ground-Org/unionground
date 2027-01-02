@@ -1,13 +1,12 @@
 import type { NativeUiKey, NativeUiText } from './nativeUiCopy';
 import { STORED_COMMITTEE_SENDER } from './storedNoticeWords';
 
-// BUG-UNIONGROUND-SPANISH-DEMO-SHOWS-ENGLISH-LOADED-CONTENT-20261202 (#11607):
-// publishing a notice stamps its sender with one of two fixed app labels
-// (sender_label in publish_member_notice: a steward posts as "Chapter
-// steward", anyone else as "Union officers"). Name those two in the language
-// on screen, as the website does (memberApi.js broadcasts). Any other sender
-// was written by a person and stays exactly as written; a catalogue lookup
-// would rewrite one that happens to match unrelated app copy.
+// Publishing a notice stamps its sender with one of two fixed app labels
+// (sender_label in publish_member_notice: a steward posts as "Chapter steward",
+// anyone else as "Union officers"). Name those two in the language on screen,
+// as the website does (memberApi.js broadcasts). Any other sender was written
+// by a person and stays exactly as written; a catalogue lookup would rewrite
+// one that happens to match unrelated app copy.
 const APP_NOTICE_SENDERS: readonly NativeUiKey[] = ['Campaign committee', 'Union officers'];
 
 export function noticeSenderLabel(sender: string, t: NativeUiText): string {

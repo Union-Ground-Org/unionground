@@ -360,7 +360,7 @@ function ChannelContent({ wordsErased, onScreenName }: { wordsErased: boolean; o
   // loading must not keep the fallback zone.
   const [sendNotice, setSendNotice] = useState<string | { remindAt: string; note: string } | null>(null);
   // Each /remind gets new notices, even when its words repeat, so each
-  // outcome is spoken (A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129).
+  // outcome is spoken.
   const [reminderNoticeAttempt, setReminderNoticeAttempt] = useState(0);
   // The note is the person's own words. A sentence handed to VoiceOver cannot be
   // taken back when the phone locks or changes hands, so the note is never said.

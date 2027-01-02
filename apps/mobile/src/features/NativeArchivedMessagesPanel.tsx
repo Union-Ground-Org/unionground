@@ -12,7 +12,6 @@ import { useTheme } from '../theme/ThemeProvider';
 import { radii, spacing } from '../theme/tokens';
 import { typeface } from '../theme/typeface';
 
-// REQ-UNIONGROUND-MESSAGES-ARCHIVE-RECENT-AND-MEMBER-ONLY-DELETE-20261206
 // (#12620): the reader's Archived list at the top of a direct conversation,
 // closed until opened, oldest first, each with Bring back. Archive is the
 // reader's own view: bringing a message back changes nothing for anyone else. A

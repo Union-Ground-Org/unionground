@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-NO-CHAPTER-SCREENS-BLAME-THE-ROLE-OR-NAME-A-CHAPTER-20261202
 // (#11708, background #9594): a person in no chapter opened Member questions
-// and read "You cannot do that in this role." with an untranslated English body.
+// and read "You cannot do that in this role." with an untranslated English
+// body.
 import { act, createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, type Rendered } from '../../testing/reactNativeStandIn';

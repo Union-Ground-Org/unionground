@@ -223,9 +223,8 @@ describe.each(platforms)('Action editor on %s', os => {
   });
 });
 
-// BUG-UNIONGROUND-CHAPTER-PRESIDENT-CANNOT-START-A-PETITION-20261118 (#9166):
-// the card offered Join on every published action, so once the server refuses
-// a join from outside the action's chapter the button would only fail.
+// The card offered Join on every published action, so once the server refuses a
+// join from outside the action's chapter the button would only fail.
 const JOIN_PLATFORMS: Array<'ios' | 'android'> = ['ios', 'android'];
 describe.each(JOIN_PLATFORMS)('Join on %s', (os) => {
   it("offers Join only where the server allows it, and keeps Withdraw for a participant", async () => {

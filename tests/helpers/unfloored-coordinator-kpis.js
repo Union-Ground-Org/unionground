@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-COORDINATOR-DESK-HEADER-SHOWS-COUNTS-UNDER-THE-FLOOR-20261210
 // (#13913): public.get_coordinator_kpis releases a count only at or above the
 // organization's small-group floor, which is never under 25. Scope proofs that
 // count a handful of fictional cases read a twin instead: the live definition,

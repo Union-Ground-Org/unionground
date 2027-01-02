@@ -9,10 +9,9 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { typography } from '../../theme/tokens';
 import { CheckinCamera } from './CheckinCamera';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the events
-// desk's Scan reads one member's code with the camera and closes; the desk
-// then checks that code in with the same write as the typed field, and shows
-// its result or refusal on the event's card. Close returns to the desk.
+// The events desk's Scan reads one member's code with the camera and closes;
+// the desk then checks that code in with the same write as the typed field, and
+// shows its result or refusal on the event's card. Close returns to the desk.
 type Props = {
   eventTitle: string;
   onCode: (token: string) => void;

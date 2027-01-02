@@ -27,8 +27,7 @@ afterEach(() => {
   // last today; the next case appended after it would inherit the leak.
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  // A valid link is kept for its tab (BUG-UNIONGROUND-INVITATION-FIRST-OPEN-
-  // SHOWS-UNAVAILABLE-20261030); each case is a fresh tab.
+  // A valid link is kept for its tab; each case is a fresh tab.
   window.sessionStorage.clear();
 });
 

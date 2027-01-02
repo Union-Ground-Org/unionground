@@ -1,8 +1,8 @@
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 3b: every zone the
-// web and phone pickers offer (the engine's world list under each region's
-// current name, src/lib/groupTimeZoneModel.js) is one the server accepts, so
-// no choice a person can make is refused as unknown. The check is the setter's
-// own (private.time_zone_region_known), read inside a transaction that rolls back.
+// Part 3b: every zone the web and phone pickers offer (the engine's world list
+// under each region's current name, src/lib/groupTimeZoneModel.js) is one the
+// server accepts, so no choice a person can make is refused as unknown. The
+// check is the setter's own (private.time_zone_region_known), read inside a
+// transaction that rolls back.
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 

@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// the one model behind every list's Display sheet. A list names the choices it
+// The one model behind every list's Display sheet. A list names the choices it
 // really has (a list with no board names one view, and the sheet hides that
 // section, W1); the person's saved choice is read back through normalize, so a
 // value a later build drops, or a damaged store, falls back to the list's own

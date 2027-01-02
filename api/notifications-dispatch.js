@@ -399,12 +399,11 @@ export function templateFor(kind, lang, metadata = null) {
       body: eventTemplate.body.replace("{code}", metadata.receiptCode ?? ""),
     };
   }
-  // BUG-UNIONGROUND-PRIVATE-TWO-PERSON-MESSAGES-SEND-NO-NOTIFICATION-20261118:
-  // a private two-person message notice shares kind 'messages' (and the
+  // A private two-person message notice shares kind 'messages' (and the
   // member's messages switch) with the channel alerts, but it is not a channel
-  // mention. The claim marks it source 'peer', and it goes out, by email and
-  // by push, as the generic text: no message text, no name, no chapter. Any
-  // other source the claim does not define is not sendable.
+  // mention. The claim marks it source 'peer', and it goes out, by email and by
+  // push, as the generic text: no message text, no name, no chapter. Any other
+  // source the claim does not define is not sendable.
   if (kind === "messages" && metadata?.source != null) {
     return metadata.source === "peer" ? brandText(copyForLanguage(GENERIC_PUSH, lang)) : null;
   }

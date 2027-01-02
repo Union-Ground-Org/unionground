@@ -454,7 +454,6 @@ describe('labelled hat pill text at large text sizes', () => {
     expect(pillLabel(render()).props).toMatchObject({ adjustsFontSizeToFit: true, maxFontSizeMultiplier: 1.4, numberOfLines: 1 });
   });
 
-  // BUG-UNIONGROUND-ANDROID-DEMO-PILL-LABEL-CLIPPED-AT-LARGEST-TEXT-20261219
   // (#14949): Android capped the font but not the line height, so at the
   // largest text the label was drawn through the 26pt capsule's lower edge.
   const flatStyle = (label: Element) => Object.assign({}, ...[label.props.style].flat(Infinity).filter(Boolean)) as { fontSize?: number; lineHeight?: number };

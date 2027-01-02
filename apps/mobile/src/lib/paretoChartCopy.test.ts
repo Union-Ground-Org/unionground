@@ -3,7 +3,6 @@ import { paretoSentence } from '../../../../src/features/charts/chartCopy.js';
 import { buildPareto, type ParetoFigures, type ParetoUse } from './chartKindsShared';
 import { paretoSentenceText, formatConjunctionList } from './paretoChartCopy';
 
-// BUG-UNIONGROUND-PHONE-ANALYTICS-CRASH-WHERE-INTL-LISTFORMAT-IS-MISSING-20261214:
 // Hermes in the iPhone and Android builds does not provide Intl.ListFormat.
 // Verify Pareto sentence formatting works with Intl.ListFormat absent and
 // matches the website formatter's output across English, Spanish and all uses.

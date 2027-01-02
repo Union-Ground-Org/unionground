@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411): an
-// archived ballot or pulse draft is listed on the phone's Campaigns screen and
-// can be restored as a draft. Restoring publishes and sends nothing.
+// An archived ballot or pulse draft is listed on the phone's Campaigns screen
+// and can be restored as a draft. Restoring publishes and sends nothing.
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArchivedCampaignDraft, ArchivedCampaignDraftPage } from '../services/campaignRegistry';

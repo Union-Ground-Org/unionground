@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): what a
-// steward must fix before a guide can go out with a notice. The website's
-// reader (src/lib/decisionGuide.js, readDecisionGuide) is the gate the server
-// mirrors; this names the first thing it would refuse and where it is, so the
-// composer can say what to fix instead of only refusing.
+// What a steward must fix before a guide can go out with a notice. The
+// website's reader (src/lib/decisionGuide.js, readDecisionGuide) is the gate
+// the server mirrors; this names the first thing it would refuse and where it
+// is, so the composer can say what to fix instead of only refusing.
 import { DECISION_GUIDE_LIMITS, readDecisionGuide, type DecisionGuide, type GuidePath, type GuideStep } from '../../../../src/lib/decisionGuide.js';
 import type { NativeUiKey } from './nativeUiCopy';
 

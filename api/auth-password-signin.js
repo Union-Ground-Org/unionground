@@ -197,13 +197,13 @@ function grantHeaders(backend, request, { forward = true } = {}) {
 // The one password grant behind sign-in and the password check before an
 // account deletion.
 //
-// OPS-UNIONGROUND-AUTH-CLIENT-IP-FORWARDING-NOT-ACTIVATED-20261220: a forwarded
-// grant presents the secret key, and Supabase answers 401 to a secret key whose
-// caller looks like a browser. A wrong password is a 400, so a 401 here is about
-// the key, and without this every right password would read as wrong. The same
-// grant then goes out once more the way it does without forwarding. Any other
-// answer, a rejected fetch and a timeout are final, both requests share one time
-// limit, and the callers charged their own throttle before the first one.
+// A forwarded grant presents the secret key, and Supabase answers 401 to a
+// secret key whose caller looks like a browser. A wrong password is a 400, so a
+// 401 here is about the key, and without this every right password would read
+// as wrong. The same grant then goes out once more the way it does without
+// forwarding. Any other answer, a rejected fetch and a timeout are final, both
+// requests share one time limit, and the callers charged their own throttle
+// before the first one.
 export async function requestPasswordGrant(backend, request, credentials, timeoutMs) {
   const signal = AbortSignal.timeout(timeoutMs);
   const send = (headers) => fetch(`${backend.url}/auth/v1/token?grant_type=password`, {

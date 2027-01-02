@@ -2385,9 +2385,9 @@ describe('mounted dashboard load and a Committee Direct refusal', () => {
   });
 });
 
-// BUG-UNIONGROUND-PHONE-MESSAGE-CHECK-MAKES-OTHER-PAGES-READ-AGAIN-20261224:
 // Home and My work read their lists with `useDashboardReading`. The check for
-// new messages must not move it; everything the person does, and every refresh, must.
+// new messages must not move it; everything the person does, and every refresh,
+// must.
 describe('the check for new messages and the pages that read their own lists', () => {
   const row = { id: 'thread-1', title: 'Campaign committee member', initials: 'CS', createdAt: '2026-12-24T10:00:00.000Z', updatedAt: '2026-12-24T10:00:00.000Z', unreadCount: 0, latestMessage: 'See you at noon' };
   const news = { ...row, updatedAt: '2026-12-24T11:00:00.000Z', unreadCount: 1, latestMessage: 'The meeting moved' };

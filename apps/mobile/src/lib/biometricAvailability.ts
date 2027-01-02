@@ -17,16 +17,15 @@
 // foreground and when Account mounts, and the persisted lock preference is
 // resolved against the fresh reading each time.
 
-// BUG-UNIONGROUND-PHONE-APP-LOCK-RELEASED-ON-FACE-ID-DENIAL-20261215 (#14413):
-// on a physical iPhone 15 Plus, Unlock -> Don't Allow on the first Face ID
+// On a physical iPhone 15 Plus, Unlock -> Don't Allow on the first Face ID
 // permission prompt -> close the passcode sheet opened protected content with
-// no authentication. Refusing the permission turns the biometric reading
-// false, the passcode sheet's return to the foreground re-read it, and the
-// re-lock decision released a lock "nothing can open", although the device
-// passcode could still open it. A stored preference is therefore honoured
-// while the device can confirm its owner in any way (biometrics or its
-// passcode), a re-read never releases an active lock, and a phone with no
-// screen lock at all ends at the lock screen, where Sign out is the way on.
+// no authentication. Refusing the permission turns the biometric reading false,
+// the passcode sheet's return to the foreground re-read it, and the re-lock
+// decision released a lock "nothing can open", although the device passcode
+// could still open it. A stored preference is therefore honoured while the
+// device can confirm its owner in any way (biometrics or its passcode), a
+// re-read never releases an active lock, and a phone with no screen lock at all
+// ends at the lock screen, where Sign out is the way on.
 export type BiometricAvailabilitySnapshot = {
   // Enrolled, usable biometrics: what the Account row needs to turn the lock on.
   available: boolean;

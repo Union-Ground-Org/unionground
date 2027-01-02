@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 3 (Forms): a form template's text, the filing
-// PDF's copy and the Admin template list take the reader's language from the
-// shared list through the one rule in bilingualContent.js. English and
+// Web reads of localized records, slice 3 (Forms): a form template's text, the
+// filing PDF's copy and the Admin template list take the reader's language from
+// the shared list through the one rule in bilingualContent.js. English and
 // Spanish read as before; blank or whitespace Spanish shows the English. The
 // stub third language exists only inside this test.
 import { cleanup, render, screen } from "@testing-library/react";

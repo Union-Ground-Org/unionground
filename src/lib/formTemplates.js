@@ -320,8 +320,7 @@ export function templateFromDbRow(row, lang = "en") {
 
 // DB rows win when present; the static array is the offline/demo fallback.
 // An organization's own row for a key outranks a platform seed of any version,
-// so a newer platform seed (FIX-UNIONGROUND-FMLA-FORMS-GINA-NOTICE-AND-NO-
-// DIAGNOSIS-HINT-20261022) never replaces a template the organization edited
+// so a newer platform seed never replaces a template the organization edited
 // or turned off; within one kind the highest version wins.
 const ownedByOrganization = (row) => row.is_platform_seed === false && row.organization_id != null;
 // Ascending precedence: the last row of a key sorted by this is its current one.

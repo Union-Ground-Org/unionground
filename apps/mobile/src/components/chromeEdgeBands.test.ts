@@ -373,11 +373,10 @@ describe('phone chrome draws no line or band at a screen edge (#9128)', () => {
   });
 });
 
-// UX-UNIONGROUND-AUDIT-APPS-TOP-EDGE-BAND-20261207 (#12845): UIKit's
-// iOS 26 scroll-edge effect frosts whatever scrolls under the clock into a
-// blurred band. Every stack turns all four edges off in its own screenOptions,
-// because a nested stack (app/civic) does not inherit the root stack's, and
-// the tab roots' scroll view turns all four off too.
+// UIKit's iOS 26 scroll-edge effect frosts whatever scrolls under the clock
+// into a blurred band. Every stack turns all four edges off in its own
+// screenOptions, because a nested stack (app/civic) does not inherit the root
+// stack's, and the tab roots' scroll view turns all four off too.
 const NO_EDGE_EFFECTS = "{ top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' }";
 
 function stackLayouts(dir: string): string[] {

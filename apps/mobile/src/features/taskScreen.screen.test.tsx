@@ -8,10 +8,9 @@ import type { TaskScreenData } from '../services/taskScreen';
 import { AppCoverContext, type WindowsUnderCover } from '../lib/appCover';
 import { onWorkChanged } from '../lib/workChanged';
 
-// REQ-UNIONGROUND-PHONE-TASK-SCREEN-FIELDS-AS-ROWS-20261209 (#13580): the
-// phone's task screen. The reads and writes are stood in; the field sheets are
-// TaskFieldSheets (proven in TaskFieldSheets.screen.test.tsx) in its rows form.
-// The text size and the screen reader's focus moves, for the More sheet's
+// The phone's task screen. The reads and writes are stood in; the field sheets
+// are TaskFieldSheets (proven in TaskFieldSheets.screen.test.tsx) in its rows
+// form. The text size and the screen reader's focus moves, for the More sheet's
 // icons and the attachments it opens (ledger 1535).
 const native = vi.hoisted(() => ({
   fontScale: 1, focus: vi.fn(), scrollTo: vi.fn(),
@@ -1241,9 +1240,9 @@ describe('the phone task screen (#13580)', () => {
     expect(onMore).not.toHaveBeenCalledWith(expect.objectContaining({ onPress: expect.any(Function) }));
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464): field saves
-  // send the task's updatedAt as p_expected_updated_at and advance it from the
-  // saved row so immediate Undo uses the fresh version before reload settles.
+  // Field saves send the task's updatedAt as p_expected_updated_at and advance
+  // it from the saved row so immediate Undo uses the fresh version before
+  // reload settles.
   it('passes p_expected_updated_at on field saves and uses the saved updated_at for immediate Undo', async () => {
     const { container } = await show(staffApp);
     const firstReload = deferred<TaskScreenData>();
@@ -1293,9 +1292,9 @@ describe('the phone task screen (#13580)', () => {
     } finally { stop(); }
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464):
-  // a slower field save answer — even within the same millisecond at PostgreSQL
-  // microsecond precision — must not overwrite a newer read before any follow-up reload settles.
+  // A slower field save answer — even within the same millisecond at PostgreSQL
+  // microsecond precision — must not overwrite a newer read before any
+  // follow-up reload settles.
   it('keeps a newer read of the task when a slower field save lands after it', async () => {
     const { container } = await show(staffApp);
     const slowSave = deferred<{ data: unknown; error: unknown }>();
@@ -1317,8 +1316,7 @@ describe('the phone task screen (#13580)', () => {
     expect(byLabel(container, 'Status: Done')).toBeNull();
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464):
-  // opening a field sheet captures the task's updatedAt so a background reload
+  // Opening a field sheet captures the task's updatedAt so a background reload
   // advancing updatedAt while the sheet holds an older draft cannot make Save
   // submit the newer version and silently overwrite a teammate's edit.
   it('submits the updatedAt captured when a field sheet opened even if a reload advances updatedAt while open', async () => {
@@ -1357,9 +1355,9 @@ describe('the phone task screen (#13580)', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('This task changed elsewhere. It has been read again; try once more.');
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464):
-  // on PT409 the alert waits for the reload to complete, surfaces a failed reload
-  // with Try again, and only invites another attempt once the reload succeeds.
+  // On PT409 the alert waits for the reload to complete, surfaces a failed
+  // reload with Try again, and only invites another attempt once the reload
+  // succeeds.
   it('tracks conflict reload state on PT409, offers Try again when reload fails, and refreshes once it succeeds', async () => {
     const { container } = await show(staffApp);
     let rejectConflictReload!: (reason: Error) => void;
@@ -1387,9 +1385,9 @@ describe('the phone task screen (#13580)', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('This task changed elsewhere. It has been read again; try once more.');
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464): when another
-  // staff member changed the task elsewhere, PT409 keeps the screen honest,
-  // reloads the latest version, and lets the next edit save against it.
+  // When another staff member changed the task elsewhere, PT409 keeps the
+  // screen honest, reloads the latest version, and lets the next edit save
+  // against it.
   it('reloads the task on PT409 field conflict and retries against the refreshed updated_at', async () => {
     const { container } = await show(staffApp);
     taskRpc.mockResolvedValueOnce({ data: null, error: { code: 'PT409', message: 'task changed; reload before saving' } });
@@ -1418,9 +1416,9 @@ describe('the phone task screen (#13580)', () => {
     expect(byLabel(container, 'Priority: Normal')).not.toBeNull();
   });
 
-  // BUG-UNIONGROUND-PHONE-TASK-FIELD-CONCURRENCY-20261216 (#14464): Undo stays
-  // pinned to the save's own updated_at even if a reload already brought in a
-  // teammate's newer edit, so Undo refuses with PT409 instead of overwriting it.
+  // Undo stays pinned to the save's own updated_at even if a reload already
+  // brought in a teammate's newer edit, so Undo refuses with PT409 instead of
+  // overwriting it.
   it('pins Undo to the saved updated_at even when a newer teammate edit reloaded first', async () => {
     const { container } = await show(staffApp);
     // Staff A saves Status -> Done (12:01), then reload returns Staff B's newer edit (12:02).

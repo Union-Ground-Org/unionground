@@ -1,6 +1,5 @@
 import { brandText } from "./brand.js";
 
-// BUG-UNIONGROUND-COMPASS-INTRODUCTION-NO-VERIFIED-ANSWER-20261230 (#16899).
 // "Who are you?" has no document to match, and without a source no model is
 // asked, so Compass used to answer that it had no verified answer; other
 // wordings ("What's your name?", "quien eres") were refused by the filter on

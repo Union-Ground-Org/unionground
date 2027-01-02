@@ -19,10 +19,10 @@ import { useMemberOrganizationSwitchRead } from '../services/memberSwitches';
 import { useTheme } from '../theme/ThemeProvider';
 import { spacing } from '../theme/tokens';
 
-// REQ-UNIONGROUND-PAY-PRACTICE-RIGHTS-CARDS-20261214 (#14373): "Pay and proof"
-// section on the native Rights screen, behind features.rights.pay_practice_cards
-// (held with no release date until the set is released). Hidden until
-// released; US organizations only (gated by bundledRightsAvailable in RightsScreen).
+// "Pay and proof" section on the native Rights screen, behind
+// features.rights.pay_practice_cards (held with no release date until the set
+// is released). Hidden until released; US organizations only (gated by
+// bundledRightsAvailable in RightsScreen).
 
 const COPY = {
   en: {

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PAY-PRACTICE-RIGHTS-CARDS-20261214 (#14373): native "Pay and
-// proof" sheet on iOS and Android in English and Spanish, hidden while
-// features.rights.pay_practice_cards is held/off.
+// Native "Pay and proof" sheet on iOS and Android in English and Spanish,
+// hidden while features.rights.pay_practice_cards is held/off.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exposedNames, press, render, setPlatform, type as typeInto, type Rendered } from '../testing/reactNativeStandIn';

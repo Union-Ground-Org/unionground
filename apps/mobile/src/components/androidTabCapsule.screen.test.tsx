@@ -7,7 +7,7 @@ import { peerConversationsFrom } from '../lib/peerConversations';
 import { resetSettledBadgeForTests } from '../lib/tabBadgeSettled';
 import palette from '../theme/palette.json';
 
-// BUG-UNIONGROUND-AUDIT-APPS-BOTTOM-BAR-OVERLAP-20261207 (#12788, option B):
+// (#12788, option B):
 // Android's tab bar is a floating capsule, not a full-width band. It carries
 // the four tabs with their places, the selected tab, the Messages badge and
 // 48dp targets, and asks the layout to switch or to scroll Home to its top.

@@ -1,11 +1,9 @@
-// UX-UNIONGROUND-COORDINATOR-NEXT-ACTIONS-SPAN-THE-ORGANIZATION-WHILE-THE-QUEUE-SHOWS-ONE-CHAPTER-20261124
 // (#9794): under an organization-level coordinator grant the server reads the
 // Coordinator's next actions across every chapter, while the Case queue,
-// deadlines and funnel on the same page read the open chapter. The demo's
-// "What to do next" listed three other chapters' Step 2 cases beside a funnel
-// with no Step 2, and "Open case" on one of them did nothing. The panel now
-// says what it covers, and an item outside the loaded queue says why it does
-// not open.
+// deadlines and funnel on the same page read the open chapter. The demo's "What
+// to do next" listed three other chapters' Step 2 cases beside a funnel with no
+// Step 2, and "Open case" on one of them did nothing. The panel now says what
+// it covers, and an item outside the loaded queue says why it does not open.
 import { createDeskPrefetch } from "../src/lib/deskPrefetch.js";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -216,8 +214,7 @@ describe("the scope sentence on the Coordinator's pages (#9794)", () => {
   });
 });
 
-// PERF-UNIONGROUND-DEMO-ROLE-SWITCH-STAFF-DESK-READS-START-LATE-20261124 (#9840):
-// next actions waited for the whole desk (case list, its enrichment and the
+// Next actions waited for the whole desk (case list, its enrichment and the
 // KPIs) before the panel mounted and read; on the hosted demo that put
 // get_case_queue_next_actions 12 s after the role switch. They now read beside
 // the desk and show in place while the queue loads.

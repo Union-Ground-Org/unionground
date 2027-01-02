@@ -1,9 +1,8 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 4b: on a
-// disposable migrated database, a task's overdue count, a case's Pulse
-// overdue row and an undated case note are each counted on their own
-// record's zone, and no part 4b function still reads New York's day without
-// a stated reason. The ULP and retaliation readers move in their own part.
+// Part 4b: on a disposable migrated database, a task's overdue count, a case's
+// Pulse overdue row and an undated case note are each counted on their own
+// record's zone, and no part 4b function still reads New York's day without a
+// stated reason. The ULP and retaliation readers move in their own part.
 //
 // The functions under test are re-created inside the rolled-back transaction
 // with now() fixed at 2026-12-01 12:00 UTC: December 2 in Pacific/Kiritimati

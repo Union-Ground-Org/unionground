@@ -62,7 +62,7 @@ export function NotificationPreferencesCard() {
   const [saving, setSaving] = useBusinessState(false);
   const [operate] = useBusinessOperation<typeof saving>(setSaving, false);
   const [notice, setNotice] = useBusinessDraftState<{ failed: boolean; text: string } | null>(null);
-  // REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 part 5: quiet hours offer
+  // Quiet hours offer
   // the full world list, led by the person's group's zone (their home
   // chapter's, else their organization's; New York's while the switch is
   // held), which saves no zone of their own. A zone they chose stays.

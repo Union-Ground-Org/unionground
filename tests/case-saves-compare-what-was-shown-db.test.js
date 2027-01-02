@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #16618 (BUG-UNIONGROUND-GRIEVANCE-CLOSES-WITH-NOBODY-TOLD-20261228): a settlement, a
+// #16618: a settlement, a
 // restriction, the Grievance coordinator and a deadline's status are saved over what the
 // page showed, never over something newer. #16752: a bid round keeps the words its key was
 // first sent with (*_case_saves_compare_what_the_page_showed.sql).

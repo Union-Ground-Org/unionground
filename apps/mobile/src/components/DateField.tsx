@@ -10,7 +10,7 @@ import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
 import { typeface } from '../theme/typeface';
 
-// UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+// (#12816,
 // ios-member-117, ios-steward-193): dates were typed as "YYYY-MM-DD" text.
 // DateField shows the chosen day in the reader's own format and opens the
 // system date picker the app already ships (as ReminderPicker does). The value

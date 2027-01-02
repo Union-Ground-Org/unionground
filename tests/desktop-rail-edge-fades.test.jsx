@@ -5,11 +5,10 @@ import { DesktopRail } from "../src/components/DesktopRail.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { STAFF_PLANES } from "../src/lib/staffPlanes.js";
 
-// BUG-UNIONGROUND-AUDIT-WEB-RAIL-CURRENT-ROW-20261207 (#12769), the Steward
-// areas of the audit: the list's edge fades laid a dark
-// smear over the first row (U03-R2-6) and over the open page's white row
-// above the Command palette (U03-77), and the Steward Q&A preview page marked
-// no row at all (U04-117).
+// The Steward areas of the audit: the list's edge fades laid a dark smear over
+// the first row (U03-R2-6) and over the open page's white row above the Command
+// palette (U03-77), and the Steward Q&A preview page marked no row at all
+// (U04-117).
 const STEWARD = STAFF_PLANES.find((plane) => plane.key === "steward");
 
 beforeEach(() => {

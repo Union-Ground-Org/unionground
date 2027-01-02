@@ -73,11 +73,11 @@ export function LegalAcceptanceCard({ onRequiredChange, language }: {
   // Check again reads the saved status for exactly that and nothing is sent
   // until it answers.
   const unconfirmedAttempt = useRef<{ owner: { accepting: boolean }; session: NonNullable<typeof session>; versions: Record<string, string> } | null>(null);
-  // REQ-UNIONGROUND-MOBILE-STORE-AGE-SIGNAL-20261016: in an app-store age-law
-  // state the store's age signal is read once, when the person presses
-  // Accept, before the self-attested box counts. A store-reported minor is
-  // stopped here; every other outcome (adult, indeterminate, declined,
-  // verification required, not eligible, unavailable) leaves the existing
+  // In an app-store age-law state the store's age signal is read once, when the
+  // person presses Accept, before the self-attested box counts. A
+  // store-reported minor is stopped here; every other outcome (adult,
+  // indeterminate, declined, verification required, not eligible, unavailable)
+  // leaves the existing
   // 18-or-older attestation in charge. The signal is kept per card so the
   // store is not asked again on a retry after a failed record.
   const storeSignal = useRef<StoreAgeSignal | null>(null);

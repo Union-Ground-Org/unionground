@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #15811 (BUG-UNIONGROUND-CASE-ASSIGNMENT-TELLS-NOBODY-20261224): a case that
+// #15811: a case that
 // is assigned, moved, taken away, claimed, handed over by an offboarding or
 // opened for a member tells the people it concerns
 // (*_case_assignment_notices.sql). #15837: a case opened from an approved form

@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-WEB-STATUSES-LOOK-ALIKE-20261207 (record 12826,
+// (record 12826,
 // U08-R2-17): on the Fern events calendar a day already gone is dimmed, so it
 // no longer looks like a day still ahead. The rule lives in the calendar's
 // own lazy sheet, and the selected day keeps its own look (its rule follows).

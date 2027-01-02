@@ -120,7 +120,7 @@ export function statusStateForLabel(label: string): StatusState {
   return 'active';
 }
 
-// Record #12808 (UX-UNIONGROUND-AUDIT-APPS-STATUS-CHIP-UNCLEAR-20261207) and
+// Record #12808 and
 // standards 2.8: "Status is a word on its soft colour (ok, due, danger, info).
 // Red means late or wrong and nothing else. Never colour alone." Every status
 // pill used to share one khaki body with a 6px dot, so Confirmed, Cancelled,

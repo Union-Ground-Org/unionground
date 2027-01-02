@@ -613,7 +613,6 @@ export async function sendChapterBroadcast(writer: MobileSessionWriter, title: s
   }
 }
 
-// BUG-UNIONGROUND-NATIVE-OFFICERS-CANNOT-INVITE-SCHEDULE-OR-DRAFT-ON-THE-PHONE-20261118
 // (#9099, part 2 of 4): the Chapter notices screen shares the web desk's
 // management list and receipt permissions.
 export type SentNotice = {

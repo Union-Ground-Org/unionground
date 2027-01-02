@@ -4,10 +4,9 @@ import pg from "pg";
 import { loadMigrationSql, fnBody } from "./helpers/migration.js";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
-// BUG-UNIONGROUND-MESH-CONTRACT-WHOLE-SECTIONS-20261210 (#13774), the Compass
-// part: each source is the whole record when it fits in 1,800 characters,
-// otherwise its opening, ended at a sentence (else a word) end. This runs the
-// shipping private.compass_section_snippet in an owned database.
+// The Compass part: each source is the whole record when it fits in 1,800
+// characters, otherwise its opening, ended at a sentence (else a word) end.
+// This runs the shipping private.compass_section_snippet in an owned database.
 const sql = loadMigrationSql("compass_whole_sections");
 
 // The two round-1 scenarios of #13845: a long article whose answer is in its

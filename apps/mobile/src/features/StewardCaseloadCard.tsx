@@ -14,17 +14,17 @@ import { useTheme } from '../theme/ThemeProvider';
 import { CaseStewardAssignment } from './CaseStewardAssignment';
 import { useStaffCaseWords } from './staffCaseCopy';
 
-// REQ-UNIONGROUND-COORDINATOR-CASELOAD-BALANCING-20261218 (#14676):
-// the website's Caseload by steward on the phone Case queue. Open and
-// overdue cases per steward in the selected chapter, the chapter's average and
-// a mark on stewards well above it (src/lib/stewardCaseload.js, the website's
-// rule). The rows are the queue's own active cases (list_coordinator_cases), so
-// a case the coordinator cannot see is never counted. One chapter is counted at
-// a time, the open one first; another one they cover that has cases in the queue
-// can be chosen (#16459). A chapter only a shared case comes from is not offered:
-// its other cases are not theirs, so an average would mislead. A case's Reassign
-// opens the phone's Case assignment card (assign_member_case) and a save
-// records the updated_case access-history entry, as on the case screen.
+// The website's Caseload by steward on the phone Case queue. Open and overdue
+// cases per steward in the selected chapter, the chapter's average and a mark
+// on stewards well above it (src/lib/stewardCaseload.js, the website's rule).
+// The rows are the queue's own active cases (list_coordinator_cases), so a case
+// the coordinator cannot see is never counted. One chapter is counted at a
+// time, the open one first; another one they cover that has cases in the queue
+// can be chosen (#16459). A chapter only a shared case comes from is not
+// offered: its other cases are not theirs, so an average would mislead. A
+// case's Reassign opens the phone's Case assignment card (assign_member_case)
+// and a save records the updated_case access-history entry, as on the case
+// screen.
 type CaseloadSummary = {
   rows: { userId: string; name: string; open: number; overdue: number; caseIds: string[]; aboveAverage: boolean }[];
   average: number;

@@ -93,10 +93,9 @@ function ReminderList({ enabled, snooze, setSnooze, openSnooze }: {
     sessionRestricted, sessionRestrictionPending, assuranceUnavailable } = useApp();
   const { viewerZone } = useSessionViewerTimeZone();
   const spanish = language === 'es';
-  // BUG-UNIONGROUND-PHONE-DEMO-REMINDER-ACTIONS-SAVED-ON-SHARED-ACCOUNT-20261125:
-  // every demo visitor is the same shared persona, so a demo visit keeps
-  // Complete, Delete and Snooze in visit state and sends nothing, as the
-  // rights and event marks do (#10141, #10156). Open original is unchanged.
+  // Every demo visitor is the same shared persona, so a demo visit keeps
+  // Complete, Delete and Snooze in visit state and sends nothing, as the rights
+  // and event marks do (#10141, #10156). Open original is unchanged.
   const practice = Boolean(sampleHat);
   const announcePractice = useAccessibilityAnnouncementQueue('reminders-practice');
   const reminderTime = (value: string) => {
@@ -110,10 +109,10 @@ function ReminderList({ enabled, snooze, setSnooze, openSnooze }: {
     // #12871: the zone follows its time with a non-breaking space, not a separator dot.
     return zone ? `${time}\u00a0${zone}` : time;
   };
-  // UX-UNIONGROUND-REMINDER-LISTS-HIDE-DELIVERY-AND-DUE-STATE-20261125: a
-  // delivered reminder, and one whose time passed without delivery, must not
+  // A delivered reminder, and one whose time passed without delivery, must not
   // read as one still to come. The state leads the same line as the time. A
-  // personal row carries no delivery time, so a delivered one names its time as set.
+  // personal row carries no delivery time, so a delivered one names its time as
+  // set.
   const reminderStateLine = (item: ConnectedReminder) => {
     const state = connectedReminderState(item, parseDatabaseTimestamp(item.remindAt)?.getTime() ?? Number.NaN);
     const time = reminderTime(item.remindAt);
@@ -242,7 +241,7 @@ function ReminderList({ enabled, snooze, setSnooze, openSnooze }: {
   function pressAction(item: ConnectedReminder, action: 'complete' | 'cancel') {
     if (practice) practiseReminder(item, action); else void act(item, action);
   }
-  // UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+  // (#12816,
   // ios-coordinator-245, ios-admin-447, ios-steward-565): the action that
   // removes a reminder was a plain "Cancel" pill, which reads as "close this".
   // It names its consequence, takes the one destructive style and asks first,

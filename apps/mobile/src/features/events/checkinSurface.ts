@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): which
-// event's check-in station or camera Scan is open, held above the route.
+// Which event's check-in station or camera Scan is open, held above the route.
 //
 // Every resume runs the session re-check (AppProvider `clearProtectedState`,
 // mode 'booting'), which unmounts the route until the reader is authorized

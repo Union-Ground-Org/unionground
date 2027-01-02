@@ -1,15 +1,14 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-ADVISOR-MANAGES-THE-WHOLE-LOCAL-20261218 (#14661), database
-// slice 2: an Advisor undoes their own change during a learning period (#15128). 20261218279000 let an Advisor in reach
-// give and remove Steward, Grievance coordinator and Advisor and manage
-// invitations with those starting roles; only the actor may undo a journalled
-// change, and the Undo checks admitted only an Admin or President. Also names
-// two behaviours of 279000 as intended (#15128): a
-// President who is also an organization-wide Advisor lists the chapters the
-// Advisor reaches, and an Advisor of the selected chapter who is Admin of
-// another chapter invites there with that chapter's Admin rights. Fictional
-// tenant; every row is rolled back.
+// Database slice 2: an Advisor undoes their own change during a learning period
+// (#15128). 20261218279000 let an Advisor in reach give and remove Steward,
+// Grievance coordinator and Advisor and manage invitations with those starting
+// roles; only the actor may undo a journalled change, and the Undo checks
+// admitted only an Admin or President. Also names two behaviours of 279000 as
+// intended (#15128): a President who is also an organization-wide Advisor lists
+// the chapters the Advisor reaches, and an Advisor of the selected chapter who
+// is Admin of another chapter invites there with that chapter's Admin rights.
+// Fictional tenant; every row is rolled back.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";

@@ -556,8 +556,8 @@ describe("knowledge workspace surface", () => {
     expect(within(picker).getByRole("option", { name: `Request form · ${approved}` })).toHaveValue("knowledge_file:file-1");
   });
 
-  // BUG-UNIONGROUND-WEB-KNOWLEDGE-DRIVE-STATUS-RAW-TOKEN-20261003: the Drive
-  // card printed the stored token ("requested") instead of the catalogue label.
+  // The Drive card printed the stored token ("requested") instead of the
+  // catalogue label.
   it.each([
     ["unset", "Not set up", "Sin configurar"],
     ["requested", "Setup requested", "Alta solicitada"],

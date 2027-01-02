@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #16347 (BUG-UNIONGROUND-COORDINATOR-DUE-LIST-ORDER-BY-NEXT-DEADLINE-20261225):
+// #16347:
 // public.list_coordinator_cases('due', ...) orders and keyset-pages by the
 // case's next deadline (step or case, earliest first), without skipping or
 // duplicating rows across pages — for new cursors (next_due_on), old cursors

@@ -57,8 +57,8 @@ type Attempt = {
 const attempts = new Map<string, Attempt>();
 
 // The marker means "already greeted"; NOT_GREETED is what a clear leaves when
-// the store will not delete. UX-UNIONGROUND-NATIVE-HOME-GREETING-MARKER-DELETE-
-// UNVERIFIED-20261020: a compensating delete can return without removing the
+// the store will not delete.
+// A compensating delete can return without removing the
 // value, which would then say Welcome back on every later launch. Read the key
 // back after the delete (the secureShareIntake pattern); if the value is still
 // there, overwrite it with NOT_GREETED and read that back too. Reads treat

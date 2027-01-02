@@ -114,8 +114,7 @@ describe("MI1 analytics web view", () => {
     expect(onOpenPulse).toHaveBeenCalledTimes(1);
   });
 
-  // An injected desk api keeps the layout studio (REQ-UNIONGROUND-PULSE-WEB-
-  // EXPLORER-AND-STUDIO-20261031 renders the Pulse builder only for the wired
+  // An injected desk api keeps the layout studio (renders the Pulse builder only for the wired
   // and preview desks). The view's save, remove and export callbacks call the
   // adapter, re-read the desk after a confirmed change, and pass refusals on.
   it("saves, archives, restores and exports through an injected desk api, re-reading after each confirmed change", async () => {

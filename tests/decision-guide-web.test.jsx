@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-DECISION-GUIDE-WEB-SCREENS-20261218 (#14697): decision guide
-// screens on the website: the reader (Timeline and Guided), the editor
-// with its fix list, the attach panel, member notice loading, and the poll and
-// survey entry points, which never answer anything.
+// Decision guide screens on the website: the reader (Timeline and Guided), the
+// editor with its fix list, the attach panel, member notice loading, and the
+// poll and survey entry points, which never answer anything.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

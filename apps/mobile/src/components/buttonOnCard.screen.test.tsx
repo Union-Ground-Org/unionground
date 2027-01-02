@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884), feature actions:
-// a Button on a Card draws no shadow of its own, so a card never shows a
-// second elevation level inside it (ios-member-329: "Join action" and the Pay
-// tools buttons cast a shadow on their card). A Button off a card keeps its
-// level-1 contact shadow. Read from the style the shared Button renders.
+// Feature actions: a Button on a Card draws no shadow of its own, so a card
+// never shows a second elevation level inside it (ios-member-329: "Join action"
+// and the Pay tools buttons cast a shadow on their card). A Button off a card
+// keeps its level-1 contact shadow. Read from the style the shared Button
+// renders.
 import { createElement as h, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';

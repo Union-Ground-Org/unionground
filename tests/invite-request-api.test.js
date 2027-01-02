@@ -219,8 +219,7 @@ describe("POST /api/invite-request", () => {
   });
 });
 
-// REQ-UNIONGROUND-INTAKE-QUEUE-STORE-INVITE-REQUESTS-AND-OPERATOR-READ-20261118:
-// with the server key and the landing rate secret configured, the request is
+// With the server key and the landing rate secret configured, the request is
 // stored first and the support email follows without being awaited.
 describe("POST /api/invite-request with the intake store", () => {
   beforeEach(() => {

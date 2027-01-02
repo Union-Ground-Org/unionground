@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-MESSAGE-CHECK-MAKES-OTHER-PAGES-READ-AGAIN-20261224:
 // Home and My work read their lists after a refresh, a write the dashboard
 // shows, a change of role, a return to the page, and the next check for
 // messages after a read that failed. A new message alone makes none of them
-// read. The four readers here are the real ones; only their services are stood in.
-// src/state/sessionCheckRecovery.test.ts proves the same on the real provider.
+// read. The four readers here are the real ones; only their services are stood
+// in. src/state/sessionCheckRecovery.test.ts proves the same on the real
+// provider.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { act, createElement as h, Fragment } from 'react';

@@ -33,40 +33,40 @@ const HELD_ON_MAIN = [...CALENDAR_KEYS, "features.identity_providers.apple", "fe
   // Held from their creation (REQ-UG-PUBLIC-PAGE-SECTION-SWITCHES-AND-SIGN-IN-DESIGNS-2-TO-4-20261117, #9038).
   "features.public_pages.sign_in_design_2", "features.public_pages.sign_in_design_3",
   "features.public_pages.sign_in_design_4", "features.public_pages.unions_map_3d",
-  // Held from its creation; the owner releases the public period (REQ-UNIONGROUND-CATALOG-FILLABLE-FORMS-MEMBERS-AND-PROMOTIONAL-PUBLIC-20261223, #15482).
+  // Held from its creation; the owner releases the public period.
   "features.public_pages.catalog_fillable_forms_public",
-  // Held with single sign-on (REQ-UNIONGROUND-HOLD-DIRECTORY-SYNC-WITH-SINGLE-SIGN-ON-20261117, #9037).
+  // Held with single sign-on.
   "features.integrations.scim",
-  // Held from its creation (REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122, #9446).
+  // Held from its creation.
   "features.governance.group_time_zones",
   // Created held; platform defaults remain in use until release (#8388).
   "features.engagement_voice.organization_rewards",
-  // Held from their creation (REQ-UNIONGROUND-HOLD-PHONE-WIDGETS-SHORTCUTS-OFFLINE-AND-LOW-DATA-20261207, #12991).
+  // Held from their creation.
   "features.public_pages.phone_widgets_and_shortcuts", "features.public_pages.phone_offline_and_low_data",
-  // Held from their creation until the website and both apps ship (REQ-UNIONGROUND-STEWARD-RELEASE-TIME-TRACKER-20261208, #13177).
+  // Held from their creation until the website and both apps ship.
   "features.release_time.tracker", "features.release_time.period_report",
-  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-PAY-PRACTICE-RIGHTS-CARDS-20261214, #14373).
+  // Held from its creation until the owner releases the fight-exploitation set.
   "features.rights.pay_practice_cards",
-  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-WHERE-TO-FILE-REFERRAL-ROUTES-20261214, #14378).
+  // Held from its creation until the owner releases the fight-exploitation set.
   "features.rights.where_to_file",
-  // Held from its creation until owner release (REQ-UNIONGROUND-SHUT-OFF-AND-LEGAL-THREAT-RESPONSE-20261214, #14374).
+  // Held from its creation until owner release.
   "features.cases.shut_off_and_legal_threat",
-  // Held from its creation until the owner releases the pay-and-proof set (REQ-UNIONGROUND-RECORD-IT-NOW-EVIDENCE-LOG-20261214, #14375).
+  // Held from its creation until the owner releases the pay-and-proof set.
   "features.rights.pay_and_proof_log",
   "features.rights.evidence_pack", // #14371: independently held, including SAMPLE.
   "features.rights.pay_offer_ranges",
   "features.intelligence.pay_practice_signals",
-  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-WAGE-CLAIM-DEADLINE-PROTECTION-20261214, #14376).
+  // Held from its creation until the owner releases the fight-exploitation set.
   "features.cases.wage_claim_deadlines",
   // #13855: hold publication notices independently of the administrator's preference.
   "features.notifications.collective_action_published",
-  // Held from its creation until the January 2027 legal-text hold ends (REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217, #14531).
+  // Held from its creation until the January 2027 legal-text hold ends.
   "features.member_invitations.roster_office", "features.notifications.member_account_deleted", "features.admin_desk.two_person_rule",
-  // Held from its creation until the website and both apps ship (REQ-UNIONGROUND-STEWARD-ISSUE-TRACKER-20261218, #14666).
+  // Held from its creation until the website and both apps ship.
   "features.steward.workplace_issues",
-  // Held from its creation; released only after the group time zones (REQ-UNIONGROUND-PHONE-PLUS-FAN-CHOOSER-SCREEN-STRIP-20261210, #13762 area 7).
+  // Held from its creation; released only after the group time zones (area 7).
   "features.analytics.weekly_checkin",
-  // Held from its creation until both stores carry the member's notice (REQ-UNIONGROUND-MEMBER-ADVOCACY-AUDIT-20261211, #14158).
+  // Held from its creation until both stores carry the member's notice.
   "features.casework.steward_lost_case"].sort();
 
 // Functions whose newest definition reads the stored values or the default

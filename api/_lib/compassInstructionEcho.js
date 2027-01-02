@@ -1,6 +1,5 @@
-// BUG-UNIONGROUND-COMPASS-RECITES-ITS-INSTRUCTIONS-20261231: asked its name, the
-// model once copied its own instructions to the member ("...so never call
-// yourself or the portal the union's...").
+// Asked its name, the model once copied its own instructions to the member
+// ("...so never call yourself or the portal the union's...").
 //
 // These phrases speak to Compass, about its own input, so no correct answer
 // holds one. Counting matching words did not work: Compass is also told what to

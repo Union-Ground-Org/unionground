@@ -1,9 +1,8 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-BALLOT-OPTION-CAP-DIFFERS-WEB-PHONE-DATABASE-20261202 (#11586):
-// one stated option cap per campaign kind, shared by the web editor, the
-// phone draft card and the database. A ballot lists 2 to 100 options and a
-// pulse 2 to 20, exactly what the newest save_vote_campaign_draft accepts.
+// One stated option cap per campaign kind, shared by the web editor, the phone
+// draft card and the database. A ballot lists 2 to 100 options and a pulse 2 to
+// 20, exactly what the newest save_vote_campaign_draft accepts.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {

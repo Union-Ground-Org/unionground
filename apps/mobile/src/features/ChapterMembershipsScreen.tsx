@@ -637,7 +637,7 @@ export function ChapterMembershipsScreen() {
       </Card>
       <Card>
         <Heading level={3}>{copy.memberLabel}</Heading>
-        {/* UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+        {/* (#12816,
             ios-admin-239, ios-admin-021): the card was a heading over two
             disabled buttons. It now says what to do first, both buttons give
             that reason, and Revoke takes the destructive style (the filled
