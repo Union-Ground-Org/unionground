@@ -1,4 +1,3 @@
-// PERF-UNIONGROUND-STAFF-DESK-READS-AGAIN-ON-A-MOVE-TO-OR-FROM-A-NARROW-PAGE-20261125 (#10029).
 // CPU profiles of the demo role switch (Nov 25, 2026, S7b) put most of its
 // 1.8 to 2.7 s main-thread block in building a new Intl.DateTimeFormat for
 // every event: dateTimeFormatCore and easternDay per label, and easternDay

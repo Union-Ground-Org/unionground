@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-NATIVE-SETTINGS-PILL-OVERFLOWS-AT-LARGEST-TEXT-20261213 (#14315): at iOS's largest text size the
-// Settings choice "Me and Admins, in the member directory" ran past its rounded outline. The shared
-// Button kept the 999 pill corner on a label many lines tall, so React Native drew it as half the button's
-// width, a circle whose curve cut through the words, and the long word broke mid-word. This mounts the real
-// card, HomeAccountButton and Button. React Native's layout is modelled: each button's row gives its label the
-// inner width of a full-width button on a 390-point phone (the screen and card gutters, then the button's own
-// padding), less the check and the row gap when a check sits beside the label and the label may shrink (Yoga's
-// default flexShrink of 0 lays a label out at the whole inner width, past its icon). Letters take the app's own
-// generous upper bound for a Public Sans letter (wordFit.ts), at the largest system text size each platform
-// offers. It is a JS proof of what the app asks the platform to draw, not a device rendering.
+// At iOS's largest text size the Settings choice "Me and Admins, in the member
+// directory" ran past its rounded outline. The shared Button kept the 999 pill
+// corner on a label many lines tall, so React Native drew it as half the
+// button's width, a circle whose curve cut through the words, and the long word
+// broke mid-word. This mounts the real card, HomeAccountButton and Button.
+// React Native's layout is modelled: each button's row gives its label the
+// inner width of a full-width button on a 390-point phone (the screen and card
+// gutters, then the button's own padding), less the check and the row gap when
+// a check sits beside the label and the label may shrink (Yoga's default
+// flexShrink of 0 lays a label out at the whole inner width, past its icon).
+// Letters take the app's own generous upper bound for a Public Sans letter
+// (wordFit.ts), at the largest system text size each platform offers. It is a
+// JS proof of what the app asks the platform to draw, not a device rendering.
 import { Children, createElement as h, useContext, useEffect, useRef, type Context, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubSessionWriter } from '../testing/stubSessionWriter';

@@ -1761,7 +1761,6 @@ describe("failed sign-in inbox is bounded and leads with open reports", () => {
   });
 });
 
-// UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529):
 // Feature switches & limits must not print raw snake_case option keys, HTTP
 // status codes, or unlocalized English database text to administrators.
 describe("Feature switches & limits uses plain English and Spanish labels (#9529)", () => {
@@ -1955,7 +1954,7 @@ describe("setting rows keep their content whole", () => {
   });
 });
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U01-32): the
+// (#12834, U01-32): the
 // page showed a disabled Save on every one of its settings rows (188 in the
 // audit). A row's Save now shows only once that row has a change, and goes
 // again once the saved value is read back; focus that was on it lands on the

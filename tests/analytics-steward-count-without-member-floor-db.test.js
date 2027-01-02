@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-ANALYTICS-STEWARD-COUNT-HELD-BEHIND-MEMBER-FLOOR-20261125 (#10095)
+// (#10095)
 //
 // Steward analytics withheld "Stewards" and "Open per steward" everywhere:
 // public.get_organization_analytics_snapshot published a chapter's steward

@@ -1,4 +1,3 @@
-// BUG-UNIONGROUND-CHANNEL-POSTING-RULES-ARE-SAVED-BUT-NOT-ENFORCED-20261224
 // (#15863): the Channels tab offered Members, Staff only and Read only, a pause
 // between posts and approval. The page said "Posting controls updated.", and
 // members could still post, because nothing that posts read the choice. A

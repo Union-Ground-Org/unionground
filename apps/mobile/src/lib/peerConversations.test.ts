@@ -346,7 +346,7 @@ describe('messages without a time', () => {
   });
 });
 
-// #13650 REQ-UNIONGROUND-PRIVATE-CHATS-READ-STATE-20261209: a private chat
+// A private chat
 // keeps the reader's own read state. The server counts the other person's
 // unread messages; the viewer's own messages never say whether they were read.
 describe('private chat read state', () => {

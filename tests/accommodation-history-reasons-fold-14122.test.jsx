@@ -1,4 +1,3 @@
-// REQ-UNIONGROUND-ACCOMMODATION-EARLIER-STATUS-REASONS-IN-WORDS-20261211
 // (#14122; standards 4.1 Member support): in an accommodation request's History
 // fold, each earlier change's reason reads in words, opened through the
 // protected reveal path when the fold opens. While it opens the row says so; a

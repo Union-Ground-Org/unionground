@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 
-// Record #13528 area 15 (UX-UNIONGROUND-BUTTON-SYSTEM-B-ROLLOUT-20261209):
+// Record #13528 area 15:
 // member Home's three quick actions, the Full case button on each open case
 // card and the coordinator tools' view switcher become button system B in Fern
 // with 10px corners, a 1.5px green edge and white secondaries; the primary keeps its

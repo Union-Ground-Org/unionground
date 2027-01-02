@@ -2,11 +2,11 @@ import { CHECKIN_TOKEN_ALPHABET } from '../../../../src/lib/checkinQr.js';
 import { messageClock } from './messageTimes';
 import type { NativeLanguage } from './nativeUiCopy';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the member's
-// event check-in QR holds the server's seven-character token and nothing else
-// (the website draws it in src/lib/checkinQr.js from the same alphabet), so
-// the phone camera and the typed field read the same code the website reads.
-// The alphabet is the website's own constant, imported rather than repeated.
+// The member's event check-in QR holds the server's seven-character token and
+// nothing else (the website draws it in src/lib/checkinQr.js from the same
+// alphabet), so the phone camera and the typed field read the same code the
+// website reads. The alphabet is the website's own constant, imported rather
+// than repeated.
 export { CHECKIN_TOKEN_ALPHABET };
 export const CHECKIN_TOKEN_LENGTH = 7;
 const TOKEN_PATTERN = new RegExp(`^[${CHECKIN_TOKEN_ALPHABET}]{${CHECKIN_TOKEN_LENGTH}}$`, 'u');

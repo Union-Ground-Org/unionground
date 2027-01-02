@@ -761,9 +761,9 @@ describe("cron health mirror covers every scheduled production job", () => {
   });
 });
 
-// OPS-UNIONGROUND-CRON-MIRROR-TRANSITION-EVIDENCE-20261216 (#14420): the cursor
-// history is proved live by tests/cron-job-health-sync-db.test.js; these pins
-// keep the reviewed shape of the migration, its rollback and its contract.
+// The cursor history is proved live by tests/cron-job-health-sync-db.test.js;
+// these pins keep the reviewed shape of the migration, its rollback and its
+// contract.
 describe("cron mirror cursor history migration", () => {
   const historyName = "20261218173000_cron_mirror_cursor_history.sql";
   const historySql = readFileSync(new URL(`../supabase/migrations/${historyName}`, import.meta.url), "utf8");

@@ -3,7 +3,6 @@ import type { MessageInboxItem } from './messageInbox';
 import { isChannelPostUnread } from './messagingShared';
 import type { MemberConversation } from '../models/member';
 
-// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209
 // (#13571, "C. Sections to start, with Newest first as a switch"). The three
 // workflows (To-do inbox; People, Spaces, Work; Workstream Threads), their
 // first-visit sheet and the Account setting are retired. Messages opens in
@@ -18,8 +17,7 @@ export function normalizeMessageLayout(value: string | null | undefined): Messag
   return messageLayoutKeys.includes(value as MessageLayout) ? value as MessageLayout : messageLayoutDefault;
 }
 
-// REQ-UNIONGROUND-MESSAGES-LAYOUT-IN-DISPLAY-SHEET-20261209 (#13639): the
-// layout is chosen only in the shared Display sheet (standards 3.5, W7 and
+// The layout is chosen only in the shared Display sheet (standards 3.5, W7 and
 // W9), opened from the Display button beside the Messages title. Messages has
 // one grouping and one order of its own, no done items and no row details to
 // choose, so the sheet shows only View (one choice is not drawn, W1).

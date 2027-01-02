@@ -323,9 +323,8 @@ describe('native feature guide', () => {
     expect(mocks.store.size).toBe(0);
   });
 
-  // BUG-UNIONGROUND-NATIVE-FEATURE-GUIDE-MARKS-AND-PULSE-20261102: native
-  // tabs stay mounted, so two guides are live at once. Each used to write its
-  // own copy back, and the second Got it dropped the first.
+  // Native tabs stay mounted, so two guides are live at once. Each used to
+  // write its own copy back, and the second Got it dropped the first.
   it('keeps both guides\' marks when two mounted guides mark in turn', async () => {
     await mount('events', 'home');
     await settle();
@@ -486,7 +485,7 @@ describe.each([
   });
 });
 
-// BUG-UNIONGROUND-PHONE-STAFF-GUIDES-FAILED-READ-LOOKS-EMPTY-20261125 (#9957,
+// (#9957,
 // carved from #9465): a failed staff guide read dropped the card, exactly as a
 // person with no guides sees, so a steward could not tell the read had failed.
 // The card keeps its own heading (the phone's guide lines, guideText).

@@ -9,12 +9,11 @@ import { spacing } from '../theme/tokens';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 import type * as LivedInService from '../services/livedIn';
 
-// UX-UNIONGROUND-PHONE-CHECKIN-STATION-GATE-FOLLOWUPS-20261220 (#15017): the
-// events desk rendered for each role the server admits to check people in
-// (private.event_checkin_staff: Steward, Advisor, Admin of the event's
-// chapter) shows Check in, Scan and Start station, and a station
-// left on past the check-in window stays covering the desk, says check-in
-// has closed and still asks before leaving.
+// The events desk rendered for each role the server admits to check people in
+// (private.event_checkin_staff: Steward, Advisor, Admin of the event's chapter)
+// shows Check in, Scan and Start station, and a station left on past the
+// check-in window stays covering the desk, says check-in has closed and still
+// asks before leaving.
 
 const backend = vi.hoisted(() => ({
   language: 'en' as 'en' | 'es',

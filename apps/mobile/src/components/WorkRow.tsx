@@ -18,10 +18,10 @@ import { typeface } from '../theme/typeface';
 // status word, a due date, an arrow). Each screen keeps its own pressable parts
 // and its own spoken names; nothing in here is read on its own.
 
-// UX-UNIONGROUND-PHONE-SECTION-TABS-BREAK-WORDS-20261223 (#15602): from this
-// text size up, a row that wraps gives its words at least three quarters of
-// its width, and an end too wide to stand beside them takes the line below.
-// My work has wrapped its rows from the same size since ledger 1494.
+// From this text size up, a row that wraps gives its words at least three
+// quarters of its width, and an end too wide to stand beside them takes the
+// line below. My work has wrapped its rows from the same size since ledger
+// 1494.
 export const WORK_ROW_LARGE_TEXT = 1.35;
 
 // A 24 pt mark grows with the text as far as its 48 pt lead leaves an edge

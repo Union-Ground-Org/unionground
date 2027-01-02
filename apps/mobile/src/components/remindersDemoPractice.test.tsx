@@ -13,11 +13,10 @@ import { useSharedDemoVisit } from '../state/useSharedDemoVisit';
 import { harnessApp } from '../testing/retainedDraftHarness';
 import { Dimensions, getExposed, press, render, setPlatform, View, Text, Pressable, type Rendered } from '../testing/reactNativeStandIn';
 
-// BUG-UNIONGROUND-PHONE-DEMO-REMINDER-ACTIONS-SAVED-ON-SHARED-ACCOUNT-20261125
 // (Refs #10151): every phone demo visitor signs in as the same shared persona,
-// so Complete, Cancel and Snooze on Reminders were real writes the next
-// visitor inherited. A demo visit now keeps them in visit state, as the rights
-// and event marks do (#10141, #10156); outside the demo they still save.
+// so Complete, Cancel and Snooze on Reminders were real writes the next visitor
+// inherited. A demo visit now keeps them in visit state, as the rights and
+// event marks do (#10141, #10156); outside the demo they still save.
 const VisitContext = createContext<ReturnType<typeof useSharedDemoVisit>>(null);
 const port = vi.hoisted(() => ({
   language: 'en' as 'en' | 'es', sampleHat: null as HatKey | null, userID: 'member-a',

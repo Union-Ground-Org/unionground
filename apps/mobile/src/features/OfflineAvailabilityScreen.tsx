@@ -149,13 +149,12 @@ function PublicDownloads({ readOnly }: { readOnly: boolean }) {
       : !library?.enabled ? t('Turn on Save guides on this phone to download a guide.')
         : policy.signals.connected === false ? t('Connect to the internet to download a guide.')
           : undefined;
-  // UX-UNIONGROUND-AUDIT-SIGNEDOUT-APP-OFFLINE-GUIDES-SCREEN-20261207 (#12776):
-  // the screen keeps one name (the sign-in link, the title and the Account
-  // card all say Saved guides and notes) and this part is its Guides. The
-  // switch (SwitchControl, a 48pt target around the native drawing, #12839)
-  // sits on its label's line, an empty store says so in words, and each guide
-  // is one row with a trailing download icon instead of a card with a
-  // full-width button.
+  // The screen keeps one name (the sign-in link, the title and the Account card
+  // all say Saved guides and notes) and this part is its Guides. The switch
+  // (SwitchControl, a 48pt target around the native drawing, #12839) sits on
+  // its label's line, an empty store says so in words, and each guide is one
+  // row with a trailing download icon instead of a card with a full-width
+  // button.
   return <>
     <Card>
       <Heading level={3} fitWords>{t('Guides')}</Heading>
@@ -183,7 +182,7 @@ function PublicDownloads({ readOnly }: { readOnly: boolean }) {
       </> : null}
       {error ? <Notice>{t(error)}</Notice> : null}
       {busy ? <Body fitWords>{t(busy === 'settings' ? 'Updating…' : busy === 'clear' ? 'Clearing…' : 'Downloading…')}</Body> : null}
-      {/* UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+      {/* (#12816,
           ios-member-216): Clear downloads shows only when a guide is saved,
           and a disabled Download button says why instead of doing nothing. */}
       {visibleDownloads.length ? <Button fitWords label={t('Clear downloads')} variant="secondary" disabled={readOnly || Boolean(busy)}

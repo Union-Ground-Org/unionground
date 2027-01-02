@@ -66,9 +66,8 @@ function randomBytes(count: number): Uint8Array {
   return crypto.getRandomBytes(count);
 }
 
-// BUG-UNIONGROUND-NATIVE-OFFICERS-CANNOT-INVITE-SCHEDULE-OR-DRAFT-ON-THE-PHONE-20261118
-// The Events desk's "Schedule a meeting" form. The same RPC creates a
-// single chapter meeting or a series and onScheduled reloads the desk.
+// The Events desk's "Schedule a meeting" form. The same RPC creates a single
+// chapter meeting or a series and onScheduled reloads the desk.
 export function ScheduleMeetingCard({ onScheduled, freshAccess = true, accessRetired = false, resumeItemID = 'new', startOpen = false, embedded = false, onDismiss }: {
   onScheduled: () => void | boolean | Promise<void | boolean>; freshAccess?: boolean; accessRetired?: boolean; resumeItemID?: string;
   startOpen?: boolean; embedded?: boolean; onDismiss?: () => void;

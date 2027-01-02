@@ -1,8 +1,8 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TELL-LEADERS-WHEN-A-MEMBER-DELETES-THEIR-ACCOUNT-20261224
 // (#15744): on a disposable migrated database, a member who deletes their own
-// account is named once to their Steward and to the leaders of their chapter who
-// could see them, in the transaction of the deletion, and to nobody else; after
+// account is named once to their Steward and to the leaders of their chapter
+// who could see them, in the transaction of the deletion, and to nobody else;
+// after
 // 30 days the notice no longer has the name.
 //
 // Every fixture is fictional and lives inside one transaction per test that is

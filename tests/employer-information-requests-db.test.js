@@ -1,7 +1,7 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-EMPLOYER-INFORMATION-REQUESTS-20261218 (#14674), slice 1:
-// information requests to the employer, their case scope, the desk list of
-// due requests and the staff deadline notice that reminds before the due day.
+// Slice 1: information requests to the employer, their case scope, the desk
+// list of due requests and the staff deadline notice that reminds before the
+// due day.
 //
 // The offline half pins the migration. The live half runs each case in its
 // own rolled-back transaction on the owned disposable stack.

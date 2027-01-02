@@ -540,7 +540,7 @@ describe("administrative evidence panel", () => {
     expect(container.textContent).not.toMatch(/1397c8ca|153e2c66|Unrelated title|riverbend-ventilation-2026/);
   });
 
-  // BUG-UNIONGROUND-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U01-121): the
+  // (#12777, U01-121): the
   // desk names only its first 25 listed targets, so most history rows said "Member
   // name unavailable". The server's targetName names any authorized target.
   it.each([

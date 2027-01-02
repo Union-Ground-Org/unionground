@@ -1,7 +1,6 @@
-// BUG-UNIONGROUND-CASE-THAT-NOBODY-CAN-OPEN-20261224: on the Admin's Home, the
-// chapters whose setup leaves nobody who can open a member's case. About the
-// setup only; it never says whether a case exists. It cannot be dismissed and
-// goes away when the gap is closed.
+// On the Admin's Home, the chapters whose setup leaves nobody who can open a
+// member's case. About the setup only; it never says whether a case exists. It
+// cannot be dismissed and goes away when the gap is closed.
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 

@@ -68,8 +68,7 @@ export type InvitationDesk = {
   items: ChapterInvitation[];
 };
 
-// BUG-UNIONGROUND-PRESIDENT-INVITATIONS-LIST-ADVISED-CHAPTERS-20261221 (#15250):
-// since 20261218279000 the read also lists what the caller reaches as an
+// Since 20261218279000 the read also lists what the caller reaches as an
 // Advisor, including Steward, Grievance coordinator and Advisor invitations in
 // a chapter they preside over without administering it. This screen is the
 // Admin's and the President's: an administered chapter keeps every row; any

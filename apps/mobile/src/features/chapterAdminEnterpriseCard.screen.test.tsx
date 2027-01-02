@@ -5,11 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exposedNames, getExposed, render, type Rendered } from '../testing/reactNativeStandIn';
 import palette from '../theme/palette.json';
 
-// REQ-UNIONGROUND-NATIVE-CHAPTER-ADMIN-NAMES-SINGLE-SIGN-ON-AFTER-RELEASE-20261113
 // (#8611): the Chapter admin Enterprise controls card names single sign-on
-// again once the sign-in options read says it is released, and names
-// directory sync (SCIM) alone while it is held, while the read is out, after
-// it fails and for a read taken under another session. The card is the real
+// again once the sign-in options read says it is released, and names directory
+// sync (SCIM) alone while it is held, while the read is out, after it fails and
+// for a read taken under another session. The card is the real
 // ChapterAdminScreen and the read is the real useSsoReleased. Signed out and
 // preview never reach this screen; services/ssoRelease.test.tsx covers them.
 const port = vi.hoisted(() => ({
@@ -250,8 +249,7 @@ describe('the Workspace admin Enterprise controls card', () => {
     expect(card.textContent).not.toMatch(/\bSSO\b|single[\s-]*sign/i);
   });
 
-  // REQ-UNIONGROUND-HOLD-DIRECTORY-SYNC-WITH-SINGLE-SIGN-ON-20261117 (#9037):
-  // directory sync is held with single sign-on and is named only once its own
+  // Directory sync is held with single sign-on and is named only once its own
   // control read says it is released.
   it('names neither feature while both are held', async () => {
     port.signInOptions.mockResolvedValue(answer(false));

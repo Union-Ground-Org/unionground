@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531): the roster
-// officer on the website. Held means invisible: nothing renders or is offered
-// while the switch is off. Administrators name and remove one (removal asks
-// first, destructive); the officer sends roster invitations into their one
-// chapter with the sender's limits. English and Spanish.
+// The roster officer on the website. Held means invisible: nothing renders or
+// is offered while the switch is off. Administrators name and remove one
+// (removal asks first, destructive); the officer sends roster invitations into
+// their one chapter with the sender's limits. English and Spanish.
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";

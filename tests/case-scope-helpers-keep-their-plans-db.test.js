@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-COORDINATOR-DESK-SERVER-READS-TAKE-FOUR-SECONDS-20261125 (#10112), slice 2.
+// Slice 2.
 //
 // The migration runs eight SQL-language SECURITY DEFINER access helpers on the
 // per-case scope chain from PL/pgSQL, so their plans are kept for the session

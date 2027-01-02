@@ -86,7 +86,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('the Campaigns list close t
   });
 });
 
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, tooling ledger
+// Tooling ledger
 // 1069 (#12423): the list names each campaign through the
 // shared rule; a Spanish title of only spaces shows the English one.
 describe('the Campaigns list titles in the reader\'s language', () => {

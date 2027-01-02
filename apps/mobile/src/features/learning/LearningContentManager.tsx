@@ -1,12 +1,11 @@
 import { isDemoPractice } from '../../lib/demoPracticeAnswer';
-// REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: the bounded native editor for
-// governed quotes and mini-lessons. It opens inside Know your rights for an
-// account the server says manages the selected scope, and offers only that
-// scope's switches, selection and content. Saving always returns an item to
-// draft; publishing and scheduling need a reviewed locale, reuse rights and
-// review notes and, for attributed or factual items, a source; every change is
-// revisioned and its history is paged forty at a time. There is no generated
-// drafting: every word is typed or pasted by the editor.
+// The bounded native editor for governed quotes and mini-lessons. It opens
+// inside Know your rights for an account the server says manages the selected
+// scope, and offers only that scope's switches, selection and content. Saving
+// always returns an item to draft; publishing and scheduling need a reviewed
+// locale, reuse rights and review notes and, for attributed or factual items, a
+// source; every change is revisioned and its history is paged forty at a time.
+// There is no generated drafting: every word is typed or pasted by the editor.
 
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation } from 'expo-router';

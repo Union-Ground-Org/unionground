@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884), area 2: the
-// feature guides card lists its guides as plain rows with a line between them
-// (standards 2.12), not as bordered cards inside the card (ios-coordinator-057,
-// android-vp-118 and four more). Read from what the card actually renders.
+// Area 2: the feature guides card lists its guides as plain rows with a line
+// between them (standards 2.12), not as bordered cards inside the card
+// (ios-coordinator-057, android-vp-118 and four more). Read from what the card
+// actually renders.
 import { act, createElement as h, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

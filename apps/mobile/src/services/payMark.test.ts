@@ -19,7 +19,7 @@ const elsewhere: PayMarkOwner = { ...owner, organizationID: 'org-2' };
 const A1 = { grade: 'A', stepNumber: 1 };
 const B2 = { grade: 'B', stepNumber: 2 };
 
-describe('REQ-UNIONGROUND-PAY-SCALE-MARK-MY-STEP-20261224 marks on this phone', () => {
+describe('pay scale marks on this phone', () => {
   beforeEach(() => { values.clear(); vi.clearAllMocks(); });
 
   it('keeps one mark for each organization under the account, and removes the value with the last one', async () => {

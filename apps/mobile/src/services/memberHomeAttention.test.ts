@@ -112,7 +112,6 @@ describe('native inputs for what matters now', () => {
     expect(backend.calls.some((call) => call.table === 'member_event_rsvps')).toBe(false);
   });
 
-  // BUG-UNIONGROUND-PULSE-THIS-WEEK-CAUGHT-UP-WITH-OPEN-ITEMS-20261103.
   it("reads the worker's surveys on the captured session and fails loudly", async () => {
     const rpc = vi.fn(async () => ({ data: { surveys: [{ id: 's1', title: 'Seasonal check-in', closesAt: null, session: { id: 'x', status: 'submitted' } }] }, error: null }));
     backend.create.mockReturnValue({ rpc });

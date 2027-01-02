@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PRESIDENT-TRENDS-CHAPTER-HISTORY-PHONE-RESOURCES-20261218
 // (#14680, part b): the phone President desk's cases, votes and members by
-// period. While the database has no get_vp_desk_trends the screen shows
-// nothing new: no message and no Try again. Any other failure says so.
+// period. While the database has no get_vp_desk_trends the screen shows nothing
+// new: no message and no Try again. Any other failure says so.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

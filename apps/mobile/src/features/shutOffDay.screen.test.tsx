@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-HELD-RIGHTS-AND-PAY-FEATURES-FIXES-BEFORE-RELEASE-20261223
 // (#15633): the shut-off and legal-threat form took today for the day it
 // happened, and sent it when nobody had chosen a day. It asks for the day now,
 // as the website does, and case and report carry exactly that day or nothing

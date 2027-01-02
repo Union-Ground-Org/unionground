@@ -3,8 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('./supabase', () => ({ getSupabaseClient: () => null }));
 const { addTaskComment, loadTaskScreen, taskChecklist, toggleTaskChecklistItem, TASK_COMMENT_LIMIT, TASK_COMMENT_MAX, TASK_PEOPLE_DEADLINE_MS } = await import('./taskScreen');
 
-// REQ-UNIONGROUND-PHONE-TASK-SCREEN-FIELDS-AS-ROWS-20261209 (#13580): the task
-// screen's reads and writes, against a stand-in client.
+// The task screen's reads and writes, against a stand-in client.
 type Result = { data: unknown; error: unknown };
 function query(result: Result) {
   const chain: Record<string, unknown> = {};

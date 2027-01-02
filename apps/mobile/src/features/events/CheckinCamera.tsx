@@ -10,11 +10,10 @@ import { typography } from '../../theme/tokens';
 import { useNativeUi } from '../../lib/useNativeUi';
 import { takeCameraAsk } from './checkinSurface';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the camera
-// window shared by the events desk's Scan and the check-in station. It mounts
-// only after someone presses Scan or starts a station, so the phone asks for
-// the camera then and never before; the reason is shown here in the app's
-// language as well as in the system prompt (app.config.ts, ios locales).
+// The camera window shared by the events desk's Scan and the check-in station.
+// It mounts only after someone presses Scan or starts a station, so the phone
+// asks for the camera then and never before; the reason is shown here in the
+// app's language as well as in the system prompt (app.config.ts, ios locales).
 // A refused or missing camera says so, and the typed field beside it keeps
 // working. Codes are read on the phone: nothing the camera sees is stored or
 // sent except a whole seven-character check-in code.

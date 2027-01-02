@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONES-KEEP-A-CASE-ON-SCREEN-AFTER-ACCESS-IS-LOST-20261230: the
-// real case page, its loader, its clients and the cards that save, over a network
-// that is a stand-in. When the server answers that the person may not open the
-// case, page, top bar, tools and speech leave it together: after any refused save,
-// after a refresh and on return to the page. Only the case row says so. Without an
-// answer the case stays and the page says that it could not check.
+// The real case page, its loader, its clients and the cards that save, over a
+// network that is a stand-in. When the server answers that the person may not
+// open the case, page, top bar, tools and speech leave it together: after any
+// refused save, after a refresh and on return to the page. Only the case row
+// says so. Without an answer the case stays and the page says that it could not
+// check.
 import { act, createElement as h, Profiler, useEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nativeUiText, type NativeLanguage } from '../lib/nativeUiCopy';

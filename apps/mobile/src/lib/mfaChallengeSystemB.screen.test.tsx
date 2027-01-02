@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-PHONE-AUTHENTICATOR-CODE-SCREEN-OLD-BUTTONS-20261223
-// (#15615): the code screen kept the old round mint buttons between two
-// screens that draw button system B (standards 2.17). Mounts the screen with
-// the real shared Button and reads what each one hands to its pressable
-// surface, in both languages; what the buttons do is unchanged.
+// (#15615): the code screen kept the old round mint buttons between two screens
+// that draw button system B (standards 2.17). Mounts the screen with the real
+// shared Button and reads what each one hands to its pressable surface, in both
+// languages; what the buttons do is unchanged.
 import { act, createElement as h, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessibilityInfo, getExposed, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';

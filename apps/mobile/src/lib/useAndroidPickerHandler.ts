@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
-// BUG-UNIONGROUND-ANDROID-TIME-PICKER-RESETS-WHILE-OPEN-20261223: on Android
+// On Android
 // @react-native-community/datetimepicker sets an open dialog back to its `value`
 // each time it receives another `onChange`. Every refresh of a screen passed a
 // new one, so a clock turned to 2:22 PM went back to 10:22 PM and OK saved that.

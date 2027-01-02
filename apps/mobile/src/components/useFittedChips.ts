@@ -4,14 +4,12 @@ import type { LayoutChangeEvent, ViewStyle } from 'react-native';
 import { useTextScale } from '../lib/textScale';
 import { fittedChipGrid } from '../lib/wordFit';
 
-// UX-UNIONGROUND-PHONE-PULSE-FILTER-CHIP-SPLITS-CHAPTER-20261223 (#15614): a
-// row of filter chips that keeps its words whole at every text size. Three to
-// a row go to two where larger text would break a word between letters
-// ("Chapte / r"); a word still too wide then sets one smaller size for the
-// whole set (src/lib/wordFit.ts). `even` is the set's even grid
-// (evenChipColumns); a set without one keeps its free wrap and fits its words
-// to a chip as wide as the row. `padding` is a chip's own
-// on each side, its edge included.
+// A row of filter chips that keeps its words whole at every text size. Three to
+// a row go to two where larger text would break a word between letters ("Chapte
+// / r"); a word still too wide then sets one smaller size for the whole set
+// (src/lib/wordFit.ts). `even` is the set's even grid (evenChipColumns); a set
+// without one keeps its free wrap and fits its words to a chip as wide as the
+// row. `padding` is a chip's own on each side, its edge included.
 export function useFittedChips(labels: readonly string[], even: number | null, { gap, padding, fontSize, lineHeight }: {
   gap: number; padding: number; fontSize: number; lineHeight?: number;
 }) {

@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-BALLOTS-ALLOW-ONE-CHOICE-PER-VOTER-20261122 (#9504): a ballot
-// can let each voter choose up to its max_selections options. The vote dialog
-// says the limit before it is reached, holds back a choice past it, and sends
-// every choice in one final vote; one-choice ballots keep the radio and the
-// single-choice call.
+// A ballot can let each voter choose up to its max_selections options. The vote
+// dialog says the limit before it is reached, holds back a choice past it, and
+// sends every choice in one final vote; one-choice ballots keep the radio and
+// the single-choice call.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChoiceDialog } from "../src/components/Dialogs.jsx";

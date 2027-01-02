@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), Coordinator
-// pages. Measured in the preview at 1440 wide (Coordinator hat):
+// Coordinator pages. Measured in the preview at 1440 wide (Coordinator hat):
 // - U10-45: the filters were six selects of six widths with Clear filters on
 //   a line of its own; they are now one even grid (190px each in Fern) with
 //   Clear filters as a text link at the end of the row.

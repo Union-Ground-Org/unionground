@@ -1419,7 +1419,7 @@ describe('transactional primitive (P1-5, b04a roll-up)', () => {
     // synchronously; the live ballot is the write that exercises it.
     expect(feature).toContain('const cast = useTransactionalAction(onCast);');
     // Votes are final: the press opens a confirmation, and only its confirm
-    // button runs the write (REQ-UNIONGROUND-LOVABLE-AUDIT-NATIVE-FIXES-BALLOT-FIRST-20261103).
+    // button runs the write.
     // #13874 area 13: the blocked vote now also says what enables it.
     expect(feature).toContain("<TransactionalButton label={t('Cast final vote')} action={confirmCast} disabled={otherBusy || disabled || !choice}");
     expect(feature).toContain("!choice ? t('Choose an option to cast your vote.') : undefined} />");

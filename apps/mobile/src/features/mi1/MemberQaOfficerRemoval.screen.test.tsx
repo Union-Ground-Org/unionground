@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-MEMBER-QUESTIONS-OFFICER-REMOVAL-WITH-A-REASON-20261210
 // (#13844, the phone part): an officer removes a question or a reply with a
 // written reason; Confirm removal waits for a reason the server accepts and
 // says why; a refused removal keeps the reason. The author reads, in place of

@@ -27,8 +27,7 @@ describe("admin invitation client", () => {
     expect(invitationErrorKey(failure)).toBe("admin.emailDomainBlocked");
   });
 
-  // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531): a
-  // roster officer's row names the office, so the server sends it for them.
+  // A roster officer's row names the office, so the server sends it for them.
   it("names the roster office on a roster officer's row only", async () => {
     const fetchMock = vi.fn(async () => response({ accepted: true }, 202));
     vi.stubGlobal("fetch", fetchMock);
@@ -41,7 +40,6 @@ describe("admin invitation client", () => {
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).not.toHaveProperty("office");
   });
 
-  // REQ-UNIONGROUND-MEMBER-SENT-INVITATIONS-20261111 (#8171).
   it("sends a member's own invitation with no chapter, role or other field, and keeps the limit's time", async () => {
     const fetchMock = vi.fn(async () => response({ accepted: true }, 202));
     vi.stubGlobal("fetch", fetchMock);

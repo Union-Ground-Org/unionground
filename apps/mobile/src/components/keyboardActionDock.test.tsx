@@ -2,12 +2,11 @@
 import { act, createElement as h, type PropsWithChildren, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// UX-UNIONGROUND-NATIVE-LARGEST-TEXT-SHORT-IPHONE-ACTION-STAYS-UNDER-KEYBOARD-20261130:
-// the real ScreenKeyboardReveal, keyboard reveal hook and keyboard action dock
-// against a fake keyboard, scroll view and measured frames. At the largest
-// text size on compact windows a block whose actions cannot clear the
-// keyboard docks them on the keyboard's top edge, and the page keeps the
-// field's last rows in view above that row (#11092).
+// The real ScreenKeyboardReveal, keyboard reveal hook and keyboard action dock
+// against a fake keyboard, scroll view and measured frames. At the largest text
+// size on compact windows a block whose actions cannot clear the keyboard docks
+// them on the keyboard's top edge, and the page keeps the field's last rows in
+// view above that row (#11092).
 
 type ShowEvent = { endCoordinates: { screenY: number; height: number } };
 type Frame = { top: number; height: number };

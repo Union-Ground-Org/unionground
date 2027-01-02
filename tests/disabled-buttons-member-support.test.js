@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U10-87,
+// (#12834, U10-87,
 // U10-91): Member support's steward alerts stretched Resolve alert across
 // the card (the card is a grid), a full-width pale bar that read as
 // disabled. jsdom has no layout, so the rule and the markup are pinned.

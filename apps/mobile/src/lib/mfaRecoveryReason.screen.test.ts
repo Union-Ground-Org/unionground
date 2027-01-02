@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-BLOCKED-BUTTON-GIVES-NO-REASON-SIGN-IN-AND-ACCOUNT-20261122
 // (#9458, the phone twin of W1-2, from the record's Nov 22 comment): on the
 // phone's two-step challenge, "Recover account" stayed grey until the hidden
 // 18 to 32 character rule passed, and the box stripped characters with no

@@ -92,7 +92,6 @@ describe('Batch C role Work (part 2)', () => {
   });
 
   it('opens live Work on the staff desks, with quick capture and the guides after the work', () => {
-    // UX-UNIONGROUND-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108.
     const work = readFileSync(new URL('../features/WorkScreen.tsx', import.meta.url), 'utf8');
     const live = work.slice(work.indexOf('const headerRow = ('), work.indexOf('\nconst styles = StyleSheet.create'));
     const at = (marker: string) => {

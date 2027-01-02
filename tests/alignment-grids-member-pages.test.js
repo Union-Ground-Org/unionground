@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 10, the
-// last: Member pages. Measured in the preview at 1440 wide (Fern, Member,
-// unless named; card, cases, pay tables, access history and Be heard's limit
-// caption with their real markup and stylesheets where the fixture had no data):
+// Area 10, the last: Member pages. Measured in the preview at 1440 wide (Fern,
+// Member, unless named; card, cases, pay tables, access history and Be heard's
+// limit caption with their real markup and stylesheets where the fixture had no
+// data):
 // - Home (U09-115): the four stat numbers at 1006-1056 (Points was 47px
 //   higher). U09-124 ("This week's actions" in view beside the long right
 //   column) went with that column: since #13394 Home is one ordered list of

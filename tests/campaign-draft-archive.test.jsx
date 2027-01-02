@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411), line
-// "Ballot and Pulse campaign drafts": staff archive a never-published draft
-// instead of deleting it, find it under Archived drafts, and restore it as a
-// draft. Restoring publishes and sends nothing.
+// Line "Ballot and Pulse campaign drafts": staff archive a never-published
+// draft instead of deleting it, find it under Archived drafts, and restore it
+// as a draft. Restoring publishes and sends nothing.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArchivedCampaignDrafts } from "../src/features/elections/ArchivedCampaignDrafts.jsx";

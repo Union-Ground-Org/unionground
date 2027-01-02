@@ -258,9 +258,9 @@ describe("CaseworkOperationsPanel records the write before the panel refresh", (
   });
 });
 
-// BUG-UNIONGROUND-WEB-CASE-GRANT-ACCESS-ALWAYS-FAILS-20261003: the grant row's
-// reason is required (8 to 500 characters), so the form asks for it and sends
-// it, and the database's refusal of a short reason reads as catalogue copy.
+// The grant row's reason is required (8 to 500 characters), so the form asks
+// for it and sends it, and the database's refusal of a short reason reads as
+// catalogue copy.
 describe("CaseworkOperationsPanel explicit access grant", () => {
   function restrictedApi(overrides = {}) {
     const api = operationApi({
@@ -360,9 +360,8 @@ describe("CaseworkOperationsPanel explicit access grant", () => {
   });
 });
 
-// BUG-UNIONGROUND-WEB-CASE-RESTRICT-LOCKS-OUT-COORDINATOR-20261003: the
-// database refuses a restriction that would remove the restricting person's own
-// access; the panel says so in catalogue copy instead of database text.
+// The database refuses a restriction that would remove the restricting person's
+// own access; the panel says so in catalogue copy instead of database text.
 describe("CaseworkOperationsPanel restriction self-lockout refusal", () => {
   it.each([
     ["en", "Restrict access to this issue", "Restrict issue", "Restricting this issue would remove your own access to it, so it was not restricted. Ask the issue's campaign lead, or an organization Admin, to restrict it."],

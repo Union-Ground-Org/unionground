@@ -1,7 +1,7 @@
 import { parseDatabaseTimestamp } from './evidenceTimestamp';
 import { mobileRegionalFormatter, type OrganizationRegionalFormats } from './organizationRegionalFormats';
 
-// #12829 (UX-UNIONGROUND-AUDIT-APPS-LIST-NEEDS-GROUPING-20261207): the
+// #12829: the
 // appointment list has a stated order. Upcoming runs soonest first, so the
 // next meeting is the first card (ios-steward-019); Past & closed runs newest
 // first under one header per month, in the group's time zone the cards print

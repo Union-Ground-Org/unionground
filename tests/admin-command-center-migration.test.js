@@ -19,10 +19,8 @@ describe("UB-DESK-03 admin command center migration", () => {
     expect(live).toContain("'organizer', cc.organizer_count");
     // REQ-UG-SCOPED-ROLES-AND-OFFICER-ACCESS-20261030 (#6560)
     // re-emitted it so the creator joins the chapter it creates.
-    // BUG-UNIONGROUND-ADMIN-IN-NO-CHAPTER-CANNOT-OPEN-ORG-STRUCTURE-OR-ADD-CHAPTER-20261123
     // (#9687) re-emitted the structure, the chapter writes and the directory so
     // an organization Admin with no profile chapter is admitted, and
-    // BUG-UNIONGROUND-UNIT-AND-CHAPTER-NAMES-ACCEPT-DIRECTION-CONTROLS-AND-BLANK-NAMES-20261213
     // (#14279) re-emitted the chapter writes with the organization-name rule.
     expect(latestFnBody("create_admin_chapter")).toBe(
       definedIn("task_history_and_service_updates_part1.sql", "create_admin_chapter"),
@@ -31,10 +29,10 @@ describe("UB-DESK-03 admin command center migration", () => {
     // the directory with the located membership's display title, and
     // REQ-UG-PROFILE-WORKPLACE-JOB-PHONE-AND-PRONOUNS-20261006 with the
     // profile details a member shared with administrators;
-    // REQ-UNIONGROUND-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030 admits chapter
+    // A later change admits chapter
     // Presidents and Secretary-Treasurers through their office;
-    // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 admits the roster officer;
-    // BUG-UNIONGROUND-NAME-SEARCHES-MISS-ACCENTS-20261224 (#15981) finds a name
+    // A later change admits the roster officer;
+    // A later change finds a name
     // with or without its accents.
     expect(latestFnBody("get_admin_member_directory")).toBe(
       definedIn("20261221067170_name_searches_find_accents.sql", "get_admin_member_directory"),

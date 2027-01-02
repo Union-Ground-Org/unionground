@@ -6,14 +6,12 @@ import { keepAwakeStandIn } from '../../testing/expoKeepAwakeStandIn';
 import { exposedNames as exposedNamesOf, getExposed, press, render, setPlatform, type, type Rendered } from '../../testing/reactNativeStandIn';
 import type { MobileEventScanResult } from '../../services/livedIn';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the phone
-// check-in station: the first name in a green card
-// that clears after 3 seconds or on a tap; one vibration for a
-// check-in and two for a refused code; an earlier check-in named in the
-// event's zone with its label; still corner marks and the live dot, still
-// under Reduce Motion; a quiet Leave, then Stay or Leave; no count.
-// The screen stays awake, and a failed save keeps the code and offers a
-// retry.
+// The phone check-in station: the first name in a green card that clears after
+// 3 seconds or on a tap; one vibration for a check-in and two for a refused
+// code; an earlier check-in named in the event's zone with its label; still
+// corner marks and the live dot, still under Reduce Motion; a quiet Leave, then
+// Stay or Leave; no count. The screen stays awake, and a failed save keeps the
+// code and offers a retry.
 const app = vi.hoisted(() => ({ language: 'en' as 'en' | 'es', reduceMotion: false }));
 const modal = vi.hoisted(() => ({ requestClose: null as null | (() => void), animation: null as unknown }));
 const device = vi.hoisted(() => ({ openSettings: vi.fn(async () => undefined), announce: vi.fn() }));

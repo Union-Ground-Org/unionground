@@ -3,8 +3,7 @@ import type { NativeLanguage, NativeUiText } from './nativeUiCopy';
 import type { OrganizationRegionalFormats } from './organizationRegionalFormats';
 import { pulseActivityWords } from './pulseWeeklyActivity';
 
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#14614): what a screen
-// reader says for Pulse charts, checked with TalkBack itself.
+// What a screen reader says for Pulse charts, checked with TalkBack itself.
 
 /** Joins sentences for a screen reader, whether or not each ends in a full stop. */
 export function spokenSentences(...parts: (string | null | undefined | false)[]): string {

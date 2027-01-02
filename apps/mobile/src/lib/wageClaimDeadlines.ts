@@ -1,4 +1,3 @@
-// REQ-UNIONGROUND-WAGE-CLAIM-DEADLINE-PROTECTION-20261214 (#14376):
 // Native helpers for federal and state wage, retaliation, and fair-employment
 // filing windows. Mirrors src/lib/wageClaimDeadlines.js and reuses
 // apps/mobile/src/lib/ulpDeadline.ts patterns.

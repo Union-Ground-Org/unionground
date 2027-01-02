@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-CASE-TYPES-ARE-ONE-FIXED-LIST-OF-SIX-20261122 (#9496): the
-// phone names a case's type the way the member's organization does, in the
+// The phone names a case's type the way the member's organization does, in the
 // language on screen, from the same organization_case_types read as the
 // website. Before this slice the phone translated the six starter types and
 // showed any other type as its stored key.

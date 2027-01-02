@@ -1,10 +1,8 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-ACCOMMODATION-STATUS-REASON-HISTORY-AND-NOTICE-20261210 (#13840):
-// through the real sealed write path, a recorded denial needs a written reason,
+// Through the real sealed write path, a recorded denial needs a written reason,
 // every status set or change is kept with the earlier status and the role, a
 // staff change sends the member one generic notice, and the history read gives
 // the owner and the stewards who cover them no reason text.
-// REQ-UNIONGROUND-ACCOMMODATION-EARLIER-STATUS-REASONS-IN-WORDS-20261211
 // (#14122): each change's sealed reason opens through the protected reveal
 // path, for the owner and the stewards who cover them only.
 import { randomBytes, randomUUID } from "node:crypto";

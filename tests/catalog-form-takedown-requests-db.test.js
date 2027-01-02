@@ -1,5 +1,4 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-CATALOG-FORM-TAKEDOWN-REQUESTS-REVIEWED-ON-OPERATIONS-20261223 (#15509).
 //
 // A request to take a catalog form down, on an owned disposable database,
 // inside one rolled-back transaction: it never changes the form; it waits for

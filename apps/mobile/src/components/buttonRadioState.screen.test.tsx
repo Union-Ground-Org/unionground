@@ -2,7 +2,6 @@
 import { createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
 // (#10918): the shared Button exposed a radio's choice only as `selected`.
 // TalkBack reads a radio's choice from `checked`, so a chosen option was read
 // as not checked. VoiceOver reads the selected trait and also appends checked

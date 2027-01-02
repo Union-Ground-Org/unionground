@@ -8,15 +8,13 @@ import { ReactionCornerMark } from './MessageReactions';
 import { CHIP_TEXT_CAP } from './quietChip';
 import { Text } from './Text';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// nothing sits under a bubble in a conversation
-// between two people. A reply quotes what it answers at the top inside its
-// bubble (a tap opens it), and the bubble's corner carries small marks: the
-// replies (a 48 pt target that opens them), saved, a reminder, and the
-// reactions. The message's own spoken name says all of it, and the screen
-// reader's named actions open the quote and the replies
-// (NativeMessageActions `extraActions`), so these painted copies stay out of
-// the accessibility tree.
+// Nothing sits under a bubble in a conversation between two people. A reply
+// quotes what it answers at the top inside its bubble (a tap opens it), and the
+// bubble's corner carries small marks: the replies (a 48 pt target that opens
+// them), saved, a reminder, and the reactions. The message's own spoken name
+// says all of it, and the screen reader's named actions open the quote and the
+// replies (NativeMessageActions `extraActions`), so these painted copies stay
+// out of the accessibility tree.
 
 type Reaction = { kind: string; glyph?: string; emoji?: string; mine?: boolean; count?: number };
 

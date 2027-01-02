@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-// UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+// (#12816,
 // ios-member-117 Workload, ios-steward-193 Pay and Dues): every date a phone screen
 // asks for is chosen in the shared DateField (the system date picker), with
 // the screen's typed field kept only as its fallback. The field's behaviour is

@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-FORM-OPENED-CASE-HEX-REFERENCE-20261126 (#10206)
+// (#10206)
 //
 // A case a steward opened from an approved grievance form was numbered
 // GR-YYYY-F plus 8 hex characters of its id (demo Walk 69: GR-2026-F50611d54),

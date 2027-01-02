@@ -7,13 +7,12 @@ import { READ_DEADLINE_MS } from '../lib/readDeadline';
 import { liveRegionOf } from '../testing/liveRegion';
 import type { MemberConversationThread, MemberMessage } from '../models/member';
 
-// REQ-UNIONGROUND-MESSAGES-ARCHIVE-RECENT-AND-MEMBER-ONLY-DELETE-20261206
-// (#12620): phone parity for the per-person direct message archive window
-// (10 for members, 25 for staff roles), Archived disclosure at the top with
-// Bring back, member-only Archive beside Remove in the hold menu, member-only
-// Remove with confirmation, steward unanswered-message rule,
-// failure fallback with Try again (ledger 1634), shared demo isolation, and
-// cross-account/session boundary safety.
+// (#12620): phone parity for the per-person direct message archive window (10
+// for members, 25 for staff roles), Archived disclosure at the top with Bring
+// back, member-only Archive beside Remove in the hold menu, member-only Remove
+// with confirmation, steward unanswered-message rule, failure fallback with Try
+// again (ledger 1634), shared demo isolation, and cross-account/session
+// boundary safety.
 
 const port = vi.hoisted(() => ({
   app: {} as Record<string, unknown>,

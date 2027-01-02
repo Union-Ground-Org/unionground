@@ -129,7 +129,6 @@ describe("reading-screen quick check (web)", () => {
     expect(screen.getByRole("region", { name: "Was this clause clear?" })).toBeInTheDocument();
   });
 
-  // UX-UNIONGROUND-WEEKLY-QUESTION-LOST-ANSWER-CALLED-NOT-SAVED-20270101 (#16739).
   it.each([
     ["en", "Yes", "Response could not be saved.", "We could not confirm that your choice was saved. You can choose again: it never counts twice.", "This quick check is no longer open. Your earlier choice may have been saved."],
     ["es", "Ahora no", "No se pudo guardar la respuesta.", "No pudimos confirmar que tu elección se guardó. Puedes elegir de nuevo: nunca cuenta dos veces.", "Esta consulta rápida ya no está abierta. Es posible que tu elección anterior se haya guardado."],

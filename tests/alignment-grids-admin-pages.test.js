@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 4: Admin,
-// integrations and automations. Measured in the preview at 1440 wide (Admin
-// hat, Fern); pages the fixture can't load were measured with their real
-// markup and the page's CSS. jsdom has no layout, so the causes are pinned.
+// Area 4: Admin, integrations and automations. Measured in the preview at 1440
+// wide (Admin hat, Fern); pages the fixture can't load were measured with their
+// real markup and the page's CSS. jsdom has no layout, so the causes are
+// pinned.
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const adminRows = read("../src/views/adminRows.css");
 

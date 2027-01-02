@@ -33,13 +33,11 @@ import { typeface } from '../theme/typeface';
 // The side card: each drawer takes
 // 83% of the width, so a 17% strip of Home stays showing.
 const DRAWER_WIDTH_RATIO = 0.83;
-// BUG-UNIONGROUND-NATIVE-HOME-DRAWER-FRAME-SEAMS-20261102:
-// the moving Home sheet is a rounded panel with a shadow, not a
-// flat edge with a hairline, with the level-3 shadow (src/theme/elevation.ts).
-// Its corner is the screen's own corner, at
-// full size from the first pixel of a swipe and on Apple's continuous curve
-// (iPhone only; Android draws the plain curve), so the whole screen appears to
-// slide aside.
+// The moving Home sheet is a rounded panel with a shadow, not a flat edge with
+// a hairline, with the level-3 shadow (src/theme/elevation.ts). Its corner is
+// the screen's own corner, at full size from the first pixel of a swipe and on
+// Apple's continuous curve (iPhone only; Android draws the plain curve), so the
+// whole screen appears to slide aside.
 const HOME_CARD_RADIUS = radii.screenCornerRadius;
 const PEEK_THRESHOLD = 8;
 const DIRECTION_LOCK = 10;
@@ -125,17 +123,15 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     // Beside the page, Android's tabs cover none of its bottom edge.
     sideTabs ? 0 : homeAwayFromTop && !screenReader ? spacing.xl + minimumTouchTarget : undefined,
   );
-  // UX-UNIONGROUND-NATIVE-HOME-BOTTOM-BAND-CUT-PILLS-AND-TOP-EDGE-20261122:
-  // the clip above the tab band cut the pills in half while their row crossed
+  // The clip above the tab band cut the pills in half while their row crossed
   // it. A handle is now drawn only while it is whole inside the clip, and a
-  // hidden one takes no tap.
-  // The clip and the pills are mounted again only when the window or the text
-  // size changes (#9630): a new mount reports every size, so a
-  // pill whose frame did not move is still measured. Each mount has its own
-  // number, and a report from an older mount is dropped (#9630 split, Sol
-  // answer 4). A drawer only moves the clip's bottom edge: the clip reports
-  // its new size itself, the pills keep theirs, and the trigger stays the
-  // same native view, focus included (Sol answer 5).
+  // hidden one takes no tap. The clip and the pills are mounted again only when
+  // the window or the text size changes (#9630): a new mount reports every
+  // size, so a pill whose frame did not move is still measured. Each mount has
+  // its own number, and a report from an older mount is dropped (#9630 split,
+  // Sol answer 4). A drawer only moves the clip's bottom edge: the clip reports
+  // its new size itself, the pills keep theirs, and the trigger stays the same
+  // native view, focus included (Sol answer 5).
   const handleMountKey = `${width}x${height}@${fontScale}`;
   const handleMount = useRef({ key: handleMountKey, id: 0 });
   if (handleMount.current.key !== handleMountKey) handleMount.current = { key: handleMountKey, id: handleMount.current.id + 1 };
@@ -395,11 +391,10 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     });
   }, [drawerWidth, translateX, markSettled, stopSnap, clearRecovery, recoverAfter]);
 
-  // BUG-UNIONGROUND-NATIVE-IOS-VERTICAL-SCROLL-FREEZE-20261201 (#11264): React
-  // Native runs this pan's grant before it asks the current responder to step
-  // aside. A feed that has already scrolled refuses, and the pan then gets only
-  // a reject: no move, release or terminate. The reject undoes the grant at
-  // once, and a snap the grant stopped still lands where it was going.
+  // React Native runs this pan's grant before it asks the current responder to
+  // step aside. A feed that has already scrolled refuses, and the pan then gets
+  // only a reject: no move, release or terminate. The reject undoes the grant
+  // at once, and a snap the grant stopped still lands where it was going.
   const rejectDrag = useCallback(() => {
     if (!dragging.current) return;
     dragging.current = false;

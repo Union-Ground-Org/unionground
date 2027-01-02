@@ -1,9 +1,8 @@
 // Geometry for the Home sheet over its drawer: the render sample, the
 // sheet's corner radius and the widget rail insets. Pure functions, so tests
 // can assert them at any progress without React Native.
-// UX-UNIONGROUND-PHONE-HOME-RIGHT-EDGE-
-// SWIPE-OPENS-WORK-NOT-COMPASS-20261211: Home has one drawer, All features on
-// the left; its right edge opens Compass, as every other screen's does.
+// Home has one drawer, All features on the left; its right edge opens Compass,
+// as every other screen's does.
 
 export type OpenDrawer = 'features' | null;
 

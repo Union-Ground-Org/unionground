@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U05-179,
+// (#12834, U05-179,
 // U05-187): Voice's weekly question footer floated the blocked Submit
 // question, and its reason, at the right edge, away from the form's left
 // edge. jsdom has no layout, so the rule and the markup it reads are pinned.

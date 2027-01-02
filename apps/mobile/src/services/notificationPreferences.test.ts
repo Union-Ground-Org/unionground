@@ -165,7 +165,7 @@ describe('native notification topics, Do not disturb and quiet hours', () => {
     expect(['7:00', '24:00', '22:60', '10pm'].some(quietClockValid)).toBe(false);
   });
 
-  // REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 part 5: no zone of the
+  // No zone of the
   // person's own means their group's zone; it is read and written as empty
   // (null), never as New York, and a zone the person chose is kept.
   it("reads and writes no zone of the person's own as their group's zone, and keeps a chosen zone", async () => {

@@ -343,8 +343,8 @@ describe("events view", () => {
   });
 
   it("renders the next event's location and summary as separate paragraphs", () => {
-    // BUG-UNIONGROUND-EVENT-LOCATION-AND-SUMMARY-READ-AS-ONE-STRING-20261006:
-    // one paragraph split by a <br> read as "Boston office hallBargaining update."
+    // One paragraph split by a <br> read as "Boston office hallBargaining
+    // update."
     render(<EventsView data={data} onRsvp={vi.fn()} onCheckIn={vi.fn()} />);
     const hero = screen.getByRole("region", { name: "Next meeting" });
     const location = within(hero).getByText("Boston office hall");
@@ -850,9 +850,8 @@ describe("events view", () => {
     expect(screen.getAllByText("Cancelled").length).toBe(data.events.length);
   });
 
-  // BUG-UNIONGROUND-WEB-CHECKIN-CODE-OFFERED-BEFORE-WINDOW-20261003: the code
-  // and check-in controls were offered days ahead, and pressing them earned the
-  // server's "only available around the event start time" refusal.
+  // The code and check-in controls were offered days ahead, and pressing them
+  // earned the server's "only available around the event start time" refusal.
   it("offers check-in only from 2 hours before to 4 hours after the start, and says when it opens", () => {
     const onRequestCheckinCode = vi.fn();
     vi.setSystemTime(new Date("2026-07-28T12:00:00Z"));

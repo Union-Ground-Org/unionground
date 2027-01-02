@@ -166,8 +166,7 @@ describe("carrying the live build's files", () => {
     expect(lines[0]).toMatch(/carried 2 files/);
   });
 
-  // BUG-UNIONGROUND-DEPLOY-REMOVES-SCREENS-FROM-OPEN-TABS-20261205: a tab
-  // loaded several deploys ago still opens its own build's screens.
+  // A tab loaded several deploys ago still opens its own build's screens.
   it("keeps files the live build carried while they are inside the keep window, with their first stamp, and leaves older ones behind", async () => {
     const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
     const host = await fakeHost({

@@ -157,8 +157,7 @@ import { businessRpcProvenance } from '../services/businessWriters';
 
 import { typeface } from '../theme/typeface';
 import { inReaderLanguage } from '../../../../src/lib/bilingualContent.js';
-// The member's Product analytics switch gates the request itself
-// (REQ-UNIONGROUND-VISIBLE-ANALYTICS-OPT-OUT-20261016).
+// The member's Product analytics switch gates the request itself.
 // The same gate covers the pseudonymous PostHog screen view (#6247).
 
 
@@ -290,7 +289,7 @@ function LiveFeatureScreen({ featureKey, sourceID, chapterID, visitID, chapterLa
   if (featureKey === 'organization-groups') return <OrganizationGroupsScreen key={partnerScope} />;
 
   if (!dashboard) {
-    // BUG-UNIONGROUND-LOADING-NEVER-ENDS-AND-NO-RETRY-20261122 (#9459, M1-19):
+    // (#9459, M1-19):
     // a failed workspace load used to leave every feature screen on its
     // loading copy for as long as it stayed open. AppProvider records the
     // failure in `error`; say so, offer Try again, and let pull-to-refresh
@@ -720,8 +719,7 @@ function LiveBallotCard({ ballot, viewerZone, ballotZone, removal, singleChoice,
                 }}
                 style={({ pressed }) => [styles.optionRow, { borderColor: checked ? theme.ring : theme.border, backgroundColor: checked ? theme.secondary : theme.card, opacity: pressed ? 0.82 : 1 }]}
               >
-                {/* UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207
-                    (#12816, ios-steward-450): a "choose up to N" ballot was
+                {/* A "choose up to N" ballot was
                     announced as checkboxes but drawn with round radio dots.
                     It now draws a square box that fills with a check. */}
                 {many
@@ -828,15 +826,14 @@ function UnbuiltFeatureScreen({ title }: { title: string }) {
 }
 
 // Chapter admin is its optional connections and nothing else, so it lists no
-// records above them (UX-UNIONGROUND-NATIVE-CHAPTER-ADMIN-SHOWS-RAW-CAPABILITY-KEYS-20261109).
+// records above them.
 // It was drawn by the generic evidence screen until
-// BUG-UNIONGROUND-NATIVE-SEVEN-FEATURE-KEYS-OPEN-ONLY-THE-GENERIC-SCREEN-20261113
 // (#8630) gave it this screen of its own. The readiness rows are the server's
 // current chapter (their read policy), so they re-load on a chapter switch, and
 // an organization administrator records a provider's outcome only against the
 // row's own chapter while it is the one this phone shows. The generic screen
-// had hidden that control since #3335 scoped its chapter to casework.
-// The server's capability list (the chapter_connection_readiness check, which
+// had hidden that control since #3335 scoped its chapter to casework. The
+// server's capability list (the chapter_connection_readiness check, which
 // MobileConnectionReadiness mirrors) still names the retired Notion value:
 // narrowing it takes a migration, and SAMPLE holds older seeded rows. The owner
 // dropped Notion (#14688), so the phone draws only the shipped connections.
@@ -1718,9 +1715,8 @@ export function LiveHealthFeature({ title, homeChapterFirst = false, showPortfol
     }
   }
   const [refreshing, setRefreshing] = useBusinessState(false);
-  // UX-UNIONGROUND-NATIVE-CHAPTER-HEALTH-COACHING-FORM-OPENS-OFF-SCREEN-UNLABELLED-20261109:
-  // the coaching form opens under the chapter's actions with focus on its
-  // first field, and Cancel hands focus back to Add coaching entry.
+  // The coaching form opens under the chapter's actions with focus on its first
+  // field, and Cancel hands focus back to Add coaching entry.
   const coachingSummaryRef = useRef<null | TextInput>(null);
   const attachCoachingSummary = useCallback((node: TextInput | null) => {
     coachingSummaryRef.current = node;
@@ -2080,8 +2076,7 @@ export function LiveHealthFeature({ title, homeChapterFirst = false, showPortfol
       {chapters === null && !error ? <StateMessage loading title={chapterText(t('Loading campaign health'))} body={chapterText(t('Loading campaign health for your role.'))} /> : chapters !== null && chapters.length === 0 ? <StateMessage title={chapterText(t('No campaign health to show'))} body={chapterText(t('Campaign health is for Advisors, Admins, and campaign chairs. A campaign with no measures yet shows no score.'))} /> : detailChapters.map((chapter) => (
         <Fragment key={chapter.chapterId}>
         <Card>
-          {/* A11Y-UNIONGROUND-NATIVE-CHAPTER-HEALTH-SCORE-CLIPPED-AT-LARGEST-TEXT-20261109:
-              the score wraps below the chapter name when the two do not fit
+          {/* The score wraps below the chapter name when the two do not fit
               side by side, never past the card edge. */}
           <View style={styles.healthSummaryRow}><View style={styles.healthSummaryTitle}><Text style={[styles.eyebrow, { color: theme.primary }]}>{t('SUMMARY')} · {deviceCalendarDay(chapter.measuredOn, locale, { dateOnly: false, regionalFormats }) ?? t(chapter.measuredOn == null ? 'No measurement recorded' : 'Date unavailable')}</Text><Heading level={3}>{chapter.chapterName}</Heading></View>{chapter.score === null ? <View style={[styles.liveStatus, { backgroundColor: theme.muted }]}><Text style={[styles.liveStatusText, { color: theme.mutedForeground }]}>{t(chapter.measuredOn ? 'Hidden for a small group' : 'No measurement recorded')}</Text></View> : <View accessible accessibilityLabel={t('Overall score {score} out of 100', { score: chapter.score })}><Text style={[styles.healthScore, { color: theme.primary }]}>{chapter.score}</Text><Text style={[styles.sparkDate, { color: theme.mutedForeground }]}>{t('out of 100')}</Text></View>}</View>
           {/* A score with no scale could not be read (audit MOB-ADVISOR-10). */}
@@ -2089,7 +2084,7 @@ export function LiveHealthFeature({ title, homeChapterFirst = false, showPortfol
           {chapter.recordedAt ? <Body muted>{t('Recorded by {name} · {time}', { name: chapter.recordedBy ?? t('Former staff member'), time: groupMoment(chapter.recordedAt, viewerZone, locale, regionalFormats) ?? t('time unavailable') })}</Body> : null}
           {chapter.revisedAt ? <Body muted>{t('Last revised by {name} · {time}', { name: chapter.revisedBy ?? t('Former staff member'), time: groupMoment(chapter.revisedAt, viewerZone, locale, regionalFormats) ?? t('time unavailable') })}</Body> : null}
           {chapter.drivers ? healthDriverRows(chapter.drivers).map(({ key, label, value }) => <View key={key} style={styles.driverRow} accessible accessibilityLabel={`${chapterText(catalogLabel(label))}: ${value}`}><View style={styles.driverHead}><Text style={[styles.driverLabel, { color: theme.foreground }]}>{chapterText(catalogLabel(label))}</Text><Text style={[styles.driverValue, { color: theme.foreground }]}>{value}</Text></View><View style={[styles.driverTrack, { backgroundColor: theme.muted }]}><View style={[styles.driverFill, { width: `${Math.max(3, Math.min(100, value))}%`, backgroundColor: theme.primary }]} /></View></View>) : <Body muted>{t(chapter.measuredOn ? 'Scores are hidden because this group does not meet the organization\'s privacy minimum.' : 'No measurement yet. Record one when you have scores for the six measures.')}</Body>}
-          {/* BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780,
+          {/* (#12780,
               ios-advisor-001, ios-vp-005, android-advisor-309): the history
               was a sideways scroll of fixed-width bars, oldest first, so it
               ran past the card edge and hid the newest months. It now fits

@@ -321,8 +321,8 @@ describe('organization map section switch (record 12818, item 13 A)', () => {
   });
 });
 
-// UX-UNIONGROUND-PHONE-SAVE-RESULTS-NOT-SAID-ALOUD-20261230: a screen reader hears
-// what the page draws of a save, from the same value, or nothing.
+// A screen reader hears what the page draws of a save, from the same value, or
+// nothing.
 describe.each<'ios' | 'android'>(['ios', 'android'])('what is said of a save on the organization map on %s', (os) => {
   const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
   const slowSave = async () => {

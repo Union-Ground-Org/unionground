@@ -140,8 +140,8 @@ describe("preview guide", () => {
     expect(base[0]).not.toMatch(/\b(background|color)\s*:/);
   });
 
-  // UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107: the live SAMPLE
-  // demo names its Tamarack persona accounts instead of the fixture cast.
+  // The live SAMPLE demo names its Tamarack persona accounts instead of the
+  // fixture cast.
   it("names the live demo's cast when castNames is given", () => {
     const castNames = { member: "Darnell Foster", steward: "Elena Cruz", coordinator: "Maya Thompson", regional_rep: "Andre Lewis", advisor: "Priya Shah", admin: "Rosa Martinez", vp: "Jordan Kim" };
     const castHats = Object.keys(castNames);
@@ -604,9 +604,9 @@ describe("Compass search-only degraded reply", () => {
   });
 });
 
-// A11Y-UNIONGROUND-COMPASS-ANSWER-READY-ANNOUNCEMENT-20261109: a finished
-// answer needs its own polite status. The answer article and its source
-// actions stay quiet, and a saved transcript does not announce on its own.
+// A finished answer needs its own polite status. The answer article and its
+// source actions stay quiet, and a saved transcript does not announce on its
+// own.
 describe("Guide answer-ready announcement", () => {
   const article = { id: "kb:article-5", slug: "article-5", title: "Article 5" };
   const source = { id: "kb:article-5", kind: "faq", title: "How long do I have to file a grievance?", ref: "PREVIEW · Article 5" };

@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-A-FORM-NOBODY-IS-ASSIGNED-TO-READ-REACHES-AN-OFFICER-20261224 (#16151): the officers who can appoint
-// a Steward hear of a submitted form that no Steward can read (*_forms_without_a_steward_reach_an_officer.sql).
+// The officers who can appoint a Steward hear of a submitted form that no
+// Steward can read (*_forms_without_a_steward_reach_an_officer.sql).
 //
 // Offline half: the texts exist in English and Spanish and hold only the chapter. Live half (disposable loopback only,
 // one rolled-back transaction per test): what waits, who is told and who never is, once a day, and when it ends.

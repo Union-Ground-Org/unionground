@@ -47,12 +47,11 @@ import { typeface } from '../theme/typeface';
 import { NumberFlow } from './NumberFlow';
 import { arrivalLength, columnProgress, growStyle } from '../lib/chartArrival';
 import { useChartArrival } from '../lib/useChartArrival';
-/* No screen draws a band at its top or bottom edge, on iPhone or Android
-   (UX-UNIONGROUND-NATIVE-HOME-BOTTOM-BAND-CUT-PILLS-AND-TOP-EDGE-20261122). The
+/* No screen draws a band at its top or bottom edge, on iPhone or Android. The
    top ramp is gone, and UIKit's scroll-edge effects are turned off on every edge
    of a tab root: content stays sharp to the bottom edge and the tab bar sits
    directly on it, and content passes sharp under the clock
-   (UX-UNIONGROUND-AUDIT-APPS-TOP-EDGE-BAND-20261207, #12845: left at `automatic`,
+   (left at `automatic`,
    the top edge smeared a scrolled button into a blurred band behind the clock on
    Home, Pulse, Messages and Work). Pushed screens get the same four in every
    stack's screenOptions. */
@@ -347,7 +346,7 @@ export function Card({ children, style, hero = false, pressed = false, accent, t
   hero?: boolean;
   pressed?: boolean;
   /**
-   * UX-UNIONGROUND-AUDIT-APPS-CARD-EDGES-UNEVEN-20261207 (#12869): a
+   * A
    * coloured stripe down the card's leading edge, drawn inside the card's own
    * rounded clip. A thick left border bent round the rounded corners into a
    * crescent and pushed the text column in; this stripe sits in the left
@@ -439,9 +438,8 @@ export function InnerTile({ children, style, testID }: PropsWithChildren<{
   return <View testID={testID} style={[styles.innerTile, { backgroundColor: theme.tile }, style]}>{children}</View>;
 }
 
-// UX-UNIONGROUND-AUDIT-APPS-TEXT-WRAP-AWKWARD-20261207 (#12874): titles and
-// reading text wrap the way each platform's own labels do (platformTextWrap).
-// Neither strategy changes the words or what is spoken.
+// Titles and reading text wrap the way each platform's own labels do
+// (platformTextWrap). Neither strategy changes the words or what is spoken.
 export function Heading({ children, level = 1, fitWords = false, whole = false, testID, focusRef }: PropsWithChildren<{
   level?: 1 | 2 | 3;
   /** Grow with the text size only while the longest word fits its line . */
@@ -561,7 +559,7 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
   onAccessibilityAction?: ComponentProps<typeof PressableScale>['onAccessibilityAction'];
   onPress: () => void;
   /**
-   * UX-UNIONGROUND-AUDIT-APPS-BUTTON-STYLE-MIXED-20261207 (#12851): one shared
+   * One shared
    * set. `primary` (pine fill), `secondary` (soft green fill with the hairline
    * edge), `quiet` (a minor action: no fill, the hairline edge, pine words,
    * only as wide as its words, so it never reads as a full-width slab) and
@@ -630,12 +628,11 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
   const fit = useWordFit(fitWords || besideCheck, label, styles.buttonText, 'body', 'wrapped',
     row ? `${row.slot}:${beside}` : beside, beside ? undefined : row?.widestWord);
   const [wrapped, setWrapped] = useState(false);
-  // BUG-UNIONGROUND-NATIVE-SETTINGS-PILL-OVERFLOWS-AT-LARGEST-TEXT-20261213
   // (#14315): a wrapped label used to keep the 999 pill unless it fitted its
   // words, so at iOS's largest text a label taller than its button was wide
   // drew the pill as a circle and its words ran past the outline. A wrapped
-  // label now always caps the corner (styles.wrappedPill). A fitted label
-  // keeps its card corner (styles.wrappedButton) unless the screen opts into
+  // label now always caps the corner (styles.wrappedPill). A fitted label keeps
+  // its card corner (styles.wrappedButton) unless the screen opts into
   // keepPill.
   const corner = !wrapped ? null : fitWords && !keepPill ? styles.wrappedButton : styles.wrappedPill;
   const inert = disabled || busy;
@@ -659,7 +656,6 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
   // canvas), fill unchanged and no promotion to primary. It rides the variant,
   // not the disabled state, so a disabled secondary keeps its edge too.
   //
-  // UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816):
   // `selected` used to reach screen readers only, so the chosen option looked
   // like every other one. A selected button is drawn as the primary (theme
   // `primary` #0E4034 with white words, 11.66:1) with a check before its label
@@ -670,15 +666,14 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
   const look = selected === true ? 'primary' : variant;
   const quiet = look === 'quiet';
   const outlined = look === 'secondary';
-  // UX-UNIONGROUND-AUDIT-APPS-DESTRUCTIVE-NOT-MARKED-20261207 (#12821): the
-  // one destructive style. An action that removes, revokes, blocks or ends
-  // something is quiet but unmistakable: the card fill, the destructive ink
-  // for its words (5.25:1 on the card) and a 1px destructive edge (4.69:1 on
-  // the canvas), never the loudest control on the screen. Its words name the
-  // consequence, so colour is never the only signal, and the action asks
-  // before it acts (TransactionalButton, a system alert or the screen's own
-  // confirmation).
-  // The filled `danger` style is kept for that final confirmation step.
+  // The one destructive style. An action that removes, revokes, blocks or ends
+  // something is quiet but unmistakable: the card fill, the destructive ink for
+  // its words (5.25:1 on the card) and a 1px destructive edge (4.69:1 on the
+  // canvas), never the loudest control on the screen. Its words name the
+  // consequence, so colour is never the only signal, and the action asks before
+  // it acts (TransactionalButton, a system alert or the screen's own
+  // confirmation). The filled `danger` style is kept for that final
+  // confirmation step.
   const destructive = look === 'destructive';
   // The quiet fill is transparent: pine words (11.66:1 on the card, 10.4:1 on
   // the canvas) on whatever surface holds it, edged by the shared hairline.
@@ -705,11 +700,10 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
   const labelColor = blocked ? (systemBSet ? systemBSet.disabled.label : theme.quietForeground) : colors.foreground;
   // #13874 area 11: the System B disabled fill (a quiet button stays transparent).
   const disabledFill = quiet ? 'transparent' : (systemBSet ? systemBSet.disabled.fill : theme.card);
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // TalkBack reads a radio's choice from `checked` only, so a chosen option
-  // was read as not checked. VoiceOver reads the selected trait and also
-  // appends checked to the value, so iOS keeps `selected` alone and the state
-  // is spoken once (pull request 11105).
+  // TalkBack reads a radio's choice from `checked` only, so a chosen option was
+  // read as not checked. VoiceOver reads the selected trait and also appends
+  // checked to the value, so iOS keeps `selected` alone and the state is spoken
+  // once (pull request 11105).
   const choice = selected === undefined ? {} : role === 'radio' && Platform.OS === 'android' ? { checked: selected } : { selected };
   const signedOutGutter = useSignedOutGutter();
   const isSignedOutColumn = signedOutGutter !== null && signedOutGutter > 0;
@@ -748,19 +742,18 @@ export function Button({ label, accessibilityLabel, accessibilityRole, accessibi
         // On the signed-out screens the tertiary sits centred, as their other text actions do.
         systemB && quiet ? styles.signedOutTertiary : null,
         flat ? elevation.level0 : elevation.level1,
-        // UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816):
-        // the old disabled look, a full-width muted (khaki) slab with dark
-        // text, read as an enabled button of another colour. Disabled is now
-        // an empty outline in every variant: the card fill, a 1px dashed edge
-        // and the label both in the theme package's ink-3 (#5E6A64, the
+        // The old disabled look, a full-width muted (khaki) slab with dark
+        // text, read as an enabled button of another colour. Disabled is now an
+        // empty outline in every variant: the card fill, a 1px dashed edge and
+        // the label both in the theme package's ink-3 (#5E6A64, the
         // `quietForeground` token; 5.64:1 on the card, 5.04:1 on the canvas),
         // at full opacity so the label stays readable (subtree opacity drops
         // every variant below 4.5:1). A busy button keeps its own fill: it is
-        // still the live control.
-        // Every enabled style names its edge as solid: the Android view keeps
-        // a borderStyle the next render leaves out, so a button mounted
-        // disabled (the case Attachments buttons while their list loads) went
-        // on drawing the dashed edge once live (#13874, Pixel 10a).
+        // still the live control. Every enabled style names its edge as solid:
+        // the Android view keeps a borderStyle the next render leaves out, so a
+        // button mounted disabled (the case Attachments buttons while their
+        // list loads) went on drawing the dashed edge once live (#13874, Pixel
+        // 10a).
         systemB && systemBSet
           ? blocked
             ? { backgroundColor: disabledFill, borderWidth: systemBSet.edgeWidth, borderStyle: systemBSet.disabled.edgeStyle, borderColor: systemBSet.disabled.edge }
@@ -807,7 +800,7 @@ const SYSTEM_B_ROLE: Readonly<Record<'primary' | 'secondary' | 'quiet' | 'danger
 };
 
 /**
- * UX-UNIONGROUND-AUDIT-APPS-BUTTON-STYLE-MIXED-20261207 (#12851): two or three
+ * Two or three
  * actions that belong together (Going and Can't go, Open and Mark read, Accept
  * and Decline) sit side by side at equal widths across the card, instead of
  * content-width pills of different widths that leave a hole at the right, or a
@@ -896,11 +889,10 @@ function ActionRow({ items, accessibilityRole, accessibilityLabel, testID }: {
 }
 
 
-// BUG-UNIONGROUND-NATIVE-CROWDED-CHOICE-ROWS-20261222 (#15403):
-// three or more single choices keep one line only while every label's
-// longest word fits its share of the card or pane they are in; otherwise two
-// to a line, or one (src/lib/choiceGrid.ts). Cells are percentages of the
-// grid, so the measured width chooses the column count and nothing else.
+// Three or more single choices keep one line only while every label's longest
+// word fits its share of the card or pane they are in; otherwise two to a line,
+// or one (src/lib/choiceGrid.ts). Cells are percentages of the grid, so the
+// measured width chooses the column count and nothing else.
 function ChoiceGrid({ items, accessibilityLabel, testID }: {
   items: ReactElement<ComponentProps<typeof Button>>[];
   accessibilityLabel?: string;
@@ -924,7 +916,7 @@ function ChoiceGrid({ items, accessibilityLabel, testID }: {
 export { OptionPicker } from './optionPicker';
 
 /**
- * UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+ * (#12816,
  * ios-coordinator-034, ios-steward-395, ios-advisor-333): checklist steps were
  * typed ✓ and ○ characters (a thin radio circle, a zigzag text column) or a
  * bare number, so a multi-step checklist read as plain text or as "pick one".

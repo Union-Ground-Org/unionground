@@ -1,6 +1,5 @@
-// A11Y-UNIONGROUND-GOT-IT-ON-THE-COACH-MARK-DROPS-THE-KEYBOARDS-PLACE-20270101 (#17259).
-// Got it, or Escape on it, takes the tip under the next onboarding step away, and the
-// button with it. Keyboard focus fell to the top of the page.
+// Got it, or Escape on it, takes the tip under the next onboarding step away,
+// and the button with it. Keyboard focus fell to the top of the page.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -1,7 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-GRIEVANCE-SETTLEMENT-RECORDS-20261218 (#14671), the
-// database half.
+// The database half.
 // 1A a settlement is read by the case's existing readers; 2A leadership and
 // Grievance coordinators see quarterly counts by outcome type and the money
 // total, a restricted case's amount only for a reader who can open the case,

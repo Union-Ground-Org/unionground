@@ -690,10 +690,10 @@ describe('Find my committee contact home entry', () => {
   });
 });
 
-// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884), area 3: the chart
-// uses one card, not a staircase of bordered cards (ios-member-156,
-// ios-steward-228, ios-coordinator-046, ios-advisor-074, ios-vp-082), and an
-// opened node shows its facts on that card's one inner tile.
+// Area 3: the chart uses one card, not a staircase of bordered cards
+// (ios-member-156, ios-steward-228, ios-coordinator-046, ios-advisor-074,
+// ios-vp-082), and an opened node shows its facts on that card's one inner
+// tile.
 describe('worker org tree on one card', () => {
   it('puts every card in the one chart card and the opened node on its inner tile', async () => {
     fixture.organizationID = 'org-1';

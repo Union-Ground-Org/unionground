@@ -1,14 +1,13 @@
 import { businessRpcProvenance } from '../services/businessWriters';
 import { isDemoPractice } from './demoPracticeAnswer';
 
-// BUG-UNIONGROUND-NATIVE-CONVERSATION-REFRESH-FAILURE-HIDES-LOADED-MESSAGES-20261115
 // (#8769, merge-safety reviews of #8798): a polling screen keeps what it loaded
 // when a background read fails or times out, but never when the server refused
-// the read. A refusal is a permission error (SQLSTATE 42501), a token or session
-// PostgREST would not accept (PGRST301 to PGRST303, HTTP 401 or 403), for example
-// when a second factor is newly required, or a connected-workflow refusal
-// (not_authorized, scope_changed, source_unavailable, source_removed). The screen
-// clears what it showed, as before.
+// the read. A refusal is a permission error (SQLSTATE 42501), a token or
+// session PostgREST would not accept (PGRST301 to PGRST303, HTTP 401 or 403),
+// for example when a second factor is newly required, or a connected-workflow
+// refusal (not_authorized, scope_changed, source_unavailable, source_removed).
+// The screen clears what it showed, as before.
 //
 // The code can sit in any of the fields a wrapper moves it to: `code` (raw
 // PostgREST errors and the facade's own code), `sqlState` (the facade keeps the

@@ -9,8 +9,7 @@ import { scaledText, TextScaleContext } from '../lib/textScale';
 import { usesSingleFaceFamilies as singleFaceFamilies } from '../theme/typeface';
 import { useRevealAboveKeyboard, type RevealTarget } from './keyboardRevealContext';
 
-// The app's Text and TextInput (UX-UNIONGROUND-NATIVE-ARCHIVO-AND-PUBLIC-SANS-
-// TYPEFACES-20261115). Every screen imports these instead of React Native's, so
+// The app's Text and TextInput. Every screen imports these instead of React Native's, so
 // all text draws in the theme's Public Sans unless its style takes a role that
 // names another face (Archivo for headings and the name; Georgia where a
 // design already set it). A weight in a style picks the embedded face; see

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChapterAppointmentsPanel } from "../src/components/ChapterAppointmentsPanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
-// UX-UNIONGROUND-AUDIT-WEB-LONG-LISTS-NO-PAGING-20261207 (#12795, areas admin,
+// (#12795, areas admin,
 // advisor and coordinator appointments; findings U02-146, U02-148, U02-151,
 // U02-153, U10-33, U10-36, U10-39, U07-179, U07-181, U07-183). The three pages
 // share this panel. Member, type, time and status sat inline and zig-zagged,

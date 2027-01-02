@@ -13,12 +13,11 @@ import { useRequestGeneration } from '../lib/useRequestGeneration';
 import { useNativeUi } from '../lib/useNativeUi';
 import { loadArchivedCampaignDrafts, restoreCampaignDraft, type ArchivedCampaignDraft } from '../services/campaignRegistry';
 
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411): a ballot
-// or pulse draft that staff archive waits here with its options. Restore puts
-// it back in the campaign list as a draft; nothing is published or sent. The
-// list is read only when the person opens it. Ledger 1162: the parent mounts
-// it once per person and workspace (its key), bumps refreshKey after a draft
-// is archived so an open list reads again, and the card says when older
+// A ballot or pulse draft that staff archive waits here with its options.
+// Restore puts it back in the campaign list as a draft; nothing is published or
+// sent. The list is read only when the person opens it. Ledger 1162: the parent
+// mounts it once per person and workspace (its key), bumps refreshKey after a
+// draft is archived so an open list reads again, and the card says when older
 // archived drafts are past the newest 50.
 export function ArchivedCampaignDraftsCard({ onRestored, refreshKey = 0 }: { onRestored: () => unknown; refreshKey?: number }) {
   const { t, language } = useNativeUi();

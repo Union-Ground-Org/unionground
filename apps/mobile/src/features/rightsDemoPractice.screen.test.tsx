@@ -12,12 +12,11 @@ import { useSharedDemoVisit } from '../state/useSharedDemoVisit';
 import { PinnedHeaderScreen } from '../components/PinnedHeader';
 import { RIGHTS_GUIDE_TITLE } from '../lib/featureCatalog';
 
-// BUG-UNIONGROUND-PHONE-DEMO-WEINGARTEN-INHERITS-SHARED-REQUEST-20261125
 // (iPhone walk row NEW2-5; Refs #9776): every phone demo visitor signs in as
 // the same shared persona, so the persona's stored steward request showed as
-// already sent and a fresh request was a real write from the shared account.
-// A demo visit now practises the request in visit state, as Home's read marks
-// do (#9827); a member outside the demo still sends the real request.
+// already sent and a fresh request was a real write from the shared account. A
+// demo visit now practises the request in visit state, as Home's read marks do
+// (#9827); a member outside the demo still sends the real request.
 const VisitContext = createContext<ReturnType<typeof useSharedDemoVisit>>(null);
 const app = vi.hoisted(() => ({ language: 'en' as 'en' | 'es', sampleHat: null as HatKey | null, userID: 'member-a', country: 'US' as string | null }));
 const device = vi.hoisted(() => new Map<string, string>());

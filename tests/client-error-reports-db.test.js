@@ -1,5 +1,4 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
 // (#12625, part 4a): first-party error reports on a disposable database.
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';

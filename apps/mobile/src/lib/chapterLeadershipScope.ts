@@ -1,10 +1,10 @@
 import { businessRpcProvenance } from '../services/businessWriters';
 
-// BUG-UNIONGROUND-PHONE-CROSS-CHAPTER-DESKS-KEEP-REVOKED-CHAPTER-ROWS-20261216
-// (#14474): ChapterInvitationsScreen and ChapterNoticesScreen display cross-chapter
-// rows governed by admin/vp grants across all active chapter memberships as well as
-// organization-wide admin/vp grants. FeatureScreen's partnerScope and useDeskScope
-// track only the selected chapter and selected-chapter/organization roles.
+// (#14474): ChapterInvitationsScreen and ChapterNoticesScreen display
+// cross-chapter rows governed by admin/vp grants across all active chapter
+// memberships as well as organization-wide admin/vp grants. FeatureScreen's
+// partnerScope and useDeskScope track only the selected chapter and
+// selected-chapter/organization roles.
 //
 // This canonical projection summarizes every chapter admin/vp grant and organization
 // admin/vp grant for the current organization, sorted by chapterID and ignoring

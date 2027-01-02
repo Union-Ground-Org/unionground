@@ -188,7 +188,6 @@ describe('Guide quick questions', () => {
     });
   });
 
-  // UX-UNIONGROUND-PHONE-COMPASS-HARD-TO-FIND-AND-OPEN-20261224.
   describe('the quick panel is easy to find and open', () => {
     it('shows earlier questions on request and opens one whole', async () => {
       port.history.mockResolvedValue(savedHistory);

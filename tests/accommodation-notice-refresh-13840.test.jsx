@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-ACCOMMODATION-STATUS-REASON-HISTORY-AND-NOTICE-20261210
-// (#13840): the member's "Your request in Member support
-// has an update" notice opens Member support's Accommodations. Opening it
-// reloads the page even when that page is already open, so the status a
-// steward changed elsewhere shows instead of the one loaded earlier.
+// (#13840): the member's "Your request in Member support has an update" notice
+// opens Member support's Accommodations. Opening it reloads the page even when
+// that page is already open, so the status a steward changed elsewhere shows
+// instead of the one loaded earlier.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";

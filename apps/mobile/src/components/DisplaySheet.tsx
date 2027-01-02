@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// sort, group and what a row shows live in one Display sheet, opened from the
+// Sort, group and what a row shows live in one Display sheet, opened from the
 // list's Display button; no switch sits on the working page (W7 and W9 as read
 // in standards 1.2).
 //

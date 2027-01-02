@@ -10,8 +10,8 @@ import { useApp } from '../state/AppProvider';
 import { useAppActive } from '../state/useAppActive';
 import { spacing } from '../theme/tokens';
 
-// BUG-UNIONGROUND-CASE-THAT-NOBODY-CAN-OPEN-20261224: who can open the member's
-// case. `caseId` null asks for the chapter they have open. Null while it is on its way.
+// Who can open the member's case. `caseId` null asks for the chapter they have
+// open. Null while it is on its way.
 export function useMyCaseReaders(wanted: boolean, caseId: string | null, detail?: object): CaseReaders | null {
   const { mode, sampleHat, storeDemo, dashboard, organizationID, session, sessionRestricted, privacyCovered, refreshing } = useApp();
   const sample = Boolean(sampleHat || storeDemo);

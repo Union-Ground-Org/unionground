@@ -80,8 +80,8 @@ describe('c15: the Account biometric switch tracks availability through the boun
     }
     // Every on/off switch is a SwitchControl (#12839); these are its sites.
     // Never disabled, so no boundary: Product analytics on Account
-    // (REQ-UNIONGROUND-VISIBLE-ANALYTICS-OPT-OUT-20261016) and the
-    // learning-content toggle row (REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928)
+    // and the
+    // learning-content toggle row
     // and the Display sheet's Show Done (#13570).
     // Disabled at times, each inside its own boundary: Account's biometric row
     // and Refresh button preference, the notification-preference row, the

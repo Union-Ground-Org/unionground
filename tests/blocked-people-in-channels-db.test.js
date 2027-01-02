@@ -1,9 +1,9 @@
 // @vitest-environment node
-// UX-UNIONGROUND-BLOCKED-PERSONS-CHANNEL-POSTS-STILL-SHOW-20261224 (#16465): what
-// a blocked person writes in a chapter channel leaves the notices, counts,
+// What a blocked person writes in a chapter channel leaves the notices, counts,
 // unread marks, mention search, Threads and Later of the person who blocked
 // them, and of nobody else. An official post stays. Two people share one name
-// throughout, so nothing here can pass by matching names. Everything rolls back.
+// throughout, so nothing here can pass by matching names. Everything rolls
+// back.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";

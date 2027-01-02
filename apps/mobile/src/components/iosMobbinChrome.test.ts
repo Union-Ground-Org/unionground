@@ -248,8 +248,7 @@ describe('Mobbin collection wave 2 (real previews from the MOBILE guides collect
   it('keeps Account on the Home avatar and offers Guide through the rights index', () => {
     const home = readFileSync(fileURLToPath(new URL('../../app/(tabs)/home.tsx', import.meta.url)), 'utf8');
     expect(home.match(/accessibilityLabel=\{t\("Account"\)\}/g)).toHaveLength(2);
-    // UX-UNIONGROUND-SHOW-ACCOUNT-AVATAR-NATIVE-WELCOME-BACK-HOME-SCREEN-20261013:
-    // the authenticated avatar is one element rendered by both Home returns,
+    // The authenticated avatar is one element rendered by both Home returns,
     // the welcome-back one included.
     expect(home).toMatch(/const accountRow = \(\s*<View style=\{styles\.accountRow\}>\s*(?:\{\/\*[^*]*\*\/\}\s*)?<Pressable\s+accessibilityRole="button"\s+accessibilityLabel=\{t\("Account"\)\}/);
     expect(home).toMatch(/\{accountRow\}\s*<WelcomeBackView onDismiss=\{welcome\.dismiss\} \/>/);

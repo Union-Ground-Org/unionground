@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U05-22, U05-28,
+// (#12834, U05-22, U05-28,
 // U05-R2-15, U05-R2-16): Coordination's forms are grids, so their Search
 // members, Add member, Open decision and Record buttons stretched into
 // full-width blocks (pale when held). The member picker renders its button

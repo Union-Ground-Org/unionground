@@ -1111,10 +1111,9 @@ live("cron job-health sync reads only a run-id slice of the history and mirrors 
   });
 });
 
-// OPS-UNIONGROUND-CRON-MIRROR-TRANSITION-EVIDENCE-20261216 (#14420): every
-// committed write to the mirror's one-row cursor state keeps an exact private
-// event. These proofs run in a transaction that is rolled back; the consumer
-// proofs below use separate sessions because commit status needs them.
+// Every committed write to the mirror's one-row cursor state keeps an exact
+// private event. These proofs run in a transaction that is rolled back; the
+// consumer proofs below use separate sessions because commit status needs them.
 const HISTORY_MIGRATION = new URL("../supabase/migrations/20261218173000_cron_mirror_cursor_history.sql", import.meta.url);
 const HISTORY_ROLLBACK = new URL("../supabase/rollback/20261218173000_cron_mirror_cursor_history.sql", import.meta.url);
 const OWN_EVENTS = "select count(*)::int as n from private.cron_mirror_cursor_history where writer_xid = pg_current_xact_id()";

@@ -1,10 +1,9 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411): removing
-// a Knowledge collection or one of its links keeps the row. Staff who could
-// remove it see it in the archive list and can restore it; a restore changes
-// no article it points to. Everything runs in one transaction that is rolled
-// back.
+// Removing a Knowledge collection or one of its links keeps the row. Staff who
+// could remove it see it in the archive list and can restore it; a restore
+// changes no article it points to. Everything runs in one transaction that is
+// rolled back.
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";

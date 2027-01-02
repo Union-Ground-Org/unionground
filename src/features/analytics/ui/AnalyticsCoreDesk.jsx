@@ -173,8 +173,7 @@ function analyticsCopy(t) {
   };
 }
 
-// A stat tile never shows a dash (BUG-UNIONGROUND-WEB-ANALYTICS-STAT-TILES-SHOW-
-// ONLY-A-DASH-20261002): it shows the figure, or says what is missing and what
+// A stat tile never shows a dash: it shows the figure, or says what is missing and what
 // would show it. `scope` names a figure that covers only part of the
 // organization.
 function StatTile({ label, value, scope = null, missing = null, rate = null, copy }) {
@@ -253,8 +252,7 @@ function WorkspaceState({ workspace, copy, onRetry }) {
   return <StateBlock title={copy.workspaceUnavailableTitle} body={copy.workspaceUnavailable} />;
 }
 
-// Every non-ready desk state as one StateBlock (BUG-UNIONGROUND-WEB-ANALYTICS-
-// THIRD-FAILURE-PANEL-DESIGN-20261002). A timeout, a refusal, two-step sign-in,
+// Every non-ready desk state as one StateBlock. A timeout, a refusal, two-step sign-in,
 // a failure and an empty organization each say what happened
 // (BUG-UG-WEB-ANALYTICS-TIMEOUT-WORDED-AS-GENERIC-FAILURE-20261002).
 function DeskState({ resolved, copy, onRetry }) {
@@ -548,8 +546,7 @@ export function AnalyticsCoreDesk({
   const slots = { date: "{date}", chapter: "{chapter}" };
   const meetingWords = { on: t("analytics.meetingOn", slots), onIn: t("analytics.meetingOnIn", slots) };
   // One routed level of sections (/m/analytics/<section>) and one selector for
-  // the views inside it (BUG-UNIONGROUND-WEB-ANALYTICS-SEVENTEEN-PILLS-IN-TWO-
-  // WRAPPING-TRAYS-20261002). Each section remembers its view while the page
+  // the views inside it. Each section remembers its view while the page
   // stays open.
   const [routedSection, setSection] = useRoutedTab("analytics", ANALYTICS_SECTION_IDS[0]);
   const section = ANALYTICS_SECTIONS[routedSection] ? routedSection : ANALYTICS_SECTION_IDS[0];

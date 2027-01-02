@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { radii, spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
 
-// #12797 (UX-UNIONGROUND-AUDIT-APPS-LOADING-STATE-20261207): while a page
+// #12797: while a page
 // reads its list, it shows the shape of the cards that are coming, at the
 // page margin, instead of a bare centred headline in an empty page. The
 // placeholders are still: a skeleton that pulses would be a decorative loop

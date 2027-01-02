@@ -43,7 +43,7 @@ describe('native onboarding oversight (REQ-UG-ONBOARDING-AUTO-ASSIGN-AND-STEWARD
     const panel = source('./NativeOnboardingOversight.tsx');
     expect(panel).toContain('adapter.loadOnboardingOversight(actor)');
     expect(panel).toContain('adapter.updateMemberOnboarding(actor, { planId: member.planId, action, stepId, reason })');
-    // REQ-UNIONGROUND-ONBOARDING-ADMIN-SERVER-GAPS-20261104: a skip sends the reason it asked for.
+    // A skip sends the reason it asked for.
     expect(panel).toContain("change(member, 'skip', next.id, 'Step skipped.', reason)");
     expect(panel).toContain('disabled={disabled || !reason}');
     expect(panel).toContain("change(member, 'reset', null");

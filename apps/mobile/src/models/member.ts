@@ -59,8 +59,7 @@ export type MemberCase = {
   stepLabel?: string;
   // #16739: `step` is a key and the read that names it failed.
   stepNameUnavailable?: boolean;
-  // BUG-UNIONGROUND-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110:
-  // the deadline the case runs to first; absent when it was not read.
+  // The deadline the case runs to first; absent when it was not read.
   nextDeadline?: CaseNextDeadline | null;
   // #9465: the case's own date remains known, but its open step dates are not.
   stepDeadlinesUnavailable?: boolean;

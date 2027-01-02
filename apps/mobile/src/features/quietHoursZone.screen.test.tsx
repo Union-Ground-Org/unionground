@@ -4,12 +4,11 @@ import { act, createElement as h } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
 
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 5: a person has
-// no zone of their own. On the phone's notification choices, quiet hours lead
-// with the person's group's zone (their home chapter's here), which saves no
-// zone (null); a zone the person chose stays chosen; every zone in the world
-// can be found by searching; and no zone is shown or written as New York in
-// place of their group's.
+// Part 5: a person has no zone of their own. On the phone's notification
+// choices, quiet hours lead with the person's group's zone (their home
+// chapter's here), which saves no zone (null); a zone the person chose stays
+// chosen; every zone in the world can be found by searching; and no zone is
+// shown or written as New York in place of their group's.
 
 const backend = vi.hoisted(() => ({
   released: true,

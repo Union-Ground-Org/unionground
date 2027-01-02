@@ -537,8 +537,7 @@ describe('#13762 Area 2 — Messages strip', () => {
   });
 });
 
-// BUG-UNIONGROUND-CHAPTER-STEWARD-THREAD-OF-THE-OPEN-UNION-20261224 (#15989):
-// only a union's own Stewards read its general conversation, so the Steward
+// Only a union's own Stewards read its general conversation, so the Steward
 // action stays inside the union the member has open.
 type StubQuery = { select: () => StubQuery; eq: () => StubQuery; limit: () => Promise<{ data: unknown; error: null }>; maybeSingle: () => Promise<{ data: unknown; error: null }> };
 describe.each<{ os: 'ios' | 'android'; language: 'en' | 'es' }>([

@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-// UX-UNIONGROUND-AUDIT-APPS-DESTRUCTIVE-NOT-MARKED-20261207 (#12821): which
-// controls take the one destructive style. The style itself is read from the
-// rendered Button (components/buttonDestructive.screen.test.tsx) and the
+// Which controls take the one destructive style. The style itself is read from
+// the rendered Button (components/buttonDestructive.screen.test.tsx) and the
 // sessions order from the rendered card (NativeSessionsCard.test.ts); the
 // screen checks below only pin each screen's wiring, and they tolerate any
 // formatting or prop order inside the Button element (#12950).

@@ -700,13 +700,13 @@ function AuthenticatedHome() {
       <View style={widePage || halved ? styles.wideIntroRow : styles.narrowIntroStack}>
         {accountRow}
         <View style={styles.intro}>
-          {/* BUG-UNIONGROUND-NATIVE-HOME-GREETING-LAYOUT-SHIFT-20261020: the line
+          {/* The line
               is always laid out; until the device-local read answers it holds a
               blank of the same height, so the name and everything under it never
               move when the words arrive. A leaf Text is itself the iOS
               accessibility element, so accessible={false} is what keeps VoiceOver
               off the blank; the other two props cover Android.
-              BUG-UNIONGROUND-NATIVE-HOME-GREETING-LARGE-TEXT-WRAP-SHIFT-20261021: at
+              At
               the largest text sizes on a narrow phone "Welcome back" would wrap to
               two lines while the blank holds one, so the line is one line in every
               state and the words shrink to fit it instead of wrapping. */}
@@ -909,7 +909,7 @@ function AuthenticatedHome() {
       {/* #12824 (ios-advisor-020, ios-admin-375, ios-vp-021, android-advisor-010):
           the banner reads the member's own issues, so a staff hat does not get it. */}
       {staffRole === null ? <IssueSignalHomeCard refreshKey={reading} /> : null}
-      {/* REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: at most one learning
+      {/* At most one learning
           card, read through the captured session for this chapter. */}
       <LearningHomeCard />
       </Half>

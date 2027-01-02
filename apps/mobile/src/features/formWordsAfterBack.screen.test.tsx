@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-FORMS-LOSE-TYPED-WORDS-AFTER-BACK-20261224 (#16122):
-// six forms lost what was typed when their page went (Back, the swipe,
+// Six forms lost what was typed when their page went (Back, the swipe,
 // Android's Back key). Each real form is written in, taken off the screen and
 // opened again, against the real draft holder.
 import { act, createElement as h, type ReactElement, type ReactNode } from 'react';
@@ -465,7 +464,7 @@ describe('one worksite issue', () => {
     expect(text()).not.toContain('That did not work.');
   });
 
-  // Record 15752 (BUG-UNIONGROUND-PHONE-ISSUE-CLOSING-REFUSAL-SHOWS-ON-OTHER-STATUS-20261225):
+  // Record 15752:
   // an earlier closing refusal belongs only to the Close choice, never beside
   // non-closing status choices after Back or when another status is picked.
   it('hides an earlier closing refusal beside non-closing status choices after Back and when another status is picked', async () => {
@@ -562,7 +561,7 @@ describe('one worksite issue', () => {
   });
 });
 
-// Record 15752 (BUG-UNIONGROUND-PHONE-FORMWORDS-OPEN-PAGE-SEND-TEST-20261225):
+// Record 15752:
 // covers formWords.ts's open-page path where a send begins with a null holder
 // key, the scope appears while the page stays mounted, and the send then ends.
 describe('useFormWords while the page stays open', () => {

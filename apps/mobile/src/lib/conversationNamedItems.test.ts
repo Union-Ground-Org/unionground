@@ -5,11 +5,10 @@ vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventLis
 import { conversationItemsApi, destinationsForHat, namedItemCardModels, namedItemRefusal, namedItemState, type NamedItem } from './conversationNamedItems';
 import { nativeUiText } from './nativeUiCopy';
 
-// REQ-UNIONGROUND-NATIVE-CONVERSATION-NAMED-ITEM-SHARING-20261211 (#14123): the
-// phone side of the one server reference (migration 20261211034500). Every
+// The phone side of the one server reference (migration 20261211034500). Every
 // call goes through the session the screen captured; the reference grants no
-// access, so the cards and the picker show only what the server returns for
-// the reader's own permissions.
+// access, so the cards and the picker show only what the server returns for the
+// reader's own permissions.
 
 type Call = { name: string; args: Record<string, unknown> };
 function fakeWriter(answer: (call: Call) => { data?: unknown; error?: unknown }) {

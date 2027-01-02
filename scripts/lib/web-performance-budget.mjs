@@ -17,7 +17,7 @@ export function relativeRange(values) {
 // (src/lib/appReadyMark.js) when the first route content commits. Lighthouse's
 // LCP reads the page the visitor sees: the crawl fallback in index.html is
 // clipped while the app starts (#12783, #15794). Before that it read the
-// fallback (BUG-UNIONGROUND-WEB-PERFORMANCE-BUDGET-DORMANT-BUNDLE-OVER-CEILING-20261109).
+// fallback.
 export function summarizeSamples(samples) {
   const metricNames = ["lcpMs", "fcpMs", "appReadyMs", "cls", "inpMs", "tbtMs", "transferBytes", "firstPaintRawBytes", "firstPaintGzipBytes"];
   return Object.fromEntries(metricNames.map((name) => {

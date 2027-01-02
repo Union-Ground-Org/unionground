@@ -1,13 +1,12 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-COORDINATOR-DESK-TRENDS-SCANS-CASES-ONCE-PER-ORGANIZATION-20261218
 // (#14603): public.get_coordinator_desk_trends copied the case set of
 // public.get_coordinator_kpis, CTE for CTE, and with it the tenant step that
 // bounded member_cases by `c.organization_id in (select id from
-// union_organizations)` in the same statement as its chapter and grant
-// bounds. The planner pulled that IN up into a semi join and, on a low
-// estimate for the union organizations, ran it as a Nested Loop over a full
-// sequential scan of member_cases: one scan per union organization.
+// union_organizations)` in the same statement as its chapter and grant bounds.
+// The planner pulled that IN up into a semi join and, on a low estimate for the
+// union organizations, ran it as a Nested Loop over a full sequential scan of
+// member_cases: one scan per union organization.
 // 20261215130000 reads member_cases in a materialized step joined to nothing
 // and applies the union-organization bound to the rows it kept, as
 // 20261215120000 (#14597) does for the KPI read.

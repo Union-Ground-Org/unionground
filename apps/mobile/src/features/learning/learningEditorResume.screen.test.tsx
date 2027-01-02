@@ -758,9 +758,9 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('a slow learning save on %s
   });
 });
 
-// UX-UNIONGROUND-PHONE-FAILED-RELOAD-DROPS-TYPED-WORK-20261223: leaving an editor
-// after a save reads the list again. When that read only failed, the list, its
-// switches and whatever was chosen in them were replaced by an error.
+// Leaving an editor after a save reads the list again. When that read only
+// failed, the list, its switches and whatever was chosen in them were replaced
+// by an error.
 describe.each<['ios' | 'android', 'en' | 'es']>([['ios', 'en'], ['ios', 'es'], ['android', 'en'], ['android', 'es']])('a learning list that cannot be read again on %s in %s', (platform, language) => {
   const c = learningCopy(language);
   const NOT_READ = language === 'es' ? 'No se pudo volver a cargar esta lista. Lo que ves aquí puede no estar al día.'

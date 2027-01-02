@@ -778,8 +778,7 @@ function LiveEventsScreen({ staffDesk = false, sourceID }: { staffDesk?: boolean
   function updateEvent(eventID: string, patch: Partial<LivedInEvent>) {
     setEvents((current) => current?.map((item) => item.id === eventID ? { ...item, ...patch } : item) ?? current);
   }
-  // BUG-UNIONGROUND-PHONE-DEMO-SHARED-WRITES-INHERITED-BY-NEXT-VISITOR-20261125:
-  // every demo visitor is the same shared persona, so a demo visit keeps its
+  // Every demo visitor is the same shared persona, so a demo visit keeps its
   // RSVP and check-in in visit state and sends nothing, as the rights steward
   // request does (#10141). Outside the demo the real writes are unchanged.
   const practice = Boolean(sampleHat);
@@ -1237,8 +1236,8 @@ function LiveRightsScreen(props: { sourceID?: string; rightsLabel?: string }) {
   const [sourceDismissed, setSourceDismissed] = useBusinessDraftState(false);
   const [rightsReload, setRightsReload] = useBusinessDraftState(0);
   const [guideQuery, setGuideQuery] = useBusinessDraftState('');
-  // REQ-UNIONGROUND-QUOTES-MINI-LESSONS-20260928: the learning-content manager
-  // is a level inside this screen, opened from the mini-lesson section.
+  // The learning-content manager is a level inside this screen, opened from the
+  // mini-lesson section.
   const [managingLearning, setManagingLearning] = useBusinessDraftState(false);
   // REQ-UG-CONTEXTUAL-PULSE-PRODUCT-TRIGGERS-20261001: rights reading is a
   // quick-check screen (live sessions only; this screen never runs in preview).
@@ -1253,10 +1252,10 @@ function LiveRightsScreen(props: { sourceID?: string; rightsLabel?: string }) {
   const [placeStatus, setPlaceStatus] = useBusinessDraftState<{ text: string; warning: boolean } | null>(null);
   const [failedAnchor, setFailedAnchor] = useBusinessDraftState<string | null>(null);
   const announcePlace = useAccessibilityAnnouncementQueue('rights-resume');
-  // BUG-UNIONGROUND-PHONE-DEMO-WEINGARTEN-INHERITS-SHARED-REQUEST-20261125: the
-  // shared demo persona's stored request belongs to every visitor, so a demo
-  // visit practises the request in visit state and sends nothing, as Home's
-  // read marks do (#9827). Outside the demo the real request is unchanged.
+  // The shared demo persona's stored request belongs to every visitor, so a
+  // demo visit practises the request in visit state and sends nothing, as
+  // Home's read marks do (#9827). Outside the demo the real request is
+  // unchanged.
   const { sampleHat, sharedDemoVisit } = useApp();
   const practice = Boolean(sampleHat);
   const announcePractice = useAccessibilityAnnouncementQueue('rights-practice');

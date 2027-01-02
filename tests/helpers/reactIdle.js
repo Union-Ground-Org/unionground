@@ -1,5 +1,3 @@
-// TEST-UNIONGROUND-ROOT-TESTS-RACE-UNDER-LOAD-20261224 (#15800).
-//
 // React draws a change in one scheduler step and runs its effects in the next.
 // Testing Library lets React finish before findBy*, waitFor and
 // waitForElementToBeRemoved return, with one setTimeout(0). On a loaded machine

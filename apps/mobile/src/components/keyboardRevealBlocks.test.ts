@@ -3,11 +3,10 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// UX-UNIONGROUND-NATIVE-CHAPTER-TASKS-KEYBOARD-COVERS-SAVE-CURRENT-FILTER-20261130:
-// a field given useKeyboardRevealBlocks' handlers lifts its block (the field
-// and its buttons) through the page's real ScreenKeyboardReveal, against a
-// fake keyboard, scroll view and window frames, on tall, short and narrow
-// windows of both platforms (#11076).
+// A field given useKeyboardRevealBlocks' handlers lifts its block (the field
+// and its buttons) through the page's real ScreenKeyboardReveal, against a fake
+// keyboard, scroll view and window frames, on tall, short and narrow windows of
+// both platforms (#11076).
 
 type ShowEvent = { endCoordinates: { screenY: number; height: number } };
 type Frame = { top: number; height: number };

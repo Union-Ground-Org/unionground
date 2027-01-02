@@ -8,10 +8,9 @@ import type { NativeUiText } from './nativeUiCopy';
 import { withReadDeadline } from './readDeadline';
 import { taskStatusTone } from './taskStatusTone';
 
-// REQ-UNIONGROUND-NATIVE-CONVERSATION-NAMED-ITEM-SHARING-20261211 (#14123), the
-// phone half of #13649 (reminders are left out). A
-// task or a saved form is named in a private, steward
-// or peer conversation through one server reference (migration
+// The phone half of #13649 (reminders are left out). A task or a saved form is
+// named in a private, steward or peer conversation through one server reference
+// (migration
 // 20261211034500): Share in a conversation on the item, or + in the message
 // field. The reference grants no access: every read below goes back through
 // the item's own permissions, so a reader sees a card only while they may open

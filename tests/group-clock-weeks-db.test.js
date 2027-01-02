@@ -1,10 +1,10 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 6a's current
-// weeks: a weekly question belongs to its chapter's week. The rewards summary
-// counts no weeks here, so it is not among the week readers. The day reader is re-created
-// inside the rolled-back transaction with now() fixed where the two chapters
-// sit on different dates: Pacific/Kiritimati (the organization's zone, so the
-// east chapter's) is UTC+14 and Pacific/Pago_Pago (the west chapter's) UTC-11.
+// Part 6a's current weeks: a weekly question belongs to its chapter's week. The
+// rewards summary counts no weeks here, so it is not among the week readers.
+// The day reader is re-created inside the rolled-back transaction with now()
+// fixed where the two chapters sit on different dates: Pacific/Kiritimati (the
+// organization's zone, so the east chapter's) is UTC+14 and Pacific/Pago_Pago
+// (the west chapter's) UTC-11.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

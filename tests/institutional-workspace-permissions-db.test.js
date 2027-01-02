@@ -268,9 +268,8 @@ live("institutional workspace before and after at demo scale", () => {
     }
   });
 
-  // BUG-UNIONGROUND-ARCHIVED-MINUTES-HIDDEN-FROM-STAFF-WHO-ARCHIVED-THEM-20261204 (#12290):
-  // whoever set_chapter_minutes_archived lets archive minutes can list them
-  // and restore them; the read adds no one the archive write refuses.
+  // Whoever set_chapter_minutes_archived lets archive minutes can list them and
+  // restore them; the read adds no one the archive write refuses.
   it("lists archived minutes for everyone who can archive them, and for no one else", async () => {
     const change = async (recordId, version, archive, chapterId = chapter, orgId = organization) =>
       (await value("select public.set_chapter_minutes_archived($1,$2,$3,$4,$5) as result",

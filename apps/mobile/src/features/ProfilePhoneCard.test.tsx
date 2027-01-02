@@ -260,9 +260,9 @@ it('states the same rule the server checks a saved phone number against', () => 
   expect([...allowed.replace('0-9', '').replace('\\-', '-')].sort()).toEqual([' ', '(', ')', '+', '-', '.'].sort());
 });
 
-// UX-UNIONGROUND-PHONE-SAVE-RESULTS-NOT-SAID-ALOUD-20261230: the card says what
-// became of a save in the shared way (src/lib/spokenResult.ts), once for each
-// save on both systems, and draws no live region that could say it again.
+// The card says what became of a save in the shared way
+// (src/lib/spokenResult.ts), once for each save on both systems, and draws no
+// live region that could say it again.
 type SaveOutcome = 'saved' | 'saveError' | 'phoneError' | 'conflict';
 // A refused number is drawn with its rule; aloud it is only the plain outcome.
 const plainRefusal = { en: 'The change could not be saved.', es: 'No se pudo guardar el cambio.' };

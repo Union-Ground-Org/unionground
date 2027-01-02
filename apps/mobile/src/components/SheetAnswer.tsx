@@ -4,8 +4,7 @@ import { View, type StyleProp, type ViewStyle } from 'react-native';
 import { useRevealAboveKeyboard } from './keyboardRevealContext';
 import { OUTCOME_LAYOUT_MS } from './useOutcomeInView';
 
-// UX-UNIONGROUND-PHONE-ANSWER-BELOW-FIXED-BUTTONS-PEOPLE-AND-NOTICES-20261225:
-// a sheet's Save and Create stay under its scrolling body, so what became of
+// A sheet's Save and Create stay under its scrolling body, so what became of
 // the press was laid out below the body's edge and the press seemed to do
 // nothing. An answer inside this view is brought into the body. A sheet's
 // answer follows a press in that sheet, so it also comes while a field still

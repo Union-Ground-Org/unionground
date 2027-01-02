@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { normalizeDisplaySettings, type DisplaySettings, type DisplaySpec } from '../lib/displaySettings';
 
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// a list's Display choice is kept per person on this phone, under the person's
+// A list's Display choice is kept per person on this phone, under the person's
 // own key, the way the Messages workflow choice is kept
 // (messageWorkflowPreference.ts). Writes for one list and person run in the
 // order they were made, so an older write can never land after a newer one.

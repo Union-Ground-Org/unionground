@@ -1,5 +1,4 @@
-// BUG-UNIONGROUND-WEB-ADMIN-AUDIT-RAW-CODES-AND-CUT-SENTENCE-20261002: the
-// admin audit trail printed raw action codes (grant_chapter_membership) and
+// The admin audit trail printed raw action codes (grant_chapter_membership) and
 // "System granted Admin to" with the person missing. Every code the database
 // allows must read as a sentence in English and Spanish, with the exact code
 // still available on the row.
@@ -85,8 +84,7 @@ describe("admin audit vocabulary", () => {
     }
   });
 
-  // BUG-UNIONGROUND-STAFF-DESK-COPY-READS-LIKE-A-PROTOTYPE-20261106: an
-  // unknown chapter read "Alex Rivera created chapter a chapter".
+  // An unknown chapter read "Alex Rivera created chapter a chapter".
   it.each([
     ["en", "create_chapter", "Alex Rivera created a campaign", "Alex Rivera created campaign North County Transit Workers"],
     ["en", "update_chapter", "Alex Rivera updated a campaign", "Alex Rivera updated campaign North County Transit Workers"],
@@ -115,9 +113,8 @@ describe("admin audit vocabulary", () => {
     expect(auditText(claim, translator("en"), undefined, () => "Chapter mug")).toBe("A removed account claimed the reward Chapter mug");
   });
 
-  // BUG-UNIONGROUND-RECENT-ADMIN-ACTIVITY-OMITS-ORGANIZATION-ROLE-GRANTS-20261112
-  // (#8534): get_admin_audit merges organization-wide grants from the ledger
-  // as grant_role and revoke_role rows with scope organization.
+  // (#8534): get_admin_audit merges organization-wide grants from the ledger as
+  // grant_role and revoke_role rows with scope organization.
   it("reads an organization-wide grant and revoke from the ledger with the role's own name", () => {
     const row = (action, role) => ({ action, actorName: "Alex Rivera", targetName: "Jordan Bell", detail: { role, scope: "organization", organizationId: "c0000000-0000-4000-8000-000000000001" } });
     expect(auditText(row("grant_role", "steward"), translator("en"))).toBe("Alex Rivera granted Committee to Jordan Bell");

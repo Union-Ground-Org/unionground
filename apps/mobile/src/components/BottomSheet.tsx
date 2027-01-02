@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// the phone apps' one sheet from the bottom. On a phone every choice opens in a
+// The phone apps' one sheet from the bottom. On a phone every choice opens in a
 // sheet, never on the page (standards 1.2, W7 and W9; record #13178), and the
 // pickers in Messages, Tasks and Work move onto this part as their records
 // build. Keep its contract small:

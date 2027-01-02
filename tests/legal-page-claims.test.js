@@ -458,8 +458,7 @@ describe("layered versioned legal instruments", () => {
   });
 
   it("claims nothing about a reader until an acceptance is recorded", () => {
-    // D-08's acceptance store shipped with REQ-UNIONGROUND-VERSIONED-TERMS-
-    // ACCEPTANCE-20261010, and the no-argument call is still the unknown
+    // The no-argument call is still the unknown
     // state (no session, a demo surface, a failed read): the notice stays
     // silent instead of telling such a reader they are behind.
     expect(recordedLegalAcceptances()).toBeNull();

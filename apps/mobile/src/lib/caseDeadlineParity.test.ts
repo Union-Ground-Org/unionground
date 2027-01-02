@@ -12,7 +12,6 @@ import { CASE_DEADLINE_COPY_EN, rankWhatMattersNow, withNextDeadlines, type Step
 import { caseSignalsCatalogue } from '../../../../src/lib/i18n/caseSignals.js';
 import { STEP_DEADLINE_PAGE, readStepDeadlinePages } from '../services/supabase';
 
-// BUG-UNIONGROUND-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110
 // (#7979), the native half: a case due Nov 27 with a missed procedure step
 // deadline on Nov 8 shows the step date, labeled in the words staff What to do
 // next uses, on native Home and My cases; a case without one keeps today's
@@ -79,7 +78,6 @@ describe('native issue deadline parity with staff What to do next', () => {
     expect(copy.meta).toContain(`de ${shown}`);
   });
 
-  // BUG-UNIONGROUND-NATIVE-OVERDUE-FILING-DEADLINE-READS-COMING-UP-20261120
   // (#9318): #7398 fixed the web eyebrow only; the native case (non-step)
   // filing deadline still read "coming up" over an overdue line.
   it('titles an overdue issue filing deadline as passed in English and Spanish, and keeps today and tomorrow as coming up', () => {
@@ -170,9 +168,8 @@ describe('native issue deadline parity with staff What to do next', () => {
   });
 });
 
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), final of #9617
-// (stage 568B): native My cases counts a step deadline's days on the zone it
-// was set in, as Home and the staff queues do.
+// Final of #9617 (stage 568B): native My cases counts a step deadline's days on
+// the zone it was set in, as Home and the staff queues do.
 describe('native My issues on the zone a deadline was set in', () => {
   it('reads a step deadline due today in Kiritimati as today, while New York is still on the day before', () => {
     const stepCase: MemberCase = {

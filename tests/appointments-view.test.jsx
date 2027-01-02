@@ -292,7 +292,6 @@ describe("appointments view", () => {
     await waitFor(() => expect(screen.getByText(/No open times in the next two weeks/)).toBeInTheDocument());
   });
 
-  // BUG-UNIONGROUND-APPOINTMENTS-CANCELLED-FUTURE-BOOKINGS-LISTED-AS-PAST-20261124
   // (#9886, tooling ledger 877): a cancelled booking whose time has not come
   // was listed under Past. Past keeps everything it listed before except a
   // cancelled booking whose END time is still ahead; that one, even while its

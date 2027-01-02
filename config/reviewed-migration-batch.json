@@ -1,7 +1,0 @@
-{
-  "$comment": "The January 2027 catch-up. Applied in one run in the disposable lab because rehearsing each file passes the start deadline; remove once it is on main.",
-  "after": "20261125160200_bargaining_switch_description_says_workers.sql",
-  "through": "20261221067276_reports_name_their_case_only_to_who_may_open_it.sql",
-  "files": 504,
-  "sha256": "010a8ecb2000931a1921baf681cd62aecda7de5ff5989ab46d194b61dcc37ff3"
-}

@@ -1,9 +1,8 @@
-// BUG-UNIONGROUND-LOCAL-PROFILE-IS-READ-BY-NOTHING-AND-EVERY-UNION-SHARES-ONE-FOOTER-ADDRESS-20261122
-// (#9507): no field on Admin → Organization → Local profile is saved without
-// a reader. Every field the card asks for is listed here with the database
+// (#9507): no field on Admin → Organization → Local profile is saved without a
+// reader. Every field the card asks for is listed here with the database
 // function that reads its column, and the newest migration definition of that
-// function must still read it. A new field on the card fails this test until
-// it is listed with its reader.
+// function must still read it. A new field on the card fails this test until it
+// is listed with its reader.
 import { describe, expect, it } from "vitest";
 import { LOCAL_PROFILE_CARD_FIELDS } from "../src/features/orgSetup/ChapterUnitsCard.jsx";
 import { LOCAL_PROFILE_FIELDS } from "../src/features/orgSetup/unitsApi.js";

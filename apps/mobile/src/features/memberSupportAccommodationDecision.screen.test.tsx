@@ -5,7 +5,6 @@ import { getExposed, press, render, setPlatform, type, type Rendered } from '../
 import { clearHeldDrafts } from '../testing/retainedDraftHarness';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 
-// BUG-UNIONGROUND-PHONE-ACCOMMODATION-DENY-NEEDS-REASON-HISTORY-AND-CHANGE-20261211
 // (#14110, the phone part of #13840): Deny waits for a written reason and says
 // why, a refused or unconfirmed denial keeps the reason and names it, staff
 // change a request after an outcome as the server allows, and each changed

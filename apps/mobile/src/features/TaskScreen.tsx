@@ -44,16 +44,15 @@ import { NativeTaskArchiveAction } from './NativeTaskArchive';
 import { useTaskDocumentHandoff } from './TaskDocumentHandoffProvider';
 import { LazyShareItemSheet, useShareItems } from './conversationItems/ShareItemAction';
 
-// REQ-UNIONGROUND-PHONE-TASK-SCREEN-FIELDS-AS-ROWS-20261209, #13580:
-// a task opens on its own screen, a line saying
-// its kind and where it belongs, the title, a status chip, then Assignee, Due
-// and Priority as rows that each open the shared sheet (TaskFieldSheets, as
-// the Work list's rows do, #13178); below them the description, the checklist
-// with its count, the activity as a dated timeline and the comments, with the
-// comment field at the bottom. More holds Remind me and Message about this,
-// the attachments and Archive, each only where the person may use them.
-// Cases keep their own screen. A person who may not change the task (W13)
-// reads every field as plain text and sees no comment field.
+// A task opens on its own screen, a line saying its kind and where it belongs,
+// the title, a status chip, then Assignee, Due and Priority as rows that each
+// open the shared sheet (TaskFieldSheets, as the Work list's rows do, #13178);
+// below them the description, the checklist with its count, the activity as a
+// dated timeline and the comments, with the comment field at the bottom. More
+// holds Remind me and Message about this, the attachments and Archive, each
+// only where the person may use them. Cases keep their own screen. A person who
+// may not change the task (W13) reads every field as plain text and sees no
+// comment field.
 //
 // Through a session check (the app returning to the foreground: AppProvider
 // clears its protected state and boots, so `staff` is false for a moment) the

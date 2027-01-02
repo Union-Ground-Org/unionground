@@ -404,10 +404,10 @@ live("automation recipe defaults on a disposable database", () => {
     }
   });
 
-  // REQ-UNIONGROUND-HOLD-RELEASE-CALENDAR-SWITCHES-20261112 (#8579): held for
-  // its release date, the feature shows nothing: no defaultRecipes block, no
-  // recipe definitions in the workspace, list or detail, and no recipe runs.
-  // Turned off by the organization but released, everything shows as before.
+  // Held for its release date, the feature shows nothing: no defaultRecipes
+  // block, no recipe definitions in the workspace, list or detail, and no
+  // recipe runs. Turned off by the organization but released, everything shows
+  // as before.
   it("hides the default recipes, their definitions and their runs only while the switch is held", async () => {
     await db.query("savepoint recipes_held");
     try {

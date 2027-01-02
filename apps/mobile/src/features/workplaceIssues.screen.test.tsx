@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-STEWARD-ISSUE-TRACKER-20261218 (#14666), slice S3: the
-// steward workplace issue tracker in both phone apps.
-// The list with status chips and true counts, the worksite filter, the form's
-// required reasons beside each field, a refused save that keeps its text with
-// Try again, an unknown outcome locked until Check again resends the same key,
-// a refused open that says why, the status sheet's closing note, both
-// conversions, the hidden grievance reference, and the hold.
+// Slice S3: the steward workplace issue tracker in both phone apps. The list
+// with status chips and true counts, the worksite filter, the form's required
+// reasons beside each field, a refused save that keeps its text with Try again,
+// an unknown outcome locked until Check again resends the same key, a refused
+// open that says why, the status sheet's closing note, both conversions, the
+// hidden grievance reference, and the hold.
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { announceWorkplaceIssueSaved, onWorkplaceIssueSaved } from '../lib/workplaceIssueSaved';

@@ -1,5 +1,4 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-COMPASS-SPANISH-GRIEVANCE-QUESTION-PARITY-20261216 (#14448).
 //
 // Compass sent the general English questions on how to file a grievance and
 // its deadline but withheld their Spanish equivalents as "wording": "cómo" and

@@ -2,10 +2,9 @@ import { useSyncExternalStore } from 'react';
 
 import { withReadDeadline } from '../lib/readDeadline';
 
-// REQ-UNIONGROUND-HOLD-PHONE-WIDGETS-SHORTCUTS-OFFLINE-AND-LOW-DATA-20261207
-// (#12991). Two phone features are held until they are released, each
-// by a platform switch under
-// features.public_pages. so it can be read before anyone signs in:
+// (#12991). Two phone features are held until they are released, each by a
+// platform switch under features.public_pages. so it can be read before anyone
+// signs in:
 // - phone_widgets_and_shortcuts: the home-screen widgets (sharing counts and
 //   its Account card), the home-screen icon quick actions and the Siri
 //   shortcuts (routing and the Account guide);

@@ -48,7 +48,7 @@ describe("admin member invitations", () => {
     fireEvent.change(within(card).getByLabelText("Starting access"), { target: { value: "steward" } });
     await within(card).findByRole("option", { name: /Fictional unit/ });
     fireEvent.change(within(card).getByLabelText("Unit"), { target: { value: "11111111-2222-4333-8444-555555555555" } });
-    // REQ-UNIONGROUND-STAFF-ROLE-PAUSE-AND-RESTORE-CLARITY-20261030 (finding 25).
+    // (finding 25).
     expect(within(card).getByLabelText("Starting access")).toHaveAccessibleDescription(/^Committee member: represents workers and works their issues\. Starting access is the role/);
     fireEvent.change(within(card).getByLabelText("Invitation language"), { target: { value: "es" } });
     fireEvent.click(within(card).getByRole("button", { name: "Send invitation" }));
@@ -66,10 +66,9 @@ describe("admin member invitations", () => {
     expect(within(card).getByText(SPOKEN)).toHaveTextContent("If that address is eligible");
   });
 
-  // REQ-UNIONGROUND-STALE-OR-CONTRADICTORY-STATE-AFTER-SAVE-20261030: the sent
-  // row shows from the invitation list's own re-read, even while the whole
-  // admin desk is still reloading, and only that new row turns the generic
-  // confirmation into "sent".
+  // The sent row shows from the invitation list's own re-read, even while the
+  // whole admin desk is still reloading, and only that new row turns the
+  // generic confirmation into "sent".
   it("shows the sent row right away and says it was sent, without waiting for the desk reload", async () => {
     const chapter = { id: "ma-dcf", name: "North County Transit Workers" };
     const own = { id: "own", fullName: "Ruthie Calloway", normalizedEmail: "ruthie@example.org", chapterId: "ma-dcf", initialRole: null, locale: "en", status: "accepted", deliveryVersion: 1, expiresLabel: "Oct 30 · 6:06 AM" };
@@ -123,8 +122,7 @@ describe("admin member invitations", () => {
     expect(loadInvitations).toHaveBeenCalledTimes(1);
   });
 
-  // REQ-UNIONGROUND-OFFICER-ROLES-VP-TREASURER-SECRETARY-20261006: President
-  // can be chosen when inviting, for this chapter only.
+  // President can be chosen when inviting, for this chapter only.
   it("offers President as starting access and says it covers this campaign only", async () => {
     const { api } = renderAdmin({ chapter: { id: "ma-dcf", name: "North County Transit Workers" }, chapters: [{ id: "ma-dcf", name: "North County Transit Workers", grantsAccess: true }], items: [] });
     const card = (await screen.findByRole("heading", { name: "Invite a worker" })).closest("article");
@@ -169,9 +167,8 @@ describe("admin member invitations", () => {
     expect([...access.options].map((option) => option.value)).toContain("vp");
   });
 
-  // UX-UNIONGROUND-ROSTER-IMPORT-TAKES-DAYS-20261018:
-  // the CSV roster import is administrator-only, so it offers only the
-  // chapters this admin administers and is absent when there are none.
+  // The CSV roster import is administrator-only, so it offers only the chapters
+  // this admin administers and is absent when there are none.
   it("offers the CSV roster import only for chapters this admin administers", async () => {
     renderAdmin({
       chapter: { id: "ma-dcf", name: "North County Transit Workers" },
@@ -325,7 +322,7 @@ describe("admin member invitations", () => {
     });
   });
 
-  // BUG-UNIONGROUND-ADMIN-INVITATIONS-503-THEN-202-20261003: two 503s then a
+  // Two 503s then a
   // 202 left the admin unsure whether the invitation went out. A busy answer
   // now says so, says a retry is safe, and keeps the form for one more press.
   it("says a busy failure is safe to retry and keeps the form for the retry", async () => {
@@ -409,9 +406,8 @@ describe("admin member invitations", () => {
   });
 });
 
-// BUG-UNIONGROUND-ACCEPTED-INVITATIONS-SHOW-EXPIRY-20261102: the expiry shows
-// only while an invitation is pending; accepted and revoked rows show when that
-// happened, and only when the list returned the time.
+// The expiry shows only while an invitation is pending; accepted and revoked
+// rows show when that happened, and only when the list returned the time.
 describe("admin invitation list times", () => {
   it.each([
     ["en", "Dec 31, 2025, 10:30 PM PST"],
@@ -487,7 +483,6 @@ describe("admin invitation list times", () => {
   });
 });
 
-// BUG-UNIONGROUND-FOUNDER-INVITATION-ROW-SHOWS-MEMBER-20261102
 describe("admin invitation list starting access", () => {
   const row = (id, fields = {}) => ({
     id, kind: "provision", fullName: `Invitee ${id}`, normalizedEmail: `${id}@example.org`, chapterId: "ma-dcf", initialRole: null, locale: "en",
@@ -498,7 +493,7 @@ describe("admin invitation list starting access", () => {
     row("member"),
     row("admin", { initialRole: "admin" }),
     row("former", { kind: "reactivation", status: "pending", expiresAt: "2099-01-01T00:00:00Z", acceptedLabel: "" }),
-    // REQ-UNIONGROUND-MEMBER-SENT-INVITATIONS-20261111 (#8171): who sent it.
+    // Who sent it.
     row("sent", { source: "member", sentByMemberName: "Sam Okafor" }),
     row("unnamed", { source: "member", sentByMemberName: null }),
   ];
@@ -572,7 +567,6 @@ describe("organization admin re-invitation of a former worker", () => {
   });
 });
 
-// BUG-UNIONGROUND-INVITE-CHAPTER-LOCKED-TO-CURRENT-CHAPTER-20261003
 describe("admin member invitations: choosing the invitee's campaign", () => {
   const local = { id: "hb-local", name: "Harrow Bay Local" };
   const hhs = { id: "hb-hhs", name: "HHS Chapter" };
@@ -624,7 +618,6 @@ describe("admin member invitations: choosing the invitee's campaign", () => {
   });
 });
 
-// BUG-UNIONGROUND-INVITE-STARTING-ACCESS-NO-OFFICER-TITLES-20261003
 describe("admin member invitations: how officers are represented", () => {
   const chapter = { id: "hb-hhs", name: "HHS Chapter" };
   const titled = (displayTitle) => ({ items: [{ userId: "u-1", fullName: "Nadia Okafor", initials: "NO", memberSince: null, chapterId: chapter.id, chapterName: chapter.name, roles: [], displayTitle }], nextCursor: null });
@@ -676,7 +669,6 @@ describe("admin member invitations: how officers are represented", () => {
 });
 
 
-// REQ-UNIONGROUND-SINGLE-INVITATION-LASTS-LONGER-THAN-15-MINUTES-20261224
 // (#15826, decided December 24, 2026: the 15 minutes stay): the form says the
 // time before sending, and one press sends an expired one again.
 describe("a single invitation works for 15 minutes", () => {

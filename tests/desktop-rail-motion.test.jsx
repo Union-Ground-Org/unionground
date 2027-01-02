@@ -4,11 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopRail } from "../src/components/DesktopRail.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
-// BUG-UNIONGROUND-AUDIT-WEB-RAIL-CURRENT-ROW-20261207 (#12769), the card, pay
-// and admin audit areas of the audit: folding showed a
-// folded rail beside an empty band (U01-R2-24, U09-R2-16), two rows looked
-// marked while the mark moved (U04-141), and the list jumped to the open row
-// in one frame (U10-157).
+// The card, pay and admin audit areas of the audit: folding showed a folded
+// rail beside an empty band (U01-R2-24, U09-R2-16), two rows looked marked
+// while the mark moved (U04-141), and the list jumped to the open row in one
+// frame (U10-157).
 const css = readFileSync("src/styles.css", "utf8");
 let rowBox;
 const listBox = { top: 120, bottom: 600 };

@@ -1,11 +1,11 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-CASE-MACRO-ASSIGNMENT-SENDS-ONE-NOTICE-PER-CASE-20261225 (#16347):
-// a macro that assigns several cases told the same Steward or Grievance coordinator
-// once for every case. public.casework_apply_macro now notes each case's change, from
-// what it was before the macro to what it is after it, and tells each person once.
-// Fictional people, one rolled-back transaction for each case. The undo is proven in
-// tests/coordinator-due-list-order-db.test.js, which covers the same migration.
+// A macro that assigns several cases told the same Steward or Grievance
+// coordinator once for every case. public.casework_apply_macro now notes each
+// case's change, from what it was before the macro to what it is after it, and
+// tells each person once. Fictional people, one rolled-back transaction for
+// each case. The undo is proven in tests/coordinator-due-list-order-db.test.js,
+// which covers the same migration.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";

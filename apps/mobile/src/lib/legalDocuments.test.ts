@@ -149,8 +149,8 @@ const mappedKeys: readonly string[] = [
   'legal.retention.audit.body',
   'legal.retention.backups.title',
   'legal.retention.backups.body',
-  // REQ-UNIONGROUND-FORMAL-ACCESSIBILITY-STATEMENT-20261010: the formal
-  // statement ships on the phone as a verbatim mirror of the web English copy.
+  // The formal statement ships on the phone as a verbatim mirror of the web
+  // English copy.
   'legal.accessibilityStatement.title',
   'legal.accessibilityStatement.intro',
   'legal.accessibilityStatement.notice',

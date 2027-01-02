@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-COORDINATOR-CORRECTS-DEADLINE-AND-LAST-MOVE-20261224 (#15840):
-// the coordinator's form asks once before it moves a deadline earlier, and
+// The coordinator's form asks once before it moves a deadline earlier, and
 // Steps offers to take back the last move only when the server says so.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

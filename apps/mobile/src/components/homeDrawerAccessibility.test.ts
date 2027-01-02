@@ -369,10 +369,10 @@ describe('Home drawer interruption', () => {
     expectHome();
   });
 
-  // BUG-UNIONGROUND-NATIVE-IOS-VERTICAL-SCROLL-FREEZE-20261201 (#11264): the
-  // owner's thumb scrolls the feed, then drifts sideways in the same touch. The
-  // card's pan asks for the gesture, React Native runs its grant, the scrolled
-  // feed refuses to let go, and the pan gets a reject and nothing else.
+  // The owner's thumb scrolls the feed, then drifts sideways in the same touch.
+  // The card's pan asks for the gesture, React Native runs its grant, the
+  // scrolled feed refuses to let go, and the pan gets a reject and nothing
+  // else.
   const homeCard = (tree: Element[]) => tree.find(node => node.props.onPanResponderGrant && node.props.pointerEvents === 'auto' && 'onTouchCancel' in node.props);
   function expectNoLockout(tree: Element[]) {
     expect(feedInput(tree)).toBe('auto');

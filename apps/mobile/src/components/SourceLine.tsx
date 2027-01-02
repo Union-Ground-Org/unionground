@@ -27,10 +27,10 @@ function sourceLineT(language: Language, key: keyof typeof sourceLineKeys, vars:
 }
 
 
-// REQ-UNIONGROUND-PROVENANCE-CONTRACT-20261012: the native source line,
-// "Source: <publisher>, retrieved <date ET>", the publisher opening the
-// captured URL, and for a computed or authored item a toggle that lists its
-// inputs. A record that cannot be shown says so. docs/conventions/provenance.md.
+// The native source line, "Source: <publisher>, retrieved <date ET>", the
+// publisher opening the captured URL, and for a computed or authored item a
+// toggle that lists its inputs. A record that cannot be shown says so.
+// docs/conventions/provenance.md.
 function SourceText({ entry, language, onOpen }: { entry: SourceLineEntry; language: Language; onOpen: (href: string) => void }) {
   const theme = useTheme();
   return <>

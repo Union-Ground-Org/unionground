@@ -4,8 +4,7 @@ import {
   CHECKIN_TOKEN_ALPHABET, CHECKIN_TOKEN_LENGTH, checkinCodeComplete, checkinEarlierTime, checkinFirstName, scannedCheckinToken, typedCheckinCode,
 } from './eventCheckinCode';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): the phone
-// reads the same seven-character code the website draws and reads.
+// The phone reads the same seven-character code the website draws and reads.
 describe('meeting check-in code', () => {
   it('uses the website alphabet and length', () => {
     expect(CHECKIN_TOKEN_LENGTH).toBe(7);

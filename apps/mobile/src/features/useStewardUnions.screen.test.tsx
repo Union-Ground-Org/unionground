@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-CHAPTER-STEWARD-THREAD-OF-THE-OPEN-UNION-20261224 (#15989).
 import { act, createElement as h } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberConversation } from '../models/member';

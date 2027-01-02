@@ -1,10 +1,9 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-COORDINATOR-CORRECTS-DEADLINE-AND-LAST-MOVE-20261224 (#15840):
-// a Grievance coordinator moves a case deadline to an earlier day, and the last
-// move of a case is taken back while nothing has happened on the new step.
-// The refusals are half of the record: who may not, what may not, and what a
-// second person at the same moment is told.
+// A Grievance coordinator moves a case deadline to an earlier day, and the last
+// move of a case is taken back while nothing has happened on the new step. The
+// refusals are half of the record: who may not, what may not, and what a second
+// person at the same moment is told.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";

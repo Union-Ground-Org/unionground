@@ -1,5 +1,4 @@
-// BUG-UNIONGROUND-HOME-STEWARD-CARD-TAP-LOST-BEFORE-DRAG-CONTROLS-20261222:
-// member Home draws its cards first and the rearranging controls once their
+// Member Home draws its cards first and the rearranging controls once their
 // chunk arrives. The stewards card was drawn in place, so that step drew it
 // afresh: a tap on a steward's photo, or "See all", made before the step was
 // lost. The card now lives in a host that moves between the two boards.

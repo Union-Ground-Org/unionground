@@ -5,12 +5,12 @@ import { withReadDeadline } from '../lib/readDeadline';
 import { taskEditFailure, TaskEditError } from './taskEditing';
 import type { MobileSessionWriter } from './supabase';
 
-// REQ-UNIONGROUND-PHONE-TASK-SCREEN-FIELDS-AS-ROWS-20261209 (#13580): what the
-// phone's task screen reads and writes. Every read is one the website's task
-// view already makes (src/views/TaskModal.jsx, src/lib/memberApi.js): the task
-// row, its activity and its comments, which any member of the task's chapter
-// may read, and the chapter's people for the names. The writes are the
-// server's staff-only RPCs, so a refusal comes back as it does on the website.
+// What the phone's task screen reads and writes. Every read is one the
+// website's task view already makes (src/views/TaskModal.jsx,
+// src/lib/memberApi.js): the task row, its activity and its comments, which any
+// member of the task's chapter may read, and the chapter's people for the
+// names. The writes are the server's staff-only RPCs, so a refusal comes back
+// as it does on the website.
 
 export const TASK_ACTIVITY_LIMIT = 50;
 export const TASK_COMMENT_LIMIT = 200;

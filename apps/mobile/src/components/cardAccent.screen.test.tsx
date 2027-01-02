@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-CARD-EDGES-UNEVEN-20261207 (#12869): a card's
-// accent stripe is drawn inside the card's own rounded clip, not as a thick
-// left border that bends round the corners and pushes the text column in.
+// A card's accent stripe is drawn inside the card's own rounded clip, not as a
+// thick left border that bends round the corners and pushes the text column in.
 import { createElement as h, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';

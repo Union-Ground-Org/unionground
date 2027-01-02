@@ -1,10 +1,9 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-LOCAL-PROFILE-IS-READ-BY-NOTHING-AND-EVERY-UNION-SHARES-ONE-FOOTER-ADDRESS-20261122
-// (#9507): the contract end date on a Local profile reminds
-// that organization's administrators 180 and 60 days before, on the
-// organization's own clock, once per end date. On a disposable database,
-// inside one rolled-back transaction, with fictional organizations.
+// (#9507): the contract end date on a Local profile reminds that organization's
+// administrators 180 and 60 days before, on the organization's own clock, once
+// per end date. On a disposable database, inside one rolled-back transaction,
+// with fictional organizations.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

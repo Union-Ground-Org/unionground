@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-COORDINATOR-CASELOAD-BALANCING-20261218 (#14676):
-// the grievance coordinator sees open and overdue cases
-// per steward in their chapter, with stewards well above the chapter's
-// average marked, and reassigns from there through the desk's own Case
-// assignment form. The counts come only from the coordinator's own queue read.
+// The grievance coordinator sees open and overdue cases per steward in their
+// chapter, with stewards well above the chapter's average marked, and reassigns
+// from there through the desk's own Case assignment form. The counts come only
+// from the coordinator's own queue read.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";

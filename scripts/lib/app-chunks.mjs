@@ -104,7 +104,7 @@ export function memberShellChunkFor(id, context) {
   // Helpers shared only by lazy pages must not inflate every entry load.
   // The member document preloads the shell's static dependency closure, and
   // Vite preloads a standalone page's dependencies before resolving its import.
-  // The public Home (PERF-UNIONGROUND-PUBLIC-HOME-WITHOUT-MEMBER-APP-20261219)
+  // The public Home
   // renders on its own and inside MemberApp: what only it needs is its own
   // chunk, so neither the other standalone pages nor the member shell's
   // download carry it on the Home's behalf, and the Home needs no shell.

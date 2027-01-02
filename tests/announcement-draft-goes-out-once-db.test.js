@@ -1,5 +1,5 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-PREPARED-ANNOUNCEMENT-CAN-GO-OUT-TWICE-20261224 (#16067)
+// (#16067)
 //
 // A prepared announcement goes out once. The publish holds the draft, so the
 // second of two people sends nothing and is told who sent it and when. That

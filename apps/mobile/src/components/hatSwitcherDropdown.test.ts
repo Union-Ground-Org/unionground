@@ -286,8 +286,7 @@ describe('hat switcher dropdown contract', () => {
     expect(hats).toContain('accessibilityViewIsModal');
     expect(layout).toContain('const hideApp = hatMenuOpen || behindRoleSwitch;');
     expect(layout).toContain("importantForAccessibility={hideApp || cover.shown ? 'no-hide-descendants' : 'auto'}");
-    // BUG-UNIONGROUND-ANDROID-HAT-SWITCH-CRASHES-FABRIC-ADDVIEWAT-20261011:
-    // the View the menu hides must never be flattened, or each open and close
+    // The View the menu hides must never be flattened, or each open and close
     // moves the navigation Stack and re-attaches Android's native tab host.
     expect(layout).toMatch(/<View collapsable=\{false\} style=\{\{ flex: 1 \}\} accessibilityElementsHidden=\{hideApp \|\| cover\.shown\}/);
     // Record 13510 (c): the floating controls' layer, hidden while a role

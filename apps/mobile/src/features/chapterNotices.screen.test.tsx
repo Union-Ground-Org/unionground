@@ -2484,10 +2484,10 @@ it.each<['en' | 'es', string, string]>([
   expect(text(screen).split(language === 'es' ? 'Enviado a East County' : 'Sent to East County')).toHaveLength(2);
 });
 
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): a steward
-// builds a decision guide in the composer, reviews it with the audience, and
-// sends it with the notice through publish_notice_with_decision_guide on the
-// same audience and key. A refused send keeps the draft and the guide.
+// A steward builds a decision guide in the composer, reviews it with the
+// audience, and sends it with the notice through
+// publish_notice_with_decision_guide on the same audience and key. A refused
+// send keeps the draft and the guide.
 describe('a notice with a decision guide', () => {
   async function writeNoticeWithGuide(screen: Rendered, guideName = ' Choosing a meeting time ') {
     await type(getExposed(screen.container, 'Broadcast title'), 'Meeting time');

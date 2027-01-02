@@ -1,6 +1,5 @@
-// REQ-UNIONGROUND-PAY-PRACTICE-RIGHTS-CARDS-20261214 (#14373): native loader
-// and search helper for the shared "Pay and proof" rights cards in
-// data/reference/labor-rights/pay-practice-cards.json.
+// Native loader and search helper for the shared "Pay and proof" rights cards
+// in data/reference/labor-rights/pay-practice-cards.json.
 
 export const PAY_PRACTICE_CARDS_SWITCH = 'features.rights.pay_practice_cards';
 const SCHEMA = 'union-ground/pay-practice-rights-cards/v1';

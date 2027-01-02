@@ -70,12 +70,11 @@ export function useSaidInFront(
   again: boolean,
 ) {
   const navigation = useContext(NavigationContext);
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // the notice's words are queued for VoiceOver and TalkBack alike. A live
-  // region on a view mounted with its text already set is dropped by Fabric
-  // on Android (#11105), so TalkBack heard no newly shown notice.
-  // Cancel pending work at commit, and only resume a still-mounted,
-  // not-yet-dispatched outcome.
+  // The notice's words are queued for VoiceOver and TalkBack alike. A live
+  // region on a view mounted with its text already set is dropped by Fabric on
+  // Android (#11105), so TalkBack heard no newly shown notice. Cancel pending
+  // work at commit, and only resume a still-mounted, not-yet-dispatched
+  // outcome.
   const covered = useHidden();
   const dispatched = useRef<{ said: string | null; attempt: unknown } | null>(null);
   useLayoutEffect(() => {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// UX-UNIONGROUND-LEADERSHIP-CASE-ROWS-NEED-THE-STEP-NAME-20261230 (list #15869):
+// (list #15869):
 // the rows of the President, the Admin and an offered case say what the union
 // calls the step. Here is the file; the answers are proven in
 // overdue-lists-references-only-db.test.js and steward-case-handoff-db.test.js.

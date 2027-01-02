@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-PHONE-STAFF-AND-MEMBER-PARITY-CLASS-20261218 (#14665), area 2:
-// the website steward desk's Email intake in both phone apps, on the same two
-// server functions. A refused or failed action says why under its email and
-// keeps the list; a failed read keeps a Try again.
+// Area 2: the website steward desk's Email intake in both phone apps, on the
+// same two server functions. A refused or failed action says why under its
+// email and keeps the list; a failed read keeps a Try again.
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';

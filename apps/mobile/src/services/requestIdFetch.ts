@@ -15,13 +15,12 @@ export function localRequestRefusal(error: Error): Error {
   return error;
 }
 
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
-// (#12625, part 2): every Supabase call from the phone carries a random
-// request id (x-ug-request-id; src/lib/requestIds.js), so a failure a person
-// reports can be matched with the server's logs. Hermes has no
-// crypto.randomUUID, so the id comes from expo-crypto, loaded only when it is
-// first needed (as in ScheduleMeetingCard): a module that imports the
-// Supabase client must not load a native module. Nothing is stored.
+// (#12625, part 2): every Supabase call from the phone carries a random request
+// id (x-ug-request-id; src/lib/requestIds.js), so a failure a person reports
+// can be matched with the server's logs. Hermes has no crypto.randomUUID, so
+// the id comes from expo-crypto, loaded only when it is first needed (as in
+// ScheduleMeetingCard): a module that imports the Supabase client must not load
+// a native module. Nothing is stored.
 export function nativeRequestIdFetch(transport: typeof fetch, capturedSession?: Session): typeof fetch {
   const randomUUID = () => nativeRandomUUID();
   const generation = () => nativeTroubleshootingTrail.generation;

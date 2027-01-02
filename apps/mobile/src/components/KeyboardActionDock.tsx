@@ -11,20 +11,18 @@ import { REVEAL_FIELD_KEPT } from './keyboardRevealBlocks';
 import { KEYBOARD_REVEAL_MARGIN } from './ScreenKeyboardReveal';
 import { useSheetTop } from './sheetTop';
 
-// UX-UNIONGROUND-NATIVE-LARGEST-TEXT-SHORT-IPHONE-ACTION-STAYS-UNDER-KEYBOARD-20261130:
-// lifting the page (keyboardRevealBlocks) clears a field's buttons from the
+// Lifting the page (keyboardRevealBlocks) clears a field's buttons from the
 // keyboard at every size but the extreme one: at the largest text size on a
 // short iPhone (or Android's largest scale on a small phone), a near-limit
-// counter and two-line buttons are taller than the room above the keyboard,
-// and Member support's notes carry three stacked actions. Then the block's
-// actions show once more in a slim row docked on the keyboard's top edge,
-// drawn by Screen above the page, while the page keeps the field's last rows
-// in view above the dock. Actions that do not fit side by side stand one
-// under the other: until December 31, 2026 the row scrolled sideways with no
-// sign of it, and at the largest text Member support's "Alert a Steward now"
-// was wholly off the screen on an iPhone 15 Plus. While docked, the block hides
-// its own copies of those actions from VoiceOver and TalkBack, so each is
-// announced once.
+// counter and two-line buttons are taller than the room above the keyboard, and
+// Member support's notes carry three stacked actions. Then the block's actions
+// show once more in a slim row docked on the keyboard's top edge, drawn by
+// Screen above the page, while the page keeps the field's last rows in view
+// above the dock. Actions that do not fit side by side stand one under the
+// other: until December 31, 2026 the row scrolled sideways with no sign of it,
+// and at the largest text Member support's "Alert a Steward now" was wholly off
+// the screen on an iPhone 15 Plus. While docked, the block hides its own copies
+// of those actions from VoiceOver and TalkBack, so each is announced once.
 
 // The most a docked notice may take: the room between the page's top line and
 // the keyboard, less the focused field's kept rows, the page's clearance and

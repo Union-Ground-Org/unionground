@@ -10,13 +10,12 @@
 // preloaded there (member-shared is used by the organization landing page).
 // The routes that render MemberApp, and the sign-in routes, stay on index.html.
 //
-// PERF-UNIONGROUND-PUBLIC-HOME-WITHOUT-MEMBER-APP-20261219: "/" is index.html
-// too, and a signed-out visitor there now gets the public Home without
-// MemberApp (src/AppRouter.jsx). The host cannot see a stored session, so
-// index.html no longer lists the shell's preloads itself: a small boot script
-// adds them during the head, and on a signed-out Home visit (the router's own
-// rule, src/lib/signedOutHome.js, written into the script) it leaves out the
-// shell's own file and starts the public Home instead.
+// "/" is index.html too, and a signed-out visitor there now gets the public
+// Home without MemberApp (src/AppRouter.jsx). The host cannot see a stored
+// session, so index.html no longer lists the shell's preloads itself: a small
+// boot script adds them during the head, and on a signed-out Home visit (the
+// router's own rule, src/lib/signedOutHome.js, written into the script) it
+// leaves out the shell's own file and starts the public Home instead.
 import { opensSignedOutHome } from "../src/lib/signedOutHome.js";
 import { PUBLIC_HOME_MODULE } from "./lib/app-chunks.mjs";
 

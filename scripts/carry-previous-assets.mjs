@@ -18,7 +18,7 @@
 //      the first build carried it (when its own build stopped being the newest);
 //      a carry keeps that stamp, so the folder holds about the last 13 hours of
 //      builds and never grows without bound.
-//      BUG-UNIONGROUND-DEPLOY-REMOVES-SCREENS-FROM-OPEN-TABS-20261205: one
+//      One
 //      generation was not enough. Main deploys Production every few minutes in
 //      busy hours, so a tab open for an hour was many builds behind and every
 //      screen it had not opened yet answered 404.

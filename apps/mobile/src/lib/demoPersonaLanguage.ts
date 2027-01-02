@@ -2,7 +2,7 @@ import type { MemberProfile } from '../models/member';
 import type { NativeLanguage } from './nativeUiCopy';
 import { deviceLanguage } from './storeDemoCopy';
 
-// #9776 (BUG-UNIONGROUND-DEMO-SHELL-ROLE-MENU-STUCK-OPEN-AND-STEWARD-OPENS-IN-SPANISH-20261124):
+// #9776:
 // the seven demo people are shared accounts, so the language one of them has
 // saved belongs to nobody in particular (the Steward had Spanish saved, and
 // every English visitor who switched to Steward got the whole app in Spanish).

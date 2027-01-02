@@ -59,12 +59,11 @@ describe("Spanish namespace loading", () => {
   it("emits no Spanish namespace data in the English load, including direct shared helper imports", async () => {
     const files = (await readdir(namespaceDir)).sort();
     // 47 from #8084, plus crossChapterPeers.js (#7666), pressCopy.js (#8118),
-    // pilotCopy.js (REQ-UNIONGROUND-FREE-PILOT-PAGE-20261113) and homeCopy.js
-    // (REQ-UNIONGROUND-HOME-IN-LAYOUT-PLAN-ORDER-20261113), and
-    // askYourUnionCopy.js (REQ-UNIONGROUND-MEMBER-ASKS-THEIR-UNION-TO-JOIN-20261118)
+    // pilotCopy.js and homeCopy.js
+    // and
+    // askYourUnionCopy.js
     // and connectionProfilePublish.js (#9468), and workloadConfigurationEditor.js
-    // (#9893, carved out of #9468), and componentKitCopy.js
-    // (REQ-UNIONGROUND-COMPONENT-KIT-PAGE-20261208).
+    // (#9893, carved out of #9468), and componentKitCopy.js.
     // Civic watchlist display and the five native event discussion refusals
     // share narrow leaves while their Spanish data stays behind this load.
     // #14335 adds the shared Compass member starters leaf.

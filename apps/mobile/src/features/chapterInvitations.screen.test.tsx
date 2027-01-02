@@ -831,10 +831,9 @@ describe('invitation guards', () => {
   });
 });
 
-// BUG-UNIONGROUND-PHONE-INVITATIONS-LIST-HOLDS-OTHER-CHAPTERS-20261125: the read
-// lists every chapter an organization-wide President presides over; the list
-// shows only the chapter in the form (the open one until another is picked),
-// newest first, as the website's does.
+// The read lists every chapter an organization-wide President presides over;
+// the list shows only the chapter in the form (the open one until another is
+// picked), newest first, as the website's does.
 const chapterRows = () => {
   backend.chapters = [
     { id: 'chapter-transport', name: 'Transportation & Facilities' },
@@ -1741,11 +1740,10 @@ describe('#14474 cross-chapter grant revocation and read refusals on ChapterInvi
 });
 
 
-// BUG-UNIONGROUND-PRESIDENT-INVITATIONS-LIST-ADVISED-CHAPTERS-20261221 (#15250):
-// the read also lists what the caller reaches as an Advisor. A President keeps
-// only plain-member invitations of the chapters they preside over, with
-// Resend and Revoke on those rows alone; an Admin keeps every row of a chapter
-// they administer.
+// The read also lists what the caller reaches as an Advisor. A President keeps
+// only plain-member invitations of the chapters they preside over, with Resend
+// and Revoke on those rows alone; an Admin keeps every row of a chapter they
+// administer.
 describe.each<'ios' | 'android'>(['ios', 'android'])('#15250 a President who is also an Advisor on %s', (platform) => {
   const presided = { id: 'chapter-presided', name: 'Presided Campaign' };
   const administered = { id: 'chapter-admin', name: 'Administered Campaign' };

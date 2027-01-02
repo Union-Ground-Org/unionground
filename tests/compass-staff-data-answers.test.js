@@ -329,7 +329,6 @@ describe("staff_data mode on /api/guide", () => {
     expect(calls.map((call) => call.name)).toContain("release_member_ai_request");
   });
 
-  // BUG-UNIONGROUND-COMPASS-RECITES-ITS-INSTRUCTIONS-20261231
   it("does not show figures told by copying the instructions", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     install({

@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570),
-// replacing the #12865 check on the List and Board switch that used to sit on
+// Replacing the #12865 check on the List and Board switch that used to sit on
 // the page: no switch sits on My work itself (W7 and W9). One Display button
 // opens the Display sheet, which holds List or Board and the list's other
 // choices, kept per person.

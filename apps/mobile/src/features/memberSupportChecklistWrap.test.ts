@@ -4,7 +4,7 @@ import { evenChipColumns, longChipColumns } from '../lib/lineBreaks';
 import { longestWordLength } from '../lib/homeSummaryLayout';
 import { fittedChipGrid, WORD_FIT_GLYPH_EM } from '../lib/wordFit';
 
-// BUG-UNIONGROUND-AUDIT-APPS-TEXT-CUT-OFF-20261207 (#12780, findings
+// (#12780, findings
 // ios-member-128 and android-member-138): a one-line emergency checklist step
 // ("Ask whether the meeting could lead to discipline.") kept its full width
 // beside the step marker and ran past the card's right border on both phones.

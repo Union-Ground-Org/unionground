@@ -1,5 +1,4 @@
-// BUG-UNIONGROUND-AUDIT-WEB-UNSTYLED-HTML-MODULES-20261207 (#12771), the
-// integrations area (U09-63, U09-69, U09-71, U09-76, U09-102, U09-104,
+// The integrations area (U09-63, U09-69, U09-71, U09-76, U09-102, U09-104,
 // U09-107): browser discs before every service and endpoint row, the webhook
 // delivery history as a raw numbered list, and the platform failover status as
 // an indented definition list. These checks fail on that version.

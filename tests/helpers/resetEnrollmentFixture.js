@@ -50,8 +50,7 @@ export function resetEnrollmentFixture(vi) {
     failEnrollment(status) { enrollmentFailure = status; },
     failDeletion(status) { deletionFailure = status; },
     useOtherAccount() { user = "22222222-3333-4444-8555-666666666666"; },
-    // An abandoned unverified factor of the current account (BUG-UNIONGROUND-
-    // RESET-PENDING-RECORD-ACCOUNT-BINDING-20261021: the other account's own).
+    // An abandoned unverified factor of the current account (: the other account's own).
     seedFactor() {
       const id = `aaaaaaaa-bbbb-4ccc-8ddd-${String(++nextFactor).padStart(12, "0")}`;
       factors.set(id, { id, factor_type: "totp", status: "unverified" });

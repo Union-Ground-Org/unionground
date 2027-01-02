@@ -457,8 +457,7 @@ export function HatSwitcher({ scrollsWithHome = false, onMenuVisibilityChange }:
                           large (font scale 2.0, Nov 8, 2026), so there the
                           label only stops at its 1.4x cap and ends with an
                           ellipsis if a narrow screen runs out of room. */}
-                      {/* BUG-UNIONGROUND-ANDROID-DEMO-PILL-LABEL-CLIPPED-AT-LARGEST-TEXT-20261219
-                          (record 14949): Android capped the label's font at 1.4x but
+                      {/* Android capped the label's font at 1.4x but
                           not its line height, so at the largest text the line
                           outgrew the 26pt capsule and the words were drawn
                           through its lower edge. There the label is drawn at

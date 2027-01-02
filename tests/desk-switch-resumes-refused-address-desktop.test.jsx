@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 const primaryRail = async () => within(await screen.findByRole("navigation", { name: "Primary" }));
-// Since REQ-UNIONGROUND-RAIL-ONE-DESK-AT-A-TIME-20261205 (#12489) the desks
+// Since a later change the desks
 // are chosen from the "Working as" menu under the name, not a Desks group.
 const chooseDesk = async (name) => {
   fireEvent.click((await primaryRail()).getByRole("button", { name: /^Working as / }));

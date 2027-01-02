@@ -1,5 +1,5 @@
 // Ledger 1361: the motion and hover leftovers of the #12831 audit
-// (UX-UNIONGROUND-AUDIT-WEB-MOTION-TRANSITIONS-HOVER-20261207) outside its
+// outside its
 // area list. Each control now answers the pointer or eases its change, and
 // nothing new moves under Reduce Motion.
 import { readFileSync } from "node:fs";

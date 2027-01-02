@@ -16,17 +16,16 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { typography } from '../../theme/tokens';
 import { CheckinCamera } from './CheckinCamera';
 
-// REQ-UNIONGROUND-PHONE-EVENT-CHECK-IN-STATION-20261218 (#14589): a light
-// paper station with a white card and a framed
-// camera window; after each check-in the member's first name fills the
-// camera window in a green card for 3 seconds, a tap clears it early;
-// one vibration for a check-in, two for a refused code, no sound; "already
-// checked in" names the original time in the event's own time zone with its
-// label; still corner marks and the pulsing live dot; a quiet Leave,
-// then Stay or Leave; no count on the station. Nothing else is
-// reachable while it is on: it covers the whole screen, Android's back asks to
-// leave, and it shows no list, other members' data, tabs or +. The screen stays
-// awake. A failed save keeps the code and a retry; nothing is queued or stored.
+// A light paper station with a white card and a framed camera window; after
+// each check-in the member's first name fills the camera window in a green card
+// for 3 seconds, a tap clears it early; one vibration for a check-in, two for a
+// refused code, no sound; "already checked in" names the original time in the
+// event's own time zone with its label; still corner marks and the pulsing live
+// dot; a quiet Leave, then Stay or Leave; no count on the station. Nothing else
+// is reachable while it is on: it covers the whole screen, Android's back asks
+// to leave, and it shows no list, other members' data, tabs or +. The screen
+// stays awake. A failed save keeps the code and a retry; nothing is queued or
+// stored.
 export const STATION_RESULT_MS = 3000;
 
 export const STATION_PROMPT = 'Hold your check-in code up to the camera, or type it below.';

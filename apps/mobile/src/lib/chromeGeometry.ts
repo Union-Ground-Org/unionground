@@ -399,7 +399,6 @@ export const COMPACT_DEMO_LABEL_WIDTH = 47.2;
 export const COMPACT_DEMO_PILL_PADDING = 4;
 export const COMPACT_DEMO_PILL_SLACK = 2;
 
-// BUG-UNIONGROUND-ANDROID-DEMO-PILL-LABEL-CLIPPED-AT-LARGEST-TEXT-20261219
 // (#14949): the labelled DEMO pill's text. Android capped the font at 1.4x
 // through maxFontSizeMultiplier but grew the line height with the full system
 // size, so at the largest text the line outgrew the 26pt capsule. On Android

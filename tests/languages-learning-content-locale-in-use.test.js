@@ -1,9 +1,8 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520): a language
-// that learning content still names cannot leave the registry, as the locale
-// foreign keys already ensure for every other locale column. The behaviour is
-// proved on a migrated database in tests/learning-content-db.test.js; this
-// pins the shape.
+// A language that learning content still names cannot leave the registry, as
+// the locale foreign keys already ensure for every other locale column. The
+// behaviour is proved on a migrated database in
+// tests/learning-content-db.test.js; this pins the shape.
 import { describe, expect, it } from "vitest";
 import { fnBody, loadMigrationSql } from "./helpers/migration.js";
 

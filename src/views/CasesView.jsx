@@ -1346,8 +1346,7 @@ function RetaliationPanel({ caseId, chapterId = null, caseTimeZone = null, api, 
   const incidentZoneId = useId();
   // A refused write shows its alert inside the form that was used, directly
   // above that form's button, because a long case dialog scrolls and an alert
-  // at the top of the panel sits outside the visible area (A11Y-UNIONGROUND-
-  // SHOW-REFUSED-RETALIATION-REPORT-S-ERROR-NEXT-SUBMIT-20261013). The message
+  // at the top of the panel sits outside the visible area. The message
   // is a catalogue key translated at render; the source is "submit" or the
   // withdrawn report's id.
   const [writeError, setWriteError] = useState({ message: "", source: "" });

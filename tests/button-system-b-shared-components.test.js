@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// Record #13528, area 3 (UX-UNIONGROUND-BUTTON-SYSTEM-B-ROLLOUT-20261209):
+// Record #13528, area 3:
 // the website's shared components take button system B (standards-index.md
 // 2.17): a green primary, a white secondary with a 1.5px green edge, an
 // underlined tertiary and a red-edged destructive, one 10px shape, no tinted

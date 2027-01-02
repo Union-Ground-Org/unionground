@@ -2,9 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), area 6:
-// Coordination, organization map and Organize. Measured in the preview at 1440
-// wide with the real markup and stylesheets (the local fixture has no
+// Area 6: Coordination, organization map and Organize. Measured in the preview
+// at 1440 wide with the real markup and stylesheets (the local fixture has no
 // coordination records or library files):
 // - Coordination cards (missions U01-143, network U05-4/U05-13, coalitions
 //   U05-24/U05-30, mobilize U05-46/U05-52/U05-50): every card of a row is now

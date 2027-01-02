@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 1: the one rule that picks a record's text in the
-// reader's language reads the shared language list, and the member voting
-// screens use it. The shipped list stays English and Spanish;
-// the stub third language exists only inside this test.
+// Web reads of localized records, slice 1: the one rule that picks a record's
+// text in the reader's language reads the shared language list, and the member
+// voting screens use it. The shipped list stays English and Spanish; the stub
+// third language exists only inside this test.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inReaderLanguage, textInLanguage } from "../src/lib/bilingualContent.js";

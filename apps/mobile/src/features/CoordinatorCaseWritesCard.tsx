@@ -336,11 +336,10 @@ export function CoordinatorCaseWritesCard({ caseID, chapterID = null, currentDea
         : status.kind === 'refreshing' ? t('Saved. Updating the issue…')
           : `${savedText(status.saved)} ${t('This screen could not be refreshed. Refresh the issue to see the change.')}`;
   const good = status.kind === 'saved' || status.kind === 'refreshing';
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129:
-  // the outcome is spoken on both platforms once the attempt ends, and again
+  // The outcome is spoken on both platforms once the attempt ends, and again
   // when a later attempt ends the same way. Its line had only a live region,
-  // which iOS does not have and Android drops on a line mounted with its
-  // words, so neither screen reader heard it (#10918).
+  // which iOS does not have and Android drops on a line mounted with its words,
+  // so neither screen reader heard it (#10918).
   useAlertAnnouncement(busy ? null : message, status);
   const partyLabel = (value: ContactParty) => ({ member: t('The worker'), management: t('Management'), other: t('Someone else') })[value];
   const directionLabel = (value: ContactDirection) => ({ outbound: t('Outbound'), inbound: t('Inbound'), internal: t('Internal') })[value];

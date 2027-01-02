@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-PHONE-NO-CHAPTER-SCREENS-BLAME-THE-ROLE-OR-NAME-A-CHAPTER-20261202
-// (#11708, background #9594): Settings showed the server's fallback "SMS is
-// not configured for this chapter." to a person who has no chapter. The mocks
+// (#11708, background #9594): Settings showed the server's fallback "SMS is not
+// configured for this chapter." to a person who has no chapter. The mocks
 // follow accountPushRead.screen.test.tsx.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';

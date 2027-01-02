@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-AUDIT-APPS-TEXT-WRAP-AWKWARD-20261207 (#12874, area 2): the
+// (#12874, area 2): the
 // rights lesson's three content-width actions wrapped into a two-and-one cluster
 // with the filled Mark complete in the middle (ios-member-124, ios-steward-198).
 // They now stack at full width, the main action first.

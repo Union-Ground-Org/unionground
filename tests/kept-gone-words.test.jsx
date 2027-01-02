@@ -1,6 +1,6 @@
-// UX-UNIONGROUND-WORDS-FOR-A-DELETED-TASK-OR-EVENT-STILL-ASK-20261224: words
-// typed about a task or an event that was deleted meanwhile are shown once, to
-// copy or discard, and no change of role or chapter asks about them after that.
+// Words typed about a task or an event that was deleted meanwhile are shown
+// once, to copy or discard, and no change of role or chapter asks about them
+// after that.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventAuthoringCard } from "../src/components/EventAuthoringCard.jsx";

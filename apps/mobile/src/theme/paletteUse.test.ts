@@ -1,5 +1,5 @@
-// UX-UNIONGROUND-AUDIT-APPS-COLOUR-OFF-TOKEN-20261207 (#12872): one unread
-// colour, the brand pine for the Compass lead, and no dark filled intro pill.
+// One unread colour, the brand pine for the Compass lead, and no dark filled
+// intro pill.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

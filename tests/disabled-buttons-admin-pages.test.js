@@ -2,11 +2,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834), admin pages.
-// Measured in the preview (Admin hat, 1280 wide, Fern and Proxy, then 320):
-// every disabled admin action was the action colour faded to 50 or 55 percent
-// (white on pale green, under 3:1). jsdom has no layout or cascade, so the
-// rules that make one readable disabled state are pinned here.
+// Admin pages. Measured in the preview (Admin hat, 1280 wide, Fern and Proxy,
+// then 320): every disabled admin action was the action colour faded to 50 or
+// 55 percent (white on pale green, under 3:1). jsdom has no layout or cascade,
+// so the rules that make one readable disabled state are pinned here.
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const adminRows = read("../src/views/adminRows.css");
 

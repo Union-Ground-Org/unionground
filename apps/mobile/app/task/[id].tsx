@@ -8,13 +8,13 @@ import { useHeldScreenScope } from '../../src/lib/heldScreenScope';
 import { useNativeUi } from '../../src/lib/useNativeUi';
 import { useApp } from '../../src/state/AppProvider';
 
-// REQ-UNIONGROUND-PHONE-TASK-SCREEN-FIELDS-AS-ROWS-20261209 (#13580): a task's
-// own screen (TaskScreenContent). Its title and More belong to the scope they
-// were read for, as on the peer conversation screen: a sign-out, another
-// account or another chapter replaces them, and a restricted session sees the
-// step-up prompt and nothing of the task. The task document handoff sits above
-// those branches, as on the Chapter tasks route (app/feature/[key].tsx), so a
-// file picked for the task survives a session check (#13716).
+// A task's own screen (TaskScreenContent). Its title and More belong to the
+// scope they were read for, as on the peer conversation screen: a sign-out,
+// another account or another chapter replaces them, and a restricted session
+// sees the step-up prompt and nothing of the task. The task document handoff
+// sits above those branches, as on the Chapter tasks route
+// (app/feature/[key].tsx), so a file picked for the task survives a session
+// check (#13716).
 export default function TaskRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { mode, session, dashboard, organizationID, sessionRestricted } = useApp();

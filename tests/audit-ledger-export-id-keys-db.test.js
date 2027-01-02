@@ -1,9 +1,8 @@
 // @vitest-environment node
-// UX-UNIONGROUND-AUDIT-EXPORT-WITHHOLDS-ID-ONLY-EVENT-KEYS-20261220 (#15170):
-// the audit ledger export shows audit-event keys that hold only ids, counts,
+// The audit ledger export shows audit-event keys that hold only ids, counts,
 // dates, flags or fixed codes, and keeps withholding the eight that can hold
-// typed text or contact data. The live
-// behaviour is proven in tests/admin-audit-ledger-export-db.test.js.
+// typed text or contact data. The live behaviour is proven in
+// tests/admin-audit-ledger-export-db.test.js.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";

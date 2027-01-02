@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-ADMIN-AUDIT-LEDGER-EXPORT-20261218 (#14684): the Admin desk's
-// audit ledger export card. The limits are stated before the export, a stale
-// two-step check asks for a code and exports, a refusal says why, and a
-// failure keeps the dates and offers Retry.
+// The Admin desk's audit ledger export card. The limits are stated before the
+// export, a stale two-step check asks for a code and exports, a refusal says
+// why, and a failure keeps the dates and offers Retry.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";

@@ -1271,9 +1271,8 @@ describe("admin overview directory first paint", () => {
     expect(error.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  // UX-UNIONGROUND-ADMIN-DESK-STAT-ROW-UNDER-HEADER-20261108: the numbers
-  // lead, directly under the desk header. Needs your attention and Issue
-  // intelligence follow them. The checklist stays between the numbers and
+  // The numbers lead, directly under the desk header. Needs your attention and
+  // Issue intelligence follow them. The checklist stays between the numbers and
   // Needs your attention, and the section list still follows the desk's work.
   it("opens with the stat row under the header, then Needs your attention and Issue intelligence, then the section list", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { enabled: false, digests: [], signals: [] }, error: null });

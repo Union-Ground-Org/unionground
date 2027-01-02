@@ -6,10 +6,9 @@ import { localizeActivityRow, type ActivityRow } from './activityRows';
 import { storedNoticeText } from './storedNoticeWords';
 import type { NativeLanguage } from './nativeUiCopy';
 
-// UX-UNIONGROUND-AUDIT-APPS-MIXED-ENGLISH-SPANISH-20261207 (#12858): a system
-// notice is stored in the language its recipient had when it was sent. An
-// English reader sees each known notice in English, even when it was stored in
-// Spanish (audit findings ios-steward-082 and android-steward-097).
+// A system notice is stored in the language its recipient had when it was sent.
+// An English reader sees each known notice in English, even when it was stored
+// in Spanish (audit findings ios-steward-082 and android-steward-097).
 const row = (kind: string, title: string, body: string, href?: string): ActivityRow => ({
   id: `${kind}-${title}`, kind, title, body, href, createdAt: '2026-12-07T15:00:00Z', readAt: null,
   notificationIDs: [`${kind}-${title}`], oldestCreatedAt: '2026-12-07T15:00:00Z',

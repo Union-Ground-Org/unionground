@@ -9,7 +9,6 @@ import { useStaffDeskTrends } from './home/useStaffDeskTrends';
 
 const sameText = (text: string) => text;
 
-// REQ-UNIONGROUND-PRESIDENT-TRENDS-CHAPTER-HISTORY-PHONE-RESOURCES-20261218
 // (#14680, part b): the President desk's cases, votes and members by week,
 // month or year, from the website's read (get_vp_desk_trends) in the staff
 // desks' own card. The apps can arrive before that read does: while the

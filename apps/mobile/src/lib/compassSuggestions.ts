@@ -62,16 +62,15 @@ export function memberSuggestedQuestions(configuration: OrganizationSwitchConfig
   return questions;
 }
 
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106), phone
-// half: a signed-in member was offered starters that Compass then refused
+// Phone half: a signed-in member was offered starters that Compass then refused
 // ("I don't have a verified source for that question"). A starter is now
 // offered only when Compass's own retrieval finds one of the organization's
 // knowledge sources for it (services/compassSuggestions.ts,
-// loadCompassGroundedQuestions). The phone applies no word test of its own:
-// a contract question that mentions members, steps or how many is offered
-// exactly when the server grounds it. Nothing is offered until that is known,
-// or when the read fails; a typed question is never filtered, and the server
-// still decides every answer.
+// loadCompassGroundedQuestions). The phone applies no word test of its own: a
+// contract question that mentions members, steps or how many is offered exactly
+// when the server grounds it. Nothing is offered until that is known, or when
+// the read fails; a typed question is never filtered, and the server still
+// decides every answer.
 export const NO_COMPASS_SUGGESTIONS: readonly string[] = Object.freeze([]);
 
 export function answerableMemberSuggestions(list: readonly string[], grounded: ReadonlySet<string> | null): string[] {

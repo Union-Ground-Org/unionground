@@ -1,7 +1,7 @@
-// UX-UNIONGROUND-ADVISOR-PAGES-UNSTYLED-AND-WRONG-WORDS-20261224, follow-up
-// list: the role questions ask about what really happens (a unit for somebody
-// who is a Steward already, a role without a region), name the person's member
-// ID once, and write nothing when a colleague changed the role meanwhile.
+// Follow-up list: the role questions ask about what really happens (a unit for
+// somebody who is a Steward already, a role without a region), name the
+// person's member ID once, and write nothing when a colleague changed the role
+// meanwhile.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChapterAccessPanel } from "../src/features/chapterAccess/ChapterAccessPanel.jsx";

@@ -100,7 +100,7 @@ describe("learning period membership, roles and settings migration (offline)", (
     const revoke = parseFunctions(reconcile).find((fn) => fn.name === "public.revoke_member_chapter_membership").source;
     expect(latest.get("public.revoke_member_chapter_membership")).toBe(revoke);
     const undo = latest.get("private.learning_undo_chapter_membership");
-    // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531) re-emits the
+    // A later change re-emits the
     // take-back with the roster office's own checks; its role cleanup is unchanged.
     const rosterOfficer = readFileSync("supabase/migrations/20261218221000_chapter_roster_officer.sql", "utf8");
     expect(undo).toBe(parseFunctions(rosterOfficer).find((fn) => fn.name === "private.learning_undo_chapter_membership").source);

@@ -2,13 +2,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// UX-UNIONGROUND-AUDIT-APPS-LOADING-STATE-20261207 (#12797), area Messages and
-// conversations (android-admin-088, android-coordinator-012, android-steward-068
-// and the rest): Messages, Notifications, a channel, a task or private
-// conversation, Mentions, Reminders, a case and Write to an officer opened on a
-// bare loading headline in an empty page. Each now draws the shared loading
-// form (spinner, words at the page margin, still skeleton cards); a failure
-// keeps the plain message with its retry.
+// Area Messages and conversations (android-admin-088, android-coordinator-012,
+// android-steward-068 and the rest): Messages, Notifications, a channel, a task
+// or private conversation, Mentions, Reminders, a case and Write to an officer
+// opened on a bare loading headline in an empty page. Each now draws the shared
+// loading form (spinner, words at the page margin, still skeleton cards); a
+// failure keeps the plain message with its retry.
 const pages: Record<string, readonly string[]> = {
   'app/messages.tsx': ['<StateMessage\n          loading={!error}\n          title={error ? copy.loadFailedTitle : copy.loadingTitle}'],
   'app/notifications.tsx': ['<StateMessage\n          loading={!error}\n          title={error ? copy.loadFailedTitle : copy.loadingTitle}'],

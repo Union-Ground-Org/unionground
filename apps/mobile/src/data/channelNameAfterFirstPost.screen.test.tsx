@@ -829,11 +829,10 @@ describe.each<['ios' | 'android', 'en' | 'es', string, string]>([
   });
 });
 
-// BUG-UNIONGROUND-NATIVE-CONVERSATION-REFRESH-FAILURE-HIDES-LOADED-MESSAGES-20261115
-// (#8769), the same pattern on the channel screen: a linked message is
-// checked every 30 seconds, and one failed check replaced the open channel
-// with "removed or your access changed". A failed check now keeps a message
-// already confirmed; the server's answer that it is gone still hides it.
+// (#8769), the same pattern on the channel screen: a linked message is checked
+// every 30 seconds, and one failed check replaced the open channel with
+// "removed or your access changed". A failed check now keeps a message already
+// confirmed; the server's answer that it is gone still hides it.
 describe.each<'ios' | 'android'>(['ios', 'android'])('a linked channel message through a failed check on %s', (os) => {
   beforeEach(() => {
     route.id = 'thread-a'; route.post = 'post-1';
@@ -1036,8 +1035,8 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('K7 channel presentation on
   });
 });
 
-// UX-UNIONGROUND-PHONE-CHANNEL-ROLE-LABEL-STAYS-ENGLISH-20261224 (#16172): the
-// role beside a name was printed as stored, in English for a Spanish reader.
+// The role beside a name was printed as stored, in English for a Spanish
+// reader.
 describe.each<'ios' | 'android'>(['ios', 'android'])('the role beside a name in a channel on %s', (os) => {
   it.each<['en' | 'es', string, string]>([
     ['en', 'COMMITTEE', 'CAMPAIGN CHAIR'],

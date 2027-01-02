@@ -1,6 +1,5 @@
-// UX-UNIONGROUND-OWN-LOST-SAVE-IS-CALLED-SOMEBODY-ELSES-CHANGE-20261224: a save
-// whose answer was lost made the record newer. When the person is back, a
-// coordination form and the editor for minutes say that it went through, not
+// A save whose answer was lost made the record newer. When the person is back,
+// a coordination form and the editor for minutes say that it went through, not
 // that somebody else changed the record.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";

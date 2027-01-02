@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// in a conversation between two people, messages one person
-// sends in a row form a group, and the time shows once, above the group.
-// Nothing sits under each bubble. A new day always starts a new group, and the
-// group's time line then names the day as well.
+// In a conversation between two people, messages one person sends in a row form
+// a group, and the time shows once, above the group. Nothing sits under each
+// bubble. A new day always starts a new group, and the group's time line then
+// names the day as well.
 
 export type ConversationGroupRow<T> = {
   message: T;

@@ -1,7 +1,7 @@
-// REQ-UNIONGROUND-NATIVE-MEMBER-REFERRAL-CODE-20261111 (#8175): the native
-// twin of the web referral code and recruited count (#8152), carrying the
-// approved English and Spanish wording from src/lib/i18n/locales/{en,es}/dues.js
-// without importing the web i18n graph into Metro (standards-index.md 2.3).
+// The native twin of the web referral code and recruited count (#8152),
+// carrying the approved English and Spanish wording from
+// src/lib/i18n/locales/{en,es}/dues.js without importing the web i18n graph
+// into Metro (standards-index.md 2.3).
 import type { NativeLanguage } from './nativeUiCopy';
 
 export type MemberReferralSummary = { code: string | null; recruitedYtd: number | null };

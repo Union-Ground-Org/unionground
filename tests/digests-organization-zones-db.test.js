@@ -1,13 +1,12 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 6c: on a
-// disposable migrated database, the usage digest and the weekly issue digest
-// run for each organization from 9 AM on its own clock (Monday, for the issue
-// digest); the weeks and four-week blocks of both are on the report clock, so
-// a new zone overlaps no stored week; each organization still gets
-// one digest per window; the visit clean-ups delete no more than before; the
-// jobs run so every zone's morning is reached; while the switch is held every
-// organization reads New York's zone as before; and no part 6c function reads
-// New York's day without a stated reason.
+// Part 6c: on a disposable migrated database, the usage digest and the weekly
+// issue digest run for each organization from 9 AM on its own clock (Monday,
+// for the issue digest); the weeks and four-week blocks of both are on the
+// report clock, so a new zone overlaps no stored week; each organization still
+// gets one digest per window; the visit clean-ups delete no more than before;
+// the jobs run so every zone's morning is reached; while the switch is held
+// every organization reads New York's zone as before; and no part 6c function
+// reads New York's day without a stated reason.
 //
 // The generators are re-created inside the rolled-back transaction with now()
 // fixed at each instant, and run as their jobs run them:

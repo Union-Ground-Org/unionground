@@ -703,8 +703,7 @@ function FullCompassPanel({ topPad = 0, bottomSafeArea = 0, drawerBottom, onRout
   );
 
   // The loading and failed-history state keeps the thread's side inset and
-  // wide measure, so its notice and Try again never touch the window edge
-  // (BUG-UNIONGROUND-NATIVE-COMPASS-HISTORY-STATE-EDGE-20261222).
+  // wide measure, so its notice and Try again never touch the window edge.
   if (!historyReady) return <View style={[styles.flex, styles.historyState, { backgroundColor: theme.background, paddingTop: topPad }, wideMeasureStyle]}>
     <StateMessage title="Guide" body={error ? compassErrorLabel(error, catalogLabel) : t('Loading your approved campaign sources')} />
     {error ? <Button label={t('Try again')} onPress={() => setHistoryReload((value) => value + 1)} /> : null}

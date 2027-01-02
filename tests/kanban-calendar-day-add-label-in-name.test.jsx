@@ -4,13 +4,12 @@ import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
 import { KanbanCalendar } from "../src/views/KanbanCalendar.jsx";
 import { labelInNameMismatches, visibleText } from "./helpers/labelInName.js";
 
-// BUG-UNIONGROUND-CALENDAR-DAY-ADD-LABEL-IN-NAME-20261213 (#14263): off the
-// desktop shell a Calendar day is a button that shows a short date ("Aug 1",
-// "1 ago") on the first of a month and on today, but was named only "Add
-// calendar item on August 1, 2026", so voice control by the shown words could
-// miss it and Axe failed Label in Name (WCAG 2.5.3) at 800 and 600px. Its name
-// now starts with the shown date, then keeps the add action and the full date.
-// A day that shows only its number already has that number in its name.
+// Off the desktop shell a Calendar day is a button that shows a short date
+// ("Aug 1", "1 ago") on the first of a month and on today, but was named only
+// "Add calendar item on August 1, 2026", so voice control by the shown words
+// could miss it and Axe failed Label in Name (WCAG 2.5.3) at 800 and 600px. Its
+// name now starts with the shown date, then keeps the add action and the full
+// date. A day that shows only its number already has that number in its name.
 
 function Harness(props) {
   const { lang, t } = useLang();

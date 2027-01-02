@@ -1,9 +1,8 @@
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): the guides
-// attached to the notices a member can already read. The server reader
-// (get_member_notice_decision_guides, 20261218170200) runs under the notice's
-// own row security, takes 1 to 32 notice ids and answers an object of id to
-// guide, leaving out notices with no guide and any it will not show. Every
-// guide is checked with the website's reader; one that fails the check is
+// The guides attached to the notices a member can already read. The server
+// reader (get_member_notice_decision_guides, 20261218170200) runs under the
+// notice's own row security, takes 1 to 32 notice ids and answers an object of
+// id to guide, leaving out notices with no guide and any it will not show.
+// Every guide is checked with the website's reader; one that fails the check is
 // named unreadable rather than drawn in part.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 

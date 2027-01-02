@@ -1,7 +1,7 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520), native
-// invitations: the member and chapter invitation sends carry any language in
-// the one list and send anything else as the default. A stub third language
-// exists only inside this test; the shipped list stays English and Spanish.
+// Native invitations: the member and chapter invitation sends carry any
+// language in the one list and send anything else as the default. A stub third
+// language exists only inside this test; the shipped list stays English and
+// Spanish.
 import type { Session } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as shipped from '../../../../src/lib/languages.js';

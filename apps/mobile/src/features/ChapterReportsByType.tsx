@@ -8,13 +8,12 @@ import { useNativeUi } from '../lib/useNativeUi';
 import { loadChapterIntakeByType } from '../services/beHeard';
 import { GroupStepProposals } from './StewardEscalationCards';
 
-// REQ-UNIONGROUND-PARETO-SURVEY-REASONS-AND-PHONE-INTAKE-20261209 (#13433): the
-// chapter desk's reports by type on the phone's Be heard screen, the website's
-// Voice panel chart (W19), counted on the server for every report the desk can
-// read. It shows for a steward or coordinator wearing that role in the chapter
-// (W13; member_intake_reports_read grants them the chapter's reports). The card
-// owns its read, so a failed count shows the card's own message and Try again
-// (standards 2.11). A type under the floor of 25 is Hidden.
+// The chapter desk's reports by type on the phone's Be heard screen, the
+// website's Voice panel chart (W19), counted on the server for every report the
+// desk can read. It shows for a steward or coordinator wearing that role in the
+// chapter (W13; member_intake_reports_read grants them the chapter's reports).
+// The card owns its read, so a failed count shows the card's own message and
+// Try again (standards 2.11). A type under the floor of 25 is Hidden.
 
 const INTAKE_DESK_HATS: ReadonlySet<string> = new Set(['steward', 'coordinator']);
 

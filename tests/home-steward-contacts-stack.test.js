@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-CONTENT-CUT-OFF-MORE-PAGES-20261208 (#13072, area
+// (#13072, area
 // "member home steward contacts", finding U09-125): on a narrow Home card a
 // steward's name wrapped to two lines and "Steward · Transportation &
 // Facilities" to four, squeezed beside the Contact, Email and Phone buttons.

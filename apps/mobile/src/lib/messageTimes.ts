@@ -4,7 +4,6 @@ import { parseDatabaseTimestamp } from './evidenceTimestamp';
 import type { NativeLanguage } from './nativeUiCopy';
 import type { OrganizationRegionalFormats } from './organizationRegionalFormats';
 
-// UX-UNIONGROUND-TIMES-SHOWN-WITHOUT-A-ZONE-AND-IN-SEVERAL-FORMATS-20261122
 // (#9530): the times on the phone's Messages inbox and private conversations.
 // They are read on the reader's delivered group clock (the zone the caller
 // passes), in the app language and the organization's date order and clock,
@@ -17,7 +16,7 @@ const instant = (value: unknown): Date | null => value instanceof Date
   : parseDatabaseTimestamp(value);
 const tidy = (text: string) => text.replace(/[  ]/gu, ' ');
 
-// UX-UNIONGROUND-APPS-MOTION-LEFTOVERS-20261209 (#13510, item b): Hermes on
+// (#13510, item b): Hermes on
 // Android builds every Intl.DateTimeFormat through ICU, about a millisecond
 // apiece, and the Messages inbox formats one time per row (304 rows for the
 // demo President) on every render, a tab switch included: 310 to 430 ms of

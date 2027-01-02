@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-COMPASS-DEFAULT-SUGGESTIONS-REFUSED-20261211 (#14106), phone
-// half: the full Compass screen offered its starters to a signed-in member and
-// then answered "I don't have a verified source". It now offers only the ones a
-// published, verified article can ground, nothing while that is unknown, and
-// nothing after a failed read or a switch to an organization without them.
+// Phone half: the full Compass screen offered its starters to a signed-in
+// member and then answered "I don't have a verified source". It now offers only
+// the ones a published, verified article can ground, nothing while that is
+// unknown, and nothing after a failed read or a switch to an organization
+// without them.
 import { act, createElement as h, type ReactNode } from 'react';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

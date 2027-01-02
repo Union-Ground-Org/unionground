@@ -238,7 +238,6 @@ it('does not send a meeting poll result to formal Votes', () => {
   expect(notificationDestination('votes', 'vote.results')).toBe('/feature/voting');
 });
 
-// BUG-UNIONGROUND-PRIVATE-TWO-PERSON-MESSAGES-SEND-NO-NOTIFICATION-20261118 (#9173).
 describe('private two-person message notices', () => {
   const conversation = '5b0d6c2e-7f41-4c39-9a52-1f3e8d7c6b10';
 

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-BOX-INSIDE-BOX-20261207 (#12884): the App theme card
-// on Account shows Union green as a plain row (swatch, name, check), not as an
-// outlined card inside the card (ios-steward-234, ios-coordinator-220,
-// ios-admin-166). Read from what the section actually renders. #12755: once a
-// person holds a reward theme, the rows become a choice, Union green always
-// among them.
+// The App theme card on Account shows Union green as a plain row (swatch, name,
+// check), not as an outlined card inside the card (ios-steward-234,
+// ios-coordinator-220, ios-admin-166). Read from what the section actually
+// renders. #12755: once a person holds a reward theme, the rows become a
+// choice, Union green always among them.
 import { createElement as h, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';

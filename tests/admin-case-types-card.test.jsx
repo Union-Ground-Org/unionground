@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-CASE-TYPES-ADMIN-EDITOR-20261218 (#14667): the organization
-// administrator's case types editor on the Labels page. It adds a type with a
-// key, renames its English and Spanish names, retires and restores it, names
-// the cause of a refused save and keeps what was typed.
+// The organization administrator's case types editor on the Labels page. It
+// adds a type with a key, renames its English and Spanish names, retires and
+// restores it, names the cause of a refused save and keeps what was typed.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";

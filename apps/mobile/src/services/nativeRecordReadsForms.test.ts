@@ -1,9 +1,8 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, phone reads of
-// localized records, gate slice: the form registry reader takes the reader's
-// language from the shared list (src/lib/languages.js) through the website's
-// rule (src/lib/bilingualContent.js) instead of a Spanish yes/no flag. English
-// and Spanish read as before; blank or spaces-only Spanish shows the English.
-// The stub third language exists only inside this test.
+// Phone reads of localized records, gate slice: the form registry reader takes
+// the reader's language from the shared list (src/lib/languages.js) through the
+// website's rule (src/lib/bilingualContent.js) instead of a Spanish yes/no
+// flag. English and Spanish read as before; blank or spaces-only Spanish shows
+// the English. The stub third language exists only inside this test.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as realLanguages from '../../../../src/lib/languages.js';
 import { formTemplateFromRow } from './memberForms';

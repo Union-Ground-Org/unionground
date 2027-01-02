@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calendarMarkTitle } from "../src/alt/AltCalendar.jsx";
 
-// UX-UNIONGROUND-AUDIT-WEB-CONTENT-CUT-OFF-MORE-PAGES-20261208 (#13072, area
+// (#13072, area
 // "member events calendar", finding U08-60): SAMPLE event titles begin with
 // their chapter's name, so every day mark in the Fern calendar read
 // "Transportati..." and the event itself never showed. A mark leaves out the

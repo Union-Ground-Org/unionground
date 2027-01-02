@@ -1,8 +1,8 @@
-// UX-UNIONGROUND-AUDIT-APPS-TEXT-WRAP-AWKWARD-20261207 (#12874): display-only
-// line-break rules for short native text. They change where a line may break,
-// never what it says: a no-break space (U+00A0) reads and is spoken as a space,
-// and a word joiner (U+2060) is invisible and silent. Apply them to the text a
-// person sees, not to accessibility labels, keys or values sent to the server.
+// Display-only line-break rules for short native text. They change where a line
+// may break, never what it says: a no-break space (U+00A0) reads and is spoken
+// as a space, and a word joiner (U+2060) is invisible and silent. Apply them to
+// the text a person sees, not to accessibility labels, keys or values sent to
+// the server.
 
 const NBSP = ' ';
 const WORD_JOINER = '⁠';

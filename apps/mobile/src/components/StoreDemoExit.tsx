@@ -27,13 +27,12 @@ import { typeface } from '../theme/typeface';
 // (lib/storeDemo endStoreDemo). `floating` sits over the screen where the
 // pill would; `inline` sits in a cover's own column of actions.
 //
-// UX-UNIONGROUND-NATIVE-STORE-DEMO-EXIT-PILL-COVERS-THE-SAVED-GUIDES-TITLE-20261130:
-// floating, it takes the role pill's own slot. A pushed screen (Saved guides
+// Floating, it takes the role pill's own slot. A pushed screen (Saved guides
 // and notes, the legal pages, any screen beside Back) keeps the right gutter's
-// column clear for the compact role capsule, and its title runs to the
-// left of it, so there Exit demo is that compact capsule: DEMO and an exit
-// glyph, named Exit demo to a screen reader. The labelled pill, centred over
-// the title row, covered the middle of the title ("Saved g…tes").
+// column clear for the compact role capsule, and its title runs to the left of
+// it, so there Exit demo is that compact capsule: DEMO and an exit glyph, named
+// Exit demo to a screen reader. The labelled pill, centred over the title row,
+// covered the middle of the title ("Saved g…tes").
 export function StoreDemoExit({ placement }: { placement: 'floating' | 'inline' }) {
   const { storeDemo } = useApp();
   const pathname = usePathname();

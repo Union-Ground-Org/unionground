@@ -2,9 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), Steward
-// caseload and Casework hub, the record's three serious findings. Measured in
-// the preview at 1440 wide with each panel's real markup:
+// Steward caseload and Casework hub, the record's three serious findings.
+// Measured in the preview at 1440 wide with each panel's real markup:
 // - U03-40 (Fern) and U03-50 (Proxy): "Cases waiting for a steward" rows and
 //   "Take this case" started at x 337, on the card's border, the button on its
 //   own line; now the text starts on the head's edge (357 in Fern, 329 in

@@ -1,6 +1,5 @@
 // @vitest-environment node
 //
-// BUG-UNIONGROUND-CASE-HANDOFF-OFFER-VANISHES-WHEN-THE-MEMBER-SWITCHES-CHAPTER-20261225 (#15752).
 //
 // A member of two chapters opens the second chapter while a Steward of the
 // case's chapter has offered the case to a colleague. The offer stays visible

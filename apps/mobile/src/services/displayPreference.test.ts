@@ -1,5 +1,4 @@
-// REQ-UNIONGROUND-PHONE-SHARED-BOTTOM-SHEET-AND-DISPLAY-SHEET-20261209 (#13570):
-// a list's Display choice is kept per person on this phone.
+// A list's Display choice is kept per person on this phone.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ values: new Map<string, string>(), fail: false, writes: [] as string[] }));

@@ -12,7 +12,7 @@ vi.mock("../src/lib/sampleBackend.js", async (importOriginal) =>
 // /api/demo-session signs a visitor in as a fictional SAMPLE persona account
 // so the demo origin's credentials-free entry and hat switcher establish REAL
 // sessions through the production auth path
-// (UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107). It must exist
+// It must exist
 // only on the demo surface, only for the seven seeded hats, and only against
 // the SAMPLE backend; a staff persona's session must reach aal2 with that
 // persona's own authenticator; and it must never leak the action link, the

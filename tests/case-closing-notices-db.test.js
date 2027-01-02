@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #16618 (BUG-UNIONGROUND-GRIEVANCE-CLOSES-WITH-NOBODY-TOLD-20261228): every way
+// #16618: every way
 // staff close or reopen a case tells its member and its Steward, once each, and
 // answers who was told (*_closing_a_case_tells_both_and_a_missing_deadline_is_listed.sql).
 //

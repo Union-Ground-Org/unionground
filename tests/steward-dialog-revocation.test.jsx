@@ -136,7 +136,7 @@ function makeData(memberOverrides = {}) {
   };
 }
 
-describe("BUG-UNIONGROUND-STEWARD-DIALOGS-KEEP-REVOKED-ROWS-AFTER-RELOAD-20261216", () => {
+describe("steward dialogs after a row is taken away", () => {
   it.each(["en", "es"])("closes the open request dialog and confirmClose when a fresh default-seed reload omits the row (%s)", async (lang) => {
     const t = (key) => translate(lang, key);
     let currentDesk = makeDesk();

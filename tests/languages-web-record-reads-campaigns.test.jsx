@@ -1,6 +1,5 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 4 (Campaigns): a campaign's title and its result
-// labels take the reader's language through the one shared rule
+// Web reads of localized records, slice 4 (Campaigns): a campaign's title and
+// its result labels take the reader's language through the one shared rule
 // (bilingualContent.js). English and Spanish read as before; a blank or
 // whitespace-only Spanish title or label shows the English one.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";

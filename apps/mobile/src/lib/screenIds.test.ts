@@ -12,7 +12,6 @@ import {
   resetScreenIdsForTests, screenIdForPath, screenIdForSupport, useSupportScreenId,
 } from './screenIds';
 
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
 // (#12625, part 1): every phone screen has one stable screen id.
 const appDirectory = fileURLToPath(new NodeURL('../../app', import.meta.url));
 

@@ -1,12 +1,11 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-ACCOMMODATION-EARLIER-STATUS-REASONS-IN-WORDS-20261211
 // (#14122): an earlier accommodation status change's reason opens in words
 // through the protected reveal path (/api/sensitive-content). The server reads
-// the request with the caller's own token first, so the card's own rule
-// (its row policy and the PIN step-up) decides; then it opens each sealed
-// reason the history's reasons read returns. No envelope leaves the server,
-// one reason that cannot be opened never hides the others, and a refusal is
-// told apart from a reason that is not available right now.
+// the request with the caller's own token first, so the card's own rule (its
+// row policy and the PIN step-up) decides; then it opens each sealed reason the
+// history's reasons read returns. No envelope leaves the server, one reason
+// that cannot be opened never hides the others, and a refusal is told apart
+// from a reason that is not available right now.
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import handler from "../api/sensitive-content.js";

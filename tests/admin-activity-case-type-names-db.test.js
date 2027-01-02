@@ -1,5 +1,4 @@
 // @vitest-environment node
-// UX-UNIONGROUND-CASE-TYPES-EDITOR-HISTORY-AND-HELD-KEY-WORDING-20261219 (#14800):
 // Recent admin activity (public.get_admin_audit) names each case type change:
 // the case type rows carry the type's key and English and Spanish names (the
 // old names too for a rename), and a rename is listed. Two fictional

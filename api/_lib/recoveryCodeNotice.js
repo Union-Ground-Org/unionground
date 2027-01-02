@@ -14,7 +14,7 @@ import { withReportedFallback } from "./reportedFallback.js";
 const APP_URL = String(process.env.NOTIFY_APP_URL || "").replace(/\/$/, "");
 // This is a regular signed-in route. It carries no recovery token.
 const SECURITY_SETTINGS_URL = `${APP_URL}/settings/security`;
-// BUG-UNIONGROUND-NOTICES-PUSH-AND-EMAIL-MISLEAD-20261129 (N3): the chip above
+// (N3): the chip above
 // the headline names what this is. Without its own chip the shared template
 // fell back to the case chip, so a security warning read "CASE UPDATE".
 const COPY = Object.freeze({

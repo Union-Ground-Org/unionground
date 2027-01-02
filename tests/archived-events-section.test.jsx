@@ -1,7 +1,6 @@
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411), line
-// "Saved published events": event staff find deleted events under Archived
-// events and restore them quietly; a refusal is said in place, and a list
-// that could not be read is never drawn as empty.
+// Line "Saved published events": event staff find deleted events under Archived
+// events and restore them quietly; a refusal is said in place, and a list that
+// could not be read is never drawn as empty.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArchivedEventsSection, archivedEventRefusalKey } from "../src/components/ArchivedEventsSection.jsx";

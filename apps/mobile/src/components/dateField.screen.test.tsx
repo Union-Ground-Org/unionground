@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-CONTROL-UNCLEAR-OR-DEAD-20261207 (#12816,
+// (#12816,
 // ios-member-117, ios-steward-193): a date is chosen in the system date picker,
 // not typed as YYYY-MM-DD, and the screen still reads and writes an ISO
 // calendar day. The picker is the package's default export, swapped here for a

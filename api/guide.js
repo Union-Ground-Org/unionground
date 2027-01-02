@@ -1216,16 +1216,15 @@ export default async function handler(request, response) {
   const raw = String(request.body?.question || "").trim();
   if (!raw || raw.length > 1200) return json(response, 400, { error: "Ask a question between 1 and 1,200 characters." });
   const question = raw;
-  // BUG-UNIONGROUND-COMPASS-GUIDE-503-PRODUCTION-20261003: the wording the
-  // minimizer cannot send is the member's to change, not an outage. Refuse it
-  // with the same minimizer buildGuideMessages applies, before any context
-  // read, reservation or dispatch, so it spends nothing and reads as a 422.
-  // Retrieval then searches only the wording the model will see.
-  // #12562: the refusal names the kind of detail to remove (a category from
-  // COMPASS_WITHHELD_REASONS, never the member's words) so the panel can say it.
-  // #16899: Compass says who it is in fixed words. Nothing is searched or sent to
-  // a model, so that filter does not apply here either, and it is not counted as
-  // unanswered. The pause and the hourly limit still come first.
+  // The wording the minimizer cannot send is the member's to change, not an
+  // outage. Refuse it with the same minimizer buildGuideMessages applies,
+  // before any context read, reservation or dispatch, so it spends nothing and
+  // reads as a 422. Retrieval then searches only the wording the model will
+  // see. #12562: the refusal names the kind of detail to remove (a category
+  // from COMPASS_WITHHELD_REASONS, never the member's words) so the panel can
+  // say it. #16899: Compass says who it is in fixed words. Nothing is searched
+  // or sent to a model, so that filter does not apply here either, and it is
+  // not counted as unanswered. The pause and the hourly limit still come first.
   const introduction = compassIntroduction(question);
   let retrievalQuery;
   try {
@@ -1374,8 +1373,7 @@ export default async function handler(request, response) {
       error: "Union Ground Guide could not reach your campaign's verified sources just now. Try again in a moment.",
     });
   }
-  // REQ-UNIONGROUND-COMPASS-REFUSES-GENERAL-HOW-TO-QUESTIONS-20261030: a
-  // how-to question about Union Ground itself is also grounded in the
+  // A how-to question about Union Ground itself is also grounded in the
   // product's own public guide, after the organization's sources.
   const organizationSources = await compassGroundingSources(supabaseUrl, publishableKey, token, retrievalEnvelope);
   const grounded = [...organizationSources, ...productGuideSources(retrievalQuery)].slice(0, 6);

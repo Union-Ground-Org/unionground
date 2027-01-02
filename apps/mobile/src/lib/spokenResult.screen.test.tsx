@@ -3,8 +3,7 @@ import { act, createElement as h, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessibilityInfo, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
 
-// UX-UNIONGROUND-PHONE-SAVE-RESULTS-NOT-SAID-ALOUD-20261230: the one way a form
-// says what became of something a person saved or sent.
+// The one way a form says what became of something a person saved or sent.
 type Member = { user: { id: string }; access_token?: string };
 type App = { mode: string; session: Member; memberLanguage: 'en' | 'es'; organizationID: string; dashboard: { member: { chapterID: string | null } } | null; authorizedRoles: string[]; organizationRoles: string[]; chapterRoles: string[]; resumeDraftReads?: { dashboard: boolean; memberships: boolean; staff: boolean } };
 const host = vi.hoisted((): { app: App | null } => ({ app: null }));

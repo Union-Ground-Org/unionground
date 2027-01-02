@@ -1,9 +1,8 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 5 (Tasks): a task template's labels take the
-// reader's language from the shared list through the one rule in
+// Web reads of localized records, slice 5 (Tasks): a task template's labels
+// take the reader's language from the shared list through the one rule in
 // bilingualContent.js. English and Spanish read as before; a blank or
-// whitespace-only Spanish label shows the English, and a language outside
-// the list reads the English, never another language's text.
+// whitespace-only Spanish label shows the English, and a language outside the
+// list reads the English, never another language's text.
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";

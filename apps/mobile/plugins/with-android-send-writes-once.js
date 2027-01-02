@@ -1,7 +1,6 @@
 // Android's HTTP library (OkHttp, under React Native's fetch and expo/fetch)
 // sends a request again by itself when its connection breaks before the answer.
-// The server may already have saved the first one, so one tap opened two cases
-// (BUG-UNIONGROUND-ANDROID-SENDS-A-WRITE-TWICE-WHEN-THE-ANSWER-IS-LOST-20261224).
+// The server may already have saved the first one, so one tap opened two cases.
 // OkHttp leaves a request alone when its body says it can be sent once. This
 // says so for every write. Reads are still sent again, and so is a write that
 // never left the phone because an address could not be reached; turning off

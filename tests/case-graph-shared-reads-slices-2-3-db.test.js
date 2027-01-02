@@ -1,5 +1,4 @@
 // @vitest-environment node
-// DEBT-UNIONGROUND-EVERY-DATABASE-WRITE-SERIALIZED-BEHIND-TWO-GLOBAL-ADVISORY-LOCKS-20261219
 // (#14781), stage 1, slices 2 and 3: the dues assessment preview and the
 // quarterly workload read take the shared case-graph gate.
 //

@@ -4,11 +4,11 @@ import { act, createElement as h } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
 
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 3b: on the
-// phone's chapter settings a chapter's managers set the chapter's zone and its
-// units', an organization Admin confirms the organization's zone, and nothing
-// draws while the switch is held. The stand-in backend answers the website's
-// own get_group_time_zones and set_group_time_zone.
+// Part 3b: on the phone's chapter settings a chapter's managers set the
+// chapter's zone and its units', an organization Admin confirms the
+// organization's zone, and nothing draws while the switch is held. The stand-in
+// backend answers the website's own get_group_time_zones and
+// set_group_time_zone.
 
 const backend = vi.hoisted(() => ({
   released: true,

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-HOLD-PHONE-WIDGETS-SHORTCUTS-OFFLINE-AND-LOW-DATA-20261207
 // (#12991): the release read, and the routes and widget scope it holds.
 import { act, createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

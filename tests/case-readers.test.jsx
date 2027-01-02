@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-CASE-THAT-NOBODY-CAN-OPEN-20261224: what a member reads about who can open their case, and what an
-// Admin reads about a chapter whose setup leaves nobody. Fictional people only.
+// What a member reads about who can open their case, and what an Admin reads
+// about a chapter whose setup leaves nobody. Fictional people only.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/lib/i18n/allLanguages.js";

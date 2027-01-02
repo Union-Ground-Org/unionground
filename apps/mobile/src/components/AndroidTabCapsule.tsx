@@ -11,12 +11,11 @@ import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { typeface } from '../theme/typeface';
 
-// BUG-UNIONGROUND-AUDIT-APPS-BOTTOM-BAR-OVERLAP-20261207 (#12788): Android's
-// Material bar sat on an opaque full-width band, which the no-band rule removes from every screen.
-// Android's tab bar is now
-// this floating capsule; content runs edge to edge under it and every tab root
-// ends clear of it (useNativeTabContentInset). The native bar stays hidden and
-// keeps the scenes and back history. iPhone keeps the platform tab bar
+// Android's Material bar sat on an opaque full-width band, which the no-band
+// rule removes from every screen. Android's tab bar is now this floating
+// capsule; content runs edge to edge under it and every tab root ends clear of
+// it (useNativeTabContentInset). The native bar stays hidden and keeps the
+// scenes and back history. iPhone keeps the platform tab bar
 // (apps/mobile/AGENTS.md).
 
 type IconName = ComponentProps<typeof Ionicons>['name'];

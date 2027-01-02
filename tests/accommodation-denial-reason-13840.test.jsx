@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-ACCOMMODATION-STATUS-REASON-HISTORY-AND-NOTICE-20261210
-// (#13840): an accommodation request is decided by
-// the employer, and Member support records where it stands. A recorded denial
-// needs a written reason the member reads. This is the website's form; the
-// server's refusal, the history and the notice come with the database slice.
+// (#13840): an accommodation request is decided by the employer, and Member
+// support records where it stands. A recorded denial needs a written reason the
+// member reads. This is the website's form; the server's refusal, the history
+// and the notice come with the database slice.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemberSupportView } from "../src/views/MemberSupportView.jsx";

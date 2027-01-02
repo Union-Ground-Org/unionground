@@ -1,8 +1,7 @@
-// REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243):
-// a member saw only their own seniority date and their own bids, so a lost
-// bid had no visible reason. These pin the member's view of the chapter list
-// (their place, ties, the organization's name style), the bid rounds under
-// the organization's timing, what happened to their own bid and why, and the
+// A member saw only their own seniority date and their own bids, so a lost bid
+// had no visible reason. These pin the member's view of the chapter list (their
+// place, ties, the organization's name style), the bid rounds under the
+// organization's timing, what happened to their own bid and why, and the
 // steward's reason for an award that passes over a more senior bidder or
 // corrects a posted round, in English and Spanish.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

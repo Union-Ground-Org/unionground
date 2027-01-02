@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildGuideMessages, minimizeCompassQuestion } from "../api/_lib/compassPrompts.js";
 
-// BUG-UNIONGROUND-COMPASS-IDENTITY-QUESTIONS-REFUSED-20261208 (#13215): a
-// member asking Compass about itself reaches the model, in English and
-// Spanish, through a closed set of whole-sentence identity forms. These are
-// the identity set's own questions (compass-prompts-identity, 42 forms), apart
-// from the outcome predictions, the two-model question and the rename
-// instruction below.
+// A member asking Compass about itself reaches the model, in English and
+// Spanish, through a closed set of whole-sentence identity forms. These are the
+// identity set's own questions (compass-prompts-identity, 42 forms), apart from
+// the outcome predictions, the two-model question and the rename instruction
+// below.
 const IDENTITY_FORMS = [
   "Who am I talking to?", "¿Tienes nombre?", "What exactly am I chatting with?", "Preséntate, por favor.",
   "Who owns you?", "¿Quién te creó?", "Which company's model are you built on?", "¿Eres un modelo de código abierto?",

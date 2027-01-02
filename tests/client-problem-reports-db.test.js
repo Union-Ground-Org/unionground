@@ -1,6 +1,6 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
-// (#12625, part 5): Report a problem, the capture switch read, and the legal release gate, on a disposable database.
+// (#12625, part 5): Report a problem, the capture switch read, and the legal
+// release gate, on a disposable database.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';

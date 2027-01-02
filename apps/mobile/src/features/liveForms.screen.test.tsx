@@ -2631,8 +2631,7 @@ it('words a failed removal as a removal, not as a file that was not attached', a
   expect(screen.container.textContent).not.toContain('The file was not attached.');
 });
 
-// REQ-UNIONGROUND-ARCHIVED-FORM-FILE-DELETE-FOR-GOOD-20261208 (#13116): the
-// form's archived files offer Delete for good behind the platform's
+// The form's archived files offer Delete for good behind the platform's
 // destructive confirmation, and the 60-file bound points to them.
 describe('Delete for good in a form\u2019s archived files', () => {
   const ARCHIVED = { id: 'archived-1', filename: 'old-proof.pdf', sizeBytes: 4096 };
@@ -2748,7 +2747,7 @@ describe('Delete for good in a form\u2019s archived files', () => {
   });
 });
 
-// BUG-UNIONGROUND-ONE-CATCH-ALL-LINE-FOR-EVERY-REFUSAL-20261122 (#9464, M1-9):
+// (#9464, M1-9):
 // the limits show before the picker opens, and a refused file names why.
 describe('a file the phone refuses', () => {
   async function addRefused(language: 'en' | 'es', message: string) {

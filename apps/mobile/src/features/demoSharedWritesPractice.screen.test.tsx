@@ -12,7 +12,6 @@ import type { LivedInChapter, LivedInChapterDocument, LivedInEvent, LivedInRight
 import type { AppMode } from '../state/AppProvider';
 import { useSharedDemoVisit } from '../state/useSharedDemoVisit';
 
-// BUG-UNIONGROUND-PHONE-DEMO-SHARED-WRITES-INHERITED-BY-NEXT-VISITOR-20261125
 // (Refs #10127): every phone demo visitor signs in as the same shared persona,
 // so Mark complete on a rights lesson, an event RSVP, an event check-in and a
 // briefing's Mark read were real writes the next visitor inherited. A demo

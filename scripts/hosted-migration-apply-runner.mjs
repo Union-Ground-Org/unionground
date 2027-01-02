@@ -496,16 +496,15 @@ export function sourceTransactionProblem(source) {
   return null;
 }
 
-// OPS-UNIONGROUND-PRODUCTION-APPLY-CHECK-HOLDS-SIGN-IN-LOCK-35-SECONDS-20261224
 // (#15779): when a live run may take over a dry run's rehearsal instead of
 // running the migration once more with its locks held. Everything the rehearsal
 // was measured from must be identical: the target, the migration bytes, the
 // tool (its files and the commit that last changed them) and the state hash
-// before this file. For a later file of a batch that state
-// is the one the dry run measured the file from, the previous file's
-// rehearsal. The dry run must be less than REUSE_MAX_AGE_MS old, counted from
-// its start; --reuse asks for REUSE_MARGIN_MS more, and --apply checks the
-// limit again. No other check changes: the approval still names the delta, and
+// before this file. For a later file of a batch that state is the one the dry
+// run measured the file from, the previous file's rehearsal. The dry run must
+// be less than REUSE_MAX_AGE_MS old, counted from its start; --reuse asks for
+// REUSE_MARGIN_MS more, and --apply checks the limit again. No other check
+// changes: the approval still names the delta, and
 // --apply still compares the state before and after inside its transaction.
 export const REUSE_MAX_AGE_MS = 30 * 60e3;
 export const REUSE_MARGIN_MS = 2 * 60e3;
@@ -584,23 +583,22 @@ const heldLockRest = (locks) => {
 export const heldLockText = (locks) => (!locks ? "not measured"
   : locks.length ? strongestFirst(locks).slice(0, HELD_LOCKS_SHOWN).map((lock) => `${lock.on} at most ${lock.at_most_s ?? "?"} s (${lock.after_the_file_s ?? "?"} s of it after the file's own statements; stops ${lock.stops}; ${lock.modes.join(", ")})`).join("; ") + heldLockRest(locks) : "none");
 
-// OPS-UNIONGROUND-APPLY-TOOL-TAKES-A-LISTED-FILES-TABLES-FIRST-20261224: a
-// migration that locks several tables one after the other can deadlock with a
+// A migration that locks several tables one after the other can deadlock with a
 // page that reads them in another order. For the files on this list, and only
 // for them, the runner first asks for all their tables together, waits at most
 // LOCK_FIRST_WAIT_MS for each, lets every one go when one is busy, and asks
 // again for at most LOCK_FIRST_TOTAL_S seconds. Each try begins with another
 // table and comes 5 to 30 ms after the last one, when the pages that waited are
-// through and before they come back. With a fixed order and 50 to 150 ms between
-// tries, 20 busy pages on a cloud database kept it out for over 20 s in 2 of 3
-// runs; this way it took 0.5 s at most in 8. Twenty pages that never pause keep
-// it out either way: then it gives up and no page has failed.
-// The list is part of this file, so a run directory cannot hold another one, and
-// it counts in the tool digest.
-// An entry holds for one version with exactly this sha256. Take the tables and
-// modes from the "held these locks" line of the file's own dry run on SAMPLE:
-// accessExclusive where it says "reads and writes", shareRowExclusive where it
-// says "writes". A stronger lock than the file takes would stop more pages.
+// through and before they come back. With a fixed order and 50 to 150 ms
+// between tries, 20 busy pages on a cloud database kept it out for over 20 s in
+// 2 of 3 runs; this way it took 0.5 s at most in 8. Twenty pages that never
+// pause keep it out either way: then it gives up and no page has failed. The
+// list is part of this file, so a run directory cannot hold another one, and it
+// counts in the tool digest. An entry holds for one version with exactly this
+// sha256. Take the tables and modes from the "held these locks" line of the
+// file's own dry run on SAMPLE: accessExclusive where it says "reads and
+// writes", shareRowExclusive where it says "writes". A stronger lock than the
+// file takes would stop more pages.
 export const LOCK_FIRST = Object.freeze([
   {
     version: "20261221034000", sha256: "8ef7acc43c0b444cfe429cf3c2cba3690233821cddf0b95cfb30d5e2c76e6a21",

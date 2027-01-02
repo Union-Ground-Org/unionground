@@ -1,12 +1,11 @@
-// UX-UNIONGROUND-BROWSER-DEFAULT-CONTROLS-LEFT-UNSTYLED-20261122 (#9559), first
-// unit. On the demo the classic shell drew every disclosure with the browser's
-// black triangle (Admin, Settings and Advisor "Choose a section to see its
-// pages" rows, S-J, B-30, B-52; Be heard's "Customize Compass home", B-14;
-// Forms' "Read submitted form", B-12), a flex summary with no marker at all
-// read as a heading (Feature switches "Safe to turn off for a small local",
-// A-14), and a link with no class of its own was the browser's blue
-// rgb(0, 0, 238) (Member directory, A-10). The real cascade runs in Chromium,
-// since jsdom computes neither ::after nor the browser's link colour.
+// First unit. On the demo the classic shell drew every disclosure with the
+// browser's black triangle (Admin, Settings and Advisor "Choose a section to
+// see its pages" rows, S-J, B-30, B-52; Be heard's "Customize Compass home",
+// B-14; Forms' "Read submitted form", B-12), a flex summary with no marker at
+// all read as a heading (Feature switches "Safe to turn off for a small local",
+// A-14), and a link with no class of its own was the browser's blue rgb(0, 0,
+// 238) (Member directory, A-10). The real cascade runs in Chromium, since jsdom
+// computes neither ::after nor the browser's link colour.
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "@playwright/test";

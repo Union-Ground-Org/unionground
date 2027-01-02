@@ -48,10 +48,10 @@ describe("demo hat switch focus", () => {
   });
 });
 
-// UB-UNIONGROUND-DEMO-HAT-SWITCH-FASTER-ONE-WAIT-20261107: the live profile of
-// a Steward switch on the live demo (6.8 s) showed the destination's reads
-// starting only after the shell's (2.8 s in), under a generic "Loading Union
-// Ground…" between the hat-named wait and the desk's own.
+// The live profile of a Steward switch on the live demo (6.8 s) showed the
+// destination's reads starting only after the shell's (2.8 s in), under a
+// generic "Loading Union Ground…" between the hat-named wait and the desk's
+// own.
 describe("demo hat switch load order and wait", () => {
   const source = readFileSync("src/App.jsx", "utf8");
 
@@ -74,11 +74,10 @@ describe("demo hat switch load order and wait", () => {
     ].join("\n"));
   });
 
-  // BUG-UNIONGROUND-DEMO-HAT-SWITCH-WAIT-GENERIC-WHILE-DESK-CHUNK-LOADS-20261108:
-  // on the live demo (with #7497) a Member to Steward
-  // switch still showed "Loading Union Ground..." for 0.3 s at 4.7 s: the
-  // shell's Suspense fallback while the Steward desk's chunk loaded, first
-  // requested only once the desk's data had loaded.
+  // On the live demo (with #7497) a Member to Steward switch still showed
+  // "Loading Union Ground..." for 0.3 s at 4.7 s: the shell's Suspense fallback
+  // while the Steward desk's chunk loaded, first requested only once the desk's
+  // data had loaded.
   it("names the hat on the shell's page Suspense fallback too", () => {
     expect(source).toContain('<Suspense key={sessionGeneration} fallback={routeLoading}>');
   });

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// UX-UNIONGROUND-AUDIT-APPS-BUTTON-STYLE-MIXED-20261207 (#12851): the shared
-// Button set, read from what the shared Button actually renders. A minor
-// action is quiet (no fill, the hairline edge, pine words, only as wide as its
-// words); Ask Compass is the pine primary, not a fifth, brighter green fill;
-// actions that belong together sit side by side at equal widths.
+// The shared Button set, read from what the shared Button actually renders. A
+// minor action is quiet (no fill, the hairline edge, pine words, only as wide
+// as its words); Ask Compass is the pine primary, not a fifth, brighter green
+// fill; actions that belong together sit side by side at equal widths.
 import { createElement as h, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';

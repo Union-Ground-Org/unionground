@@ -1,4 +1,3 @@
-// REQ-UNIONGROUND-TROUBLESHOOTING-TELEMETRY-PAGE-IDS-ACTION-TRAIL-20261206
 // (#12625, part 4b): the shared action trail and error report.
 import { describe, expect, it, vi } from "vitest";
 import {

@@ -9,7 +9,6 @@ import { zoneLabel } from '../../../../src/lib/zoneTime.js';
 // The shared zone module keeps its formatters: made here, before a test replaces Intl.
 zoneLabel(new Date(), 'America/New_York');
 
-// BUG-UNIONGROUND-NATIVE-EVIDENCE-ROWS-RAW-UPDATED-TIMESTAMP-20261103.
 it('uses Spanish for unreadable evidence and sent timestamps', () => {
   expect(evidenceUpdatedMeta(null, 'America/New_York', 'es')).toBe('Hora de actualización no disponible');
   expect(sentMeta(null, 'America/New_York', 'es')).toBe('Hora de envío no disponible');
@@ -81,7 +80,6 @@ describe('parseDatabaseTimestamp', () => {
   });
 });
 
-// BUG-UNIONGROUND-NATIVE-CHAPTER-RECORD-DATE-WITHOUT-TIME-ZONE-20261103.
 describe('zoneDateTime', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

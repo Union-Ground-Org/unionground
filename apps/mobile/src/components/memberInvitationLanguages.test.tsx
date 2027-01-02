@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, #9520, #12604:
-// the member invitation card renders one language choice
-// per entry in the one list and sends the one chosen. A stub third language
-// exists only inside this test; the shipped list stays English and Spanish.
+// #12604: the member invitation card renders one language choice per entry in
+// the one list and sends the one chosen. A stub third language exists only
+// inside this test; the shipped list stays English and Spanish.
 import { act, createElement as h, type PropsWithChildren } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

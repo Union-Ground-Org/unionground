@@ -8,8 +8,7 @@ import { useTheme } from '../theme/ThemeProvider';
 import { spacing } from '../theme/tokens';
 
 // The one pressable for a row that opens a case. Its accessible name is the
-// row's own visible text, reference first
-// (A11Y-UNIONGROUND-NATIVE-STAFF-CASE-QUEUE-ROWS-SPEAK-ONLY-THE-REFERENCE-20261109).
+// row's own visible text, reference first.
 export function CaseRowPressable({ reference, visible, accessibilityHint, ...pressableProps }: Omit<PressableProps, 'accessibilityRole' | 'accessibilityLabel'> & {
   reference: string;
   /** The row's other visible parts, in reading order. */

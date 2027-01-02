@@ -193,7 +193,6 @@ describe('native Home what matters before its reads settle', () => {
     expect(runtime.notices).toHaveBeenCalledTimes(2);
   });
 
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
   // (#10918): TalkBack was left to a live region on a line mounted with its
   // words, which Android drops, so a failed check was spoken on iOS only.
   it.each<'ios' | 'android'>(['ios', 'android'])('speaks a failed check once on %s', async (os) => {

@@ -1,4 +1,4 @@
-// UX-UNIONGROUND-PHONE-SECTION-TABS-BREAK-WORDS-20261223 (#15602, and the case
+// (#15602, and the case
 // tabs' line on #15526): four tabs leave a word about 75 points at the ordinary
 // text size, so "Herramientas" (92) broke in two there and "Connections" (84)
 // lost its last letter. The word fit's one average width a letter

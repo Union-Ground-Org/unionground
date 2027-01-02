@@ -1,9 +1,8 @@
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, web reads of
-// localized records, slice 7 (staff desks and announcements): the platform
-// announcement publisher's post list, the Admin desk's reward labels, the
-// unit settings choices, and the catalog labels on Rewards, the Admin reward
-// economy and the Steward desk read the reader's language through the shared
-// list in bilingualContent.js. English and Spanish read as before.
+// Web reads of localized records, slice 7 (staff desks and announcements): the
+// platform announcement publisher's post list, the Admin desk's reward labels,
+// the unit settings choices, and the catalog labels on Rewards, the Admin
+// reward economy and the Steward desk read the reader's language through the
+// shared list in bilingualContent.js. English and Spanish read as before.
 import { readFileSync } from "node:fs";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

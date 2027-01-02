@@ -6,8 +6,7 @@
 // figure, so no small-cohort number can be computed in the browser.
 //
 // The browser releases no aggregate group under 25 (the product's stated rule,
-// Lovable audit APP-STEWARD-07; REQ-UNIONGROUND-LOVABLE-AUDIT-WEBAPP-FIXES-
-// 20261103): PULSE_FLOOR is that release floor, for cards and CSV alike, even
+// Lovable audit APP-STEWARD-07): PULSE_FLOOR is that release floor, for cards and CSV alike, even
 // when an organization has lowered its own limit toward the server's minimum
 // of ten (PULSE_SERVER_MINIMUM, which only checks the read's contract).
 import { csvEscape } from "../../lib/csvEscape.js";

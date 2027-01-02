@@ -18,12 +18,11 @@ import { typeface } from '../theme/typeface';
 // range. It replaces the key that floated above the card and the run-on
 // sentence of ranges.
 //
-// REQ-UNIONGROUND-PULSE-CHARTING-REMAINING-20261218 (#14614): past this text
-// size five names in a row of five are too small to read, so the key is a list:
-// a band a line, its name and range at the reader's own size. Where the longest
-// name and a range do not fit side by side, every range goes under its name; the
-// text stops growing only where a name would no longer stay whole (iPhone Duo
-// closed: "Preocu / pante").
+// Past this text size five names in a row of five are too small to read, so the
+// key is a list: a band a line, its name and range at the reader's own size.
+// Where the longest name and a range do not fit side by side, every range goes
+// under its name; the text stops growing only where a name would no longer stay
+// whole (iPhone Duo closed: "Preocu / pante").
 const LIST_TEXT_SCALE = 1.3;
 // Equal-width digits measure 0.68 em a character in Public Sans.
 const RANGE_GLYPH_EM = 0.72;

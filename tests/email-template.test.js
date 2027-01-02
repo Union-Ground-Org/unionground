@@ -168,7 +168,6 @@ describe("invitation identity and next steps", () => {
     expect(mail.text).not.toContain("sb_secret_test");
   });
 
-  // REQ-UNIONGROUND-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
   it("names the asking chapter and its standing offer only on a founder invitation", () => {
     const link = "https://unionground.org/app/invite#invite=secret";
     const en = invitationEmail("en", link, null, { organization: "Riverside Transit Workers", source: "founder", partnerChapter: "Garage 7", partnerOffer: "Shared training" });
@@ -186,7 +185,6 @@ describe("invitation identity and next steps", () => {
     }
   });
 
-  // REQ-UNIONGROUND-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
   it("names the asking chapter and its standing offer only on a founder invitation", () => {
     const link = "https://app.unionground.test/app/invite#invite=secret";
     const en = invitationEmail("en", link, null, { organization: "Riverside Transit Workers", source: "founder", partnerChapter: "Garage 7", partnerOffer: "Shared training" });
@@ -380,7 +378,7 @@ describe("bilingual chrome", () => {
     expect(reissue.text).not.toContain("/get-app");
   });
 
-  // REQ-UNIONGROUND-SELF-SERVICE-PASSWORD-RESET-20261006 (reissue half).
+  // (reissue half).
   it("says a reissued password replaces earlier ones and when it was sent, in Eastern time", () => {
     const sentAt = new Date("2026-10-06T22:58:10Z");
     const english = signInPasswordEmail("en", "p", undefined, { reissuedAt: sentAt });

@@ -265,8 +265,9 @@ function SavedPulseScope({ children }: PropsWithChildren) {
 }
 
 function Choices<T extends string>({ label, values, value, onChange, labels, display, disabled }: { label: string; values: readonly T[]; value: T; onChange: (value: T) => void; labels?: Partial<Record<T, string>>; /** What the choice shows when its spoken label is longer. */ display?: Partial<Record<T, string>>; disabled: boolean }) {
+  const { t } = useNativeUi();
   const theme = useTheme();
-  return <View style={{ gap: spacing.sm }}><Heading fitWords level={3}>{label}</Heading><View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>{values.map((item) => <Pressable key={item} accessibilityRole="radio" accessibilityLabel={`${label}: ${labels?.[item] ?? item}`} accessibilityState={{ checked: value === item, disabled }} disabled={disabled} onPress={() => onChange(item)} style={{ minHeight: minimumTouchTarget, borderRadius: radii.sm, borderWidth: 1, borderColor: theme.foreground, padding: spacing.sm, justifyContent: 'center', backgroundColor: value === item ? theme.primary : theme.card }}><FittedText line="wrapped" style={{ color: value === item ? theme.primaryForeground : theme.cardForeground }}>{display?.[item] ?? labels?.[item] ?? item}</FittedText></Pressable>)}</View></View>;
+  return <View style={{ gap: spacing.sm }}><Heading fitWords level={3}>{label}</Heading><View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>{values.map((item) => <Pressable key={item} accessibilityRole="radio" accessibilityLabel={`${label}: ${labels?.[item] ?? item}`} accessibilityState={{ checked: value === item, disabled }} accessibilityHint={disabled ? t('Wait for the current chart change to finish.') : undefined} disabled={disabled} onPress={() => onChange(item)} style={{ minHeight: minimumTouchTarget, borderRadius: radii.sm, borderWidth: 1, borderColor: theme.foreground, padding: spacing.sm, justifyContent: 'center', backgroundColor: value === item ? theme.primary : theme.card }}><FittedText line="wrapped" style={{ color: value === item ? theme.primaryForeground : theme.cardForeground }}>{display?.[item] ?? labels?.[item] ?? item}</FittedText></Pressable>)}</View></View>;
 }
 type SheetProps = PropsWithChildren<{ title: string; onClose: () => void; closeDisabled?: boolean; keyboardActions?: boolean }>;
 export function Sheet({ children, onClose, ...props }: SheetProps) {
@@ -279,7 +280,7 @@ function SheetPage({ children, title, onClose, closeDisabled = false, keyboardAc
   const { t } = useNativeUi();
   const theme = useTheme(), insets = useSafeAreaInsets(), reduce = useReduceMotion();
   const { scroll, content, reveal } = useSheetReveal(insets.top + spacing.lg, !reduce);
-  const contents = <><Button fitWords keepPill label={t('Close')} variant="secondary" disabled={closeDisabled} onPress={onClose} /><Heading fitWords whole>{title}</Heading>{children}</>;
+  const contents = <><Button fitWords keepPill label={t('Close')} variant="secondary" disabled={closeDisabled} disabledReason={t('Wait for the current chart change to finish.')} onPress={onClose} /><Heading fitWords whole>{title}</Heading>{children}</>;
   if (keyboardActions) return <Screen layout="sheet">{contents}</Screen>;
   return <ScrollView ref={scroll} innerViewRef={content} style={{ backgroundColor: theme.card }} contentContainerStyle={{ gap: spacing.md, paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg, paddingLeft: insets.left + spacing.lg, paddingRight: insets.right + spacing.lg }} keyboardShouldPersistTaps="handled"><SheetRevealContext value={reveal}>{contents}</SheetRevealContext></ScrollView>;
 }
@@ -591,12 +592,13 @@ export function SavedChartSlot({ position, order = null, customize, query = '', 
       {position !== 'home' ? <>
         {chart.figures.unavailable ? null : chart.readOnlySpec ? <Body fitWords>{newerSettings}</Body> : <>
           <PulseMonthComparison title={chart.title} spec={chart.spec} figures={chart.figures} options={context.options} client={client} hat={hat} />
-          {canBuild ? <Button fitWords keepPill label={t('Edit {title}', { title: chart.title })} variant="secondary" disabled={busy} onPress={() => openEditor(chart)} /> : null}
+          {canBuild ? <Button fitWords keepPill label={t('Edit {title}', { title: chart.title })} variant="secondary" disabled={busy} disabledReason={t('Wait for the current chart change to finish.')} onPress={() => openEditor(chart)} /> : null}
           <Button fitWords keepPill label={t(chart.pinned ? 'Unpin {title}' : 'Pin {title}', { title: chart.title })} variant="secondary" disabled={busy}
             disabledReason={t('Wait for the current chart change to finish.')} onPress={() => { void perform(() => saveChart(client, hat, { ...chart, pinned: !chart.pinned, home: false })); }} />
-          {chart.pinned ? <Button fitWords keepPill label={t(chart.home ? 'Remove {title} from Home' : 'Also show {title} on Home', { title: chart.title })} variant="secondary" disabled={busy} onPress={() => { void perform(() => saveChart(client, hat, { ...chart, home: !chart.home })); }} /> : null}
+          {chart.pinned ? <Button fitWords keepPill label={t(chart.home ? 'Remove {title} from Home' : 'Also show {title} on Home', { title: chart.title })} variant="secondary" disabled={busy}
+            disabledReason={t('Wait for the current chart change to finish.')} onPress={() => { void perform(() => saveChart(client, hat, { ...chart, home: !chart.home })); }} /> : null}
         </>}
-        {chartShareable(chart) ? <Button fitWords keepPill label={t('Share {title}', { title: chart.title })} variant="secondary" disabled={busy} onPress={() => setSharing(chart)} /> : null}
+        {chartShareable(chart) ? <Button fitWords keepPill label={t('Share {title}', { title: chart.title })} variant="secondary" disabled={busy} disabledReason={t('Wait for the current chart change to finish.')} onPress={() => setSharing(chart)} /> : null}
         {chart.owned ? <Button fitWords keepPill label={t('Archive {title}', { title: chart.title })} variant="secondary" disabled={busy}
           disabledReason={t('Wait for the current chart change to finish.')}
           onPress={() => Alert.alert(t('Archive {title}?', { title: chart.title }), t('You can restore it from Archived charts.'), [

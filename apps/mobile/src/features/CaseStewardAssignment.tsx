@@ -78,7 +78,7 @@ function ClosedPeople({ people, role, selected }: { people: CaseAssignmentCandid
   </>;
 }
 
-// BUG-UNIONGROUND-NATIVE-COORDINATOR-ROLE-SHOWS-NO-CASE-QUEUE-20261118 (#9098,
+// (#9098,
 // part 2): the website's Case assignment form (CoordinatorView CaseAssignment)
 // on the phone, for the steward: the eligible stewards the server lists, an
 // explicit Unassigned choice and the same confirmation before saving. After a

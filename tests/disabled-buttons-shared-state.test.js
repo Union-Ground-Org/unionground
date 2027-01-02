@@ -2,12 +2,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834): a button
-// blocked with a reason (BusyButton's data-blocked-reason) was its page's
-// action colour at 55% opacity, white on pale green under 3:1, on Voice,
+// A button blocked with a reason (BusyButton's data-blocked-reason) was its
+// page's action colour at 55% opacity, white on pale green under 3:1, on Voice,
 // Organize library ("Load history"), Coordination and more. In the signed-in
-// app it now takes the one disabled state of button.css. jsdom has no
-// cascade, so the rule and its scope are pinned here.
+// app it now takes the one disabled state of button.css. jsdom has no cascade,
+// so the rule and its scope are pinned here.
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const busy = read("../src/components/busyControls.css");
 const RULE = ":where(.sg-app:not(.sg-app--public)) button:where([data-busy-control]:not(.sg-button))[data-blocked-reason] { opacity: 1; border-color: var(--sg-light-line); background: var(--muted); color: var(--sg-light-placeholder); }";

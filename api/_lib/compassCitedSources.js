@@ -81,14 +81,13 @@ function usedTags(list) {
   return /^none$/iu.test(list) ? [] : list.split(",").map((tag) => Number.parseInt(tag.trim().slice(1), 10));
 }
 
-// BUG-UNIONGROUND-COMPASS-OWN-MODEL-CITATION-PARENTHETICAL-20261208 (#13214):
-// our own trained model copies the prompt's source line ("[S1] Article 12
+// Our own trained model copies the prompt's source line ("[S1] Article 12
 // (Contract · Article 12): …") and repeats the source's reference in
 // parentheses after its title ("Article 12 (Contract · Article 12) says …").
 // The reference adds nothing the title and the listed sources do not already
 // say, so the repeat is removed. Only a one-line parenthetical holding the
-// middle dot that joins a reference's parts is touched; ordinary prose and
-// the untrained model's answers never contain one, so they are unchanged.
+// middle dot that joins a reference's parts is touched; ordinary prose and the
+// untrained model's answers never contain one, so they are unchanged.
 const REPEATED_REFERENCE = /[ \t]*\([^()\n·]{1,80}·[^()\n]{1,160}\)/gu;
 
 export function withoutRepeatedReferences(answer) {

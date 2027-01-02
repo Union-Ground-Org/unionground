@@ -1,10 +1,9 @@
-// BUG-UNIONGROUND-NATIVE-PERCENT-BASIS-CHIP-GRIDS-20261222 (#15416): on
-// iPhone a percentage flexBasis in a wrapping row drew fewer columns than it
-// asked for (Campaigns' four filters one to a line, Search's six two to a
-// line) on the Duo's cover and unfolded displays. Grid cells take a
-// percentage width instead, as Home's quick actions already did. A whole line
-// ('100%') misdraws too: Messages' wrapped header ran its subtitle past the
-// cover display's edge at the accessibility text sizes.
+// On iPhone a percentage flexBasis in a wrapping row drew fewer columns than it
+// asked for (Campaigns' four filters one to a line, Search's six two to a line)
+// on the Duo's cover and unfolded displays. Grid cells take a percentage width
+// instead, as Home's quick actions already did. A whole line ('100%') misdraws
+// too: Messages' wrapped header ran its subtitle past the cover display's edge
+// at the accessibility text sizes.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';

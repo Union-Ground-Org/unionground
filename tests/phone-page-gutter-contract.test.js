@@ -11,14 +11,13 @@ import { AccessHistoryView } from "../src/views/AccessHistoryView.jsx";
 import { CampaignsView } from "../src/views/CampaignsView.jsx";
 import { declaredFor, mountStylesheets, styleRule } from "./helpers/appStylesheet.js";
 
-// BUG-UNIONGROUND-WEB-{CIVIC-PAGES,ACCESS-HISTORY,CLAUSE-REFERENCE,
-// STAFF-CAMPAIGNS,SURVEY-STUDIO}-NO-PHONE-GUTTER-20261002. `.screen` has no
-// side inset and the main column only gets one from the desktop shell, so
-// every phone screen sets its own; these hosts did not and ran from x=0 to the
-// right edge. Civic action and the contract-clause reference are left out of
-// Union Ground, so their two hosts are asserted absent instead. Each case renders the real host inside the phone shell
-// (and the desktop shell, which must stay as it was) with the real stylesheet.
-// jsdom 31 resolves var(), so mount the real tokens and assert the computed
+// `.screen` has no side inset and the main column only gets one from the
+// desktop shell, so every phone screen sets its own; these hosts did not and
+// ran from x=0 to the right edge. Civic action and the contract-clause
+// reference are left out of Union Ground, so their two hosts are asserted
+// absent instead. Each case renders the real host inside the phone shell (and
+// the desktop shell, which must stay as it was) with the real stylesheet. jsdom
+// 31 resolves var(), so mount the real tokens and assert the computed
 // 16px inset. The token's declaration is also pinned once below.
 
 const ORG = "org-a";

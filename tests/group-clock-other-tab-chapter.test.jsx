@@ -1,4 +1,4 @@
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446, comment 8260414079).
+// (#9446, comment 8260414079).
 // Another tab switches the person to another chapter, and this tab asks
 // again. The answer is for that one: its groups arrive here, its clock does not.
 // Civic has a chapter picker of its own; its times read on the person's own

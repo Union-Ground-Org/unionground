@@ -1,5 +1,4 @@
-// Which device-storage space this run of the app uses
-// (REQ-UNIONGROUND-NATIVE-DEMO-PRACTICE-ISOLATION-20261130, #11124).
+// Which device-storage space this run of the app uses.
 //
 // The store build runs either on Production or, after Explore the demo, on the
 // SAMPLE demo (lib/storeDemo). The demo's session already lives under its own

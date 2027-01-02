@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { contentLanguageLabel } from '../../lib/contentLanguage';
 
-// UX-UNIONGROUND-AUDIT-APPS-MIXED-ENGLISH-SPANISH-20261207 (#12858, audit
+// (#12858, audit
 // ios-member-155 and ios-steward-227): a member's question written in Spanish
 // sat in the English Q&A list with no language tag, and read as unfinished
 // seeding. The question is shown as written; an English reader is told it is

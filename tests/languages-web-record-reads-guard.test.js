@@ -1,5 +1,5 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, ledger
+// Ledger
 // 1069: the website readers moved onto the shared
 // language list (#12378 to #12420) choose a record's language only through
 // src/lib/bilingualContent.js and src/lib/languages.js, never through a

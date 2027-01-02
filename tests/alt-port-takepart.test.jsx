@@ -19,10 +19,10 @@ import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyW
 // A SpokenMessage that says something now (#17086).
 const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
-// REQ-UNIONGROUND-ALT-PORT-MEMBER-PAGES-20261030: the alternate shell's Votes,
-// Statistics and Campaign pages are the prototype's pages (pages/votes.js,
-// stats.js, campaign.js) drawn on the member's live data and the views' own
-// handlers, with honest empty states where no record backs a surface.
+// The alternate shell's Votes, Statistics and Campaign pages are the
+// prototype's pages (pages/votes.js, stats.js, campaign.js) drawn on the
+// member's live data and the views' own handlers, with honest empty states
+// where no record backs a surface.
 
 const DAY = 86_400_000;
 const en = (key, vars) => t("en", key, vars);
@@ -793,8 +793,7 @@ describe("the alternate shell's Campaign page", () => {
     const actor = staff({ selectedHat: "advisor", organizationRoles: ["advisor"] });
     showCampaign({ actor, client: actionsClient({ roles: ["advisor"], actions: [action("a1", "Staffing petition")] }) });
     const petition = (await screen.findByRole("heading", { name: "Staffing petition" })).closest("article");
-    // The reason is said once above the list, not on every card
-    // (UX-UNIONGROUND-AUDIT-WEB-REPEATED-AND-WORDY-TEXT-20261207).
+    // The reason is said once above the list, not on every card.
     expect(petition).not.toHaveTextContent(/two-step sign-in is required/);
     expect(screen.getAllByText(/two-step sign-in is required/)).toHaveLength(1);
     cleanup();

@@ -1,5 +1,5 @@
 // Structural declarations for apps/mobile, which imports the one money list,
-// parser and formatter (REQ-UNIONGROUND-MONEY-IS-US-DOLLARS-ONLY-20261122, #9495).
+// parser and formatter.
 export declare const DEFAULT_CURRENCY: 'USD';
 
 export declare const SUPPORTED_CURRENCIES: Readonly<Record<string, 0 | 2>>;

@@ -6,7 +6,7 @@ export const PINNED_DESTINATIONS_STORE_PREFIX = 'org.unionground.app.deck.shortc
 // Pre-session screens stay clean and every hat opens the same Compass panel.
 // Home is covered too: its Work page is retired, so its
 // right edge opens Compass like every
-// other screen's (UX-UNIONGROUND-PHONE-HOME-RIGHT-EDGE-SWIPE-OPENS-WORK-NOT-COMPASS-20261211).
+// other screen's.
 
 export function quickActionsPathEligible(pathname: string): boolean {
   // routes.ts guards against a surviving '(tabs)' group segment; mirror it.

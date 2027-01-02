@@ -1,9 +1,8 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122 (#9446), part 4c: on a
-// disposable migrated database, a committee's window is read on its own
-// chapter's day and a mentorship pair's dates on its organization's day, and
-// no part 4c function still reads New York's day. Dues dates move in the part
-// that stores a zone on each obligation.
+// Part 4c: on a disposable migrated database, a committee's window is read on
+// its own chapter's day and a mentorship pair's dates on its organization's
+// day, and no part 4c function still reads New York's day. Dues dates move in
+// the part that stores a zone on each obligation.
 //
 // The zone reader is re-created inside the rolled-back transaction with now()
 // fixed at 2026-12-01 12:00 UTC: December 2 in Pacific/Kiritimati (the

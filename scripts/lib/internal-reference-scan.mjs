@@ -3,7 +3,8 @@
 // machine, who reviewed a change, which option was picked, or a real workplace
 // in a made-up example. A comment says WHY the code is as it is; the reader of
 // a public repository can use the reason, never the citation. Record and pull
-// request numbers (#1234, ledger 1234, BUG-...) stay allowed.
+// request numbers (#1234, ledger 1234) stay allowed; the name of a record in a
+// tracker the reader cannot open does not.
 //
 // The patterns describe the SHAPE of a citation. Where only the word itself
 // gives it away, WORD_DIGESTS keeps its digest (scripts/lib/denied-identity.mjs),
@@ -39,6 +40,7 @@ const ANYWHERE = [
 ];
 /** In a comment only: in code and in a sentence the same words can be ordinary. */
 const IN_COMMENTS = [
+  ["a record in a private tracker", /\b[A-Z0-9]{2,8}(?:-[A-Z0-9]+)*-UNIONGROUN[D]-[A-Z0-9]/u],
   ["who decided it", new RegExp(`\\b[Oo]wner(?:'s)?,? (?:${DECIDED}\\b|${MONTH}|20\\d\\d-\\d\\d)|\\bpage \\d+,? item \\d+|\\b[Pp]icks? \\d+[A-Za-z]?\\b`, "u")],
   ["who reviewed it", new RegExp(`\\b${REVIEWER}(?:'s)? (?:P[0-3]|review|reviewer|finding|round|final|gate|holds?|read|re-read)|\\bP[0-3](?:-\\d)?\\b|\\bgate (?:round|final|r)\\s?\\d|\\badversarial review|\\b[Cc]ouncil (?:round|review|pass|score)`, "u")],
 ];

@@ -1,7 +1,6 @@
-// BUG-UNIONGROUND-WEB-DRAFT-CHAPTER-CHANGES-WITH-CHOICES-20261228: what is
-// typed for one chapter is never sent to another because the list of chapters
-// changed. The first word fixes the chapter shown; a chapter that is gone
-// blocks the save until the person chooses, also when it comes back. Every
+// What is typed for one chapter is never sent to another because the list of
+// chapters changed. The first word fixes the chapter shown; a chapter that is
+// gone blocks the save until the person chooses, also when it comes back. Every
 // check reads the arguments of the mocked call. Fictional names only.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

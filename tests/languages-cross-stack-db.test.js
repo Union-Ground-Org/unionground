@@ -1,15 +1,14 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122 (#9520), cross-stack
-// acceptance on a real database. Languages are a list: the database keeps a checked mirror of the shipped
-// list (private.languages), and English and Spanish are the only languages
-// that ship. Each case below adds a stub third language ("xx") to that list
-// inside its own transaction and rolls it back, then proves that the real
-// member-settings writer, the roster invitation writer, the directory
-// (single sign-on) provisioning writer and the public invite and
-// ask-your-union requests take what the list holds (20261216120100 for the
-// last three), and that every access rule stays as it was. Every fixture is fictional and
-// disposable; nothing is committed.
+// Cross-stack acceptance on a real database. Languages are a list: the database
+// keeps a checked mirror of the shipped list (private.languages), and English
+// and Spanish are the only languages that ship. Each case below adds a stub
+// third language ("xx") to that list inside its own transaction and rolls it
+// back, then proves that the real member-settings writer, the roster invitation
+// writer, the directory (single sign-on) provisioning writer and the public
+// invite and ask-your-union requests take what the list holds (20261216120100
+// for the last three), and that every access rule stays as it was. Every
+// fixture is fictional and disposable; nothing is committed.
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

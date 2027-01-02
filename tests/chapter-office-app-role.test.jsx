@@ -82,8 +82,7 @@ it("keeps a way back to Member and to the office's page while an office is worn"
   const rail = await railPart(".desktop-rail__items");
   const links = [...rail.querySelectorAll("a[href]")].map((link) => [link.textContent.trim(), link.getAttribute("href")]);
   expect(links).toEqual([["Records only", "/m/organize/record"]]);
-  // REQ-UNIONGROUND-RAIL-ONE-DESK-AT-A-TIME-20261205: the way back to Member
-  // is the desk switch under the name.
+  // The way back to Member is the desk switch under the name.
   fireEvent.click(screen.getByRole("button", { name: /^Working as / }));
   const desks = screen.getByRole("menu", { name: "Desks" });
   expect(within(desks).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Worker", "Records only"]);

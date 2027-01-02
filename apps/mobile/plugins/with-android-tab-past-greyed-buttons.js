@@ -3,7 +3,7 @@
 // be focused but not whether it is greyed. With a greyed button last on the page
 // it answered with that button, Android could not focus it, and Tab stayed where
 // it was: in "Add a comment…" on a task and on the last New status choice in the
-// Casework hub (A11Y-UNIONGROUND-ANDROID-TAB-KEY-STUCK-BEFORE-A-GREYED-BUTTON-20261231).
+// Casework hub.
 // The app's scroll views drop such an answer for the next control Android itself
 // finds outside. A clipped control that can be used is still found, but not one that
 // lies beyond a greyed one: a FlatList, or removeClippedSubviews, whose rows can be

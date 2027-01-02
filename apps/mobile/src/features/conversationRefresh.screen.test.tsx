@@ -591,11 +591,10 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('worker conversation refres
     expect(port.sendThread).not.toHaveBeenCalled();
   });
 
-  // A11Y-UNIONGROUND-NATIVE-SCREEN-READER-MISSES-OUTCOMES-AND-CONTROLS-20261129
   // (#10918): the reason a message did not go was spoken on iOS only; its
-  // line's live region was mounted with its words, which Android drops.
-  // Tooling ledger 1445: a send that was saved but whose refresh failed says
-  // so, and offers no Retry (a retry would send the message twice).
+  // line's live region was mounted with its words, which Android drops. Tooling
+  // ledger 1445: a send that was saved but whose refresh failed says so, and
+  // offers no Retry (a retry would send the message twice).
   describe.each(['en', 'es'])('private send completion in %s', (language) => {
     beforeEach(() => { port.app.memberLanguage = language; });
     const field = () => screen!.container.querySelector('textarea')!;
@@ -1401,11 +1400,10 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('task conversation refresh 
   });
 });
 
-// REQ-UNIONGROUND-NATIVE-CONVERSATION-NAMED-ITEM-SHARING-20261211 (#14123),
-// tooling ledger 1712 (e) and (f): + in a private conversation's field
-// attaches a task or form; an item attached before Reply or Edit stays and
-// says plainly that it goes with the next new message; a shared demo visit
-// writes nothing, so it offers no +.
+// Tooling ledger 1712 (e) and (f): + in a private conversation's field attaches
+// a task or form; an item attached before Reply or Edit stays and says plainly
+// that it goes with the next new message; a shared demo visit writes nothing,
+// so it offers no +.
 describe('+ in a private conversation', () => {
   const form = { kind: 'form', id: '00000000-0000-4000-8000-000000000042', title: 'Issue statement', status: 'submitted', dueOn: null, closedAt: null };
   beforeEach(() => {

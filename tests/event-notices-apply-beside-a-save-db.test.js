@@ -1,9 +1,10 @@
 // @vitest-environment node
-// PERF-UNIONGROUND-EVENT-MINUTES-AND-POLL-NOTICES-TO-A-LARGE-CHAPTER-HOLD-EVERY-SAVE-20261224 (#16097):
-// somebody cancels an event, or the reminders go out, at the very moment this migration is applied. The migration
-// changes two tables a sender writes one after the other. Taken in the wrong order PostgreSQL ends the sender, the
-// event is cancelled and nobody is told. The real files run here in one session and the real functions in another.
-// Invented people on the owned disposable database only. The migration is installed again at the end.
+// Somebody cancels an event, or the reminders go out, at the very moment this
+// migration is applied. The migration changes two tables a sender writes one
+// after the other. Taken in the wrong order PostgreSQL ends the sender, the
+// event is cancelled and nobody is told. The real files run here in one session
+// and the real functions in another. Invented people on the owned disposable
+// database only. The migration is installed again at the end.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";

@@ -5,7 +5,7 @@ import { languageNameInEnglish, languageOrDefault } from "./languageCopy.js";
 
 // Request an invite: accounts are invitation-only (the "Invitation-only
 // accounts contract"), so a person without an invitation asks the Union Ground
-// team. Since November 18, 2026 (REQ-UNIONGROUND-INTAKE-QUEUE-STORE-INVITE-REQUESTS-AND-OPERATOR-READ-20261118)
+// team. Since November 18, 2026
 // the request is stored for
 // the platform operator's intake queue and also emailed to the team's support
 // mailbox. Nothing is ever sent to the address the requester typed, so the form

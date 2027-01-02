@@ -69,7 +69,7 @@ describe("matching the columns of a member file", () => {
   });
 });
 
-describe("two columns that fit one field (UX-UNIONGROUND-MEMBER-IMPORT-TAKES-AN-EMPTY-PHONE-COLUMN-FIRST-20261224)", () => {
+describe("two columns that fit one field", () => {
   const mapped = (source) => { const { headers, rows } = parseMemberOperationsCsv(source); return matchImportColumns("member", headers, rows); };
   it("takes the one that holds values, also over the field's own name", () => {
     expect(mapped("Email,Mobile,Cell\na@example.org,,503-555-0100\nb@example.org,-,")).toEqual({ email: "email", mobile: "", cell: "phone" });

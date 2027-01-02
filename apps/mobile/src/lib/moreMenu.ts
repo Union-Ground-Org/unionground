@@ -4,10 +4,9 @@ import { ActionSheetIOS, Alert, Platform, type AlertButton } from 'react-native'
 
 import type { NativeUiText } from './nativeUiCopy';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// what a pushed screen's More circle holds, shown as the platform's own
-// menu (an action sheet on iPhone, a dialog on Android). Each choice keeps
-// the step it had before it moved into More.
+// What a pushed screen's More circle holds, shown as the platform's own menu
+// (an action sheet on iPhone, a dialog on Android). Each choice keeps the step
+// it had before it moved into More.
 export type MoreChoice = { label: string; destructive?: boolean; run: () => void; /** Drawn where the choice is a row of the app's own sheet. */ icon?: ComponentProps<typeof Ionicons>['name'] };
 
 export function openMoreMenu(t: NativeUiText, choices: readonly MoreChoice[]): void {

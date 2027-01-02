@@ -1,12 +1,11 @@
 // @vitest-environment node
 //
-// OPS-UNIONGROUND-PRODUCTION-APPLY-CHECK-HOLDS-SIGN-IN-LOCK-35-SECONDS-20261224
 // (#15779). The apply tool's state check held a migration's table locks for
 // about 33 s on Production, because its lifecycle walk compared every function
 // with every other one. The walk now groups names instead. The former query,
-// byte for byte, is the reference here: both must return the same state and
-// the same hash on this database, on each planted difference, and under any
-// plan the server might choose.
+// byte for byte, is the reference here: both must return the same state and the
+// same hash on this database, on each planted difference, and under any plan
+// the server might choose.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

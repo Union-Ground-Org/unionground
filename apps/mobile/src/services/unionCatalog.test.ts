@@ -62,8 +62,7 @@ describe('native unified catalog reads', () => {
     expect(profile).toMatchObject({ found: true, organization: { name: long }, children: [{ name: child }] });
   });
 
-  // REQ-UNIONGROUND-CATALOG-DOCUMENTS-MEMBERS-ONLY-20261110: only a profile
-  // read in the member's own session can carry document links.
+  // Only a profile read in the member's own session can carry document links.
   it('reads a profile in the worker session when there is one, and anonymously otherwise', () => {
     expect(getCatalogProfileClient(null)).toBe(getPublicCatalogClient());
     expect(captured.create).not.toHaveBeenCalled();

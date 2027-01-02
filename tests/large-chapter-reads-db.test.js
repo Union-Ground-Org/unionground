@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// PERF-UNIONGROUND-LARGE-CHAPTER-READS-RUN-PAST-THE-TIME-LIMIT-20261224 (#15743): reading.
+// Reading.
 //
 // In a chapter of 10,000 members several reads ran past the 8-second limit. The
 // migration changes how they are worked out and nothing else, so this proof is

@@ -3,12 +3,11 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// BUG-UNIONGROUND-PHONE-APP-LOCK-RELEASED-ON-FACE-ID-DENIAL-20261215 (#14413):
-// on a physical iPhone 15 Plus, "Union Ground is locked" -> Unlock -> Don't
+// On a physical iPhone 15 Plus, "Union Ground is locked" -> Unlock -> Don't
 // Allow on the first Face ID permission prompt -> close the passcode sheet
 // opened protected content with no authentication. These cases run the real
-// native boundary (expo-local-authentication mocked at the module edge) and
-// the provider's own unlock and cold-restore lock steps.
+// native boundary (expo-local-authentication mocked at the module edge) and the
+// provider's own unlock and cold-restore lock steps.
 
 const native = vi.hoisted(() => ({
   hasHardware: true,

@@ -70,8 +70,7 @@ describe("focused workspace page contracts", () => {
     expect(document.querySelector('a[href="/m/campaigns/engagement/surveys"]')).not.toBeNull();
     expect(document.querySelector('a[href="/m/campaigns/studio/surveys"]')).not.toBeNull();
   });
-  // Lovable audit APP-STEWARD-06 and APP-ADVISOR-03 (REQ-UNIONGROUND-LOVABLE-
-  // AUDIT-WEBAPP-FIXES-20261103): routes this workspace cannot back explain
+  // Lovable audit APP-STEWARD-06 and APP-ADVISOR-03: routes this workspace cannot back explain
   // why and give a way on instead of a lone sentence or a blank panel.
   // BUG-UG-CAMPAIGNS-SAMPLE-STUDIO-ADDRESS-SHOWS-RETIRED-PREVIEW-COPY-20261106:
   // signed in to a real organization, the sample-studio address showed the

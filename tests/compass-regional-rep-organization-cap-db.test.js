@@ -1,7 +1,6 @@
 // @vitest-environment node
 //
-// REQ-UNIONGROUND-COMPASS-ORGANIZATION-CAP-HAS-NO-REGIONAL-REP-SETTING-20261220 (#15094):
-// the organization's Compass cap reads limits.ai_assistant.hourly_regional_rep
+// The organization's Compass cap reads limits.ai_assistant.hourly_regional_rep
 // for a person whose only staff role in the organization is Regional rep, an
 // organization can set it apart from Members, and nobody's cap changes on the
 // day the migration is applied.

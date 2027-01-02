@@ -4,10 +4,9 @@ import { DesktopRail } from "../src/components/DesktopRail.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { STAFF_PLANES } from "../src/lib/staffPlanes.js";
 
-// REQ-UNIONGROUND-RAIL-ONE-DESK-AT-A-TIME-20261205: on the live origin the line
-// under the name switches desks and lists only the desks the account holds;
-// a desk's rows sit in groups named for the job, and a group folds when its
-// label is pressed.
+// On the live origin the line under the name switches desks and lists only the
+// desks the account holds; a desk's rows sit in groups named for the job, and a
+// group folds when its label is pressed.
 const STEWARD = STAFF_PLANES.find((plane) => plane.key === "steward");
 const ADMIN = STAFF_PLANES.find((plane) => plane.key === "admin");
 const MEMBER_ID = "one-desk-at-a-time";

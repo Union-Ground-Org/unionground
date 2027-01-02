@@ -11,9 +11,9 @@ import {
 // A SpokenMessage that says something now (#17086).
 const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
-// REQ-UNIONGROUND-CHAPTER-NOTICE-GLOW-COLOURS-20261113 (#8627): a chapter's
-// notices glow in the colour the chapter picks (green, blue, gold or violet);
-// amber and red follow the notice, and the chapter's name is in the words.
+// A chapter's notices glow in the colour the chapter picks (green, blue, gold
+// or violet); amber and red follow the notice, and the chapter's name is in the
+// words.
 
 function table(result, calls = []) {
   const chain = {

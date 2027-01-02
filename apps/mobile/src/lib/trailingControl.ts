@@ -2,11 +2,10 @@ import { createContext, createElement, useContext, useEffect, useSyncExternalSto
 
 import { FLOATING_CONTROL_HIT_WIDTH, hatPillPlacementForPath } from './chromeGeometry';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// a pushed screen's More circle takes the top right gutter
-// only when it holds something, and the compact DEMO pill then sits just left
-// of it. The header publishes that its More circle is showing; the pill reads
-// it and steps one column in.
+// A pushed screen's More circle takes the top right gutter only when it holds
+// something, and the compact DEMO pill then sits just left of it. The header
+// publishes that its More circle is showing; the pill reads it and steps one
+// column in.
 
 /** Space between the DEMO pill's column and More's column. */
 export const TRAILING_CONTROL_GAP = 4;

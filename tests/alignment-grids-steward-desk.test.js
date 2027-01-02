@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-ALIGNMENT-GRIDS-20261207 (#12848), Steward desk and
-// appointments. Measured in the preview at 1440 wide (Steward hat):
+// Steward desk and appointments. Measured in the preview at 1440 wide (Steward
+// hat):
 // - U03-4: the summary tile with no caption set its number at y 532 against
 //   513 for the others; all four now start at y 507.
 // - U03-5 (Fern), U03-13 (Proxy), U03-R2-1: next-action titles started at x

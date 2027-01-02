@@ -12,8 +12,7 @@ import { minimumTouchTarget, spacing } from '../theme/tokens';
 // sent or received a message in, with or without a staff role, newest first.
 // Messages owns the list (useTaskDiscussions) and its search, so its result
 // count and empty state include these rows. Each row opens the task
-// conversation screen, which re-checks access
-// (BUG-UNIONGROUND-NATIVE-CASE-ROWS-AND-TASK-TITLES-DO-NOT-OPEN-20261111).
+// conversation screen, which re-checks access.
 export function TaskDiscussionsSection({ items, failed, onOpen }: {
   items: readonly TaskDiscussion[]; failed: boolean; onOpen?: (href: string) => void;
 }) {

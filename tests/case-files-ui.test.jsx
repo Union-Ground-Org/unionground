@@ -108,8 +108,7 @@ describe("case document vault", () => {
     expect([...files["documents/01-schedule.pdf"]]).toEqual([1, 2, 3, 4]);
   });
 
-  // BUG-UNIONGROUND-CASE-NOTE-DATE-MISSING-FROM-EXPORTS-20261102: the date the
-  // member gave a note leaves with the packet.
+  // The date the member gave a note leaves with the packet.
   it("carries each note's occurredOn into the packet", async () => {
     const dated = { ...caseRow, updates: [
       { id: "u1", body: "Called HR", occurred_on: "2026-07-30", created_at: "2026-08-01T12:00:00Z" },

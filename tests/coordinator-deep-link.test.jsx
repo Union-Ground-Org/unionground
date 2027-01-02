@@ -743,7 +743,7 @@ describe("coordinator desk deep links", () => {
     expect(viewedCaseCalls(api, "case-a")).toHaveLength(1);
   });
 
-  // #16313 (UX-UNIONGROUND-COORDINATOR-SEARCH-PICK-OPENS-BEHIND-THE-CASE-WINDOW-20261225):
+  // #16313:
   // With a closed case open in the case window and nothing typed, picking an
   // active case in Search closes the window so the picked case is visible;
   // with unsaved text in the window, it stays open with its text intact.

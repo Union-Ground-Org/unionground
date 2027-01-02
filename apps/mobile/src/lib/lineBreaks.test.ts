@@ -1,6 +1,6 @@
-// UX-UNIONGROUND-AUDIT-APPS-TEXT-WRAP-AWKWARD-20261207 (#12874): the phone audit
-// found titles starting their second line with a dash, a venue's last word or a
-// house number alone on a line, and words broken at their own hyphen.
+// The phone audit found titles starting their second line with a dash, a
+// venue's last word or a house number alone on a line, and words broken at
+// their own hyphen.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

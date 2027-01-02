@@ -1,7 +1,6 @@
 import { isReadRefusal } from './readRefusal';
 
-// REQ-UNIONGROUND-NEUTRAL-NOTIFICATION-AND-CASE-ROWS-SERVER-COPY-20261104 (#7015):
-// a case list row names the case by reference, type and step, never by its
+// A case list row names the case by reference, type and step, never by its
 // topic; the topic stays on the case screen. Same line as the server's
 // private.case_row_line, which the case list RPCs already send as `title`.
 export function caseRowLine(caseType: unknown, step: unknown): string {

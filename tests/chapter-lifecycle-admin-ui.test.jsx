@@ -203,9 +203,8 @@ describe("chapter lifecycle admin — union organization binding", () => {
 
 });
 
-// BUG-UNIONGROUND-WEB-ADMIN-HANDSHAKE-IGNORES-RAIL-CHAPTER-20261002: the page
-// acts for the server's selected chapter and reconciles it with the desktop
-// chapter rail in view, never by trusting the rail.
+// The page acts for the server's selected chapter and reconciles it with the
+// desktop chapter rail in view, never by trusting the rail.
 describe("chapter lifecycle admin — which chapter the page acts for", () => {
   const WOR = { chapterId: "wor", name: "Harborview Care United", selected: false };
   const BOS = { chapterId: "bos", name: "Eastgate Dispatch", selected: false };
@@ -302,9 +301,7 @@ describe("chapter lifecycle admin — which chapter the page acts for", () => {
     expect(screen.getByText("Changes on this page apply to Harborview Care United.")).toBeInTheDocument();
   });
 
-  // BUG-UNIONGROUND-CHAPTER-PARTNERSHIPS-DETAILS-UNAVAILABLE-20261003 (cause
-  // shared with BUG-UNIONGROUND-WEB-CHAPTER-LIFECYCLE-QUERIES-MISSING-COLUMN-20261003):
-  // the real loader, against a client that refuses an unknown column the way
+  // The real loader, against a client that refuses an unknown column the way
   // Postgres does, loads a chapter with no partnership yet, and the page lists
   // the options and says why none exist instead of "aren't available".
   it("loads a campaign with no partnership yet and lists the options instead of saying details are unavailable", async () => {
@@ -337,8 +334,7 @@ describe("chapter lifecycle admin — which chapter the page acts for", () => {
   });
 
   it("says the details are unavailable when the lifecycle read failed, with no controls", () => {
-    // BUG-UNIONGROUND-WEB-CHAPTER-LIFECYCLE-QUERIES-MISSING-COLUMN-20261003: a
-    // failed read is its own state, never a chapter-selection prompt.
+    // A failed read is its own state, never a chapter-selection prompt.
     mountBinding({ data: null, railChapter: RAIL_WOR, api: switchApi() });
     expect(screen.getByText("Campaign partnership details aren't available right now.")).toBeInTheDocument();
     expect(screen.queryByText(/No campaign selected|isn't a member of any campaign|Select an active campaign/i)).toBeNull();

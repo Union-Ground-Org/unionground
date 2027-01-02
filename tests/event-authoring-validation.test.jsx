@@ -322,8 +322,7 @@ describe("event authoring validation feedback", () => {
     // BUG-UG-EVENT-SAVE-SILENT-WITHOUT-CHECKIN-CODE-20261006: a
     // deadline needed a made-up door code; the database now stores none and
     // refuses every check-in for it.
-    // A new meeting opens with a generated door code (REQ-UNIONGROUND-EVENTS-
-    // RSVP-CHECK-IN-AND-VISIBILITY-20261030); clearing it is still allowed.
+    // A new meeting opens with a generated door code; clearing it is still allowed.
     const { api, onNotice } = setup();
     fireEvent.change(screen.getByLabelText("Check-in code (SG-…)"), { target: { value: "" } });
     expect(screen.getByText("Optional. Leave it blank for a deadline or reminder. Without a code, nobody can check in.")).toBeInTheDocument();

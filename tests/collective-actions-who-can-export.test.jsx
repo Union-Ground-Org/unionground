@@ -1,4 +1,4 @@
-// Record #13871 (BUG-UNIONGROUND-COLLECTIVE-ACTIONS-WEBSITE-DOES-NOT-SAY-WHO-CAN-EXPORT-BEFORE-JOINING-20261210):
+// Record #13871:
 // both Collective actions layouts tell a member who can export the list of
 // who joined, once, above the actions and before Join, in English and Spanish,
 // with the same meaning as the apps' sentence (standards W2).

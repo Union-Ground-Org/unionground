@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U02-164):
+// (#12834, U02-164):
 // the organization page's "Add a unit or worksite" form showed a held
 // Save's reason crammed beside it on the buttons' line. jsdom has no
 // layout, so the rule and the markup it reads are pinned.

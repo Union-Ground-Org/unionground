@@ -4,7 +4,6 @@ import { contrastRatio } from '../theme/contrast';
 import { themePalette } from '../theme/tokens';
 import { composerMaxHeight, conversationCountShows, conversationGroups, spokenMessage } from './conversationGroups';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576).
 type Row = { id: string; who: string; day: string };
 const rows = (...entries: [string, string, string][]): Row[] => entries.map(([id, who, day]) => ({ id, who, day }));
 const group = (messages: Row[]) => conversationGroups(messages, (row) => row.who, (row) => row.day)

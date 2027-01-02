@@ -24,8 +24,7 @@ const NONE: TaskDiscussionsState = { items: [], failed: false };
 // (lowData.signals.connected !== false). While it is false the interval and
 // foreground reads are skipped, as the conversation poller skips its ticks;
 // opening the tab and a manual refresh still read, and one read catches up when
-// the device reconnects
-// (A11Y-UNIONGROUND-FOCUS-AND-ACCESSIBLE-NAME-GAPS-FROM-REVIEWS-20261117).
+// the device reconnects.
 export function useTaskDiscussions(scope: string | null, reloadKey: number, pollIntervalMs: number, connected = true): TaskDiscussionsState & { pending: boolean } {
   const [state, setState] = useState<TaskDiscussionsState & { scope: string | null }>({ scope: null, ...NONE });
   const connectedRef = useRef(connected);

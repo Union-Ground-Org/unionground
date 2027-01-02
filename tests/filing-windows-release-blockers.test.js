@@ -1,5 +1,4 @@
-// BUG-UNIONGROUND-FILING-WINDOWS-HELD-SWITCH-RELEASE-BLOCKERS-20261222 (#15384):
-// member-visible filing-window text carries no research-log wording, the
+// Member-visible filing-window text carries no research-log wording, the
 // unsupported Nebraska retaliation window schedules nothing, and the
 // Massachusetts public-employee safety card names its court route.
 import { readFileSync } from "node:fs";

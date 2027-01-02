@@ -129,7 +129,7 @@ describe("events desk hierarchy", () => {
     expect(next.getByRole("region", { name: /^Asistencia y quórum: / })).toBeVisible();
   });
 
-  // BUG-UNIONGROUND-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U06-R2-9):
+  // (#12777, U06-R2-9):
   // after an event, "18 going · 43 checked in" and "Quorum reached: 44 of 25"
   // read as impossible. The RSVP count says what people said; the quorum wording
   // ("43 present, 25 needed") is pinned in meeting-quorum-counts.test.jsx.

@@ -6,18 +6,16 @@ import { boundedRows, cappedLimit } from '../../../../src/lib/boundedPage.js';
 import { withReadDeadline } from './readDeadline';
 import { getSupabaseClient } from '../services/supabase';
 
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// a saved message and a message with a pending reminder carry a small
-// mark on the bubble's corner as the conversation opens, not only after its
-// menu has been read. The person's own saved and reminder rows for the
-// loaded messages are read here under row-level security, as the website's
-// earlier-page marks read them (src/features/messaging/earlierMarks.js). A
-// refused or failed read leaves the marks absent and never hides a message.
-// #12620: readiness and failure are reported per
-// loaded message set so automatic archiving stays suspended until both
-// protection reads succeed; a later failed read retains previously confirmed
-// protections; read/write ordering allows newer authoritative reads to retire
-// local mark confirmations.
+// A saved message and a message with a pending reminder carry a small mark on
+// the bubble's corner as the conversation opens, not only after its menu has
+// been read. The person's own saved and reminder rows for the loaded messages
+// are read here under row-level security, as the website's earlier-page marks
+// read them (src/features/messaging/earlierMarks.js). A refused or failed read
+// leaves the marks absent and never hides a message. #12620: readiness and
+// failure are reported per loaded message set so automatic archiving stays
+// suspended until both protection reads succeed; a later failed read retains
+// previously confirmed protections; read/write ordering allows newer
+// authoritative reads to retire local mark confirmations.
 
 /** Ids named in one request, and rows read per request (one probe row past it). */
 const ID_BATCH = 100;

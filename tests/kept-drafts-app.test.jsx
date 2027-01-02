@@ -231,10 +231,10 @@ it("marks Back to a held desk as a change of hat for a Member, and a page of the
   expect(moves.at(-1)).toEqual(["/m/steward/broadcasts", false]);
 }, 30000);
 
-// UX-UNIONGROUND-WORDS-FOR-A-DELETED-TASK-OR-EVENT-STILL-ASK-20261224: the Tasks
-// page reads the task itself before it calls the words' task gone.
-// The board listens only while it is on the screen. What was deleted while it was
-// closed, it reads when its topic is live again; what is deleted later, it hears.
+// The Tasks page reads the task itself before it calls the words' task gone.
+// The board listens only while it is on the screen. What was deleted while it
+// was closed, it reads when its topic is live again; what is deleted later, it
+// hears.
 it.each(["while the board was closed", "after coming back"])("shows a comment on a task that was deleted %s once, and then changes the hat without a question", async (when) => {
   const id = "11111111-2222-4333-8444-555555555555";
   backend.state.rows["table:chapter_tasks"] = [{ id, title: "Call the night shift", description: "", status: "to_do", priority: "normal", workstream: "General", chapter_id: "a", created_by: "robin", assignee_id: "robin", order_index: 0, created_at: "2026-12-20T12:00:00Z", updated_at: "2026-12-20T12:00:00Z" }];

@@ -5,11 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
 import { blurField, focusField, keyboardActionDock, keyboardReveal, lastRevealedBlock, lastRevealTarget, liftLeavesCovered, resetKeyboardReveal, RevealPage } from '../testing/keyboardRevealStandIn';
 
-// UX-UNIONGROUND-NATIVE-PHONE-FORMS-KEYBOARD-COVERS-ACTION-UNDER-FIELD-20261130
 // (record 11071): iOS lifts only a focused field above the keyboard. On a
-// case's coordinator changes the case note, contact summary and deadline
-// reason each lift their Save button with them; each limit line sits above
-// its field, read before typing. Harness from CoordinatorCaseWritesCard.test.tsx.
+// case's coordinator changes the case note, contact summary and deadline reason
+// each lift their Save button with them; each limit line sits above its field,
+// read before typing. Harness from CoordinatorCaseWritesCard.test.tsx.
 const port = vi.hoisted(() => ({
   rpc: vi.fn<(name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>(),
   language: 'en' as 'en' | 'es',

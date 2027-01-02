@@ -1,4 +1,4 @@
-// REQ-UNIONGROUND-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (Refs #12411):
+// (Refs #12411):
 // the analytics layout studio archives a layout instead of removing it, lists
 // archived layouts on demand and restores one. A refused or failed archive,
 // list or restore says why in place and keeps what was typed, and a list that

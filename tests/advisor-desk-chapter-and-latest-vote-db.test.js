@@ -1,11 +1,9 @@
 // @vitest-environment node
 // #16328:
-// - BUG-UNIONGROUND-ADVISOR-FIGURES-DO-NOT-SAY-WHICH-CHAPTER-THEY-COUNT-20261225:
-//   get_advisor_desk_trends names the chapter it counted (chapterId, chapterName)
+//   Get_advisor_desk_trends names the chapter it counted (chapterId, chapterName)
 //   and whether the local has other chapters (hasOtherChapters); get_advisor_overview
 //   says the same.
-// - BUG-UNIONGROUND-LATEST-VOTE-IS-NOT-THE-ONE-THAT-CLOSED-LAST-20261225:
-//   get_advisor_overview and get_advisor_local_overview pick the latest closed
+//   Get_advisor_overview and get_advisor_local_overview pick the latest closed
 //   vote by actual closing time, not scheduled closes_at.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";

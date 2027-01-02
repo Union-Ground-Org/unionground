@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// BUG-UNIONGROUND-NATIVE-WORDS-BREAK-MID-WORD-AT-LARGEST-TEXT-20261213 (#14316, area 2): choice buttons built on the
+// (#14316, area 2): choice buttons built on the
 // shared Button broke a long word between letters at the largest text sizes ("Coordinat / or", "Administra / dor",
 // "Seleccio / nado"). This mounts the real staff role picker (Work and the feature screens), the real event RSVP
 // choices (Events), Button and word fit. React Native's layout is modelled as both platforms report it: each View
@@ -294,7 +294,7 @@ describe('the staff role choices at the largest text sizes (#14316, area 2)', ()
 });
 
 describe('the meeting RSVP choices at the default text size (moved from eventsListKeepsPosition.test.ts)', () => {
-  // BUG-UNIONGROUND-NATIVE-EVENTS-IGNORE-RSVP-SWITCH-20261106 and #12805 (ios-coordinator-277): the chosen answer is
+  // #12805 (ios-coordinator-277): the chosen answer is
   // selected with a visible text cue (the card names the radio group around it), and each choice holds an equal half
   // of the row whichever is chosen, so choosing one never widens it and shoves the other aside.
   it.each(['going', 'not_going'] as const)('marks %s chosen with its text cue and keeps equal halves', async (rsvp) => {

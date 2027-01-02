@@ -275,7 +275,6 @@ describe('standalone feature destinations', () => {
   });
 
   it('titles every Workspace admin connection by its name, once, never by its raw capability key', () => {
-    // UX-UNIONGROUND-NATIVE-CHAPTER-ADMIN-SHOWS-RAW-CAPABILITY-KEYS-20261109
     const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const services = readFileSync(fileURLToPath(new URL('../services/supabase.ts', import.meta.url)), 'utf8');
     const labelSource = featureScreen.slice(featureScreen.indexOf('function connectionLabel'), featureScreen.indexOf('function connectionReadinessCopy'));
@@ -535,7 +534,7 @@ describe('standalone feature destinations', () => {
   });
 });
 
-describe('multi-role live staff (BUG-UNIONGROUND-NATIVE-MULTI-ROLE-STAFF-LOCKED-OUT-20261018)', () => {
+describe('multi-role live staff', () => {
   const roles: LiveStaffRoles = { organizationRoles: [], chapterRoles: ['admin', 'steward'], authorizedRoles: ['admin', 'steward'] };
 
   it('opens no staff desk before a role is chosen', () => {

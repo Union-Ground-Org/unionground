@@ -1,5 +1,5 @@
 // @vitest-environment node
-// BUG-UNIONGROUND-EVENT-NOTICES-AND-AUTOMATIONS-STILL-ASK-THE-OPEN-CHAPTER-20261224 (#16077)
+// (#16077)
 //
 // Beside the scheduled reminders of #16047, these asked which chapter a person
 // has open: the notices of a changed time and of an undone cancellation, the

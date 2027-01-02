@@ -1,10 +1,10 @@
-// REQ-UNIONGROUND-CASE-TYPES-ARE-ONE-FIXED-LIST-OF-SIX-20261122 (#9496): the
-// organization's own case types (organization_case_types, #11967), read once
-// per person and organization and shared by every screen that names a
+// The organization's own case types (organization_case_types, #11967), read
+// once per person and organization and shared by every screen that names a
 // case's type. Row-level security returns only the member's current
 // organization. While the read is pending, fails, or the app is in preview,
 // screens keep the starter types' catalogue labels and show any other type as
-// stored, exactly as before. The website reads the same table (src/lib/caseTypes.js).
+// stored, exactly as before. The website reads the same table
+// (src/lib/caseTypes.js).
 import { useEffect, useState } from 'react';
 
 import { CASE_TYPE_CATALOG_COLUMNS, normalizeCaseTypeCatalog } from '../../../../src/lib/caseTypes.js';

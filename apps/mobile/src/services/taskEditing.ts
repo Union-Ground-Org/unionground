@@ -1,8 +1,7 @@
 import { isDemoPractice } from '../lib/demoPracticeAnswer';
 import { writeWasNotAnswered } from '../lib/unansweredWrite';
 import type { MobileSessionWriter } from './supabase';
-// The phone's task form for a follow-up task (BUG-UNIONGROUND-NATIVE-IOS-EVENT-
-// FOLLOW-UP-TASK-OPENS-NOTHING-20261117, #9080): read one task through the
+// The phone's task form for a follow-up task: read one task through the
 // chapter_tasks read policy, list the people it may be given to, and save its
 // title, assignee and due date. Every write goes through the same journalled,
 // server-checked RPC the web task editor uses (update_chapter_task_fields), with

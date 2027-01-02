@@ -1,9 +1,7 @@
-// REQ-UNIONGROUND-ACCOMMODATION-STATUS-REASON-HISTORY-AND-NOTICE-20261210
-// (#13840): the website reads an
-// accommodation request's history through list_member_accommodation_history:
-// the status before and after each change, the changer's role, when, and
-// whether a reason was given, never a reason's words. The card's look for it
-// is with the owner; this pins the read.
+// (#13840): the website reads an accommodation request's history through
+// list_member_accommodation_history: the status before and after each change,
+// the changer's role, when, and whether a reason was given, never a reason's
+// words. The card's look for it is with the owner; this pins the read.
 import { describe, expect, it, vi } from "vitest";
 import { createMemberSupportAdapter, normalizeAccommodationHistory } from "../src/features/memberSupport/adapter.js";
 

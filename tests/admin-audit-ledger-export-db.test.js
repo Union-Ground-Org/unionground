@@ -1,7 +1,6 @@
 // @vitest-environment node
-// REQ-UNIONGROUND-ADMIN-AUDIT-LEDGER-EXPORT-20261218 (#14684): an organization
-// Admin exports the local's audit ledger for a period as CSV after a fresh
-// two-step check, and the export writes its own audit row.
+// An organization Admin exports the local's audit ledger for a period as CSV
+// after a fresh two-step check, and the export writes its own audit row.
 //
 // The offline half pins the migration. The live half runs in one rolled-back
 // transaction on the owned disposable stack, each refusal in its own savepoint.

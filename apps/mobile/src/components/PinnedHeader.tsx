@@ -36,15 +36,13 @@ import { PinnedHeaderContext, PinnedHeaderNameContext, usePinnedHeaderScreenName
 // the newest entry and keep their title in its own capsule. The accessible
 // heading spans the screen and reads before Back (pinnedHeaderOrder.ts). Both
 // painted copies are hidden from the accessibility tree.
-// REQ-UNIONGROUND-PHONE-CONVERSATION-MUSE-LOOK-20261209 (#13576):
-// a conversation between two people passes `person` instead of
-// `historyTitle`. The person's picture floats at the top centre with a capsule
-// under it naming them and their role; Back keeps the top left. Each paints
-// only itself, so scrolled history shows around them (no band, blur or fade).
-// A More circle takes the top right only when it
-// holds something (`more`, Block in a peer conversation), on its own frosted
-// circle with a 48 pt target; the compact DEMO pill steps in to sit left of it
-// (lib/trailingControl.ts).
+// A conversation between two people passes `person` instead of `historyTitle`.
+// The person's picture floats at the top centre with a capsule under it naming
+// them and their role; Back keeps the top left. Each paints only itself, so
+// scrolled history shows around them (no band, blur or fade). A More circle
+// takes the top right only when it holds something (`more`, Block in a peer
+// conversation), on its own frosted circle with a 48 pt target; the compact
+// DEMO pill steps in to sit left of it (lib/trailingControl.ts).
 
 /** The other person in a two-person conversation, painted at the top centre. */
 export type ConversationPerson = { name: string; role?: string | null; initials: string };
@@ -266,8 +264,7 @@ export function PinnedHeader({ title, screenName, headingTestID, headingRef, onB
           // circle's top edge that 48pt of it sits below the safe-area line
           // (floatingControlHitHeight), so it never reaches up into the
           // status-bar frame, where a tap is never delivered (#4254).
-          // No hitSlop, which would push it there.
-          // (BUG-UNIONGROUND-NATIVE-TOUCH-TARGETS-UNDER-48PX-20261019).
+          // No hitSlop, which would push it there..
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={backLabel}

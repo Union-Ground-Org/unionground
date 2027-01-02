@@ -1,8 +1,8 @@
-// REQ-UNIONGROUND-DECISION-GUIDE-PHONE-SCREENS-20261218 (#14696): a decision
-// guide on a steward notice or a survey, read as a Timeline (the whole flow) or
-// walked one step at a time (Guided). Reading or walking a guide never answers
-// anything: no choice here reaches a survey, a poll or the server. The model is
-// the website's (src/lib/decisionGuide.js); this file only draws it.
+// A decision guide on a steward notice or a survey, read as a Timeline (the
+// whole flow) or walked one step at a time (Guided). Reading or walking a guide
+// never answers anything: no choice here reaches a survey, a poll or the
+// server. The model is the website's (src/lib/decisionGuide.js); this file only
+// draws it.
 //
 // <DecisionGuideButton guide /> opens the guide in the shared sheet and gives
 // focus back to the button on close, so a survey card behind it keeps its

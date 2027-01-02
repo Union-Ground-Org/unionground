@@ -1,10 +1,9 @@
-// UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529),
-// unit 4a. The organization audit ledger printed raw keys where an admin reads:
+// Unit 4a. The organization audit ledger printed raw keys where an admin reads:
 // Domain options "data_access", Action options "settings_change", each row's
 // second line the table name "organization audit events", and each row ending
 // in the raw type and a hex id ("organization · E54DC2"). Filters and rows now
-// use words, in English and Spanish; the short reference stays beside the
-// type so two records of the same type remain distinguishable.
+// use words, in English and Spanish; the short reference stays beside the type
+// so two records of the same type remain distinguishable.
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";

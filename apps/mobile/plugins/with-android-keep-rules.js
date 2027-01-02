@@ -9,8 +9,7 @@
 // android.app.AnrWarningResult, an API 37 class, with no rule of its own for it,
 // and uses it only after checking for API 37. Silence that one class by name:
 // any other missing class must still fail the build. Remove the line when the
-// app compiles against API 37 or Sentry's own rules cover the class
-// (BUG-UNIONGROUND-ANDROID-RELEASE-BUILD-FAILS-R8-AFTER-SENTRY-8-20261223).
+// app compiles against API 37 or Sentry's own rules cover the class.
 // The rules are inert while minify is off.
 const fs = require('node:fs');
 const path = require('node:path');

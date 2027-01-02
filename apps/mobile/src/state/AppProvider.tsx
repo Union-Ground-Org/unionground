@@ -1487,8 +1487,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       // (BUG-UG-MOBILE-IOS-SWITCH-DISABLED-STATE-NOT-EXPOSED-20260918).
       if (active) setBiometricAvailable(biometric.available);
       // The stored preference locks a restored session whether or not Face ID
-      // is usable: a refused Face ID permission leaves the passcode to open it
-      // (BUG-UNIONGROUND-PHONE-APP-LOCK-RELEASED-ON-FACE-ID-DENIAL-20261215).
+      // is usable: a refused Face ID permission leaves the passcode to open it.
       const lockEnabled = biometric.lockEnabled;
       // A phone with no passcode and no biometrics cannot open the lock: it is
       // applied, then the preference is retired, so Sign out on the lock
@@ -2933,8 +2932,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   // second attempt would supersede the first at its ownership check: a global
   // attempt would stop silently while a local one returned this device to
   // sign-in with every other session still live, and a global press during a
-  // local logout would find this session already gone and fail
-  // (REQ-UNIONGROUND-NATIVE-SESSION-MANAGEMENT-20261009).
+  // local logout would find this session already gone and fail.
   const serializedSignOut = useCallback(async (options?: SignOutOptions) => {
     if (signOutInFlight.current) return;
     const signOutUserID = activeUserID.current;

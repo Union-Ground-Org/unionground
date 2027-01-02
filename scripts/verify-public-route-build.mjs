@@ -67,9 +67,8 @@ assert.ok(!/rel="canonical"|property="og:url"/.test(notFound), `dist/${NOT_FOUND
 assert.ok(/<script type="module"[^>]*src="\/assets\//.test(notFound), `dist/${NOT_FOUND_DOCUMENT} must load the app`);
 
 // the standalone pages' document drops only the member
-// shell's preload, and exactly the standalone routes are served it. Since
-// PERF-UNIONGROUND-PUBLIC-HOME-WITHOUT-MEMBER-APP-20261219 index.html starts
-// the shell through its boot script, which the check reads too.
+// shell's preload, and exactly the standalone routes are served it. index.html
+// starts the shell through its boot script, which the check reads too.
 const appDocument = read("dist/index.html");
 const bootFile = /<script async src="\/(assets\/member-shell-boot-[0-9a-f]{12}\.js)"><\/script>/.exec(appDocument)?.[1];
 assert.ok(bootFile, "dist/index.html must start the member shell through its boot script");
