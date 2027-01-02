@@ -226,7 +226,7 @@ describe("demo fixture notification prefs (L08 follow-on)", () => {
   });
 
   it("carries no restated prefs literal that could drift again", () => {
-    const src = readFileSync(resolve(process.cwd(), "tests/fixtures/retired-pre-bot/src/data/fallback.js"), "utf8");
+    const src = readFileSync(resolve(process.cwd(), "src/demo/data/fallback.js"), "utf8");
     expect(src).toContain("NOTIFICATION_TOPIC_KEYS");
     expect(src, "notificationPrefs must be derived, not restated").not.toMatch(/notificationPrefs:\s*\{/);
   });
