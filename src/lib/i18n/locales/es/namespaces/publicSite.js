@@ -68,7 +68,7 @@ export const publicSiteCatalogueSpanish = {
   "pilot.request.body": "Campaña o lugar de trabajo (solo en términos generales):\nTu rol:\nLa mejor forma de contactarte:\n\nPor favor, no incluyas nombres de compañeros, conteos de apoyo ni detalles de la organización.",
   "press.eyebrow": "Kit de prensa",
   "press.title": "Kit de prensa de Union Ground",
-  "press.intro": "Descripciones en tres extensiones, los datos, lo que hace el producto, el logotipo y sus colores y tipografías, para quien escriba sobre Union Ground.",
+  "press.intro": "Descripciones en tres extensiones, los datos, lo que hace el producto, el logotipo y sus colores y tipografías, para quienes escriben sobre Union Ground.",
   "press.boilerplate.title": "Descripciones",
   "press.boilerplate.intro": "Usa cualquiera tal como está o acórtala. Todas son exactas hoy.",
   "press.copy": "Copiar",
