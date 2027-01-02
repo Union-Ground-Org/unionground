@@ -97,7 +97,7 @@ const SECOND = "features.civic.watchlist";
 const THIRD = "features.automation.default_recipes";
 const UNDATED = "features.intelligence.weekly_digest";
 const RELEASED = "features.tasks.coop_checkoff_lists";
-const NEVER_HELD = "features.passkey_enrollment";
+const NEVER_HELD = "features.mfa_recovery_code_enrollment";
 const APPLE = "features.identity_providers.apple";
 const INTEGER = "limits.casework.deadline_red_days";
 const at = (text) => `${text} America/New_York`;

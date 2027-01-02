@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
@@ -25,6 +26,7 @@ live("dues reminder requeue in the same window over a disposable database", () =
 
   beforeEach(async () => {
     await client.query("begin");
+    await releaseLeftOutSwitches(client);
     const org = randomUUID(), admin = randomUUID(), member = randomUUID(), session = randomUUID();
     const chapter = `dues-requeue-${org}`;
     ids = { org, admin, session, obligations: [randomUUID(), randomUUID()] };

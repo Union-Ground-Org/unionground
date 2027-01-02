@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 import { helperFirst, parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
 import { stripComments } from "./helpers/migration.js";
 
@@ -84,6 +85,7 @@ live("feature switches inventory on a disposable database", () => {
   beforeEach(async () => {
     await c.query("begin");
     world = {};
+    await releaseLeftOutSwitches(c);
     for (const [label, role] of [["a", "admin"], ["steward", "steward"], ["b", "admin"]]) {
       const org = label === "b" ? "orgB" : "orgA";
       if (!world[org]) {

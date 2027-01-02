@@ -14,6 +14,7 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 
 const ID = {
   creator: "50909548-0000-4000-8000-000000000001",
@@ -69,6 +70,7 @@ live("the dues reminder planner reaches every past-due obligation, in turns acro
     });
     await db.connect();
     await db.query("begin");
+    await releaseLeftOutSwitches(db);
     await db.query("set local statement_timeout = '60s'");
     await db.query("set local lock_timeout = '15s'");
     const { rows: [clock] } = await db.query(

@@ -100,7 +100,7 @@ describe("release follow migration (offline)", () => {
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
 const SWITCH = "features.engagement_voice.bargaining_survey_template";
-const NEVER_HELD = "features.passkey_enrollment";
+const NEVER_HELD = "features.mfa_recovery_code_enrollment";
 const INTEGER = "limits.casework.deadline_red_days";
 const ACTOR = "Production operator 00000000-0000-4000-8000-000000000001, release calendar screen";
 

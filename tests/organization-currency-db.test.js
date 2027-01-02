@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 import { COUNTRY_CURRENCIES, SUPPORTED_CURRENCIES } from "../src/lib/money.js";
 
 const ID = {
@@ -106,6 +107,7 @@ live("an organization's money is in its own currency on a disposable database", 
     });
     await db.connect();
     await db.query("begin");
+    await releaseLeftOutSwitches(db);
     await db.query("set local statement_timeout = '30s'");
     await db.query("set local lock_timeout = '15s'");
     for (const [user, email] of [[ID.member, "currency-member@example.invalid"], [ID.admin, "currency-admin@example.invalid"]]) {

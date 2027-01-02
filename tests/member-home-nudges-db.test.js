@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
@@ -58,6 +59,7 @@ live("member Home nudges on an owned disposable database", () => {
     db = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), ssl: false });
     await db.connect();
     await db.query("begin");
+    await releaseLeftOutSwitches(db);
     for (const [user, session] of [["member", "memberSession"], ["other", "otherSession"]]) {
       await db.query("insert into auth.users(id,email) values($1,$2)", [ids[user], `${ids[user]}@example.invalid`]);
       await db.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values($1,$2,now(),now(),'aal2')", [ids[session], ids[user]]);

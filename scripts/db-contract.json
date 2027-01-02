@@ -15385,7 +15385,7 @@
         "and r.user_id <> all (hidden_from)"
       ],
       "note": "REQ-UG-CHANNEL-CONTROLS-RESTORED-20261001 (20261003034000). Mentions, online-only @here, keyword alerts and 'all'-level posts through private.notify_member with the outbound 'messages' kind. 20261030234500 matches keywords and @here in the Spanish version (body_es) as in the original. #14987: a covered Regional rep mentioned in a whole-chapter channel gets a name-only notice and no read access. #15112: the ten-minute limit is keyed on the author, the rep and the channel by id; the list keeps room for covered Regional reps. #15601: keeps the author's account and the text without the name beside each notice that names them. #16465: leaves out, or marks, a post whose author the reader blocked.",
-      "bodyMd5": "1bd9eb9a8499dc5902291be9c20ad839"
+      "bodyMd5": "64bab2139108623863ae397eb76a7d3e"
     },
     {
       "sig": "private.project_organization_group_member()",
@@ -15654,7 +15654,7 @@
       "sig": "private.pulse_chart_readable(p_owner uuid, p_org uuid, p_chapter text, p_scope text)",
       "secdef": true,
       "exec": "authenticated",
-      "bodyMd5": "1e90aa542abf457a550f8fc369d31556",
+      "bodyMd5": "108f34bd001fca3164bc5ab69dc8b01e",
       "note": "#6692: portable saved chart specs; current caller authorization, survey gate, canonical-cell privacy floor and person-share refusal. Captured from an owned disposable database."
     },
     {
@@ -35889,7 +35889,7 @@
         "a group assignment rests on this role"
       ],
       "note": "#15268, #15219 (20261220219000): Bulk previews omit Steward units and legacy chapter coverage as well as Regional rep groups. Refuse Steward removals at both scopes and organization Regional rep removals; preserve chapter Regional rep removal and additions. #9491 10A (20261221034000): refuses a chapter Coordinator or President removal that would also end a group assignment resting on it.",
-      "sourceMd5": "9845ec9dad0d379c0b4ba8ce239ddb85"
+      "sourceMd5": "42baabff655894a268015c1602ff2b6d"
     },
     {
       "sig": "public.preview_chapter_group_move(p_selected_hat text, p_expected_organization_id uuid, p_chapter_id text, p_group_id uuid)",

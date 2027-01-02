@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 import { fnBody, migrationFiles, stripComments } from "./helpers/migration.js";
 import { sqlStatements } from "../scripts/lib/sql-text.mjs";
 
@@ -157,6 +158,7 @@ live("the live provider connection is readable only through the financial-hat pr
     });
     await client.connect();
     await client.query("begin");
+    await releaseLeftOutSwitches(client);
     await client.query("set local statement_timeout = '60s'");
     await client.query("set local lock_timeout = '15s'");
     await client.query(
