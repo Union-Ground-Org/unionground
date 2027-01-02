@@ -320,7 +320,7 @@ describe('About this app (ServiceIdentityCard)', () => {
     expect(source).toContain('{ATTRIBUTION_NOTICE}');
     expect(source).toContain('phoneBrand.sourceCodeUrl');
     expect(source).toContain('SOURCE_CODE_URL');
-    expect(parsePhoneBrand({}).sourceCodeUrl).toBe('https://github.com/Union-Ground-Org/unionground');
+    expect(parsePhoneBrand({}).sourceCodeUrl).toBe('https://github.com/Union-Ground-Org/union-onward');
     const account = readFileSync(new URL('../../app/(tabs)/account.tsx', import.meta.url), 'utf8');
     expect(account).toContain('<ServiceIdentityCard />');
   });

@@ -106,7 +106,7 @@ describe("brand resolution (src/lib/shared-core/brand.js)", () => {
 
   it("accepts only an https source code URL, defaulting to the upstream repository", () => {
     expect(resolveSourceCodeUrl("")).toBe(DEFAULT_SOURCE_CODE_URL);
-    expect(DEFAULT_SOURCE_CODE_URL).toBe("https://github.com/Union-Ground-Org/unionground");
+    expect(DEFAULT_SOURCE_CODE_URL).toBe("https://github.com/Union-Ground-Org/union-onward");
     expect(resolveSourceCodeUrl(" https://git.example.org/harbor/app ")).toBe("https://git.example.org/harbor/app");
     for (const value of ["http://example.org/src", "ftp://example.org", "not a url", "https://user:pw@example.org/x"]) {
       expect(() => resolveSourceCodeUrl(value), value).toThrow(/SOURCE_CODE_URL must be an https URL/);

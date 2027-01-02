@@ -13,7 +13,7 @@ const run = (index) => String(steps[index].run ?? "");
 describe("release workflow", () => {
   it("runs on a pushed v* tag, in the upstream repository only", () => {
     expect(workflow.on).toEqual({ push: { tags: ["v*"] } });
-    expect(workflow.jobs.release.if).toBe("github.repository == 'Union-Ground-Org/unionground'");
+    expect(workflow.jobs.release.if).toBe("github.repository == 'Union-Ground-Org/union-onward'");
   });
 
   it("asks for contents, id-token and attestations write, and nothing else", () => {
@@ -45,6 +45,6 @@ describe("release workflow", () => {
 
   it("documents how to verify a release", () => {
     const doc = readFileSync(new URL("../docs/RELEASES.md", import.meta.url), "utf8");
-    expect(doc).toContain("gh attestation verify unionground-v1.0.0-web.tar.gz --repo Union-Ground-Org/unionground");
+    expect(doc).toContain("gh attestation verify unionground-v1.0.0-web.tar.gz --repo Union-Ground-Org/union-onward");
   });
 });

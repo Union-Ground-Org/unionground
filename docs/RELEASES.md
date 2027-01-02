@@ -19,21 +19,21 @@ that starts with `v` (for example `v1.0.0`). The
 
 The release job has only the permissions it needs (`contents: write`,
 `id-token: write`, `attestations: write`) and runs only in
-`Union-Ground-Org/unionground`.
+`Union-Ground-Org/union-onward`.
 
 ## Verify a download
 
 With the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify unionground-v1.0.0-web.tar.gz --repo Union-Ground-Org/unionground
+gh attestation verify unionground-v1.0.0-web.tar.gz --repo Union-Ground-Org/union-onward
 ```
 
 Do the same for each `.cdx.json` file and for `SHA256SUMS`, then check the
 files against the sums:
 
 ```sh
-gh attestation verify SHA256SUMS --repo Union-Ground-Org/unionground
+gh attestation verify SHA256SUMS --repo Union-Ground-Org/union-onward
 sha256sum --check SHA256SUMS
 ```
 

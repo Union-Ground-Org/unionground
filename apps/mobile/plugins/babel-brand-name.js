@@ -24,7 +24,7 @@ const PHONE_APP = require('../../../config/phone-app-name.json');
 const OFFICIAL_APP_ICON = join(__dirname, '../../../branding/official/phone/ios-light-1024.png');
 const OFFICIAL_MARK_PNG = join(__dirname, '../../../branding/official/phone/mark-tile-180.png');
 const OFFICIAL_DOMAINS = join(__dirname, '../../../config/official-domains.json');
-const DEFAULT_SOURCE_CODE_URL = 'https://github.com/Union-Ground-Org/unionground';
+const DEFAULT_SOURCE_CODE_URL = 'https://github.com/Union-Ground-Org/union-onward';
 const BRAND_IDENTIFIER = '__UNIONGROUND_PHONE_BRAND__';
 
 function brandKey(name) {

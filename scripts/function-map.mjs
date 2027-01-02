@@ -12,7 +12,7 @@ import {
   FUNCTION_MAP_DOCUMENT, ROOT, functionLabel, functionMapProblems, pendingByLabel, readFunctionMap, readSurfaces, renderFunctionMap, surfaceLabel,
 } from "./lib/function-map.mjs";
 
-const REPOSITORY = "Union-Ground-Org/unionground";
+const REPOSITORY = "Union-Ground-Org/union-onward";
 
 export function openWorklistIssues(run = execFileSync) {
   const output = run("gh", ["issue", "list", "--repo", REPOSITORY, "--label", "worklist", "--state", "open", "--limit", "2000", "--json", "number,title,labels"],

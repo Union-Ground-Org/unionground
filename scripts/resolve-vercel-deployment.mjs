@@ -27,7 +27,7 @@ import { readDemoDeployConfig } from "./lib/demo-site.mjs";
 import { readStamp, servedCommit } from "./demo-freshness-watch.mjs";
 
 // The repository whose deployments are read; REPOSITORY overrides it.
-export const REPOSITORY = "Union-Ground-Org/unionground";
+export const REPOSITORY = "Union-Ground-Org/union-onward";
 
 // One GitHub REST call through the gh CLI (GH_TOKEN or the gh session).
 export function ghApi(method, path, body, { paginate = false } = {}) {

@@ -16,7 +16,7 @@ import {
   resolveServingDeployment,
 } from "../scripts/resolve-vercel-deployment.mjs";
 
-const REPOSITORY = "Union-Ground-Org/unionground";
+const REPOSITORY = "Union-Ground-Org/union-onward";
 const API = `https://api.github.com/repos/${REPOSITORY}`;
 const OLD = "1".repeat(40);
 const MID = "2".repeat(40);

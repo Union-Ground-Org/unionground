@@ -453,6 +453,10 @@ describe("scheduled assurance", () => {
     expect(runs(coverage.jobs.coverage)).toContain("npm run test:coverage -- --shard=${{ matrix.shard }}/6 --reporter=blob");
     expect(pkg.scripts["test:coverage"]).toBe(`${pkg.scripts.test.replace("vitest run", "vitest run --coverage")}`);
     const ratchet = runs(coverage.jobs.ratchet);
+    // Vitest 5 writes and merges shard reports in .vitest/blob.
+    const moved = [...coverage.jobs.coverage.steps, ...coverage.jobs.ratchet.steps].filter((step) => /(?:up|down)load-artifact/.test(step.uses ?? "") && /coverage-blob/.test(step.with.name ?? step.with.pattern));
+    expect(moved.map((step) => step.with.path)).toEqual([".vitest/blob/", ".vitest/blob/"]);
+    expect(ratchet).toContain("find .vitest/blob -name 'blob-*'");
     expect(ratchet).toContain("npx vitest --merge-reports --coverage");
     expect(ratchet).toContain("node scripts/verify-coverage-ratchet.mjs --update");
     expect(ratchet).toContain('ASSURANCE_BASE_REF="$HEAD_SHA" ASSURANCE_HEAD_REF="$HEAD_SHA" node scripts/verify-coverage-ratchet.mjs');

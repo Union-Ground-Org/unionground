@@ -6,7 +6,7 @@ name: Release
 # identity) and publishes them as the tag's GitHub release. Anyone can check a
 # file with:
 #
-#   gh attestation verify <file> --repo Union-Ground-Org/unionground
+#   gh attestation verify <file> --repo Union-Ground-Org/union-onward
 #
 # Releases published from this repository are Union Ground LLC's official
 # releases (TRADEMARKS.md), so the build carries official branding
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   release:
     name: Build, attest and publish
-    if: github.repository == 'Union-Ground-Org/unionground'
+    if: github.repository == 'Union-Ground-Org/union-onward'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Exactly what the release needs: write the release, mint the OIDC token
