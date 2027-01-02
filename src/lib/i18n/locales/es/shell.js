@@ -2,7 +2,7 @@
 // Spanish catalogue; add or edit a key here, never in the assembled file.
 // See src/lib/i18n/locales/README.md.
 export const shellStrings = {
-  "nativeApp.label": "Aplicación Union Ground",
+  "nativeApp.label": "Aplicación Union Onward",
   "nativeApp.installedPrompt": "¿Ya tienes la aplicación?",
   "nativeApp.open": "Abrir en la app",
   "nativeApp.stay": "Seguir en la web",

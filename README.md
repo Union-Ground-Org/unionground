@@ -1,11 +1,13 @@
-# Union Ground
+# Union Onward, from Union Ground
 
 Union Ground is a governed union-lifecycle workspace for organizing,
 recognition and election outcomes, first contracts, worker participation,
 campaign growth, and cooperation between organizing campaigns.
 
 Union Ground is the open-source edition published by Union Ground LLC at
-unionground.org. Every deployment brings its own hosting, database, domain and
+unionground.org. This repository is **Union Onward**: the website and service
+are Union Ground, and the iPhone and Android app is Union Onward, from Union
+Ground. Every deployment brings its own hosting, database, domain and
 repository targets; the repository ships placeholders only.
 
 ## Architecture
@@ -115,14 +117,14 @@ Do not enable them until neutral contact ownership verification, an MFA-protecte
 
 ## Running your own copy
 
-The code is free software, but the Union Ground name, logo and app icon are
-trademarks of Union Ground LLC ([`TRADEMARKS.md`](TRADEMARKS.md)). A copy runs
+The code is free software, but the Union Ground and Union Onward names, logos and app
+icon are trademarks of Union Ground LLC ([`TRADEMARKS.md`](TRADEMARKS.md)). A copy runs
 under its own name and logo, says who runs it, and offers its own source code.
 The product enforces this:
 
 | Setting | Where | Required | What it does |
 |---|---|---|---|
-| `VITE_BRAND_NAME` | Web build | Yes, for a production build | Your product's name, printed wherever the app names itself (pages, titles, the web app manifest, mail, notifications). A production `vite build` fails while it is unset, and when it is "Union Ground" in any case or spacing. Development and tests fall back to "Union workspace (development build)". |
+| `VITE_BRAND_NAME` | Web build | Yes, for a production build | Your product's name, printed wherever the app names itself (pages, titles, the web app manifest, mail, notifications). A production `vite build` fails while it is unset, and when it is "Union Ground" or "Union Onward" in any case or spacing. Development and tests fall back to "Union workspace (development build)". |
 | `BRAND_NAME` | Phone app (`apps/mobile`) | Yes, for a store build | The same, for the phone app's name, permission prompts and screens. A staging or production EAS build fails without it. |
 | `OPERATOR_NAME`, `OPERATOR_CONTACT_EMAIL` | Server | Yes, on a deployed server | Who runs this server and how to reach them, shown on the public `/operator` page ("Who runs this server"). A deployed server refuses sign-in (`/api/runtime-config` answers not configured) until both are set. |
 | `OPERATOR_URL`, `OPERATOR_JURISDICTION` | Server | No | Your website and the jurisdiction you operate under, also shown on `/operator`. |
@@ -141,7 +143,9 @@ version.
 the AGPL and may not be used by modified versions. Only an official build
 served from one of the LLC's own hosts (`config/official-domains.json`) shows
 "Official Union Ground service", and an official phone app talks only to the
-official service's backend. Releases published from this repository are
+official service's backend. An official phone build is Union Onward, with the
+icons in `branding/official/phone/` and the application id in
+`config/phone-app-name.json`; no other store build may use either. Releases published from this repository are
 official and signed; see [`docs/RELEASES.md`](docs/RELEASES.md).
 
 ## Supabase production

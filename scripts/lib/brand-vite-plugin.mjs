@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { extname, join, relative, resolve } from "node:path";
 import {
   BRAND_LITERAL_DIRECTIVE,
+  PHONE_APP_NAME,
   applyBrandName,
   resolveBrand,
   resolveSourceCodeUrl,
@@ -98,6 +99,7 @@ export function brandDefines(brand, root) {
       official: brand.official,
       initial: brand.initial,
       sourceCodeUrl: brand.sourceCodeUrl,
+      phoneAppName: brand.official ? PHONE_APP_NAME : brand.name,
     }),
     __UNIONGROUND_OFFICIAL_MARK__: JSON.stringify(brand.official ? officialMarkDataUrls(root) : null),
     // The official service's hosts, for the "Official Union Ground service"
@@ -116,7 +118,7 @@ export function rewriteModuleSource(code, id, brand) {
   if (brand.official) return null;
   const file = String(id).split("?", 1)[0];
   if (String(id).startsWith("\0") || file.includes("/node_modules/") || !MODULE_PATTERN.test(file)) return null;
-  if (!code.includes("Union Ground") && !code.includes("UNION")) return null;
+  if (!code.includes("Union Ground") && !code.includes(PHONE_APP_NAME) && !code.includes("UNION")) return null;
   if (code.includes(BRAND_LITERAL_DIRECTIVE)) return null;
   const next = applyBrandName(code, brand.name);
   return next === code ? null : next;
@@ -130,14 +132,15 @@ function* walk(directory) {
   }
 }
 
-// Every text file in a built output that still says "Union Ground" outside
+// Every text file in a built output that still says "Union Ground" or names the
+// LLC's phone app outside
 // the protected phrases.
 export function leftoverBrandFiles(outDir) {
   const leftovers = [];
   for (const path of walk(outDir)) {
     if (!OUTPUT_TEXT_PATTERN.test(path) || statSync(path).size > 20 * 1024 * 1024) continue;
     const text = withoutProtectedNames(readFileSync(path, "utf8"));
-    if (text.includes("Union Ground") || /UNION(?: |&nbsp;)GROUND/.test(text)) leftovers.push(relative(outDir, path));
+    if (text.includes("Union Ground") || text.includes(PHONE_APP_NAME) || /UNION(?: |&nbsp;)GROUND/.test(text)) leftovers.push(relative(outDir, path));
   }
   return leftovers.sort();
 }

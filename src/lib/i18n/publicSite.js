@@ -106,7 +106,7 @@ export const publicSiteCatalogue = {
     "press.facts.languages": "Languages",
     "press.facts.languagesValue": "English and Spanish",
     "press.facts.platforms": "Where it runs",
-    "press.facts.platformsValue": "Any up-to-date browser; iPhone and Android apps are not in the stores yet",
+    "press.facts.platformsValue": "Any up-to-date browser. The iPhone and Android app, Union Onward, is not in the stores yet.",
     "press.facts.price": "Price",
     "press.facts.priceValue": "Free during the preview",
     "press.facts.status": "Status",

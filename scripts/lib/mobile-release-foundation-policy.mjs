@@ -26,7 +26,7 @@ function exactKeys(value, expected, label) {
 // the environment/repository variables MOBILE_APPLICATION_ID, EXPO_OWNER and
 // EAS_PROJECT_ID (docs/contracts/mobile-release.md). apps/mobile/app.config.ts
 // applies the same rules. A store build needs all three set to real values.
-export const MOBILE_NATIVE_SCHEME = "unionground";
+export const MOBILE_NATIVE_SCHEME = "uniononward";
 export const APPLICATION_ID_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 export const EXPO_OWNER_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 export const EAS_PROJECT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

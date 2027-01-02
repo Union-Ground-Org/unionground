@@ -4,14 +4,18 @@ import { readFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import phoneApp from '../../../../config/phone-app-name.json';
 import {
   DEVELOPMENT_BRAND_NAME,
   applyBrandName as sharedApplyBrandName,
+  applyPhoneAppName,
   resolveBrand,
 } from '../../../../src/lib/shared-core/brand.js';
 import { TEST_BACKENDS } from '../test/backends';
 import { backendAllowedForBrand, parsePhoneBrand, showsOfficialServiceMark } from './brandPolicy';
 import { parseMobileConfig } from './configPolicy';
+import { nativeUiSpanish } from './nativeUiCopy';
+import nativeUiSpanishFile from './nativeUiSpanish.json';
 
 const require = createRequire(import.meta.url);
 const babelPlugin = require('../../plugins/babel-brand-name.js') as {
@@ -102,16 +106,19 @@ describe('phone app brand (app.config.ts)', () => {
     expect(babelPlugin.linkScheme(DEVELOPMENT_BRAND_NAME)).toBe('unionworkspace');
     processEnv.OFFICIAL_BRANDING = '1';
     const official = await loadConfig();
-    expect(official.scheme).toBe('unionground');
-    expect(babelPlugin.linkScheme('Union Ground')).toBe('unionground');
-    expect(JSON.stringify(official.locales)).toContain('Union Ground usa la cámara');
+    expect(official.scheme).toBe('uniononward');
+    expect(babelPlugin.linkScheme('Union Onward')).toBe('uniononward');
+    expect(JSON.stringify(official.locales)).toContain('Union Onward usa la cámara');
+    expect(JSON.stringify(official)).not.toMatch(/Union Ground|unionground:/);
   });
 
   it('fails a store build without its own name, or with the Union Ground name', async () => {
     storeIdentity();
     await expect(loadConfig()).rejects.toThrow(/BRAND_NAME is not set\. A store build needs a product name/);
     processEnv.BRAND_NAME = 'Union  ground';
-    await expect(loadConfig()).rejects.toThrow(/reserved for Union Ground LLC's official builds/);
+    await expect(loadConfig()).rejects.toThrow(/Union Ground name is reserved for Union Ground LLC's official builds/);
+    processEnv.BRAND_NAME = 'My Union-Onward';
+    await expect(loadConfig()).rejects.toThrow(/Union Onward name is reserved for Union Ground LLC's official builds/);
     processEnv.BRAND_NAME = 'Harbor Workspace';
     expect((await loadConfig()).name).toBe('Harbor Workspace');
   });
@@ -119,14 +126,27 @@ describe('phone app brand (app.config.ts)', () => {
   it('uses the official name, icons and mark only with OFFICIAL_BRANDING=1 and branding/official/', async () => {
     processEnv.OFFICIAL_BRANDING = '1';
     storeIdentity();
+    processEnv.MOBILE_APPLICATION_ID = 'org.unionground.uniononward';
     const config = await loadConfig();
-    expect(config.name).toBe('Union Ground');
-    expect(config.ios?.icon).toBe('../../branding/official/mark-tile-1024.png');
+    expect(config.name).toBe('Union Onward');
+    expect(config.ios?.icon).toMatchObject({ light: '../../branding/official/phone/ios-light-1024.png' });
     processEnv.BRAND_NAME = 'Harbor Workspace';
-    await expect(loadConfig()).rejects.toThrow(/always uses the Union Ground name/);
+    await expect(loadConfig()).rejects.toThrow(/always uses the Union Onward name/);
     delete processEnv.BRAND_NAME;
     processEnv.OFFICIAL_BRANDING = 'yes';
     await expect(loadConfig()).rejects.toThrow(/OFFICIAL_BRANDING must be 1 or unset/);
+  });
+
+  it('keeps the official name and the official store identity together', async () => {
+    storeIdentity();
+    processEnv.OFFICIAL_BRANDING = '1';
+    await expect(loadConfig()).rejects.toThrow(/official store build needs MOBILE_APPLICATION_ID=org\.unionground\.uniononward/);
+    delete processEnv.OFFICIAL_BRANDING;
+    processEnv.BRAND_NAME = 'Harbor Workspace';
+    processEnv.MOBILE_APPLICATION_ID = 'org.unionground.uniononward';
+    await expect(loadConfig()).rejects.toThrow(/application id of Union Ground LLC's own app/);
+    processEnv.MOBILE_APPLICATION_ID = 'org.tamarack.organizing';
+    expect((await loadConfig()).ios?.bundleIdentifier).toBe('org.tamarack.organizing');
   });
 
   it('refuses, in an official build, a backend that is not on the official list, and accepts it unbranded', async () => {
@@ -150,7 +170,7 @@ describe('phone app brand at run time (configPolicy, brandPolicy)', () => {
   });
 
   it('refuses, in an official build, a backend that is not on the official list', () => {
-    const official = { name: 'Union Ground', official: true, officialHosts: officialDomains.webHosts, officialSupabaseOrigins: officialDomains.supabaseOrigins };
+    const official = { name: 'Union Onward', official: true, officialHosts: officialDomains.webHosts, officialSupabaseOrigins: officialDomains.supabaseOrigins };
     expect(officialDomains.supabaseOrigins).not.toContain(TEST_BACKENDS.live.supabaseUrl);
     expect(parseMobileConfig(backend, parsePhoneBrand(official))).toMatchObject({ supabaseUrl: null, backendConfigured: false });
     const listed = { ...official, officialSupabaseOrigins: [TEST_BACKENDS.live.supabaseUrl] };
@@ -159,7 +179,7 @@ describe('phone app brand at run time (configPolicy, brandPolicy)', () => {
   });
 
   it('shows the official service mark only for an official build on an official backend and portal', () => {
-    const brand = parsePhoneBrand({ name: 'Union Ground', official: true, officialHosts: ['app.unionground.org'], officialSupabaseOrigins: ['https://official.supabase.co'] });
+    const brand = parsePhoneBrand({ name: 'Union Onward', official: true, officialHosts: ['app.unionground.org'], officialSupabaseOrigins: ['https://official.supabase.co'] });
     const official = { supabaseUrl: 'https://official.supabase.co', portalBaseUrl: 'https://app.unionground.org', backendConfigured: true };
     expect(showsOfficialServiceMark(brand, official)).toBe(true);
     expect(showsOfficialServiceMark({ ...brand, official: false }, official)).toBe(false);
@@ -174,12 +194,12 @@ describe('phone app brand at run time (configPolicy, brandPolicy)', () => {
 describe('phone build-time name substitution (plugins/babel-brand-name.js)', () => {
   it('resolves the name the way the shared brand rules do', () => {
     for (const env of [
-      {}, { BRAND_NAME: 'Harbor Workspace' }, { BRAND_NAME: '  Harbor   Hall ' }, { BRAND_NAME: 'Union Ground' },
+      {}, { BRAND_NAME: 'Harbor Workspace' }, { BRAND_NAME: '  Harbor   Hall ' }, { BRAND_NAME: 'Union Ground' }, { BRAND_NAME: 'Union Onward Plus' },
       { BRAND_NAME: "Harbor's" }, { OFFICIAL_BRANDING: '1' }, { BRAND_NAME: 'x' },
     ] as Record<string, string>[]) {
       let expected: string;
       try {
-        expected = resolveBrand({ brandName: env.BRAND_NAME, officialBranding: env.OFFICIAL_BRANDING, officialAssetsPresent: true }).name;
+        expected = resolveBrand({ brandName: env.BRAND_NAME, officialBranding: env.OFFICIAL_BRANDING, officialAssetsPresent: true, officialName: phoneApp.name }).name;
       } catch {
         expected = DEVELOPMENT_BRAND_NAME;
       }
@@ -199,13 +219,53 @@ describe('phone build-time name substitution (plugins/babel-brand-name.js)', () 
     }
     expect(build('./appScheme.ts', 'Harbor Workspace')).toContain('harborworkspace://');
     expect(build('../services/nativeQuickActionRoutes.ts', 'Harbor Workspace')).toContain('harborworkspace://work');
-    expect(build('./appScheme.ts', 'Union Ground')).toContain('unionground://');
+    expect(build('./appScheme.ts', 'Union Onward')).toContain('uniononward://');
   });
 
   it('rewrites text exactly as the shared helper does', () => {
     const text = 'Open Union Ground · UNION GROUND · UNION&nbsp;GROUND · Based on Union Ground (https://unionground.org) · Union Ground LLC';
     expect(babelPlugin.applyBrandName(text, 'Harbor')).toBe(sharedApplyBrandName(text, 'Harbor'));
-    expect(babelPlugin.applyBrandName(text, 'Union Ground')).toBe(text);
+    expect(babelPlugin.applyBrandName(text, 'Union Onward')).toBe(applyPhoneAppName(text, phoneApp));
+    expect(babelPlugin.applyBrandName(text, 'Union Onward'))
+      .toBe('Open Union Onward · UNION ONWARD · UNION&nbsp;ONWARD · Based on Union Ground (https://unionground.org) · Union Ground LLC');
+  });
+
+  it('names the app Union Onward and the company, its website and its service Union Ground, alike in both languages', () => {
+    const official = (text: string) => babelPlugin.applyBrandName(text, 'Union Onward');
+    expect(official('Union Ground could not open the page. In a browser, go to Settings > Security on the Union Ground website.'))
+      .toBe('Union Onward could not open the page. In a browser, go to Settings > Security on the Union Ground website.');
+    expect(official('This permanently deletes your Union Ground account.')).toBe('This permanently deletes your Union Ground account.');
+    const count = (text: string, name: string) => text.split(name).length - 1;
+    const lines = Object.entries(nativeUiSpanish).filter(([english, spanish]) => `${english}${spanish}`.includes('Union Ground'));
+    expect(lines.length).toBeGreaterThan(80);
+    for (const [english, spanish] of lines) {
+      for (const name of ['Union Ground', 'Union Onward']) {
+        expect(count(official(spanish), name), `${name}: ${english}`).toBe(count(official(english), name));
+      }
+    }
+  });
+
+  it("finds the Spanish of a sentence that names the app, whatever the build's name is", async () => {
+    for (const info of [babelPlugin.phoneBrandInfo({ BRAND_NAME: 'Harbor Workspace' }), babelPlugin.phoneBrandInfo({ OFFICIAL_BRANDING: '1' })]) {
+      vi.resetModules();
+      vi.stubGlobal('__UNIONGROUND_PHONE_BRAND__', info);
+      try {
+        const built = (await import('./nativeUiCopy')).nativeUiSpanish as Record<string, string>;
+        const name = String(info.name);
+        for (const english of Object.keys(nativeUiSpanishFile)) {
+          if (english.includes('Union Ground')) expect(built[babelPlugin.applyBrandName(english, name)], english).toBeTruthy();
+        }
+        expect(built[`Opening ${name}…`]).toBe(`Abriendo ${name}…`);
+        const { cards } = await (await import('./payPracticeRights')).loadPayPracticeDeck();
+        for (const card of cards) {
+          const step = card.next_steps.start_case;
+          expect(step.en).toMatch(new RegExp(`issue in ${name}\\b`));
+          expect(step.es).toMatch(new RegExp(`asunto en ${name}\\b`));
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
   });
 
   it("rewrites the app's strings, templates and JSX text at build time", () => {
@@ -241,8 +301,8 @@ describe('phone build-time name substitution (plugins/babel-brand-name.js)', () 
     const unbranded = evaluate({ BRAND_NAME: 'Harbor Workspace' });
     expect(unbranded).toMatchObject({ name: 'Harbor Workspace', official: false, initial: 'H', officialMarkUri: null, officialHosts: [], officialSupabaseOrigins: [] });
     const official = evaluate({ OFFICIAL_BRANDING: '1' });
-    expect(official).toMatchObject({ name: 'Union Ground', official: true, officialHosts: officialDomains.webHosts });
-    const png = readFileSync(new URL('../../../../branding/official/mark-tile-180.png', import.meta.url)).toString('base64');
+    expect(official).toMatchObject({ name: 'Union Onward', official: true, officialHosts: officialDomains.webHosts });
+    const png = readFileSync(new URL('../../../../branding/official/phone/mark-tile-180.png', import.meta.url)).toString('base64');
     expect(official.officialMarkUri).toBe(`data:image/png;base64,${png}`);
   });
 });

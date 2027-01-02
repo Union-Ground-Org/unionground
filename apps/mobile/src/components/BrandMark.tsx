@@ -5,7 +5,7 @@ import { phoneBrand } from '../lib/brand';
 import { typeface } from '../theme/typeface';
 
 // The product mark. An official Union Ground LLC build draws the official
-// mark (branding/official/, written into the bundle only in that build by
+// mark (branding/official/phone/, written into the bundle only in that build by
 // plugins/babel-brand-name.js). Every other build draws a neutral glyph: a
 // plain rounded square with the initial of the build's own name, and no Union
 // Ground artwork.

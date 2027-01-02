@@ -20,6 +20,9 @@ export const BRAND = Object.freeze({
   official: injected?.official === true,
   initial: injected?.initial || brandInitial(injected?.name || DEVELOPMENT_BRAND_NAME),
   sourceCodeUrl: injected?.sourceCodeUrl || DEFAULT_SOURCE_CODE_URL,
+  // The phone app that belongs to this site: Union Ground LLC's own has a name of
+  // its own, a copy's has the copy's name.
+  phoneAppName: injected?.phoneAppName || injected?.name || DEVELOPMENT_BRAND_NAME,
 });
 
 export const BRAND_NAME = BRAND.name;

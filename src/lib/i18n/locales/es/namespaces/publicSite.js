@@ -95,7 +95,7 @@ export const publicSiteCatalogueSpanish = {
   "press.facts.languages": "Idiomas",
   "press.facts.languagesValue": "Inglés y español",
   "press.facts.platforms": "Dónde funciona",
-  "press.facts.platformsValue": "Cualquier navegador actualizado; las apps para iPhone y Android todavía no están en las tiendas",
+  "press.facts.platformsValue": "Cualquier navegador actualizado. La aplicación para iPhone y Android, Union Onward, todavía no está en las tiendas.",
   "press.facts.price": "Precio",
   "press.facts.priceValue": "Gratuito durante la vista previa",
   "press.facts.status": "Estado",

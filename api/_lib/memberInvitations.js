@@ -146,7 +146,7 @@ const PASSWORD_COPY = {
   en: {
     subject: "Your Union Ground sign-in password",
     heading: "Your sign-in password",
-    body: "Use your email address and this password to sign in on the website or the Union Ground phone app. Change it after you sign in. If you did not expect this email, contact your campaign administrator.",
+    body: "Use your email address and this password to sign in on the website or in the phone app, Union Onward. Change it after you sign in. If you did not expect this email, contact your campaign administrator.",
     label: "Temporary password",
     reissueSubject: "Your new Union Ground sign-in password",
     replaces: "This password replaces any temporary password sent to you before. Sent {time}. If you have several of these emails, only the newest one works.",
@@ -154,7 +154,7 @@ const PASSWORD_COPY = {
   es: {
     subject: "Tu contraseña de Union Ground",
     heading: "Tu contraseña de acceso",
-    body: "Usa tu correo y esta contraseña para entrar en el sitio o en la app de Union Ground. Cámbiala después de entrar. Si no esperabas este correo, comunícate con la administración de tu campaña.",
+    body: "Usa tu correo y esta contraseña para entrar en el sitio web o en la aplicación para teléfono, Union Onward. Cámbiala después de entrar. Si no esperabas este correo, comunícate con la administración de tu campaña.",
     label: "Contraseña temporal",
     reissueSubject: "Tu nueva contraseña de Union Ground",
     replaces: "Esta contraseña reemplaza cualquier contraseña temporal que te hayamos enviado antes. Enviada el {time}. Si tienes varios de estos correos, solo funciona el más reciente.",

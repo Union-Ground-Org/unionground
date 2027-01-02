@@ -22,6 +22,8 @@
 // of this file: these strings must stay exactly as written.
 
 export const UNION_GROUND_NAME = "Union Ground";
+// The LLC's own phone app (config/phone-app-name.json holds its store identity).
+export const PHONE_APP_NAME = "Union Onward";
 export const DEVELOPMENT_BRAND_NAME = "Union workspace (development build)";
 export const BRAND_LITERAL_DIRECTIVE = "@brand-literal";
 
@@ -53,10 +55,11 @@ export function brandKey(name) {
   return String(name ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-// "Union Ground" in any case or spacing, alone or with other words
-// ("Union Ground Plus", "my-union-ground") is the LLC's mark.
+// "Union Ground" and its phone app's name, "Union Onward", in any case or
+// spacing, alone or with other words ("Union Ground Plus", "my-union-onward")
+// are the LLC's marks.
 export function isReservedBrandName(name) {
-  return brandKey(name).includes("unionground");
+  return /unionground|uniononward/.test(brandKey(name));
 }
 
 export function normalizeBrandName(value) {
@@ -94,6 +97,7 @@ export function resolveBrand({
   production = false,
   nameVariable = "VITE_BRAND_NAME",
   officialVariable = "VITE_OFFICIAL_BRANDING",
+  officialName = UNION_GROUND_NAME,
 } = {}) {
   const name = normalizeBrandName(brandName);
   const official = parseBrandFlag(officialBranding, officialVariable);
@@ -102,9 +106,9 @@ export function resolveBrand({
   if (official) {
     if (officialAssetsPresent) {
       if (name && !isReservedBrandName(name)) {
-        throw new BrandConfigurationError(`${officialVariable}=1 always uses the Union Ground name; unset ${nameVariable} or turn official branding off.`);
+        throw new BrandConfigurationError(`${officialVariable}=1 always uses the ${officialName} name; unset ${nameVariable} or turn official branding off.`);
       }
-      return brandResult(UNION_GROUND_NAME, true);
+      return brandResult(officialName, true);
     }
     const missing = `${officialVariable}=1, but branding/official/ is missing. Official branding is only for Union Ground LLC's own builds.`;
     if (production) throw new BrandConfigurationError(`${missing} Unset ${officialVariable}. ${ownName}`);
@@ -146,7 +150,8 @@ export function resolveSourceCodeUrl(value, variable = "SOURCE_CODE_URL") {
 // Puts the build's own name wherever the source says "Union Ground", except
 // the two places where the words name Union Ground itself: the attribution
 // notice ("Based on Union Ground") and the company ("Union Ground LLC").
-// Uppercase wordmarks ("UNION GROUND", "UNION&nbsp;GROUND") follow too.
+// Uppercase wordmarks ("UNION GROUND", "UNION&nbsp;GROUND") follow too, and so
+// does the phone app's own name, which only the LLC's builds print.
 // (No lookbehind: this module also loads in the browser, and the web build
 // still supports Safari 14, which cannot parse one.)
 const NAME_PATTERN = /Union Ground(?! LLC)/g;
@@ -160,7 +165,29 @@ export function applyBrandName(text, name) {
     .replace(NAME_PATTERN, (match, offset, whole) => (
       whole.slice(Math.max(0, offset - ATTRIBUTION_LEAD.length), offset) === ATTRIBUTION_LEAD ? match : name
     ))
+    .replaceAll(PHONE_APP_NAME, name)
     .replace(UPPERCASE_PATTERN, (_, space) => (space === " " ? upper : upper.replaceAll(" ", "&nbsp;")));
+}
+
+// The phone app's link scheme: a word made from its name, so two apps on one
+// phone never claim the same links. apps/mobile/plugins/babel-brand-name.js
+// repeats the rule for the app itself.
+export function phoneLinkScheme(name) {
+  const word = String(name ?? "").replace(/\([^)]*\)/g, " ").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 40);
+  return /^[a-z]/.test(word) && !/^(?:https?|file|mailto|tel|sms|data|about|blob|javascript)$/.test(word) ? word : `app${word}`;
+}
+
+// The LLC's own phone app has a name of its own (config/phone-app-name.json).
+// In an official phone build a sentence about the app says that name, and the
+// listed phrases, which mean the company, its website or its service, keep
+// "Union Ground". The longest phrase wins where two start together.
+export function applyPhoneAppName(text, { name, keepsUnionGround }) {
+  if (typeof text !== "string" || !/union(?: |&nbsp;)ground/i.test(text)) return text;
+  const kept = [...keepsUnionGround].sort((a, b) => b.length - a.length)
+    .map((phrase) => phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return text
+    .replace(new RegExp([...kept, UNION_GROUND_NAME].join("|"), "g"), (match) => (match === UNION_GROUND_NAME ? name : match))
+    .replace(UPPERCASE_PATTERN, (_, space) => name.toLocaleUpperCase().replaceAll(" ", space));
 }
 
 // The words the substitution leaves alone, for checks that look for a
