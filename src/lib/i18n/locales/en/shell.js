@@ -5,7 +5,7 @@
 import { functionName } from "../../../functionMap.js";
 
 export const shellStrings = {
-  "nativeApp.label": "Union Ground app",
+  "nativeApp.label": "Union Onward app",
   "nativeApp.installedPrompt": "Already have the app?",
   "nativeApp.open": "Open in app",
   "nativeApp.stay": "Stay on web",
