@@ -3,7 +3,7 @@
    color swatches take the values they name inline. */
 .press-boilerplate { margin: 20px 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
 .press-boilerplate h3 { margin-top: 0; }
-.press-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.press-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
 .press-copy {
   min-height: 44px;
   padding: 0 18px;

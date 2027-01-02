@@ -12,8 +12,10 @@ import "./publicDocumentShell.css";
 export function PublicContactLine({ body, contact }) {
   const { t } = useLang();
   const lead = body ? `${body} ` : "";
+  // In a narrow card the address breaks after the @, never inside a word.
+  const [mailbox, domain] = (contact?.email ?? "").split("@");
   return contact
-    ? <p>{lead}<a href={contact.href}>{contact.email}</a></p>
+    ? <p>{lead}<a href={contact.href}>{mailbox}@<wbr />{domain}</a></p>
     : <p>{lead}{t("legal.contact.none")}</p>;
 }
 
