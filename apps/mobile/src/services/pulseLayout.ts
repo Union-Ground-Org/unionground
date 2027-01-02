@@ -149,9 +149,11 @@ function repeatPulseStep({ act, from, to }: PulseStep, on: PulseLayoutEntry[], o
     const shared = offered(act.entries), keys = new Set(shared.map(({ key }) => key));
     return [...shared, ...on.filter(({ key }) => layoutKind(key) === 'saved' && !keys.has(key)).map(({ key }) => ({ key, pinned: false }))];
   }
+  // A withdrawn card is not added, and then the card it replaces stays too.
+  if (act.kind === 'add' && !options.includes(act.key)) return on;
   if (to && sameLayout(offered(from), on)) return sameLayout(offered(to), on) ? on : offered(to);
   const has = (key: string) => on.some((entry) => entry.key === key), card = on.find((entry) => entry.key === act.key);
-  if (act.kind === 'add') return card || !options.includes(act.key) ? on : [...on.filter(({ key }) => key !== act.replaces), { key: act.key, pinned: false }];
+  if (act.kind === 'add') return card ? on : [...on.filter(({ key }) => key !== act.replaces), { key: act.key, pinned: false }];
   if (!card) return on;
   if (act.kind === 'off') return layoutWithout(on, act.key);
   if (act.kind === 'pin') return card.pinned === act.pinned ? on : on.map((entry) => (entry === card ? { ...entry, pinned: act.pinned } : entry));
@@ -164,27 +166,34 @@ function repeatPulseStep({ act, from, to }: PulseStep, on: PulseLayoutEntry[], o
   const rest = layoutWithout(on, act.key), at = place(rest, beside) + (next === undefined ? 1 : 0);
   return [...rest.slice(0, at), card, ...rest.slice(at)];
 }
+// Which of the moved cards without their place are still so after one more press:
+// those still there that it did not move itself. A whole layout gives every card its place.
+export function stillUnplaced(keys: readonly string[], act: PulseAct, next: PulseLayoutEntry[] | null): string[] {
+  if (act.kind === 'copy' || act.kind === 'whole') return [];
+  return keys.filter((key) => next?.some((entry) => entry.key === key) && !(act.kind === 'move' && act.key === key));
+}
 // #16622: the presses since the last saved layout, made again on that layout as
 // the server offers it now. steps: those that were repeated, for a next time;
-// back: where an Undo of the last one goes; unplaced: a moved card is there, but
-// not in its place. Null when nothing is left to make again. saved is the read
-// just made: it says whether that layout is the person's own or the standard set,
-// which it also is once the last card of an own layout was withdrawn.
-export function repeatPulseSteps<T extends PulseStep>(made: readonly T[], saved: Pick<PulseLayout, 'customized' | 'options'>): { steps: T[]; entries: PulseLayoutEntry[] | null; back: PulseLayoutEntry[] | null; unplaced: boolean } | null {
+// back: where an Undo of the last one goes; unplaced: the moved cards that are
+// there, but not in their place. Null when nothing is left to make again. saved
+// is the read just made: it says whether that layout is the person's own or the
+// standard set, which it also is once the last card of an own layout was withdrawn.
+export function repeatPulseSteps<T extends PulseStep>(made: readonly T[], saved: Pick<PulseLayout, 'customized' | 'options'>): { steps: T[]; entries: PulseLayoutEntry[] | null; back: PulseLayoutEntry[] | null; unplaced: string[] } | null {
   const { options } = saved, standard = !saved.customized;
   const standing = standingPulseSteps(made), first = made[0], last = standing.at(-1);
   if (!first || !last) return null;
   const offered = (entries: PulseLayoutEntry[]) => entries.filter(({ key }) => options.includes(key)), start = offered(first.from);
   const run = (list: T[]) => {
     let entries: PulseLayoutEntry[] | null = start, onStandard = standard;
-    const steps: T[] = [], unplaced = new Set<string>();
+    const steps: T[] = []; let unplaced: string[] = [];
     for (const step of list) {
       const from: PulseLayoutEntry[] = entries ?? offered(step.from), to = repeatPulseStep(step, from, options);
-      if (step.act.kind === 'move') { if (to === undefined) unplaced.add(step.act.key); else unplaced.delete(step.act.key); }
+      unplaced = stillUnplaced(unplaced, step.act, to === undefined ? from : to);
+      if (to === undefined && step.act.kind === 'move') unplaced.push(step.act.key);
       if (to === undefined || to === from) continue;
       steps.push({ ...step, from, standard: onStandard, to }); entries = to; onStandard = to === null;
     }
-    return { steps, entries, unplaced: unplaced.size > 0 };
+    return { steps, entries, unplaced };
   };
   let done = run(standing);
   // A copy none of whose shared cards is left would only delete the person's own

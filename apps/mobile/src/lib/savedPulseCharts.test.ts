@@ -16,6 +16,13 @@ describe('portable chart figures', () => {
       expect(hidden).not.toHaveProperty('goal');
     }
   });
+  it.each([['finishedWeeks', ['2026-10', '2026-12'], '2026-11'], ['finishedMonths', ['2026-10', '2026-11'], '2026-12']])('keeps an owner’s note on a month left out for now (%s), and no other', (finished, months, left) => {
+    const note = (month: string) => ({ month, text: 'Election', shared: true, revision: 1 });
+    const row = { id: ID, title: 'Recorded', spec, scope: 'chapter', owned: true, notes: [note('2026-10'), note(left), note('2025-10')],
+      figures: { ...data, rows: months.map((label) => ({ label, value: 27 })), [finished]: true } };
+    expect(savedChart(row).notes).toEqual([note('2026-10'), note(left)]);
+    expect(savedChart({ ...row, owned: false, notes: [{ month: left, text: 'Election', shared: true }] }).notes).toEqual([]);
+  });
   it('fails closed on malformed data, missing privacy receipts, small cells and locked reads', () => {
     expect(chartFigures(data, spec).rows).toHaveLength(1);
     for (const value of [null, {}, { ...data, privacyFloor: 5 }, { ...data, rows: [{ label: 'month', value: -1 }] }, { ...data, rows: [{ value: 27 }] }, { ...data, rows: Array.from({ length: 401 }, () => ({ label: 'x', value: 27 })) }]) expect(chartFigures(value, spec).rows).toEqual([]);
